@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/server/townhall/route-auth";
 import { ipGate } from "@/lib/server/rate-limit";
+import { isValidUsername } from "@/lib/identity";
+import { wantsHtmlPage } from "@/lib/server/browser-redirect";
 import {
   castRepVote,
   defaultDeps,
@@ -10,12 +12,30 @@ import {
 
 export const runtime = "nodejs";
 
-/** GET /api/townhall/reputation?target=&voter= → {target,up,down,score,myVote} */
+/**
+ * GET /api/townhall/reputation?target=&voter= → {target,up,down,score,myVote}
+ *
+ * A browser opening this link (Accept: text/html) is redirected to the
+ * target's blockpage, which shows the same reputation as a badge in the
+ * header — the JSON feed is unchanged for machines. A missing or
+ * malformed target keeps the JSON error even for browsers: a broken
+ * request never redirects somewhere random.
+ */
 export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams;
+  const target = sp.get("target") ?? undefined;
+  if (
+    wantsHtmlPage(req.headers.get("accept")) &&
+    target &&
+    isValidUsername(target.trim())
+  ) {
+    // Validated against the registry username charset ([a-z0-9_-]{3,32}),
+    // so the trimmed target is safe to use as a path segment unencoded.
+    return NextResponse.redirect(new URL(`/${target.trim()}`, req.url), 303);
+  }
   const { status, json } = await getReputation(
     defaultDeps(),
-    sp.get("target") ?? undefined,
+    target,
     sp.get("voter") ?? undefined,
   );
   return NextResponse.json(json, { status });
