@@ -13,7 +13,7 @@
  */
 
 import { getActiveChain } from "../../chains";
-import { createReadOnlySender, type ResolveResult } from "../../tx";
+import { createReadOnlySender, MirrorUnreachable, type ResolveResult } from "../../tx";
 import { getRegistryAddress } from "@/lib/contracts";
 
 export interface RegistryPort {
@@ -80,6 +80,62 @@ async function resolveCached(username: string): Promise<ResolveResult | null> {
   return value;
 }
 
+/**
+ * Tri-state registration check for the human-readable reputation link.
+ *
+ * The Registry is the source of truth for names (Hedera standards): a
+ * browser is only redirected to a blockpage when the name is registered
+ * on-chain. The three outcomes stay distinct — callers must never
+ * mistake an outage for an unregistered name:
+ * - "registered" — resolvePage returned a record.
+ * - "not-registered" — resolvePage reverted (UsernameInvalid): the
+ *   registry definitively says the name doesn't exist.
+ * - "unreachable" — the mirror node couldn't be reached (MirrorUnreachable
+ *   from the read path) or the read failed in a way we cannot classify.
+ *
+ * Definitive outcomes are cached 60s (same TTL/cap as resolveCached);
+ * "unreachable" is never cached — an outage is transient, retry next time.
+ */
+export type RegistrationStatus = "registered" | "not-registered" | "unreachable";
+
+const registrationCache = new Map<
+  string,
+  { status: "registered" | "not-registered"; at: number }
+>();
+
+function registrationCacheSet(key: string, status: "registered" | "not-registered"): void {
+  if (registrationCache.size >= CACHE_MAX_ENTRIES && !registrationCache.has(key)) {
+    const oldest = registrationCache.keys().next();
+    if (!oldest.done) registrationCache.delete(oldest.value);
+  }
+  registrationCache.set(key, { status, at: Date.now() });
+}
+
+export async function checkRegistration(username: string): Promise<RegistrationStatus> {
+  const key = username.trim().toLowerCase();
+  if (!key) return "not-registered";
+  const cached = registrationCache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.status;
+  let status: "registered" | "not-registered";
+  try {
+    const sender = createReadOnlySender(getActiveChain());
+    const registry = getRegistryAddress();
+    if (!registry) throw new Error("Registry contract address is not configured");
+    const resolved = await sender.viewResolve(registry, key);
+    status = resolved === null ? "not-registered" : "registered";
+  } catch (e) {
+    if (e instanceof MirrorUnreachable) return "unreachable";
+    // Any other throw is a read failure we cannot classify — treat as
+    // unreachable rather than risking a false "not registered".
+    console.warn(
+      `[townhall] registry check failed for "${key}": ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return "unreachable";
+  }
+  registrationCacheSet(key, status);
+  return status;
+}
+
 export class RealRegistryPort implements RegistryPort {
   async isRegistered(username: string): Promise<boolean> {
     return (await resolveCached(username)) !== null;
@@ -107,9 +163,10 @@ export class RealRegistryPort implements RegistryPort {
   }
 }
 
-/** Test helper: clear the module cache. */
+/** Test helper: clear the module caches. */
 export function clearRegistryCache(): void {
   cache.clear();
+  registrationCache.clear();
 }
 
 let singleton: RegistryPort | null = null;
