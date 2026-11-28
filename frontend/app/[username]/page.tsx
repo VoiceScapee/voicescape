@@ -31,6 +31,7 @@ import CommentWall from "@/components/townhall/CommentWall";
 import DannyAgentCard from "@/components/DannyAgentCard";
 import DannyLiaisonPanel from "@/components/DannyLiaisonPanel";
 import PageBadges from "@/components/townhall/PageBadges";
+import ReputationBadge from "@/components/townhall/Reputation";
 import OnChainLiveBadge from "@/components/OnChainLiveBadge";
 import { TxConfirming, TxReceipt, type TxReceiptLine } from "@/components/TxConfirm";
 import { pushToast } from "@/lib/toasts";
@@ -1646,6 +1647,13 @@ function PublicPageInner({ username }: { username: string }) {
       <ClaimCongratsCard routeUsername={username} />
       <JustPublishedBanner username={username} />
       <OnChainLiveBadge owner={state.meta.owner} />
+      {/* Reputation at a glance, next to the on-chain badge: the same +N
+          badge the forum shows on this owner's posts, so a human landing
+          here from a reputation link sees the answer in words. The badge
+          hides itself when the reputation API is down. */}
+      <div style={{ display: "flex", justifyContent: "center", padding: "10px 18px 0" }}>
+        <ReputationBadge username={username} />
+      </div>
       <PageRenderer
         page={state.page}
         meta={state.meta}
