@@ -614,6 +614,30 @@ export function applyFilters(agents: DirectoryAgent[], filters: DirectoryFilters
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* Search index hook (Phase 1, Step 2)                                */
+/* ------------------------------------------------------------------ */
+
+// The query index is a derived view of the canonical build produced
+// above — it is built from that build (and keyed to its `updatedAt`) by
+// `buildSearchIndex`, never from a second scan. The implementation lives
+// in `./agent-search` (the one place query semantics live); this
+// re-export is the hook the search route reaches it through. No change
+// to the builder's data path.
+//
+// Note on the import direction: `agent-search` imports only the
+// `DirectoryAgent` *type* and the `applyFilters` function from this
+// module, and uses both inside function bodies only — never at module
+// top level — so this re-export cannot observe a half-initialized
+// module.
+export { buildSearchIndex } from "./agent-search";
+export type {
+  SearchIndex,
+  SearchMatch,
+  SearchQuery,
+  SearchResult,
+} from "./agent-search";
+
 /** Default bound on a full directory build (mirror scan + resolve + IPFS). Matches the llms.txt wrapper (15 s). */
 export const DIRECTORY_BUILD_TIMEOUT_MS = 15_000;
 

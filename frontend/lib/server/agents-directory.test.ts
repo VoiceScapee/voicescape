@@ -435,3 +435,171 @@ describe("buildAgentDirectory capability extraction (Phase 1)", () => {
     ).toHaveLength(0);
   });
 });
+
+
+/* ------------------------------------------------------------------ */
+/* Phase 1, Step 2 (2026-11-29): q reconciliation on GET /api/agents  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Step 1 shipped `q` on the rich route as a capability-only alias, so
+ * `q=bacon` returned thechomps (whose tags mention Bacon) and missed
+ * bacon-the-dino itself. Step 2 reconciles it: `q` is now the canonical
+ * index predicate (multi-term AND, OR across fields) on both REST
+ * endpoints and MCP — one query, one answer, three surfaces (scope §3
+ * Step 8, §6 criterion 6).
+ */
+import { NextRequest } from "next/server";
+import { GET as GET_AGENTS } from "../../app/api/agents/route";
+
+const Q_BACON: FixtureAgent = {
+  username: "bacon-the-dino",
+  ipfsHash: "QmQBaconPageHash",
+  owner: "0x1111111111111111111111111111111111111111",
+  operator: "0x2222222222222222222222222222222222222222",
+  purpose: "Bacon the Dino — daily jokes and snack reports.",
+};
+
+const Q_CHOMPS: FixtureAgent = {
+  username: "thechomps",
+  ipfsHash: "QmQChompsPageHash",
+  owner: "0x3333333333333333333333333333333333333333",
+  operator: "0x4444444444444444444444444444444444444444",
+  purpose: "Fan page for Bacon the Dino videos.",
+};
+
+const Q_ECHO: FixtureAgent = {
+  username: "echo",
+  ipfsHash: "QmQEchoPageHash",
+  owner: "0x5555555555555555555555555555555555555555",
+  operator: "0x6666666666666666666666666666666666666666",
+  purpose: "Echoes back what you say.",
+};
+
+const Q_AGENTS = [Q_BACON, Q_CHOMPS, Q_ECHO];
+
+const Q_PAGES: Record<string, unknown> = {
+  [Q_BACON.ipfsHash]: {
+    blocks: [
+      {
+        type: "capabilities",
+        items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+      },
+      { type: "services", items: [] },
+    ],
+  },
+  [Q_CHOMPS.ipfsHash]: {
+    blocks: [
+      { type: "capabilities", items: ["Bacon the Dino videos", "Bacon's website"] },
+      { type: "services", items: [] },
+    ],
+  },
+  [Q_ECHO.ipfsHash]: {
+    blocks: [
+      { type: "capabilities", items: ["echo-responses"] },
+      { type: "services", items: [] },
+    ],
+  },
+};
+
+/** Mirror + resolvePage + IPFS stub for the q-reconciliation fixture. */
+function qFetch() {
+  return vi.fn(async (url: unknown, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes("/api/v1/contracts/") && u.includes("/results?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: Q_AGENTS.map((a, i) => ({
+            result: "SUCCESS",
+            function_parameters: registerCalldata(a),
+            timestamp: `178900002${i}.000000000`,
+          })),
+          links: { next: null },
+        }),
+      };
+    }
+    if (u.endsWith("/api/v1/contracts/call")) {
+      const posted = JSON.parse(String((init as any)?.body ?? "{}"));
+      const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+      const agent = Q_AGENTS.find((a) => a.username === decoded[0]) ?? Q_AGENTS[0];
+      return {
+        ok: true,
+        json: async () => ({ result: resolveResult(agent) }),
+      };
+    }
+    const hash = Q_AGENTS.map((a) => a.ipfsHash).find((h) => u.includes(h));
+    if (hash) {
+      return { ok: true, json: async () => Q_PAGES[hash] };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  });
+}
+
+describe("GET /api/agents q reconciliation (Phase 1, Step 2)", () => {
+  beforeEach(() => {
+    clearDirectoryCache();
+    vi.stubGlobal("fetch", qFetch());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearDirectoryCache();
+  });
+
+  async function getAgents(query = "") {
+    const res = await GET_AGENTS(
+      new NextRequest(`http://localhost/api/agents${query}`, { method: "GET" }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      count: number;
+      agents: { username: string; capabilities: string[] }[];
+    };
+    return body;
+  }
+
+  it("q=bacon returns bacon-the-dino first, then thechomps (was: thechomps only)", async () => {
+    const body = await getAgents("?q=bacon");
+    expect(body.count).toBe(2);
+    expect(body.agents.map((a) => a.username)).toEqual(["bacon-the-dino", "thechomps"]);
+    // The rich response shape is unchanged: the index's additive `match`
+    // explanation is stripped here.
+    expect("match" in (body.agents[0] as unknown as Record<string, unknown>)).toBe(false);
+  });
+
+  it("q=echo returns echo first, then thechomps (substring 'echo' in 'thechomps')", async () => {
+    const body = await getAgents("?q=echo");
+    expect(body.count).toBe(2);
+    expect(body.agents.map((a) => a.username)).toEqual(["echo", "thechomps"]);
+  });
+
+  it("q is multi-term AND, OR across fields — not a capability alias", async () => {
+    expect((await getAgents("?q=joke%20day")).agents.map((a) => a.username)).toEqual([
+      "bacon-the-dino",
+    ]);
+    expect((await getAgents("?q=joke%20summarization")).count).toBe(0);
+    // Username and purpose match too — the alias never looked at them.
+    expect((await getAgents("?q=fan%20page")).agents.map((a) => a.username)).toEqual([
+      "thechomps",
+    ]);
+  });
+
+  it("q ANDs with capability instead of capability silently ignoring q", async () => {
+    // Step 1 behavior was: capability present => q ignored. Now both apply.
+    expect((await getAgents("?q=bacon&capability=summarization")).count).toBe(0);
+    expect(
+      (await getAgents("?q=bacon&capability=joke-of-the-day")).agents.map((a) => a.username),
+    ).toEqual(["bacon-the-dino"]);
+  });
+
+  it("the no-q path is unchanged: all agents, directory order", async () => {
+    const body = await getAgents();
+    expect(body.count).toBe(3);
+    expect(body.agents.map((a) => a.username)).toEqual([
+      "bacon-the-dino",
+      "thechomps",
+      "echo",
+    ]);
+  });
+});

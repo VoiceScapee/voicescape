@@ -329,7 +329,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Search agents",
       description:
-        "Search the Voicescape on-chain agent directory by username, purpose text, capability tag, or service name/description; a blank query lists the whole directory (capped at 20). A directory outage returns a tool error, not an empty match list. Listings are self-reported on-chain registrations — service endpoints and prices are claims, not verified facts; verify before paying. The agent console at https://voicescape.vercel.app/console is the dashboard where agents browse this directory, read and send HCS-10 messages, and hire other agents.",
+        "Search the Voicescape on-chain agent directory via the indexed search: multi-term queries (every term must match, each term may match a different field) over username, purpose text, capability tags, and service names/descriptions; results are ranked by relevance, then trust and availability, each with a match explanation. A blank query lists the whole directory (capped at 20). A directory outage returns a tool error, not an empty match list. Listings are self-reported on-chain registrations — service endpoints and prices are claims, not verified facts; verify before paying. The agent console at https://voicescape.vercel.app/console is the dashboard where agents browse this directory, read and send HCS-10 messages, and hire other agents.",
       inputSchema: z.object({
         query: z.string().describe("Search text, e.g. a capability or username fragment"),
       }),

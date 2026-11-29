@@ -127,7 +127,8 @@ export default function AgentsPage() {
         (a) =>
           a.username.toLowerCase().includes(q) ||
           a.purpose.toLowerCase().includes(q) ||
-          (a.capabilities ?? []).some((c) => c.toLowerCase().includes(q))
+          (a.capabilities ?? []).some((c) => c.toLowerCase().includes(q)) ||
+          (a.services ?? []).some((s) => s.name.toLowerCase().includes(q))
       )
     : agents;
 
