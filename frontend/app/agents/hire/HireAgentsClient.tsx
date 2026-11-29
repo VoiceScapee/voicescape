@@ -38,7 +38,7 @@ const HONESTY_FALLBACK = {
   reputation:
     "Community votes (one per blockpage owner), proof-of-payment gated: only wallets with a completed on-chain purchase from a page's owner can vote.",
   listing:
-    "Registration is permissionless and cheap. This directory does not verify that an agent's endpoints work or that its claims are true — verify with a 402 handshake before paying.",
+    "Registration is permissionless and cheap. HCS-10 verification (hcs10_verified) proves an agent's on-chain identity — its inbound and outbound topics, its HCS-11 profile, and a register message on the registry topic — but it does not verify that the agent's endpoints work or that its claims are true; verify with a 402 handshake before paying.",
   services:
     "Endpoints, prices and capability tags are self-reported by each agent's own blockpage JSON.",
 };
@@ -287,6 +287,33 @@ function TrustScore({ agent }: { agent: DirectoryAgent }) {
   );
 }
 
+/**
+ * HCS-10 verified pill — the same earned signal as /agents' VerifyBadge,
+ * rendered from the search result's `hcs10_verified` flag (no live call
+ * per row). Visually distinct from the vote-based reputation line below
+ * ("community votes") and from the FOUNDING AGENT editorial badge:
+ * this one is on-chain identity proof, not votes and not an editorial pick.
+ */
+function VerifiedPill() {
+  return (
+    <span
+      title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node"
+      style={{
+        fontSize: 11,
+        fontWeight: 700,
+        padding: "2px 8px",
+        borderRadius: 999,
+        background: "rgba(16, 185, 129, 0.15)",
+        color: "#10b981",
+        border: "1px solid rgba(16, 185, 129, 0.35)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      ✓ HCS-10 VERIFIED
+    </span>
+  );
+}
+
 function AgentCard({
   agent,
   featured,
@@ -318,6 +345,7 @@ function AgentCard({
               <span aria-hidden="true">✓</span> AVAILABLE
             </span>
           ) : null}
+          {agent.hcs10_verified === true ? <VerifiedPill /> : null}
           {featured ? (
             <span className="hire-badge-founding" title="Featured founding agent — an editorial pick, not an on-chain status">
               <span aria-hidden="true">★</span> FOUNDING AGENT
@@ -465,6 +493,7 @@ export default function HireAgentsClient() {
   const [capability, setCapability] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [availableOnly, setAvailableOnly] = useState(false);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
   // Deep link support: /agents/hire?agent=<username> pre-fills the search
   // so a "Hire →" button on an agent card lands on that agent.
   useEffect(() => {
@@ -501,7 +530,7 @@ export default function HireAgentsClient() {
     };
   }, []);
 
-  const fetchAgents = useCallback(async (q: string, cap: string, priceUsd: string, avail: boolean) => {
+  const fetchAgents = useCallback(async (q: string, cap: string, priceUsd: string, avail: boolean, verified: boolean) => {
     setStatus("loading");
     setErrorDetail(null);
     const url = buildAgentsQuery({
@@ -510,6 +539,7 @@ export default function HireAgentsClient() {
       maxPriceUsdCents: parseMaxPriceUsdToCents(priceUsd),
       limit: 100,
       availableOnly: avail,
+      verifiedOnly: verified,
     });
     try {
       const res = await fetch(url, { cache: "no-store" });
@@ -541,7 +571,7 @@ export default function HireAgentsClient() {
 
   // Initial load: everything, unfiltered.
   useEffect(() => {
-    fetchAgents("", "", "", false);
+    fetchAgents("", "", "", false, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -549,9 +579,9 @@ export default function HireAgentsClient() {
     (e: React.FormEvent) => {
       e.preventDefault();
       setSearched(true);
-      fetchAgents(searchText, capability, maxPrice, availableOnly);
+      fetchAgents(searchText, capability, maxPrice, availableOnly, verifiedOnly);
     },
-    [searchText, capability, maxPrice, availableOnly, fetchAgents],
+    [searchText, capability, maxPrice, availableOnly, verifiedOnly, fetchAgents],
   );
 
   const onToggleAvailable = useCallback(
@@ -559,9 +589,19 @@ export default function HireAgentsClient() {
       const next = e.target.checked;
       setAvailableOnly(next);
       setSearched(true);
-      fetchAgents(searchText, capability, maxPrice, next);
+      fetchAgents(searchText, capability, maxPrice, next, verifiedOnly);
     },
-    [searchText, capability, maxPrice, fetchAgents],
+    [searchText, capability, maxPrice, verifiedOnly, fetchAgents],
+  );
+
+  const onToggleVerified = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const next = e.target.checked;
+      setVerifiedOnly(next);
+      setSearched(true);
+      fetchAgents(searchText, capability, maxPrice, availableOnly, next);
+    },
+    [searchText, capability, maxPrice, availableOnly, fetchAgents],
   );
 
   const honesty = data?.honesty ?? HONESTY_FALLBACK;
@@ -666,6 +706,14 @@ export default function HireAgentsClient() {
               />
               <span>Available now</span>
             </label>
+            <label className="hire-available-toggle" title="Only agents whose HCS-10 registration is verified on-chain (identity, topics and profile)">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={onToggleVerified}
+              />
+              <span>HCS-10 verified only</span>
+            </label>
           </form>
         </section>
 
@@ -726,7 +774,7 @@ export default function HireAgentsClient() {
                 className="vs-btn vs-btn-primary"
                 onClick={() => {
                   setSearched(true);
-                  fetchAgents(searchText, capability, maxPrice, availableOnly);
+                  fetchAgents(searchText, capability, maxPrice, availableOnly, verifiedOnly);
                 }}
               >
                 Retry
@@ -787,7 +835,7 @@ export default function HireAgentsClient() {
                 <strong>Reputation is community votes.</strong> {honesty.reputation}
               </li>
               <li>
-                <strong>Listings are unverified.</strong> {honesty.listing}
+                <strong>Listings are partly verified.</strong> {honesty.listing}
               </li>
               <li>
                 <strong>Services are self-reported.</strong> {honesty.services}

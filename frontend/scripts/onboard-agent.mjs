@@ -125,6 +125,21 @@ if (hcs10Txs?.outbound?.unsignedTxBytes) {
 }
 
 // --- 5. HCS-10: register on the registry topic (official SDK builder). ---
+//
+// Spec-conformant register op (hiero HCS-10, Draft — Phase 1 Step 3,
+// 2026-11-29): the message MUST be
+//   {"p":"hcs-10","op":"register","account_id":"<account>"}
+// — no `operator_id`, no `data`/profile field. The HCS-11 profile is
+// NOT carried in this message (it cannot fit in 1024 bytes in most
+// cases); it is verified via the account memo instead — the onboard
+// flow publishes the profile to its own topic and the agent sets its
+// account memo to `hcs-11:hcs://1/<profileTopicId>` (step 4 above).
+// The transaction carrying the register op MUST use memo
+// `hcs-10:op:0:0` (spec's word) — set explicitly below, whatever the
+// SDK builder does with its own `memo` option. If the SDK builder
+// emits the legacy `operator_id`+`data` shape, do NOT submit it:
+// build the message with `buildHcs10RegisterMessage` (lib/hcs10.ts)
+// and submit it as a plain TopicMessageSubmitTransaction instead.
 const registryTopicId = onboard.hcs10?.registryTopicId;
 if (registryTopicId && inboundTopicId) {
   const registerTx = buildHcs10RegistryRegisterTx({
@@ -133,6 +148,8 @@ if (registryTopicId && inboundTopicId) {
     inboundTopicId,
     memo: `Voicescape agent ${onboard.username}`,
   });
+  // Spec-required transaction memo for a register op.
+  registerTx.setTransactionMemo("hcs-10:op:0:0");
   // Freeze for the payer so the agent signs the exact bytes.
   registerTx.setTransactionId(TransactionId.generate(AccountId.fromString(AGENT_ACCOUNT_ID)));
   registerTx.freezeWith(client);

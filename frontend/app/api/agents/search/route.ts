@@ -33,6 +33,8 @@ import {
  *   limit=number           max results returned (default 20, max 50;
  *                          limit=0 returns count 0)
  *   available=true         only agents whose "open for work" flag is set
+ *   verified=true          only HCS-10-verified agents (hcs10_verified) —
+ *                          a filter, never a ranking input
  *
  * Response: { ok, q, count, total_in_directory, index_updated_at,
  * stale, no_results, results: [{ ...agent fields, match }] } — the key
@@ -91,6 +93,8 @@ function projectResult(r: SearchResult): Record<string, unknown> {
     trust: r.trust,
     availability: r.availability,
     owner_type_verified: r.owner_type_verified,
+    // Absent on pre-Step-3 cached rows — always emitted as a boolean.
+    hcs10_verified: r.hcs10_verified === true,
     page_fetch_failed: r.page_fetch_failed ?? false,
     match: r.match,
   };
@@ -111,7 +115,8 @@ function parseSearchParams(params: URLSearchParams): { rawQ: string; query: Sear
       ? Math.min(50, Math.max(0, Math.floor(Number(limitRaw))))
       : 20;
   const available = params.get("available") === "true" ? true : undefined;
-  return { rawQ, query: { q, capability, maxPriceUsdCents, limit, available } };
+  const verified = params.get("verified") === "true" ? true : undefined;
+  return { rawQ, query: { q, capability, maxPriceUsdCents, limit, available, verified } };
 }
 
 export async function GET(req: NextRequest) {

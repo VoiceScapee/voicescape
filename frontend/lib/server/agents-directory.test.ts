@@ -12,11 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ethers } from "ethers";
 
 import {
+  applyFilters,
   buildAgentDirectory,
   clearDirectoryCache,
   contractIdString,
   decodeRegisterCalldata,
+  verifyCacheKey,
 } from "./agents-directory";
+import { getKvStore } from "./store";
 
 const EVM_REGISTRY = "0xd87F8113C5bcc47c40dC26a43fFa9B1629385a58";
 const MIRROR = "https://mainnet.mirrornode.hedera.com";
@@ -601,5 +604,163 @@ describe("GET /api/agents q reconciliation (Phase 1, Step 2)", () => {
       "thechomps",
       "echo",
     ]);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 1, Step 3 (2026-11-29): hcs10_verified flag                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Mirror + resolvePage + IPFS stub for the verification fixture. The
+ * two fixture agents map to distinct Hedera accounts via the mirror
+ * /api/v1/accounts/<evm> read; the verify cache is pre-populated per
+ * test (see below) so the flag comes from a cached verification read,
+ * never from a live fan-out in these tests.
+ */
+const VERIFY_ACCOUNTS: Record<string, string> = {
+  [AGENT.owner.toLowerCase()]: "0.0.123456",
+  [AGENT_NO_OPERATOR.owner.toLowerCase()]: "0.0.654321",
+};
+
+function verifyFetch(opts: { throwOnAccounts?: boolean } = {}) {
+  return vi.fn(async (url: unknown, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes("/api/v1/contracts/") && u.includes("/results?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: AGENTS.map((a, i) => ({
+            result: "SUCCESS",
+            function_parameters: registerCalldata(a),
+            timestamp: `178900000${i}.000000000`,
+          })),
+          links: { next: null },
+        }),
+      };
+    }
+    if (u.endsWith("/api/v1/contracts/call")) {
+      const posted = JSON.parse(String((init as any)?.body ?? "{}"));
+      const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+      const agent = AGENTS.find((a) => a.username === decoded[0]) ?? AGENT;
+      return {
+        ok: true,
+        json: async () => ({ result: resolveResult(agent) }),
+      };
+    }
+    if (u.includes("/api/v1/accounts/")) {
+      if (opts.throwOnAccounts) throw new Error("mirror node unreachable");
+      const evm = u.split("/api/v1/accounts/")[1]?.toLowerCase() ?? "";
+      const account = VERIFY_ACCOUNTS[evm];
+      if (!account) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, json: async () => ({ account }) };
+    }
+    const ipfsAgent = AGENTS.find((a) => u.includes(a.ipfsHash));
+    if (ipfsAgent) {
+      return {
+        ok: true,
+        json: async () => ({
+          blocks: [{ type: "capabilities", items: ["testing"] }],
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  });
+}
+
+describe("buildAgentDirectory hcs10_verified (Phase 1 Step 3)", () => {
+  beforeEach(async () => {
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+  });
+
+  it("populates hcs10_verified from the cached verification read", async () => {
+    // Agent 1 has a cached verified:true; agent 2 has no cached entry
+    // (its live refresh finds no topics under the stubbed mirror, so it
+    // reads false). A cached entry for one account must never leak to
+    // the other agent.
+    await getKvStore().set(
+      verifyCacheKey("0.0.123456"),
+      JSON.stringify({ verified: true }),
+      10 * 60_000,
+    );
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.count).toBe(2);
+    const one = dir.agents.find((a) => a.username === AGENT.username);
+    const two = dir.agents.find((a) => a.username === AGENT_NO_OPERATOR.username);
+    expect(one!.hcs10_verified).toBe(true);
+    expect(two!.hcs10_verified).toBe(false);
+  });
+
+  it("a cached verified:false stays false — the cache never promotes it", async () => {
+    await getKvStore().set(
+      verifyCacheKey("0.0.123456"),
+      JSON.stringify({ verified: false }),
+      10 * 60_000,
+    );
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", {});
+    const one = dir.agents.find((a) => a.username === AGENT.username);
+    expect(one!.hcs10_verified).toBe(false);
+  });
+
+  it("fail-closed: a verification read error yields false and does not fail the build", async () => {
+    vi.stubGlobal("fetch", verifyFetch({ throwOnAccounts: true }));
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.count).toBe(2);
+    for (const a of dir.agents) expect(a.hcs10_verified).toBe(false);
+  });
+
+  it("defaults to false when no verification has ever been cached", async () => {
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", {});
+    // No cache entries: both agents take the live path, which finds no
+    // topics under the stubbed mirror — false, and the build succeeds.
+    for (const a of dir.agents) expect(a.hcs10_verified).toBe(false);
+  });
+
+  it("verified=true filter keeps only verified agents", async () => {
+    await getKvStore().set(
+      verifyCacheKey("0.0.123456"),
+      JSON.stringify({ verified: true }),
+      10 * 60_000,
+    );
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", { verified: true });
+    expect(dir.count).toBe(1);
+    expect(dir.agents[0].username).toBe(AGENT.username);
+  });
+
+  it("applyFilters verified keeps only hcs10_verified === true (absent counts as false)", async () => {
+    await getKvStore().set(
+      verifyCacheKey("0.0.123456"),
+      JSON.stringify({ verified: true }),
+      10 * 60_000,
+    );
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", {});
+    const onlyVerified = applyFilters(dir.agents, { verified: true });
+    expect(onlyVerified.map((a) => a.username)).toEqual([AGENT.username]);
+    // A row without the flag (pre-Step-3 cached shape) is unverified.
+    const withoutFlag = dir.agents.map((a) => {
+      const { hcs10_verified: _flag, ...rest } = a;
+      return rest;
+    });
+    expect(applyFilters(withoutFlag as never, { verified: true })).toEqual([]);
+  });
+
+  it("honesty listing distinguishes HCS-10 identity proof from endpoint verification", async () => {
+    vi.stubGlobal("fetch", verifyFetch());
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.honesty.listing).toMatch(/HCS-10 verification/);
+    expect(dir.honesty.listing).toMatch(/does not verify that the agent's endpoints work/);
+    expect(dir.honesty.listing).toMatch(/402 handshake/);
   });
 });

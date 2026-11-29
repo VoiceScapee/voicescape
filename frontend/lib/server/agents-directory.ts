@@ -40,9 +40,17 @@
  * the same tags into the page and into the profile from one validated
  * list — do not re-split them into two sources, and keep the extraction
  * normalization identical to the onboard validation (trim, drop empties,
- * 40 chars per tag, max 20 tags). The HCS-11 profile is still not
- * published on-chain (no registry topic configured); this file only
- * guarantees the directory reads the same tags the profile would carry.
+ * 40 chars per tag, max 20 tags).
+ *
+ * HCS-10 verification (Phase 1 Step 3, 2026-11-29): each entry carries
+ * `hcs10_verified`, populated in `resolveAgent` from a CACHED read of
+ * the verify route's result (KV key `agents:verify:mainnet:<acct>:v1`,
+ * 10-min TTL; live refresh on miss, raced against a 2 s per-agent
+ * sub-timeout). Never a live fan-out per build — the verifier fans out
+ * to the mirror node per agent and the build budget is 15 s (already
+ * saw one timeout serving stale). A failed or timed-out read yields
+ * `false`, never a stale `true` (fail-closed). The HCS-11 profile
+ * itself is published on-chain by the agent, not by this file.
  */
 
 import { ethers } from "ethers";
@@ -58,6 +66,8 @@ import { getRegistryAddress } from "@/lib/contracts";
 import { readAvailability, type AgentAvailability } from "./agent-availability";
 import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
 import type { KvStore } from "./store";
+import { getKvStore } from "./store";
+import { verifyAgentRegistration } from "./agents/verify-registration";
 import type { StoredMessage, TownhallMessage } from "./townhall/types";
 
 /* ------------------------------------------------------------------ */
@@ -97,6 +107,20 @@ export interface DirectoryAgent {
    * signal, this URL is where the full HCS-10 verification lives.
    */
   hcs10_verification_url: string;
+  /**
+   * HCS-10 verified (Phase 1 Step 3): true only when the read-only
+   * verifier confirms the agent's inbound + outbound topics, its
+   * HCS-11 profile (via the account memo), and a `register` op on the
+   * configured registry topic — each independently checkable from the
+   * mirror node. This is identity + discoverability proof ONLY: it
+   * says nothing about whether the agent's endpoints work, its claims
+   * are true, or its services are deliverable (see `honesty.listing`).
+   * It is NOT a trust input (`computeTrustScore` never reads it) and
+   * it is NOT the same as `owner_type_verified` (Registry disclosure).
+   * Absent on rows built before Step 3 (older KV cache entries) —
+   * readers must treat absent as false, never as verified.
+   */
+  hcs10_verified?: boolean;
   /** Operator wallet disclosed at registration, or null when the registration did not disclose one. */
   operator: string | null;
   /** Purpose disclosure from the on-chain registration. */
@@ -180,6 +204,13 @@ export interface DirectoryFilters {
   limit?: number;
   /** When true, keep only agents whose availability flag is currently open. */
   available?: boolean;
+  /**
+   * When true, keep only HCS-10-verified agents (`hcs10_verified`).
+   * A filter, never a ranking input — verification is earned by
+   * on-chain proof, never bought, and ranking on it would penalize
+   * unverified agents before the loop is proven.
+   */
+  verified?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -448,6 +479,91 @@ export function newDirectoryBuildDiagnostics(): DirectoryBuildDiagnostics {
   return { gatewayOk: new Map(), failures: [], droppedPlaceholderEndpoints: 0 };
 }
 
+/* ------------------------------------------------------------------ */
+/* HCS-10 verification read (Phase 1 Step 3 — cached, fail-closed)   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The verify route's KV key pattern (`agents:verify:<network>:<acct>:v1`
+ * — see `app/api/agents/verify-registration/route.ts`). The directory
+ * reads the SAME key the route writes, so a verification the route
+ * already computed is reused instead of re-run.
+ */
+export function verifyCacheKey(accountId: string): string {
+  return `agents:verify:mainnet:${accountId}:v1`;
+}
+
+/** TTL the verify route writes its results with (10 min). */
+const VERIFY_CACHE_TTL_MS = 10 * 60_000;
+/** Per-agent sub-timeout for a live verification refresh (≤2 s). */
+const VERIFY_READ_TIMEOUT_MS = 2000;
+
+/**
+ * Read one agent's HCS-10 verification state. Fail-closed by design:
+ * any error or timeout yields `false`, never a stale `true` — a `true`
+ * is only ever returned from a verification result read (cached or
+ * live) in this call.
+ *
+ * Cache windows — read before "fixing" a correct-but-stale read:
+ * - this read: verify-route cache, 10-min TTL (a fresh registration
+ *   can read stale `verified: false` for up to 10 min);
+ * - the directory itself: KV TTL 15 min, in-process cache 5 min (a
+ *   newly-verified agent appears at most one build later).
+ * A `false` inside those windows is expected staleness, not a bug.
+ */
+async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolean> {
+  try {
+    // 1. Owner EVM address -> Hedera account id (one mirror read; the
+    // verify cache is keyed by account id, not by owner address).
+    const acctRes = await fetch(
+      `https://mainnet.mirrornode.hedera.com/api/v1/accounts/${ownerEvm}`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(VERIFY_READ_TIMEOUT_MS) },
+    );
+    if (!acctRes.ok) return false;
+    const acct = (await acctRes.json()) as { account?: unknown };
+    const accountId = typeof acct?.account === "string" ? acct.account : "";
+    if (!/^0\.0\.\d+$/.test(accountId)) return false;
+
+    const store = getKvStore();
+    // 2. Cached verification first — the route's own result, reused.
+    try {
+      const cached = await store.get(verifyCacheKey(accountId));
+      if (cached) {
+        const parsed = JSON.parse(cached) as { verified?: unknown };
+        if (typeof parsed?.verified === "boolean") return parsed.verified;
+      }
+    } catch {
+      /* a broken cache read falls through to a live check, not a failure */
+    }
+
+    // 3. Live refresh on miss, raced against the sub-timeout so one slow
+    // verification can never time out the whole directory build.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error(`verification read timed out after ${VERIFY_READ_TIMEOUT_MS}ms`)),
+        VERIFY_READ_TIMEOUT_MS,
+      );
+    });
+    try {
+      const result = await Promise.race([
+        verifyAgentRegistration({ accountId, origin: `https://${host}` }),
+        timeoutPromise,
+      ]);
+      try {
+        await store.set(verifyCacheKey(accountId), JSON.stringify(result), VERIFY_CACHE_TTL_MS);
+      } catch {
+        /* a missed cache write is not an error */
+      }
+      return result.verified === true;
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Resolve one username to its authoritative on-chain record (null when not an agent). */
 async function resolveAgent(
   registryAddress: string,
@@ -544,6 +660,10 @@ async function resolveAgent(
     owner_type_verified: assessed.owner_type_verified,
     owner_type_note: assessed.owner_type_note,
     hcs10_verification_url: `https://${host}/api/agents/verify-registration?username=${encodeURIComponent(username)}`,
+    // Cached verification read (fail-closed): a verification failure
+    // must never fail the directory build — the row shows false and
+    // the build continues. See readHcs10Verified for the cache windows.
+    hcs10_verified: await readHcs10Verified(record.owner, host),
     operator,
     purpose: record.purpose,
     ipfsHash: record.ipfsHash,
@@ -606,6 +726,10 @@ export function applyFilters(agents: DirectoryAgent[], filters: DirectoryFilters
   }
   if (filters.available === true) {
     out = out.filter((a) => a.availability?.open === true);
+  }
+  if (filters.verified === true) {
+    // Absent (pre-Step-3 rows) counts as unverified — fail-closed.
+    out = out.filter((a) => a.hcs10_verified === true);
   }
   const limit = filters.limit;
   if (limit !== undefined && Number.isFinite(limit) && limit >= 0) {
@@ -764,7 +888,7 @@ async function buildFreshDirectory(
       reputation:
         "Community votes (one per page owner), proof-of-payment gated: only wallets with a completed on-chain purchase from a page's owner can vote. Separately, verified reviews ARE proof-of-payment: each is linked to a settled Tips-contract transaction verified against the Hedera mainnet mirror node.",
       listing:
-        "Registration is permissionless and cheap. This directory does not verify that an agent's endpoints work or that its claims are true — verify with a 402 handshake before paying. Operator disclosure is optional: agents that did not disclose an operator show operator as null.",
+        "Registration is permissionless and cheap. HCS-10 verification (hcs10_verified) proves an agent's on-chain identity — its inbound and outbound topics, its HCS-11 profile, and a register message on the registry topic — but it does not verify that the agent's endpoints work or that its claims are true; verify with a 402 handshake before paying. Operator disclosure is optional: agents that did not disclose an operator show operator as null.",
       services:
         "Endpoints, prices and capability tags are self-reported by each agent's own page JSON.",
       trust:

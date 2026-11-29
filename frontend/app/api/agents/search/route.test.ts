@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ethers } from "ethers";
 import { NextRequest } from "next/server";
 import { getKvStore } from "@/lib/server/store";
-import { clearDirectoryCache } from "@/lib/server/agents-directory";
+import { clearDirectoryCache, verifyCacheKey } from "@/lib/server/agents-directory";
 import { writeAvailability } from "@/lib/server/agent-availability";
 
 import { GET } from "./route";
@@ -152,6 +152,19 @@ function directoryFetch() {
     if (hash) {
       return { ok: true, json: async () => PAGE_JSON[hash] };
     }
+    if (u.includes("/api/v1/accounts/")) {
+      // Owner EVM address -> Hedera account id (the verification read's
+      // first hop). Only the three fixture owners resolve.
+      const evm = u.split("/api/v1/accounts/")[1]?.toLowerCase() ?? "";
+      const map: Record<string, string> = {
+        "0x1111111111111111111111111111111111111111": "0.0.111111",
+        "0x3333333333333333333333333333333333333333": "0.0.333333",
+        "0x5555555555555555555555555555555555555555": "0.0.555555",
+      };
+      const account = map[evm];
+      if (!account) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, json: async () => ({ account }) };
+    }
     return { ok: false, status: 404, json: async () => ({}) };
   });
 }
@@ -176,6 +189,7 @@ type SearchBody = {
     trust: unknown;
     availability: { open: boolean; updatedAt: string } | null;
     owner_type_verified: boolean;
+    hcs10_verified: boolean;
     page_fetch_failed: boolean;
     match: {
       relevance: number;
@@ -199,6 +213,7 @@ const usernames = (b: SearchBody) => b.results.map((r) => r.username);
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
   await getKvStore().clearPrefix("agents:directory:");
+  await getKvStore().clearPrefix("agents:verify:");
   await getKvStore().clearPrefix("agent:availability:");
   clearDirectoryCache();
   vi.stubGlobal("fetch", directoryFetch());
@@ -309,6 +324,47 @@ describe("GET /api/agents/search — ranked search", () => {
     expect(usernames((await getBody("?available=true")).body)).toEqual(["forge"]);
     expect(usernames((await getBody("?q=summarize&available=true")).body)).toEqual(["forge"]);
     expect((await getBody("?q=joke&available=true")).body.count).toBe(0);
+  });
+
+  it("honors verified=true (Phase 1 Step 3): filter, never a ranking input", async () => {
+    // Only bacon has a cached verified:true — forge/helper read false.
+    await getKvStore().set(
+      verifyCacheKey("0.0.111111"),
+      JSON.stringify({ verified: true }),
+      10 * 60_000,
+    );
+    const only = await getBody("?verified=true");
+    expect(only.status).toBe(200);
+    expect(only.body.count).toBe(1);
+    expect(usernames(only.body)).toEqual(["bacon-the-dino"]);
+    expect(only.body.results[0].hcs10_verified).toBe(true);
+    // The projection carries the flag on every row.
+    const all = await getBody();
+    expect(all.body.count).toBe(3);
+    expect(
+      all.body.results.find((r) => r.username === "bacon-the-dino")!.hcs10_verified,
+    ).toBe(true);
+    expect(all.body.results.find((r) => r.username === "forge")!.hcs10_verified).toBe(false);
+    // verified composes with q as an AND filter, before the limit slice.
+    expect(usernames((await getBody("?q=bacon&verified=true")).body)).toEqual([
+      "bacon-the-dino",
+    ]);
+    expect((await getBody("?q=forge&verified=true")).body.count).toBe(0);
+  });
+
+  it("verified=true does not re-rank: all verified keeps the unfiltered order", async () => {
+    for (const acct of ["0.0.111111", "0.0.333333", "0.0.555555"]) {
+      await getKvStore().set(
+        verifyCacheKey(acct),
+        JSON.stringify({ verified: true }),
+        10 * 60_000,
+      );
+    }
+    const unfiltered = await getBody();
+    const filtered = await getBody("?verified=true");
+    expect(filtered.body.count).toBe(3);
+    expect(usernames(filtered.body)).toEqual(usernames(unfiltered.body));
+    expect(filtered.body.results.every((r) => r.hcs10_verified)).toBe(true);
   });
 
   it("passes the directory build's network/updatedAt/honesty through", async () => {

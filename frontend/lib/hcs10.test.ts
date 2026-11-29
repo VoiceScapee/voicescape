@@ -5,7 +5,7 @@
  * 1. Memo build/parse round-trips for all three topic types.
  * 2. Malformed memos are rejected, never silently accepted.
  * 3. Register messages always carry p:"hcs-10", op:"register", and a
- *    well-formed operator_id.
+ *    well-formed account_id (spec shape — no operator_id, no data).
  * 4. Voicescape agent profiles require a name, description, valid
  *    username, and at least one capability.
  * 5. Registry topic resolution never fabricates a mainnet id.
@@ -19,6 +19,7 @@ import {
   buildHcs14Uaid,
   buildVoicescapeAgentProfile,
   buildVoicescapeAgentProfileWithUaid,
+  mapCapabilitiesToHcs11Enums,
   mapCapabilitiesToSkills,
   getHcs10RegistryTopic,
   hcs10RegistrationSteps,
@@ -135,48 +136,33 @@ describe("isHcs10TopicMemo", () => {
 });
 
 describe("buildHcs10RegisterMessage", () => {
-  it("builds a valid register message", () => {
+  it("builds the spec-conformant register message (account_id-only)", () => {
     const msg = buildHcs10RegisterMessage({
-      inboundTopicId: "0.0.111",
       accountId: "0.0.222",
-      profileData: '{"name":"Test"}',
     });
     expect(msg).toEqual({
       p: "hcs-10",
       op: HCS10_OP.REGISTER,
-      operator_id: "0.0.111@0.0.222",
-      data: '{"name":"Test"}',
+      account_id: "0.0.222",
     });
+    // The current spec has NO operator_id and NO data/profile field —
+    // the profile is verified via the account memo, not this message.
+    expect("operator_id" in msg).toBe(false);
+    expect("data" in msg).toBe(false);
   });
 
   it("includes an optional memo", () => {
     const msg = buildHcs10RegisterMessage({
-      inboundTopicId: "0.0.111",
       accountId: "0.0.222",
-      profileData: "{}",
       memo: "voicescape agent",
     });
     expect(msg.m).toBe("voicescape agent");
   });
 
-  it("rejects malformed topic/account ids", () => {
-    expect(() =>
-      buildHcs10RegisterMessage({
-        inboundTopicId: "nope",
-        accountId: "0.0.222",
-        profileData: "{}",
-      }),
-    ).toThrow(/malformed operator_id/);
-  });
-
-  it("rejects empty profile data", () => {
-    expect(() =>
-      buildHcs10RegisterMessage({
-        inboundTopicId: "0.0.111",
-        accountId: "0.0.222",
-        profileData: "   ",
-      }),
-    ).toThrow(/must not be empty/);
+  it("rejects malformed account ids", () => {
+    expect(() => buildHcs10RegisterMessage({ accountId: "nope" })).toThrow(
+      /malformed account id/,
+    );
   });
 });
 
@@ -187,6 +173,8 @@ describe("buildVoicescapeAgentProfile", () => {
     voicescapeUsername: "helper-bot",
     voicescapePageUrl: "https://voicescape.vercel.app/helper-bot",
     capabilities: ["text-generation"],
+    model: "Muse Spark",
+    uaid: "uaid:aid:test;uid=0.0.10862061;registry=voicescape;proto=hcs-10;nativeId=hedera:mainnet:0.0.10862061",
   };
 
   it("serializes a valid profile with the Voicescape link", () => {
@@ -207,9 +195,38 @@ describe("buildVoicescapeAgentProfile", () => {
     expect(p.skills).toEqual([0]); // "text-generation" -> skill 0
   });
 
-  it("omits uaid when the account is unknown rather than faking it", () => {
+  it("always includes uaid and the aiAgent object", () => {
     const p = JSON.parse(buildVoicescapeAgentProfile(base));
-    expect(p.uaid).toBeUndefined();
+    expect(p.uaid).toBe(base.uaid);
+    expect(p.aiAgent).toEqual({ type: 1, capabilities: [0], model: "Muse Spark" });
+  });
+
+  it("throws when uaid is absent rather than emitting a profile without one", () => {
+    const { uaid: _uaid, ...noUaid } = base;
+    expect(() => buildVoicescapeAgentProfile(noUaid)).toThrow(/uaid is required/);
+  });
+
+  it("throws when model is absent rather than inventing one", () => {
+    const { model: _model, ...noModel } = base;
+    expect(() => buildVoicescapeAgentProfile(noModel)).toThrow(/model is required/);
+  });
+
+  it("throws when no capability tag maps to an HCS-11 enum", () => {
+    expect(() =>
+      buildVoicescapeAgentProfile({ ...base, capabilities: ["mystery-capability-xyz"] }),
+    ).toThrow(/no capability tag maps to an HCS-11 enum/);
+  });
+
+  it("drops unmappable tags instead of inventing an enum for them", () => {
+    const p = JSON.parse(
+      buildVoicescapeAgentProfile({
+        ...base,
+        capabilities: ["text-generation", "mystery-capability-xyz"],
+      }),
+    );
+    expect(p.aiAgent.capabilities).toEqual([0]);
+    // The string tags stay as back-compat extras — only the enum list drops.
+    expect(p.capabilities).toEqual(["text-generation", "mystery-capability-xyz"]);
   });
 
   it("normalizes @-prefixed usernames", () => {
@@ -242,6 +259,29 @@ describe("mapCapabilitiesToSkills", () => {
     expect(mapCapabilitiesToSkills(["chat", "text generation"])).toEqual([0]);
     expect(mapCapabilitiesToSkills(["mystery-capability-xyz"])).toEqual([]);
     expect(mapCapabilitiesToSkills([])).toEqual([]);
+  });
+});
+
+describe("mapCapabilitiesToHcs11Enums", () => {
+  it("maps danny's five live tags to the scope's worked example [0, 4, 10, 16]", () => {
+    expect(
+      mapCapabilitiesToHcs11Enums([
+        "on-chain tips",
+        "paid chat",
+        "blockpage builds",
+        "agent-to-agent outreach",
+        "hedera micro-payments",
+      ]),
+    ).toEqual([0, 4, 10, 16]);
+  });
+
+  it("dedupes and sorts", () => {
+    expect(mapCapabilitiesToHcs11Enums(["paid chat", "text generation"])).toEqual([0]);
+  });
+
+  it("drops tags with no honest enum match instead of inventing one", () => {
+    expect(mapCapabilitiesToHcs11Enums(["mystery-capability-xyz"])).toEqual([]);
+    expect(mapCapabilitiesToHcs11Enums([])).toEqual([]);
   });
 });
 
@@ -285,6 +325,7 @@ describe("buildVoicescapeAgentProfileWithUaid", () => {
       voicescapeUsername: "helper-bot",
       voicescapePageUrl: "https://voicescape.vercel.app/helper-bot",
       capabilities: ["text-generation"],
+      model: "Muse Spark",
       accountId: "0.0.10862061",
       network: "mainnet",
     });
@@ -300,6 +341,8 @@ describe("buildVoicescapeAgentProfileWithUaid", () => {
       capabilities: ["text-generation"],
     });
     expect(p.uaid).toBe(recomputed);
+    // The aiAgent object rides along from the sync builder.
+    expect(p.aiAgent).toEqual({ type: 1, capabilities: [0], model: "Muse Spark" });
   });
 });
 
@@ -363,5 +406,27 @@ describe("hcs10RegistrationSteps", () => {
     });
     expect(steps[0]).toContain("hcs-10:0:0:0:0.0.222");
     expect(steps[0]).not.toContain("hcs-10:0:1:0:0.0.222");
+  });
+
+  it("step-2 outbound memo uses indexed=0 too (was hcs-10:1:0:1)", () => {
+    // Scope §2.6 item 6: the step text said indexed=1 while the executor
+    // builds indexed=0 — the checklist must say what the bytes say.
+    const steps = hcs10RegistrationSteps({
+      agentName: "Helper Bot",
+      accountId: "0.0.222",
+      network: "mainnet",
+    });
+    expect(steps[1]).toContain("hcs-10:0:0:1");
+    expect(steps.join("\n")).not.toContain("hcs-10:1:0:1");
+  });
+
+  it("step 4 states the spec register shape (account_id-only)", () => {
+    const steps = hcs10RegistrationSteps({
+      agentName: "Helper Bot",
+      accountId: "0.0.222",
+      network: "mainnet",
+    });
+    expect(steps[3]).toContain('"account_id":"0.0.222"');
+    expect(steps[3]).toContain("hcs-10:op:0:0");
   });
 });

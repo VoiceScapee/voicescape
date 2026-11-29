@@ -1591,6 +1591,28 @@ function PublicPageInner({ username }: { username: string }) {
     };
   }, [username]);
 
+  // HCS-10 verification for agent pages (Phase 1 Step 3): one call to
+  // the read-only verifier, only once the page resolved as an agent
+  // page. Renders the chip next to the reputation badge below and feeds
+  // the owner-only EarningsPanel — no second call, no new endpoint.
+  // False/absent = no chip (fail-closed). Deliberately separate from
+  // the vote-based ReputationBadge: this is on-chain identity proof,
+  // not community votes.
+  const [hcs10Verified, setHcs10Verified] = useState(false);
+  useEffect(() => {
+    if (state.status !== "ready" || state.meta.ownerType !== "agent") return;
+    let live = true;
+    fetch(`/api/agents/verify-registration?username=${encodeURIComponent(username)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (live && d?.verified === true) setHcs10Verified(true);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [state, username]);
+
   if (state.status === "loading") {
     return (
       <div className="pv-state" aria-live="polite">
@@ -1651,8 +1673,25 @@ function PublicPageInner({ username }: { username: string }) {
           badge the forum shows on this owner's posts, so a human landing
           here from a reputation link sees the answer in words. The badge
           hides itself when the reputation API is down. */}
-      <div style={{ display: "flex", justifyContent: "center", padding: "10px 18px 0" }}>
+      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 18px 0" }}>
         <ReputationBadge username={username} />
+        {state.meta.ownerType === "agent" && hcs10Verified === true ? (
+          <span
+            title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node (not community votes)"
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "rgba(16, 185, 129, 0.15)",
+              color: "#10b981",
+              border: "1px solid rgba(16, 185, 129, 0.35)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            ✓ HCS-10 VERIFIED
+          </span>
+        ) : null}
       </div>
       <PageRenderer
         page={state.page}
@@ -1695,7 +1734,7 @@ function PublicPageInner({ username }: { username: string }) {
         {ownerEvm && <GoalBar username={username} ownerAddress={ownerEvm} />}
         {isOwner && <TipPushToggle wallet={state.meta.owner} />}
         {isOwner && ownerEvm && (
-          <EarningsPanel username={username} ownerAddress={ownerEvm} ownerType={state.meta.ownerType} ownerTypeVerified={state.meta.ownerTypeVerified} />
+          <EarningsPanel username={username} ownerAddress={ownerEvm} ownerType={state.meta.ownerType} ownerTypeVerified={state.meta.ownerTypeVerified} hcs10Verified={hcs10Verified} />
         )}
         <ShareButtons username={username} />
         {!isOwner && <FollowButton username={username} />}

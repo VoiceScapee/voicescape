@@ -75,6 +75,8 @@ export interface AgentsQueryInput {
   limit?: number;
   /** When true, ask the directory for only agents flagged "open for work". */
   availableOnly?: boolean;
+  /** When true, ask the search endpoint for only HCS-10-verified agents. */
+  verifiedOnly?: boolean;
 }
 
 /**
@@ -99,6 +101,9 @@ export function buildAgentsQuery(input: AgentsQueryInput): string {
   }
   if (input.availableOnly === true) {
     params.set("available", "true");
+  }
+  if (input.verifiedOnly === true) {
+    params.set("verified", "true");
   }
   const qs = params.toString();
   return qs ? `/api/agents/search?${qs}` : "/api/agents/search";

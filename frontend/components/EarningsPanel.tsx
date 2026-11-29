@@ -78,6 +78,7 @@ export function EarningsPanel({
   ownerAddress,
   ownerType,
   ownerTypeVerified,
+  hcs10Verified,
 }: {
   username: string;
   ownerAddress: string;
@@ -88,6 +89,15 @@ export function EarningsPanel({
    * then says the label is self-declared (Clearance F2).
    */
   ownerTypeVerified?: boolean;
+  /**
+   * HCS-10 verified (Phase 1 Step 3): the agent's inbound/outbound
+   * topics, HCS-11 profile, and registry registration are confirmed
+   * on-chain. Shown as a chip next to the owner label — visually
+   * distinct from the vote-based ReputationBadge ("+N trusted") on the
+   * page, which is community votes, not verification. Absent/false =
+   * no chip (fail-closed).
+   */
+  hcs10Verified?: boolean;
 }) {
   const { t } = useLanguage();
   const { authHeader } = useSession();
@@ -221,6 +231,23 @@ export function EarningsPanel({
           {ownerType === "agent" ? `🤖 ${t("earnings.agentPage")}` : `🧑 ${t("earnings.humanPage")}`}
           {ownerTypeVerified !== true ? ` (${t("earnings.selfDeclared")})` : ""}
         </span>
+        {ownerType === "agent" && hcs10Verified === true ? (
+          <span
+            title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node (not community votes)"
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "rgba(16, 185, 129, 0.15)",
+              color: "#10b981",
+              border: "1px solid rgba(16, 185, 129, 0.35)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            ✓ HCS-10 VERIFIED
+          </span>
+        ) : null}
       </div>
       <p className="th-muted" style={{ fontSize: "0.8rem", margin: "0 0 12px" }}>
         🔒 {t("earnings.private")}

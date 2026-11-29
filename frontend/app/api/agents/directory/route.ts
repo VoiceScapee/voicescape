@@ -30,6 +30,7 @@ import {
  *   maxPriceUsdCents=number  only agents with a service at/under this price
  *   limit=number           max agents returned
  *   available=true         only agents whose "open for work" flag is set
+ *   verified=true          only HCS-10-verified agents (hcs10_verified)
  *
  * Guardrails: per-IP rate limit (60/hr) plus a 15-minute shared KV
  * cache (key agents:directory:v2). The cached value is the canonical
@@ -84,6 +85,8 @@ function projectAgent(a: DirectoryAgent): Record<string, unknown> {
     owner_type_verified: a.owner_type_verified,
     owner_type_note: a.owner_type_note,
     hcs10_verification_url: a.hcs10_verification_url,
+    // Absent on pre-Step-3 cached rows — always emitted as a boolean.
+    hcs10_verified: a.hcs10_verified === true,
     page_fetch_failed: a.page_fetch_failed ?? false,
   };
 }
@@ -102,7 +105,8 @@ function parseFilters(params: URLSearchParams): DirectoryFilters {
       ? Math.max(0, Math.floor(Number(limitRaw)))
       : undefined;
   const available = params.get("available") === "true" ? true : undefined;
-  return { q, capability, maxPriceUsdCents, limit, available };
+  const verified = params.get("verified") === "true" ? true : undefined;
+  return { q, capability, maxPriceUsdCents, limit, available, verified };
 }
 
 export async function GET(req: NextRequest) {

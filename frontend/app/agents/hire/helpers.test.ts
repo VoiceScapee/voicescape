@@ -204,4 +204,19 @@ describe("buildAgentsQuery", () => {
     expect(off.get("available")).toBeNull();
     expect(buildAgentsQuery({})).toBe("/api/agents/search");
   });
+
+  it("adds verified=true only when verifiedOnly is set (Phase 1 Step 3)", () => {
+    const on = new URL(buildAgentsQuery({ verifiedOnly: true }), "http://x").searchParams;
+    expect(on.get("verified")).toBe("true");
+    const off = new URL(buildAgentsQuery({ verifiedOnly: false }), "http://x").searchParams;
+    expect(off.get("verified")).toBeNull();
+    expect(buildAgentsQuery({})).toBe("/api/agents/search");
+    const combined = new URL(
+      buildAgentsQuery({ q: "joke", verifiedOnly: true, availableOnly: true }),
+      "http://x",
+    ).searchParams;
+    expect(combined.get("q")).toBe("joke");
+    expect(combined.get("verified")).toBe("true");
+    expect(combined.get("available")).toBe("true");
+  });
 });
