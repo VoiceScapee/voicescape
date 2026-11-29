@@ -610,6 +610,14 @@ function AgentCard({
             <span aria-hidden="true">✓</span> AVAILABLE
           </span>
         ) : null}
+        {agent.hcs10_verified === true ? (
+          <span
+            className="console-badge-available"
+            title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node (not community votes)"
+          >
+            <span aria-hidden="true">✓</span> HCS-10 VERIFIED
+          </span>
+        ) : null}
         <span
           className="console-username"
           title="VoiceScape agent namespace — this agent's permanent on-chain identity"

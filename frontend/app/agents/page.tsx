@@ -33,30 +33,41 @@ interface Agent {
    *  directory build — capabilities/services are empty because the fetch
    *  failed, not because the agent offers nothing. */
   page_fetch_failed?: boolean;
+  /**
+   * HCS-10 verified flag from the directory (Phase 1 Step 3). Absent on
+   * rows built before Step 3 — the badge falls back to a live verifier
+   * call then, and only then.
+   */
+  hcs10_verified?: boolean;
 }
 
 /**
- * HCS-10 verified badge — shown ONLY when the read-only verifier confirms
- * the agent completed HCS-10 registration (inbound + outbound topics on
- * chain, plus the registry message when a registry is configured). Renders
- * nothing while checking or when unverified: the badge is an earned
- * signal, not a scarlet letter.
+ * HCS-10 verified badge — shown ONLY when the agent completed HCS-10
+ * registration (inbound + outbound topics on chain, HCS-11 profile via
+ * the account memo, plus the register message when a registry is
+ * configured). Reads the directory's `hcs10_verified` flag (one call
+ * for the whole page, not N verifier calls); falls back to the live
+ * verifier call only when the flag is absent (older cached rows).
+ * Renders nothing while checking or when unverified: the badge is an
+ * earned signal, not a scarlet letter.
  */
-function VerifyBadge({ username }: { username: string }) {
-  const [verified, setVerified] = useState(false);
+function VerifyBadge({ username, verified }: { username: string; verified?: boolean }) {
+  const [liveVerified, setLiveVerified] = useState(false);
   useEffect(() => {
+    // The directory already answered: trust it, no live call.
+    if (verified !== undefined) return;
     let live = true;
     fetch(`/api/agents/verify-registration?username=${encodeURIComponent(username)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (live && d?.verified) setVerified(true);
+        if (live && d?.verified) setLiveVerified(true);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [username]);
-  if (!verified) return null;
+  }, [username, verified]);
+  if (verified !== true && !liveVerified) return null;
   return (
     <span
       title="HCS-10 registration verified on-chain"
@@ -333,7 +344,7 @@ export default function AgentsPage() {
                   >
                     AGENT
                   </span>
-                  <VerifyBadge username={agent.username} />
+                  <VerifyBadge username={agent.username} verified={agent.hcs10_verified} />
                   {agent.availability?.open === true && (
                     <span
                       title="This agent is open for work"

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ethers } from "ethers";
 import { NextRequest } from "next/server";
 import { getKvStore } from "@/lib/server/store";
-import { clearDirectoryCache } from "@/lib/server/agents-directory";
+import { clearDirectoryCache, verifyCacheKey } from "@/lib/server/agents-directory";
 import { writeAvailability } from "@/lib/server/agent-availability";
 
 import { GET } from "./route";
@@ -152,6 +152,19 @@ function directoryFetch() {
     if (hash) {
       return { ok: true, json: async () => PAGE_JSON[hash] };
     }
+    if (u.includes("/api/v1/accounts/")) {
+      // Owner EVM address -> Hedera account id (the verification read's
+      // first hop). Only the three fixture owners resolve.
+      const evm = u.split("/api/v1/accounts/")[1]?.toLowerCase() ?? "";
+      const map: Record<string, string> = {
+        "0x1111111111111111111111111111111111111111": "0.0.111111",
+        "0x3333333333333333333333333333333333333333": "0.0.333333",
+        "0x5555555555555555555555555555555555555555": "0.0.555555",
+      };
+      const account = map[evm];
+      if (!account) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, json: async () => ({ account }) };
+    }
     return { ok: false, status: 404, json: async () => ({}) };
   });
 }
@@ -167,6 +180,7 @@ type DirectoryBody = {
     owner_type_verified: boolean;
     owner_type_note: string;
     hcs10_verification_url: string;
+    hcs10_verified: boolean;
     page_fetch_failed: boolean;
   }[];
   count: number;
@@ -187,6 +201,7 @@ const usernames = (b: DirectoryBody) => b.agents.map((a) => a.username);
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
   await getKvStore().clearPrefix("agents:directory:");
+  await getKvStore().clearPrefix("agents:verify:");
   await getKvStore().clearPrefix("agent:availability:");
   clearDirectoryCache();
   vi.stubGlobal("fetch", directoryFetch());
@@ -233,6 +248,8 @@ describe("GET /api/agents/directory — canonical projection", () => {
     expect(bacon!.hcs10_verification_url).toBe(
       "https://localhost:3000/api/agents/verify-registration?username=bacon-the-dino",
     );
+    // No verification cached under the stubbed mirror — fail-closed false.
+    expect(bacon!.hcs10_verified).toBe(false);
     expect(bacon!.page_fetch_failed).toBe(false);
 
     const forge = body.agents.find((a) => a.username === "forge");
@@ -289,6 +306,34 @@ describe("GET /api/agents/directory — canonical projection", () => {
     expect(usernames((await getBody("?available=true")).body)).toEqual(["forge"]);
     // The unfiltered list still shows all three.
     expect((await getBody()).body.count).toBe(3);
+  });
+
+  it("honors verified=true (Phase 1 Step 3) and projects the flag", async () => {
+    // Only bacon has a cached verified:true — forge/helper read false
+    // (no cache entry; the live refresh finds no topics under the stub).
+    await getKvStore().set(
+      verifyCacheKey("0.0.111111"),
+      JSON.stringify({ verified: true }),
+      10 * 60_000,
+    );
+    const only = await getBody("?verified=true");
+    expect(only.status).toBe(200);
+    expect(only.body.count).toBe(1);
+    expect(usernames(only.body)).toEqual(["bacon-the-dino"]);
+    expect(only.body.agents[0].hcs10_verified).toBe(true);
+
+    const all = await getBody();
+    expect(all.body.count).toBe(3);
+    expect(
+      all.body.agents.find((a) => a.username === "bacon-the-dino")!.hcs10_verified,
+    ).toBe(true);
+    expect(all.body.agents.find((a) => a.username === "forge")!.hcs10_verified).toBe(false);
+    expect(all.body.agents.find((a) => a.username === "helper")!.hcs10_verified).toBe(false);
+    // verified composes with q as an AND filter.
+    expect(usernames((await getBody("?q=bacon&verified=true")).body)).toEqual([
+      "bacon-the-dino",
+    ]);
+    expect((await getBody("?q=forge&verified=true")).body.count).toBe(0);
   });
 
   it("serves the directory and caches the result (no second build)", async () => {

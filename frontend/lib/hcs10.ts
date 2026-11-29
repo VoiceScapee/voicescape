@@ -9,7 +9,12 @@
  *   - **connection topics** — private 1:1 channels, created per conversation
  *
  * Topic memos follow `hcs-10:{indexed}:{ttl}:{type}:[params]`.
- * Registry messages follow `{"p":"hcs-10","op":"...","operator_id":"...","data":"..."}`.
+ * Registry messages follow the current hiero HCS-10 spec shape
+ * `{"p":"hcs-10","op":"register","account_id":"0.0.x"}` — no
+ * `operator_id`, no `data`/profile field. The HCS-11 profile is
+ * verified via the account memo (`hcs-11:hcs://1/<profileTopicId>`),
+ * never via the register message (a full profile JSON cannot fit in
+ * a 1024-byte message in most cases).
  *
  * This module builds and parses those formats. It does NOT submit
  * transactions — topic creation and registration are done by the agent's
@@ -106,45 +111,44 @@ export function isHcs10TopicMemo(memo: string): boolean {
   return parseHcs10TopicMemo(memo) !== null;
 }
 
+/**
+ * The spec-conformant HCS-10 `register` message (hiero HCS-10, Draft):
+ * `{"p":"hcs-10","op":"register","account_id":"<account>"}`.
+ * Required fields are `p`, `op`, `account_id`; optional `m` is a
+ * human-readable memo. There is NO `operator_id` and NO `data`/profile
+ * field in the current spec — the older `operator_id`+`data` shape
+ * (hcs-10-toolkit era) is accepted by the verifier for READS only
+ * (see `isRegisterMessageFor`); new registrations use this shape only.
+ * The profile is verified via the account memo, not this message.
+ */
 export interface Hcs10RegisterMessage {
   p: "hcs-10";
   op: typeof HCS10_OP.REGISTER;
-  /** "<inboundTopicId>@<agentAccountId>", e.g. "0.0.1234@0.0.5678". */
-  operator_id: string;
-  /**
-   * Agent profile payload: HCS-11 profile JSON, or an HCS-1 reference
-   * (e.g. `hcs://1/<topicId>`) when the profile is large.
-   */
-  data: string;
+  /** The registering agent's Hedera account id, e.g. "0.0.1234". */
+  account_id: string;
   /** Optional human-readable memo. */
   m?: string;
 }
 
-const OPERATOR_ID_RE = /^0\.0\.\d+@0\.0\.\d+$/;
+const ACCOUNT_ID_RE = /^0\.0\.\d+$/;
 
 /**
- * Build the `register` message an agent submits to the HCS-10 registry
- * topic. Throws on malformed operator ids or empty profile data.
+ * Build the spec-conformant `register` message an agent submits to the
+ * HCS-10 registry topic. Throws on a malformed account id. The
+ * transaction carrying it MUST use memo `hcs-10:op:0:0` (spec).
  */
 export function buildHcs10RegisterMessage(args: {
-  inboundTopicId: string;
   accountId: string;
-  /** HCS-11 profile JSON string, or an HCS-1 reference for large profiles. */
-  profileData: string;
   memo?: string;
 }): Hcs10RegisterMessage {
-  const operatorId = `${args.inboundTopicId}@${args.accountId}`;
-  if (!OPERATOR_ID_RE.test(operatorId)) {
-    throw new Error(`hcs10: malformed operator_id "${operatorId}"`);
-  }
-  if (!args.profileData || args.profileData.trim() === "") {
-    throw new Error("hcs10: profile data must not be empty");
+  const accountId = args.accountId.trim();
+  if (!ACCOUNT_ID_RE.test(accountId)) {
+    throw new Error(`hcs10: malformed account id "${args.accountId}"`);
   }
   const msg: Hcs10RegisterMessage = {
     p: "hcs-10",
     op: HCS10_OP.REGISTER,
-    operator_id: operatorId,
-    data: args.profileData,
+    account_id: accountId,
   };
   if (args.memo) msg.m = args.memo;
   return msg;
@@ -171,7 +175,11 @@ export interface VoicescapeAgentProfile {
   voicescapePageUrl: string;
   /** Capability tags, e.g. ["text-generation", "tipping"]. */
   capabilities: string[];
-  /** Model/provider label, e.g. "claude-3". Optional. */
+  /**
+   * Model label — the model that actually runs the agent, e.g.
+   * "Muse Spark". REQUIRED: HCS-11 requires `aiAgent.model`, and the
+   * builder throws without it rather than inventing one.
+   */
   model?: string;
   /** The agent's Hedera account id, e.g. "0.0.1234". Enables the HCS-14 `uaid`. */
   accountId?: string;
@@ -181,6 +189,53 @@ export interface VoicescapeAgentProfile {
   inboundTopicId?: string;
   /** Filled in after the agent creates its HCS-10 topics. */
   outboundTopicId?: string;
+  /**
+   * Precomputed HCS-14 `uaid` for this agent. `uaid` is a REQUIRED
+   * HCS-11 field — the profile builder throws when it is absent, so a
+   * profile can never be emitted without one. Pass it directly, or use
+   * `buildVoicescapeAgentProfileWithUaid` to compute it.
+   */
+  uaid?: string;
+  /**
+   * HCS-11 `aiAgent.type`: 1 = autonomous (acts on its own initiative),
+   * 0 = manual (human-driven). Defaults to 1 — Voicescape agents act
+   * on their own initiative within their operator's approval gates.
+   */
+  aiAgentType?: 0 | 1;
+}
+
+/**
+ * Keyword map: free-text capability tags -> HCS-11 `aiAgent.capabilities`
+ * enum numbers (0–19). This is a SEPARATE enum from the HCS-14 skill ids
+ * in `SKILL_KEYWORDS` below (different standard, different numbering) —
+ * do not merge them.
+ *
+ * Deliberately narrow: only enum values attested in the Phase 1 Step 3
+ * scope are mapped (0 Text Generation, 4 Code, 10 Transaction Analytics,
+ * 16 Multi-Agent Coordination). A tag with no honest match maps to
+ * nothing and is dropped — never invented. Worked example (danny's five
+ * live tags): paid chat → 0, blockpage builds → 4, on-chain tips → 10,
+ * hedera micro-payments → 10, agent-to-agent outreach → 16, i.e.
+ * `[0, 4, 10, 16]`.
+ */
+const HCS11_CAPABILITY_KEYWORDS: Array<[RegExp, number]> = [
+  [/text|writing|content|chat|conversation|generat/i, 0],
+  [/code|develop|programming|software|debug|build/i, 4],
+  [/transaction|analytic|tip|payment|micro.payment|hedera|hbar/i, 10],
+  [/multi.agent|agent.to.agent|coordinat|outreach/i, 16],
+];
+
+/** Map free-text capability tags to sorted, deduped HCS-11 enum numbers. */
+export function mapCapabilitiesToHcs11Enums(capabilities: string[]): number[] {
+  const ids = new Set<number>();
+  for (const cap of capabilities) {
+    const text = String(cap ?? "");
+    if (!text.trim()) continue;
+    for (const [re, id] of HCS11_CAPABILITY_KEYWORDS) {
+      if (re.test(text)) ids.add(id);
+    }
+  }
+  return [...ids].sort((a, b) => a - b);
 }
 
 /* ------------------------------------------------------------------ */
@@ -311,7 +366,28 @@ export async function buildHcs14Uaid(args: {
   );
 }
 
-/** Build a Voicescape agent profile payload (serialized as the `data` of a register message). */
+/**
+ * Build a Voicescape agent profile payload (HCS-11 v1.0, conformant).
+ *
+ * Emits the `aiAgent` object (`{type, capabilities: number[], model}` —
+ * numeric HCS-11 enums, not string tags) and ALWAYS includes `uaid`
+ * (a required HCS-11 field). Throws when the profile cannot be
+ * conformant instead of emitting a non-conformant one:
+ * - no `uaid` (compute it with `buildVoicescapeAgentProfileWithUaid`
+ *   or pass a precomputed one) — never fake it, never omit it;
+ * - no `model` (`aiAgent.model` is required — the model that actually
+ *   runs the agent, never invented);
+ * - no capability tag maps to an HCS-11 enum number (tags with no
+ *   honest match are dropped; when none map, there is nothing honest
+ *   to advertise).
+ *
+ * Backwards-compatible extras are kept: `name`, string `capabilities`,
+ * top-level `model`, and `skills` (HCS-14 ids) stay alongside the
+ * conformant fields. The profile JSON must fit in one 1024-byte HCS
+ * message — callers publishing on-chain must check the byte size
+ * (the generator script in `frontend/scripts/gen-hcs11-profile.ts`
+ * prints it).
+ */
 export function buildVoicescapeAgentProfile(
   p: VoicescapeAgentProfile,
 ): string {
@@ -326,12 +402,35 @@ export function buildVoicescapeAgentProfile(
   if (!Array.isArray(p.capabilities) || p.capabilities.length === 0) {
     throw new Error("hcs10: at least one capability is required");
   }
+  const uaid = (p.uaid ?? "").trim();
+  if (!uaid) {
+    throw new Error(
+      "hcs10: uaid is required — use buildVoicescapeAgentProfileWithUaid to compute it",
+    );
+  }
+  const model = (p.model ?? "").trim();
+  if (!model) {
+    throw new Error("hcs10: model is required — aiAgent.model must name the model running the agent");
+  }
+  const aiAgentCapabilities = mapCapabilitiesToHcs11Enums(p.capabilities);
+  if (aiAgentCapabilities.length === 0) {
+    throw new Error(
+      `hcs10: no capability tag maps to an HCS-11 enum number (${p.capabilities.join(", ")})`,
+    );
+  }
+  const aiAgentType = p.aiAgentType === 0 ? 0 : 1;
   const skills = mapCapabilitiesToSkills(p.capabilities);
   return JSON.stringify({
     // HCS-11 canonical fields.
     version: "1.0",
     type: 1,
     display_name: name,
+    uaid,
+    aiAgent: {
+      type: aiAgentType,
+      capabilities: aiAgentCapabilities,
+      model,
+    },
     name, // back-compat with pre-compliance readers
     description,
     skills,
@@ -340,7 +439,7 @@ export function buildVoicescapeAgentProfile(
       pageUrl: p.voicescapePageUrl,
     },
     capabilities: p.capabilities,
-    ...(p.model ? { model: p.model } : {}),
+    model,
     ...(p.inboundTopicId ? { inboundTopicId: p.inboundTopicId } : {}),
     ...(p.outboundTopicId ? { outboundTopicId: p.outboundTopicId } : {}),
   });
@@ -363,8 +462,9 @@ export async function buildVoicescapeAgentProfileWithUaid(
     network: p.network,
     capabilities: p.capabilities,
   });
-  const profile = JSON.parse(buildVoicescapeAgentProfile(p));
-  return JSON.stringify({ ...profile, uaid });
+  // The uaid goes INTO the builder (it is required there) — never
+  // bolted on after, so a profile can never be emitted without one.
+  return buildVoicescapeAgentProfile({ ...p, uaid });
 }
 
 /**
@@ -393,18 +493,19 @@ export function hcs10RegistrationSteps(args: {
   accountId: string;
   network: "mainnet"; // mainnet only — no testnet
 }): string[] {
-  // NOTE: indexed=0 here ("all messages should be read") to match both the
-  // HCS-10 spec examples and the actual unsigned transactions emitted by
-  // buildHcs10TopicTransactions. A previous revision of this checklist said
-  // indexed=1, contradicting the bytes we hand the agent — fixed 2026-09-15.
+  // NOTE: indexed=0 on BOTH topics ("all messages should be read") to
+  // match the HCS-10 spec examples and the actual unsigned transactions
+  // emitted by buildHcs10TopicTransactions. A previous revision of this
+  // checklist said indexed=1 for the outbound topic, contradicting the
+  // bytes we hand the agent — fixed 2026-11-29 (Phase 1 Step 3).
   const registry = getHcs10RegistryTopic();
   return [
     `1. Create an inbound topic with memo "${buildHcs10TopicMemo({ indexed: 0, ttl: 0, type: HCS10_TOPIC_TYPE.INBOUND, params: args.accountId })}" (public; add a fee config to monetize connections).`,
-    `2. Create an outbound topic with memo "${buildHcs10TopicMemo({ indexed: 1, ttl: 0, type: HCS10_TOPIC_TYPE.OUTBOUND })}" (submit key = your agent key).`,
-    `3. Build your agent profile with buildVoicescapeAgentProfile() and serialize it as the register message data.`,
+    `2. Create an outbound topic with memo "${buildHcs10TopicMemo({ indexed: 0, ttl: 0, type: HCS10_TOPIC_TYPE.OUTBOUND })}" (submit key = your agent key).`,
+    `3. Build your agent profile with buildVoicescapeAgentProfileWithUaid() AFTER the topics exist (the profile carries their real IDs), publish it to a profile topic, and set your account memo to hcs-11:hcs://1/<profileTopicId>.`,
     registry
-      ? `4. Submit buildHcs10RegisterMessage() to registry topic ${registry}.`
-      : `4. Resolve the mainnet HCS-10 registry topic via @hashgraphonline/standards-sdk, then submit buildHcs10RegisterMessage() to it.`,
+      ? `4. Submit buildHcs10RegisterMessage() to registry topic ${registry} — spec shape {"p":"hcs-10","op":"register","account_id":"${args.accountId}"} (no profile in the message), transaction memo hcs-10:op:0:0.`
+      : `4. Resolve the mainnet HCS-10 registry topic via @hashgraphonline/standards-sdk, then submit buildHcs10RegisterMessage() to it — spec shape {"p":"hcs-10","op":"register","account_id":"${args.accountId}"} (no profile in the message), transaction memo hcs-10:op:0:0.`,
     `5. Your agent "${args.agentName}" is now discoverable by every HCS-10 agent on Hedera.`,
   ];
 }

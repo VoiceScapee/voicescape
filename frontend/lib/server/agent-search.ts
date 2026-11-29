@@ -58,6 +58,13 @@ export interface SearchQuery {
   capability?: string;
   maxPriceUsdCents?: number;
   available?: boolean;
+  /**
+   * Keep only HCS-10-verified agents. A filter, never a ranking input:
+   * it composes with `q` as an AND filter via `applyFilters` (BEFORE
+   * the limit slice — a post-filter would drop verified agents ranked
+   * past the limit). Phase 1 Step 3.
+   */
+  verified?: boolean;
   limit?: number;
 }
 
@@ -394,9 +401,10 @@ function clampLimit(limit: number | undefined): number {
  * Run a query against the index and return ranked rows.
  *
  * - AND across terms, OR across fields: every unit must match somewhere.
- * - `capability` / `maxPriceUsdCents` / `available` compose with `q` as
- *   AND filters (via the directory's own `applyFilters` — `q` is never
- *   passed through it; the index owns `q`). They filter, never re-rank.
+ * - `capability` / `maxPriceUsdCents` / `available` / `verified` compose
+ *   with `q` as AND filters (via the directory's own `applyFilters` —
+ *   `q` is never passed through it; the index owns `q`). They filter,
+ *   never re-rank.
  * - Empty query (or a query of only stopwords/punctuation) lists the
  *   whole (filtered) directory with relevance neutral 50, so the order
  *   falls through to trust desc (null last), availability, oldest
@@ -417,6 +425,7 @@ export function searchAgents(index: SearchIndex, query: SearchQuery): SearchResu
         capability: query.capability,
         maxPriceUsdCents: query.maxPriceUsdCents,
         available: query.available,
+        verified: query.verified,
       },
     ).map((a) => a.username),
   );

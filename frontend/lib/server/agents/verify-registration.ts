@@ -2,22 +2,30 @@
  * Read-only HCS-10 registration verifier.
  *
  * Answers: "did this agent actually complete HCS-10 registration?" by
- * checking the three on-chain artifacts every HCS-10 agent needs, using
+ * checking the four on-chain artifacts every HCS-10 agent needs, using
  * only mirror-node REST reads (no keys, no chain writes, $0):
  *
  *   1. Inbound topic — created by the agent's account, memo parses as an
  *      HCS-10 inbound topic for that account (`hcs-10:0:<ttl>:0:<account>`).
  *   2. Outbound topic — memo parses as HCS-10 outbound (`hcs-10:0:<ttl>:1`).
- *   3. Registry registration — a `register` message with
- *      `operator_id == "<inboundTopicId>@<accountId>"` on the HCS-10
- *      registry topic. Reported as `unconfigured` (not a pass, not a
+ *   3. HCS-11 profile — the account memo is `hcs-11:hcs://1/<profileTopic>`
+ *      and the profile topic's messages parse as HCS-11 v1.0 with `type: 1`,
+ *      `display_name`, `uaid`, matching inbound/outbound topic ids, and
+ *      `aiAgent: {type, capabilities: number[], model}`.
+ *   4. Registry registration — a spec `register` op
+ *      `{"p":"hcs-10","op":"register","account_id":"<account>"}` on the
+ *      HCS-10 registry topic (the legacy `operator_id` shape is accepted
+ *      for reads only). Reported as `unconfigured` (not a pass, not a
  *      fail) when no registry topic is configured — there is no canonical
  *      mainnet registry topic published in the (Draft) HCS-10 spec, so we
  *      never guess one (see getHcs10RegistryTopic).
  *
- * `verified` is true only when every *checkable* item passes. An
- * `unconfigured` registry check is excluded from the verdict and reported
- * explicitly — absence of a configured registry must never read as proof.
+ * `verified` is true only when every check passes — with one transitional
+ * exception: while no registry topic is configured, the old formula
+ * (inbound + outbound only) still applies, so the verifier does not
+ * hard-fail before the registry exists. Once configured, `not_found`
+ * means `verified: false` and the profile check gates too. The profile
+ * is verified via the account memo, never via the register message.
  */
 
 import {
@@ -45,6 +53,13 @@ export interface RegistryCheck {
   evidence?: { consensusTimestamp: string; sequenceNumber: string };
 }
 
+export interface ProfileCheck {
+  ok: boolean;
+  /** The profile topic id from the account's hcs-11 memo, or null. */
+  profileTopicId: string | null;
+  detail: string;
+}
+
 export interface VerificationResult {
   username: string | null;
   accountId: string;
@@ -53,6 +68,7 @@ export interface VerificationResult {
     inboundTopic: TopicCheck;
     outboundTopic: TopicCheck;
     registryRegistration: RegistryCheck;
+    profile: ProfileCheck;
   };
   verified: boolean;
 }
@@ -110,20 +126,33 @@ export function matchAgentTopics(
 
 /**
  * True when a decoded registry-topic message is a `register` op for the
- * given inbound topic + account. Pure predicate — exported for tests.
+ * given account. Pure predicate — exported for tests.
+ *
+ * Accepts BOTH shapes:
+ * - spec (current hiero HCS-10): `{"p":"hcs-10","op":"register",
+ *   "account_id":"<account>"}` — matched on the account alone;
+ * - legacy (hcs-10-toolkit era): `{"p":"hcs-10","op":"register",
+ *   "operator_id":"<inboundTopicId>@<account>"}` — read-only
+ *   backwards-compat for registrations made under the old shape.
+ * The message's `data` field (if any) is never read — the profile is
+ * verified via the account memo, not the register message.
  */
 export function isRegisterMessageFor(
   msg: unknown,
-  inboundTopicId: string,
+  inboundTopicId: string | null,
   accountId: string,
 ): boolean {
   if (!msg || typeof msg !== "object") return false;
   const m = msg as Record<string, unknown>;
-  return (
-    m.p === "hcs-10" &&
-    m.op === "register" &&
+  if (m.p !== "hcs-10" || m.op !== "register") return false;
+  if (m.account_id === accountId) return true;
+  if (
+    inboundTopicId &&
     m.operator_id === `${inboundTopicId}@${accountId}`
-  );
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function decodeMessagePayload(base64: string): unknown | null {
@@ -175,6 +204,14 @@ async function findAgentTopics(
 }
 
 const REGISTRY_SCAN_LIMIT = 100;
+/**
+ * Safety bound on the ascending registry scan (pages of 100 messages).
+ * 100 pages = 10,000 messages — far beyond any registry topic this step
+ * creates, but a runaway pagination loop must fail loud instead of
+ * hanging the verifier. Hit only on a pathological topic; the detail
+ * says so plainly.
+ */
+const REGISTRY_SCAN_MAX_PAGES = 100;
 
 async function checkRegistryRegistration(args: {
   inboundTopicId: string | null;
@@ -190,36 +227,47 @@ async function checkRegistryRegistration(args: {
         "no HCS-10 registry topic configured for this network (HCS10_REGISTRY_TOPIC unset) — registry check skipped, not passed",
     };
   }
-  if (!args.inboundTopicId) {
-    return {
-      status: "not_found",
-      topicId: registryTopicId,
-      detail: "no inbound topic to look for — register message check impossible",
-    };
-  }
-  const data = await fetchJson(
-    `${mirrorBase(args.network)}/api/v1/topics/${registryTopicId}/messages?order=desc&limit=${REGISTRY_SCAN_LIMIT}`,
-  );
-  const messages = Array.isArray(data?.messages) ? data.messages : [];
-  for (const m of messages) {
-    if (typeof m?.message !== "string") continue;
-    const payload = decodeMessagePayload(m.message);
-    if (isRegisterMessageFor(payload, args.inboundTopicId, args.accountId)) {
-      return {
-        status: "confirmed",
-        topicId: registryTopicId,
-        detail: `register op found on registry topic ${registryTopicId}`,
-        evidence: {
-          consensusTimestamp: String(m.consensus_timestamp ?? ""),
-          sequenceNumber: String(m.sequence_number ?? ""),
-        },
-      };
+  // Ascending pagination from the topic's first message: the registry is
+  // append-only and unbounded, so a bounded descending scan is not proof
+  // of absence. The scan below is exhaustive (up to the page cap) — a
+  // `not_found` here means the register op is not on the topic.
+  // No inbound topic is needed to scan: the spec shape matches on
+  // `account_id` alone (the legacy shape needs the inbound id, and
+  // simply cannot match without one).
+  let url: string | null =
+    `${mirrorBase(args.network)}/api/v1/topics/${registryTopicId}/messages?order=asc&limit=${REGISTRY_SCAN_LIMIT}`;
+  let scanned = 0;
+  let pages = 0;
+  while (url && pages < REGISTRY_SCAN_MAX_PAGES) {
+    pages += 1;
+    const data = await fetchJson(url);
+    const messages = Array.isArray(data?.messages) ? data.messages : [];
+    scanned += messages.length;
+    for (const m of messages) {
+      if (typeof m?.message !== "string") continue;
+      const payload = decodeMessagePayload(m.message);
+      if (isRegisterMessageFor(payload, args.inboundTopicId, args.accountId)) {
+        return {
+          status: "confirmed",
+          topicId: registryTopicId,
+          detail: `register op found on registry topic ${registryTopicId}`,
+          evidence: {
+            consensusTimestamp: String(m.consensus_timestamp ?? ""),
+            sequenceNumber: String(m.sequence_number ?? ""),
+          },
+        };
+      }
     }
+    const next = typeof data?.links?.next === "string" ? data.links.next : null;
+    url = next ? `${mirrorBase(args.network)}${next}` : null;
   }
   return {
     status: "not_found",
     topicId: registryTopicId,
-    detail: `no register op for ${args.inboundTopicId}@${args.accountId} in the ${messages.length} most recent registry messages (scan is bounded — absence here is not proof of absence)`,
+    detail:
+      pages >= REGISTRY_SCAN_MAX_PAGES
+        ? `no register op for ${args.accountId} in the first ${scanned} registry messages (scan stopped at the ${REGISTRY_SCAN_MAX_PAGES}-page cap — re-run with a wider scan before treating this as absence)`
+        : `no register op for ${args.accountId} in ${scanned} registry messages (full topic scan, oldest first)`,
   };
 }
 
@@ -281,6 +329,178 @@ function topicCheck(
   return check;
 }
 
+/**
+ * Pure HCS-11 profile validation — no network in this function. Takes a
+ * parsed profile JSON + the agent's discovered topic ids and returns
+ * pass/fail with a plain-language detail. Exported for tests.
+ *
+ * Pass requires: `version` "1.0", `type` 1, non-empty `display_name`,
+ * `uaid` present, `inboundTopicId`/`outboundTopicId` matching the
+ * discovered topics, and `aiAgent` with `type` 0/1, a non-empty
+ * `capabilities` array of numbers, and a non-empty `model` string.
+ */
+export function validateHcs11Profile(
+  profile: unknown,
+  expected: { inboundTopicId: string | null; outboundTopicId: string | null },
+): { ok: boolean; detail: string } {
+  const fail = (detail: string) => ({ ok: false, detail });
+  if (!profile || typeof profile !== "object") {
+    return fail("profile is not a JSON object");
+  }
+  const p = profile as Record<string, unknown>;
+  if (p.version !== "1.0") return fail(`profile version is ${JSON.stringify(p.version)}, expected "1.0"`);
+  if (p.type !== 1) return fail(`profile type is ${JSON.stringify(p.type)}, expected 1 (ai_agent)`);
+  if (typeof p.display_name !== "string" || p.display_name.trim() === "") {
+    return fail("profile display_name is empty");
+  }
+  if (typeof p.uaid !== "string" || p.uaid.trim() === "") {
+    return fail("profile uaid is missing (required HCS-11 field)");
+  }
+  if (!expected.inboundTopicId) {
+    return fail("no inbound topic discovered to match the profile against");
+  }
+  if (p.inboundTopicId !== expected.inboundTopicId) {
+    return fail(
+      `profile inboundTopicId is ${JSON.stringify(p.inboundTopicId)}, expected ${expected.inboundTopicId}`,
+    );
+  }
+  if (!expected.outboundTopicId) {
+    return fail("no outbound topic discovered to match the profile against");
+  }
+  if (p.outboundTopicId !== expected.outboundTopicId) {
+    return fail(
+      `profile outboundTopicId is ${JSON.stringify(p.outboundTopicId)}, expected ${expected.outboundTopicId}`,
+    );
+  }
+  const ai = p.aiAgent;
+  if (!ai || typeof ai !== "object") return fail("profile aiAgent block is missing");
+  const a = ai as Record<string, unknown>;
+  if (a.type !== 0 && a.type !== 1) {
+    return fail(`profile aiAgent.type is ${JSON.stringify(a.type)}, expected 0 or 1`);
+  }
+  if (
+    !Array.isArray(a.capabilities) ||
+    a.capabilities.length === 0 ||
+    !a.capabilities.every((c) => typeof c === "number")
+  ) {
+    return fail("profile aiAgent.capabilities must be a non-empty array of numbers");
+  }
+  if (typeof a.model !== "string" || a.model.trim() === "") {
+    return fail("profile aiAgent.model is empty");
+  }
+  return { ok: true, detail: "HCS-11 profile valid (v1.0, type 1, uaid + aiAgent present, topics match)" };
+}
+
+const HCS11_MEMO_RE = /^hcs-11:hcs:\/\/1\/(0\.0\.\d+)$/;
+
+/**
+ * Try to parse a profile JSON out of a profile topic's messages: the
+ * first message first (the one-message case — profiles must fit in one
+ * 1024-byte message), then all messages concatenated in sequence order
+ * (the HCS-1 chunked fallback). The mirror returns `message` as a UTF-8
+ * string when `?encoding=utf-8` is used and base64 otherwise — try the
+ * raw string, then base64.
+ */
+function parseProfileMessages(messages: Array<{ message?: unknown }>): unknown | null {
+  const decodeOne = (raw: unknown): string | null => {
+    if (typeof raw !== "string") return null;
+    try {
+      return Buffer.from(raw, "base64").toString("utf8");
+    } catch {
+      return null;
+    }
+  };
+  const candidates: string[] = [];
+  for (const m of messages) {
+    const raw = m?.message;
+    if (typeof raw !== "string") continue;
+    // UTF-8 form: the raw string is already JSON.
+    candidates.push(raw);
+    const decoded = decodeOne(raw);
+    if (decoded !== null && decoded !== raw) candidates.push(decoded);
+  }
+  for (const c of candidates) {
+    try {
+      return JSON.parse(c);
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  // Chunked (HCS-1) fallback: concatenate the decoded payloads in order.
+  const joined = candidates.join("");
+  if (joined) {
+    try {
+      return JSON.parse(joined);
+    } catch {
+      /* fall through to null */
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve the agent's HCS-11 profile via its account memo
+ * (`hcs-11:hcs://1/<profileTopicId>`) and validate it. Never throws —
+ * any unreadable step is a failed check with a plain detail, never a
+ * 502 for the whole verification.
+ */
+async function checkProfile(args: {
+  accountId: string;
+  inboundTopicId: string | null;
+  outboundTopicId: string | null;
+  network: VerifyNetwork;
+}): Promise<ProfileCheck> {
+  try {
+    const acct = await fetchJson(`${mirrorBase(args.network)}/api/v1/accounts/${args.accountId}`);
+    const memo = typeof acct?.memo === "string" ? acct.memo.trim() : "";
+    const m = HCS11_MEMO_RE.exec(memo);
+    if (!m) {
+      return {
+        ok: false,
+        profileTopicId: null,
+        detail: memo
+          ? `account memo is "${memo}", not an hcs-11 profile pointer (expected hcs-11:hcs://1/<profileTopicId>)`
+          : "account has no memo — no HCS-11 profile pointer to resolve",
+      };
+    }
+    const profileTopicId = m[1];
+    const data = await fetchJson(
+      `${mirrorBase(args.network)}/api/v1/topics/${profileTopicId}/messages?order=asc&encoding=utf-8&limit=100`,
+    );
+    const messages = Array.isArray(data?.messages) ? data.messages : [];
+    if (messages.length === 0) {
+      return {
+        ok: false,
+        profileTopicId,
+        detail: `profile topic ${profileTopicId} has no messages`,
+      };
+    }
+    const profile = parseProfileMessages(messages);
+    if (profile === null) {
+      return {
+        ok: false,
+        profileTopicId,
+        detail: `profile topic ${profileTopicId} messages do not parse as JSON`,
+      };
+    }
+    const validated = validateHcs11Profile(profile, {
+      inboundTopicId: args.inboundTopicId,
+      outboundTopicId: args.outboundTopicId,
+    });
+    return {
+      ok: validated.ok,
+      profileTopicId,
+      detail: validated.detail,
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      profileTopicId: null,
+      detail: `profile check failed: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+}
+
 export async function verifyAgentRegistration(args: {
   username?: string;
   accountId?: string;
@@ -307,11 +527,29 @@ export async function verifyAgentRegistration(args: {
     accountId,
     network,
   });
+  const profileCheck = await checkProfile({
+    accountId,
+    inboundTopicId: inbound?.topicId ?? null,
+    outboundTopicId: outbound?.topicId ?? null,
+    network,
+  });
 
-  const verified =
-    inboundCheck.ok &&
-    outboundCheck.ok &&
-    (registryCheck.status === "confirmed" || registryCheck.status === "unconfigured");
+  // Verdict — branches on whether a registry topic is configured:
+  // - configured: ALL FOUR checks must pass (topics + profile + a
+  //   register op on the registry topic). `not_found` means
+  //   `verified: false`; a bad profile does too.
+  // - unconfigured (transitional, before the Step 3 deploy): the old
+  //   formula still applies — inbound + outbound only. The registry
+  //   check reports `unconfigured` and the profile check is reported
+  //   but does not gate, so the verifier never hard-fails while the
+  //   registry does not exist yet.
+  const registryConfigured = registryCheck.status !== "unconfigured";
+  const verified = registryConfigured
+    ? inboundCheck.ok &&
+      outboundCheck.ok &&
+      profileCheck.ok &&
+      registryCheck.status === "confirmed"
+    : inboundCheck.ok && outboundCheck.ok;
 
   return {
     username,
@@ -321,6 +559,7 @@ export async function verifyAgentRegistration(args: {
       inboundTopic: inboundCheck,
       outboundTopic: outboundCheck,
       registryRegistration: registryCheck,
+      profile: profileCheck,
     },
     verified,
   };

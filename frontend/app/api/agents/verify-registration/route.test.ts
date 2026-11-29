@@ -79,14 +79,19 @@ describe("GET /api/agents/verify-registration", () => {
     expect(body.checks.inboundTopic.ok).toBe(true);
     expect(body.checks.outboundTopic.ok).toBe(true);
     expect(body.checks.registryRegistration.status).toBe("unconfigured");
-    // 1 creation-history query + 2 per-topic memo lookups.
-    expect(vi.mocked(fetch).mock.calls.length).toBe(3);
+    // The profile check is present (account has no hcs-11 memo under
+    // the stub, so it fails — but the registry is unconfigured, so the
+    // old topics-only verdict still applies).
+    expect(body.checks.profile.ok).toBe(false);
+    // 1 creation-history query + 2 per-topic memo lookups + 1 account
+    // read for the profile check (Phase 1 Step 3).
+    expect(vi.mocked(fetch).mock.calls.length).toBe(4);
 
     const second = await GET(req(`?accountId=${ACCT}`));
     expect(second.status).toBe(200);
     expect((await second.json()).verified).toBe(true);
     // Cache hit — no second mirror-node fan-out.
-    expect(vi.mocked(fetch).mock.calls.length).toBe(3);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(4);
   });
 
   it("reports unverified when topics are missing", async () => {
