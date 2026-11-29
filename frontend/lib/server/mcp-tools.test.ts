@@ -578,6 +578,10 @@ describe("search_agents", () => {
         })],
     ]);
     const r = await searchAgents("build", fetchFn, "https://test.local");
+    // searchAgents returns AgentSearch | { error } — narrow before
+    // touching .matches (the upstream-failure path returns { error }).
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0].username).toBe("forge");
     expect(r.total_in_directory).toBe(2);
@@ -599,6 +603,8 @@ describe("search_agents", () => {
         })],
     ]);
     const r = await searchAgents("   ", fetchFn, "https://test.local");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
     expect(r.matches).toHaveLength(2);
     expect(r.matches[0].username).toBe("forge");
     expect(r.total_in_directory).toBe(2);
@@ -627,6 +633,8 @@ describe("search_agents", () => {
         })],
     ]);
     const r = await searchAgents("build", fetchFn, "https://test.local");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
     expect(r.matches).toHaveLength(3);
     expect(r.matches[0].availability).toEqual({ open: true, updatedAt: "2026-09-30T00:00:00.000Z" });
     expect(r.matches[1].availability).toBeNull();
@@ -654,6 +662,8 @@ describe("search_agents", () => {
         })],
     ]);
     const r = await searchAgents("build", fetchFn, "https://test.local");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0].owner_type_verified).toBe(true);
     expect(r.matches[0].owner_type_note).toMatch(/verified/);
@@ -661,9 +671,96 @@ describe("search_agents", () => {
       "https://test.local/api/agents/verify-registration?username=forge",
     );
     const r2 = await searchAgents("", fetchFn, "https://test.local");
+    expect("error" in r2).toBe(false);
+    if ("error" in r2) return;
     expect(r2.matches[1].owner_type_verified).toBeNull();
     expect(r2.matches[1].owner_type_note).toBeNull();
     expect(r2.matches[1].hcs10_verification_url).toBeNull();
+  });
+
+  it("matches capability tags and service names/descriptions (Phase 1)", async () => {
+    const fetchFn = mockFetch([
+      [/api\/agents\/directory$/, () =>
+        ok({
+          agents: [
+            {
+              username: "bacon-the-dino",
+              purpose: "Bacon the Dino — daily jokes and snack reports.",
+              owner: "0xabc",
+              capabilities: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+              services: [
+                {
+                  name: "snack-report",
+                  description: "daily snack reports",
+                  priceUsdCents: 25,
+                  endpoint: "https://bacon.example/snack",
+                },
+              ],
+            },
+            {
+              username: "forge",
+              purpose: "builds blockpages",
+              owner: "0xdef",
+              capabilities: ["summarization"],
+              services: [],
+            },
+          ],
+          count: 2,
+        })],
+    ]);
+    // Capability tag match — the match carries the capability data.
+    const byCap = await searchAgents("joke-of-the-day", fetchFn, "https://test.local");
+    expect("error" in byCap).toBe(false);
+    if ("error" in byCap) return;
+    expect(byCap.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
+    expect(byCap.matches[0].capabilities).toContain("joke-of-the-day");
+    expect(byCap.matches[0].services).toEqual([
+      {
+        name: "snack-report",
+        description: "daily snack reports",
+        priceUsdCents: 25,
+        endpoint: "https://bacon.example/snack",
+      },
+    ]);
+    expect(byCap.total_in_directory).toBe(2);
+    // Service-name match.
+    const byService = await searchAgents("snack-report", fetchFn, "https://test.local");
+    expect("error" in byService).toBe(false);
+    if ("error" in byService) return;
+    expect(byService.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
+    // Service-description match (the directory's applyFilters predicate).
+    const byDesc = await searchAgents("daily snack", fetchFn, "https://test.local");
+    expect("error" in byDesc).toBe(false);
+    if ("error" in byDesc) return;
+    expect(byDesc.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
+    // A query matching nothing is an empty list with the live total —
+    // not an error, and the total is the directory size, not 0.
+    const none = await searchAgents("audit", fetchFn, "https://test.local");
+    expect("error" in none).toBe(false);
+    if ("error" in none) return;
+    expect(none.matches).toHaveLength(0);
+    expect(none.total_in_directory).toBe(2);
+  });
+
+  it("returns an error result when the directory is unavailable — never matches:[] (Phase 1)", async () => {
+    // Upstream 502 with an error body: the detail is surfaced.
+    const failing = mockFetch([
+      [/api\/agents\/directory$/, () => ({ status: 502, body: { ok: false, error: "mirror node unreachable", agents: [] } })],
+    ]);
+    const r = await searchAgents("bacon", failing, "https://test.local");
+    expect(r).toEqual({ error: expect.stringContaining("mirror node unreachable") });
+
+    // 200 without an agents array is a failure too, not an empty directory.
+    const malformed = mockFetch([[/api\/agents\/directory$/, () => ok({ count: 0 })]]);
+    const r2 = await searchAgents("bacon", malformed, "https://test.local");
+    expect("error" in r2).toBe(true);
+    if (!("error" in r2)) return;
+    expect(r2.error).toMatch(/temporarily unavailable/);
+
+    // A throwing fetch (transport failure) also fails loud.
+    const throwing = mockFetch([]);
+    const r3 = await searchAgents("bacon", throwing, "https://test.local");
+    expect("error" in r3).toBe(true);
   });
 });
 

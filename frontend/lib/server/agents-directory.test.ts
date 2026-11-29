@@ -146,15 +146,25 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
         if (ipfsAgent) {
           return {
             ok: true,
+            // Bacon-shaped page JSON: capabilities + services live in
+            // blocks[] (the shape extractCapabilitiesAndServices reads).
+            // The helper's json()-only fallback serves this (no body
+            // stream, no text() on the double).
             json: async () => ({
-              services: [
+              blocks: [
+                { type: "capabilities", items: ["testing"] },
                 {
-                  name: "test-service",
-                  description: "does tests",
-                  priceHbar: "0.5",
+                  type: "services",
+                  items: [
+                    {
+                      name: "test-service",
+                      description: "does tests",
+                      priceUsdCents: 50,
+                      endpoint: "https://test-service.example/summarize",
+                    },
+                  ],
                 },
               ],
-              capabilities: ["testing"],
             }),
           };
         }
@@ -207,5 +217,221 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
     expect(undisclosed!.hcs10_verification_url).toBe(
       "https://example.com/api/agents/verify-registration?username=test-agent-2",
     );
+  });
+
+  it("extracts capabilities and services from page JSON blocks", async () => {
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.agents[0].capabilities).toEqual(["testing"]);
+    expect(dir.agents[0].services).toEqual([
+      {
+        name: "test-service",
+        description: "does tests",
+        priceUsdCents: 50,
+        endpoint: "https://test-service.example/summarize",
+      },
+    ]);
+    // The page JSON was read, so the entry is not flagged.
+    expect(dir.agents[0].page_fetch_failed).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 1 (2026-11-29): capability extraction from page JSON blocks  */
+/* ------------------------------------------------------------------ */
+
+type FixtureAgent = typeof AGENT;
+
+const BACON: FixtureAgent = {
+  username: "bacon-the-dino",
+  ipfsHash: "QmBaconPageHash",
+  owner: "0x4444444444444444444444444444444444444444",
+  operator: "0x5555555555555555555555555555555555555555",
+  purpose: "Bacon the Dino — daily jokes and snack reports.",
+};
+
+// Ships the agent-storefront template unchanged: example.com /
+/// localhost service endpoints that must never surface as real services.
+const TEMPLATED: FixtureAgent = {
+  username: "templated-agent",
+  ipfsHash: "QmTemplatedPageHash",
+  owner: "0x6666666666666666666666666666666666666666",
+  operator: "0x7777777777777777777777777777777777777777",
+  purpose: "Ships the storefront template unchanged.",
+};
+
+// Capability tags that need the onboard validation's normalization:
+// untrimmed, empty, over 40 chars, and more than 20 tags.
+const MESSY: FixtureAgent = {
+  username: "messy-agent",
+  ipfsHash: "QmMessyPageHash",
+  owner: "0x8888888888888888888888888888888888888888",
+  operator: "0x9999999999999999999999999999999999999999",
+  purpose: "Messy capability tags.",
+};
+
+// Its page JSON never loads from any gateway.
+const UNREACHABLE: FixtureAgent = {
+  username: "unreachable-agent",
+  ipfsHash: "QmUnreachablePageHash",
+  owner: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  operator: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  purpose: "Page JSON never loads.",
+};
+
+const PHASE1_AGENTS = [BACON, TEMPLATED, MESSY, UNREACHABLE];
+
+const PHASE1_PAGES: Record<string, unknown> = {
+  [BACON.ipfsHash]: {
+    // Bacon's live page shape (CID QmWcv7BZ7acReQPuwmwgH9CFCAXVfQcXTUVp5fcqZPtoCN,
+    // fetched 2026-11-29): four capability tags, genuinely empty services.
+    blocks: [
+      {
+        type: "capabilities",
+        items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+      },
+      { type: "services", items: [] },
+    ],
+  },
+  [TEMPLATED.ipfsHash]: {
+    blocks: [
+      { type: "capabilities", items: ["vibecoding"] },
+      {
+        type: "services",
+        items: [
+          { name: "vibecode", description: "template example", priceUsdCents: 100, endpoint: "https://example.com/vibecode" },
+          { name: "summarize", description: "template example", priceUsdCents: 100, endpoint: "https://sub.example.com/summarize" },
+          { name: "local", description: "dev only", priceUsdCents: 100, endpoint: "http://localhost:3000/do" },
+          { name: "real-thing", description: "a real service", priceUsdCents: 250, endpoint: "https://real.example/do" },
+        ],
+      },
+    ],
+  },
+  [MESSY.ipfsHash]: {
+    blocks: [
+      {
+        type: "capabilities",
+        items: [
+          "  spaced  ",
+          "",
+          "   ",
+          "x".repeat(50),
+          ...Array.from({ length: 25 }, (_, i) => `tag-${i}`),
+        ],
+      },
+      { type: "services", items: [] },
+    ],
+  },
+};
+
+/** Mirror + resolvePage + IPFS stub for the Phase 1 fixture agents. */
+function phase1Fetch() {
+  return vi.fn(async (url: unknown, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes("/api/v1/contracts/") && u.includes("/results?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: PHASE1_AGENTS.map((a, i) => ({
+            result: "SUCCESS",
+            function_parameters: registerCalldata(a),
+            timestamp: `178900001${i}.000000000`,
+          })),
+          links: { next: null },
+        }),
+      };
+    }
+    if (u.endsWith("/api/v1/contracts/call")) {
+      const posted = JSON.parse(String((init as any)?.body ?? "{}"));
+      const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+      const agent = PHASE1_AGENTS.find((a) => a.username === decoded[0]) ?? PHASE1_AGENTS[0];
+      return {
+        ok: true,
+        json: async () => ({ result: resolveResult(agent) }),
+      };
+    }
+    const hash = PHASE1_AGENTS.map((a) => a.ipfsHash).find((h) => u.includes(h));
+    if (hash) {
+      // Every gateway fails for the unreachable agent — the directory
+      // must keep the entry and flag it, not drop it or fake empty data.
+      if (hash === UNREACHABLE.ipfsHash) {
+        return { ok: false, status: 502, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => PHASE1_PAGES[hash] };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  });
+}
+
+describe("buildAgentDirectory capability extraction (Phase 1)", () => {
+  beforeEach(() => {
+    clearDirectoryCache();
+    vi.stubGlobal("fetch", phase1Fetch());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearDirectoryCache();
+  });
+
+  it("extracts bacon's four capability tags from its page JSON blocks", async () => {
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.count).toBe(4);
+    const bacon = dir.agents.find((a) => a.username === "bacon-the-dino");
+    expect(bacon).toBeDefined();
+    expect(bacon!.capabilities).toEqual([
+      "joke-of-the-day",
+      "snack-reports",
+      "adventure-stories",
+      "word-of-the-day",
+    ]);
+    // Bacon's services block is genuinely empty — not a fetch failure.
+    expect(bacon!.services).toEqual([]);
+    expect(bacon!.page_fetch_failed).toBe(false);
+  });
+
+  it("normalizes capabilities like the onboard validation (trim, 40-char cap, max 20)", async () => {
+    const dir = await buildAgentDirectory("example.com", {});
+    const messy = dir.agents.find((a) => a.username === "messy-agent");
+    expect(messy).toBeDefined();
+    // "  spaced  " trimmed; "" / "   " dropped; the 50-char tag cut to
+    // 40; 25 tag-N tags truncated by the 20-tag cap (1 + 1 + 18 = 20).
+    expect(messy!.capabilities).toHaveLength(20);
+    expect(messy!.capabilities[0]).toBe("spaced");
+    expect(messy!.capabilities[1]).toBe("x".repeat(40));
+    expect(messy!.capabilities[2]).toBe("tag-0");
+    expect(messy!.capabilities[19]).toBe("tag-17");
+    expect(messy!.page_fetch_failed).toBe(false);
+  });
+
+  it("drops placeholder service endpoints (example.com, subdomains, localhost)", async () => {
+    const dir = await buildAgentDirectory("example.com", {});
+    const templated = dir.agents.find((a) => a.username === "templated-agent");
+    expect(templated).toBeDefined();
+    expect(templated!.capabilities).toEqual(["vibecoding"]);
+    // Only the real endpoint survives; the three placeholders are dropped.
+    expect(templated!.services).toEqual([
+      {
+        name: "real-thing",
+        description: "a real service",
+        priceUsdCents: 250,
+        endpoint: "https://real.example/do",
+      },
+    ]);
+    expect(templated!.page_fetch_failed).toBe(false);
+  });
+
+  it("keeps an entry whose page JSON fails on every gateway, flagged page_fetch_failed", async () => {
+    const dir = await buildAgentDirectory("example.com", {});
+    const unreachable = dir.agents.find((a) => a.username === "unreachable-agent");
+    expect(unreachable).toBeDefined();
+    // Registration is the fact: the entry stays listed, with empty
+    // capabilities/services that mean "unreadable", not "offers nothing".
+    expect(unreachable!.capabilities).toEqual([]);
+    expect(unreachable!.services).toEqual([]);
+    expect(unreachable!.page_fetch_failed).toBe(true);
+    // The other three entries in the same build are unaffected.
+    expect(
+      dir.agents.filter((a) => a.username !== "unreachable-agent" && a.page_fetch_failed),
+    ).toHaveLength(0);
   });
 });

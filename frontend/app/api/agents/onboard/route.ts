@@ -270,7 +270,14 @@ export async function POST(req: NextRequest) {
       network,
       ...(model ? { model } : {}),
     });
-  } catch {
+  } catch (e) {
+    // A profile-build failure here should already be impossible
+    // (capabilities are validated 1–20 before pinning) — log it so a
+    // future failure is visible instead of silent. No behavior change:
+    // the profile stays null and onboarding continues.
+    console.error(
+      `[agents-onboard] HCS-11 profile build failed for ${username}: ${e instanceof Error ? e.message : String(e)}`,
+    );
     hcs10Profile = null;
   }
   let hcs10Txs: { inbound: unknown; outbound: unknown } | null = null;

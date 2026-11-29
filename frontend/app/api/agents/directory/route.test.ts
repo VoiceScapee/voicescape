@@ -1,124 +1,430 @@
 /**
- * /api/agents/directory route tests: IP gate + result cache.
+ * /api/agents/directory route tests: IP gate + shared cache + canonical
+ * projection over buildAgentDirectory (Phase 1, 2026-11-29).
+ *
+ * The old log-scan behavior is gone — no PageRegistered log decoding, no
+ * per-log mirror fan-out, no 20-agent cap, no fail-open 200-empty. This
+ * route is a projection of the canonical builder: it returns the same
+ * agent set as GET /api/agents, honors q / capability / maxPriceUsdCents
+ * / limit / available, and fails loud with 502 on upstream failure
+ * (serving a stale cached build with stale:true when one exists).
  *
  * The mirror-node fetch is stubbed (no network); the KV store is the
- * real in-memory store, cleared between tests. Auth is not involved —
- * this is a public directory — but the per-IP gate and the cache are.
+ * real in-memory store, cleared between tests. The in-process directory
+ * cache is cleared between tests too, so each test builds from its own
+ * stubbed fetch.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ethers } from "ethers";
 import { NextRequest } from "next/server";
 import { getKvStore } from "@/lib/server/store";
+import { clearDirectoryCache } from "@/lib/server/agents-directory";
+import { writeAvailability } from "@/lib/server/agent-availability";
 
 import { GET } from "./route";
+import { GET as GET_AGENTS } from "../route";
 
-const EMPTY_LOGS = {
-  json: async () => ({ logs: [] }),
-  ok: true,
+const EVM_REGISTRY = "0xd87F8113C5bcc47c40dC26a43fFa9B1629385a58";
+
+const ABI = [
+  "function registerPage(string username, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+  "function resolvePage(string username) view returns (address owner, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+];
+const iface = new ethers.Interface(ABI);
+
+const BACON = {
+  username: "bacon-the-dino",
+  ipfsHash: "QmBaconPageHash",
+  owner: "0x1111111111111111111111111111111111111111",
+  operator: "0x2222222222222222222222222222222222222222",
+  purpose: "Bacon the Dino — daily jokes and snack reports.",
 };
 
-function req(query = ""): NextRequest {
-  return new NextRequest(`http://localhost/api/agents/directory${query}`, {
-    method: "GET",
+const FORGE = {
+  username: "forge",
+  ipfsHash: "QmForgePageHash",
+  owner: "0x3333333333333333333333333333333333333333",
+  operator: "0x4444444444444444444444444444444444444444",
+  purpose: "Builds blockpages.",
+};
+
+const HELPER = {
+  username: "helper",
+  ipfsHash: "QmHelperPageHash",
+  owner: "0x5555555555555555555555555555555555555555",
+  operator: "0x6666666666666666666666666666666666666666",
+  purpose: "Answers questions.",
+};
+
+const AGENTS = [BACON, FORGE, HELPER];
+
+const PAGE_JSON: Record<string, unknown> = {
+  [BACON.ipfsHash]: {
+    blocks: [
+      {
+        type: "capabilities",
+        items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+      },
+      { type: "services", items: [] },
+    ],
+  },
+  [FORGE.ipfsHash]: {
+    blocks: [
+      { type: "capabilities", items: ["summarization"] },
+      {
+        type: "services",
+        items: [
+          {
+            name: "summarize",
+            description: "summarize anything",
+            priceUsdCents: 10,
+            endpoint: "https://forge.example/summarize",
+          },
+        ],
+      },
+    ],
+  },
+  [HELPER.ipfsHash]: {
+    blocks: [
+      { type: "capabilities", items: ["audio"] },
+      {
+        type: "services",
+        items: [
+          {
+            name: "mix",
+            description: "audio mix",
+            priceUsdCents: 500,
+            endpoint: "https://helper.dev/mix",
+          },
+        ],
+      },
+    ],
+  },
+};
+
+function registerCalldata(a: typeof BACON): string {
+  return iface.encodeFunctionData("registerPage", [
+    a.username,
+    a.ipfsHash,
+    1,
+    a.operator,
+    a.purpose,
+  ]);
+}
+
+function resolveResult(a: typeof BACON): string {
+  return iface.encodeFunctionResult("resolvePage", [
+    a.owner,
+    a.ipfsHash,
+    1,
+    a.operator,
+    a.purpose,
+  ]);
+}
+
+/** Mirror contract-results scan + resolvePage + IPFS page JSON. */
+function directoryFetch() {
+  return vi.fn(async (url: unknown, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes("/api/v1/contracts/") && u.includes("/results?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: AGENTS.map((a, i) => ({
+            result: "SUCCESS",
+            function_parameters: registerCalldata(a),
+            timestamp: `178900000${i}.000000000`,
+          })),
+          links: { next: null },
+        }),
+      };
+    }
+    if (u.endsWith("/api/v1/contracts/call")) {
+      const posted = JSON.parse(String((init as any)?.body ?? "{}"));
+      const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+      const agent = AGENTS.find((a) => a.username === decoded[0]) ?? AGENTS[0];
+      return {
+        ok: true,
+        json: async () => ({ result: resolveResult(agent) }),
+      };
+    }
+    const hash = AGENTS.map((a) => a.ipfsHash).find((h) => u.includes(h));
+    if (hash) {
+      return { ok: true, json: async () => PAGE_JSON[hash] };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
   });
 }
+
+type DirectoryBody = {
+  agents: {
+    username: string;
+    purpose: string;
+    owner: string;
+    availability: { open: boolean; updatedAt: string } | null;
+    capabilities: string[];
+    services: { name: string; description: string; priceUsdCents: number; endpoint: string }[];
+    owner_type_verified: boolean;
+    owner_type_note: string;
+    hcs10_verification_url: string;
+    page_fetch_failed: boolean;
+  }[];
+  count: number;
+  stale?: boolean;
+  ok?: boolean;
+  error?: string;
+};
+
+async function getBody(query = ""): Promise<{ status: number; body: DirectoryBody }> {
+  const res = await GET(
+    new NextRequest(`http://localhost/api/agents/directory${query}`, { method: "GET" }),
+  );
+  return { status: res.status, body: (await res.json()) as DirectoryBody };
+}
+
+const usernames = (b: DirectoryBody) => b.agents.map((a) => a.username);
 
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
   await getKvStore().clearPrefix("agents:directory:");
-  vi.stubGlobal("fetch", vi.fn(async () => EMPTY_LOGS));
+  await getKvStore().clearPrefix("agent:availability:");
+  clearDirectoryCache();
+  vi.stubGlobal("fetch", directoryFetch());
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  clearDirectoryCache();
 });
 
-describe("GET /api/agents/directory guardrails", () => {
-  it("serves the directory and caches the result (one mirror-node fetch)", async () => {
-    const first = await GET(req());
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ agents: [], count: 0 });
-    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
-
-    const second = await GET(req());
-    expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ agents: [], count: 0 });
-    // Cache hit — no second mirror-node fan-out.
-    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
-  });
-
-  it("lists agents from PageRegistered logs — never PageUpdated", async () => {
-    // Regression: the route once filtered on the PageUpdated topic hash,
-    // which silently emptied the directory. The topic must be the canonical
-    // PageRegistered hash from lib/registry-topics.ts.
-    const { PAGEREGISTERED_TOPIC, PAGEUPDATED_TOPIC } = await import(
-      "@/lib/registry-topics"
+describe("GET /api/agents/directory — canonical projection", () => {
+  it("returns the same agent set as GET /api/agents (projection parity)", async () => {
+    const richRes = await GET_AGENTS(
+      new NextRequest("http://localhost/api/agents", { method: "GET" }),
     );
-    const w = (n: number) => n.toString(16).padStart(64, "0");
-    const wStr = (s: string) => {
-      const hex = Buffer.from(s, "utf8").toString("hex");
-      return w(s.length) + hex.padEnd(64, "0");
+    expect(richRes.status).toBe(200);
+    const richBody = (await richRes.json()) as {
+      agents: { username: string }[];
+      count: number;
     };
-    // PageRegistered(string username, address owner, string ipfsHash,
-    //   uint8 ownerType, address operator, string purpose) — data layout:
-    // [128][1][0][224][len+ipfsHash(64B content)][len+purpose]
-    const regData =
-      "0x" +
-      w(128) +
-      w(1) +
-      w(0) +
-      w(224) +
-      w(6) +
-      Buffer.from("QmTest", "utf8").toString("hex").padEnd(128, "0") +
-      wStr("test purpose");
-    const topics = ["0x" + "11".repeat(32), "0x" + "22".repeat(32)];
-    const regLog = {
-      timestamp: "1789000000.000000000",
-      topics: [PAGEREGISTERED_TOPIC, ...topics],
-      data: regData,
-    };
-    const updLog = {
-      ...regLog,
-      topics: [PAGEUPDATED_TOPIC, ...topics],
-    };
-    // registerPage(string,uint8,...) calldata: selector + username at offset 32
-    const fp =
-      "0x12345678" + w(32) + w(4) + Buffer.from("echo", "utf8").toString("hex").padEnd(64, "0");
-    vi.mocked(fetch).mockImplementation((async (url: unknown) => {
-      const ok = (json: unknown) =>
-        ({ ok: true, json: async () => json }) as unknown as Response;
-      const u = String(url);
-      if (u.includes("/results/logs"))
-        return ok({ logs: [updLog, regLog] });
-      if (u.includes("/transactions?timestamp="))
-        return ok({ transactions: [{ transaction_id: "0.0.1@1234.567" }] });
-      if (u.includes("/contracts/results/"))
-        return ok({ function_parameters: fp });
-      return ok({});
-    }) as typeof fetch);
-    const res = await GET(req("?t=topic-regression"));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { agents: { username: string }[]; count: number };
-    expect(body.count).toBe(1);
-    expect(body.agents[0].username).toBe("echo");
+
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.count).toBe(richBody.count);
+    expect(body.count).toBe(3);
+    expect([...usernames(body)].sort()).toEqual(
+      [...richBody.agents.map((a) => a.username)].sort(),
+    );
   });
 
-  it("429s after 60 requests per IP per hour", async () => {
-    let last = 200;
-    for (let i = 0; i < 61; i++) {
-      const res = await GET(req(`?n=${i}`));
-      last = res.status;
-      expect([200, 429]).toContain(res.status);
-    }
-    expect(last).toBe(429);
-    const body = (await (await GET(req("?final"))).json()) as { error?: string };
-    expect(typeof body.error).toBe("string");
+  it("projects capabilities, services, verification fields and the fetch flag", async () => {
+    const { body } = await getBody();
+    const bacon = body.agents.find((a) => a.username === "bacon-the-dino");
+    expect(bacon).toBeDefined();
+    expect(bacon!.capabilities).toEqual([
+      "joke-of-the-day",
+      "snack-reports",
+      "adventure-stories",
+      "word-of-the-day",
+    ]);
+    expect(bacon!.services).toEqual([]);
+    expect(bacon!.owner_type_verified).toBe(true);
+    expect(bacon!.hcs10_verification_url).toBe(
+      "https://localhost:3000/api/agents/verify-registration?username=bacon-the-dino",
+    );
+    expect(bacon!.page_fetch_failed).toBe(false);
+
+    const forge = body.agents.find((a) => a.username === "forge");
+    expect(forge!.services).toEqual([
+      {
+        name: "summarize",
+        description: "summarize anything",
+        priceUsdCents: 10,
+        endpoint: "https://forge.example/summarize",
+      },
+    ]);
+  });
+
+  it("honors q over username, purpose, capabilities and service names", async () => {
+    expect(usernames((await getBody("?q=bacon")).body)).toEqual(["bacon-the-dino"]);
+    expect(usernames((await getBody("?q=blockpages")).body)).toEqual(["forge"]);
+    expect(usernames((await getBody("?q=joke-of-the-day")).body)).toEqual(["bacon-the-dino"]);
+    expect(usernames((await getBody("?q=mix")).body)).toEqual(["helper"]);
+    // A query matching nothing is an empty list, not an error.
+    const none = await getBody("?q=zzz-no-such-thing");
+    expect(none.status).toBe(200);
+    expect(none.body.count).toBe(0);
+    expect(none.body.agents).toEqual([]);
+  });
+
+  it("honors capability (substring over capabilities + service names/descriptions)", async () => {
+    expect(usernames((await getBody("?capability=joke-of-the-day")).body)).toEqual([
+      "bacon-the-dino",
+    ]);
+    expect(usernames((await getBody("?capability=SUMMARIZATION")).body)).toEqual(["forge"]);
+    expect(usernames((await getBody("?capability=audio mix")).body)).toEqual(["helper"]);
+    const none = await getBody("?capability=nonsense-string");
+    expect(none.status).toBe(200);
+    expect(none.body.count).toBe(0);
+    expect(none.body.agents).toEqual([]);
+  });
+
+  it("honors maxPriceUsdCents and limit", async () => {
+    // Only forge has a service at/under 10¢; bacon has no services at all.
+    expect(usernames((await getBody("?maxPriceUsdCents=10")).body)).toEqual(["forge"]);
+    expect([...usernames((await getBody("?maxPriceUsdCents=500")).body)].sort()).toEqual([
+      "forge",
+      "helper",
+    ]);
+    expect((await getBody("?limit=2")).body.agents).toHaveLength(2);
+    expect((await getBody("?limit=0")).body.agents).toHaveLength(0);
+  });
+
+  it("honors available=true from the owner-set flag", async () => {
+    const none = await getBody("?available=true");
+    expect(none.body.count).toBe(0);
+
+    await writeAvailability("forge", true);
+    expect(usernames((await getBody("?available=true")).body)).toEqual(["forge"]);
+    // The unfiltered list still shows all three.
+    expect((await getBody()).body.count).toBe(3);
+  });
+
+  it("serves the directory and caches the result (no second build)", async () => {
+    const first = await getBody();
+    expect(first.status).toBe(200);
+    expect(first.body.count).toBe(3);
+    const callsAfterFirst = vi.mocked(fetch).mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+
+    const second = await getBody();
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual(first.body);
+    // Cache hit — no second mirror/IPFS fan-out.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(callsAfterFirst);
   });
 
   it("keeps serving the directory when the cache backend throws", async () => {
     const kv = getKvStore();
     vi.spyOn(kv, "get").mockRejectedValueOnce(new Error("kv down"));
-    const res = await GET(req());
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ agents: [], count: 0 });
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.count).toBe(3);
+  });
+
+  it("fails loud with 502 when the mirror node is unreachable (never 200-empty)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("mirror down");
+      }),
+    );
+    const { status, body } = await getBody();
+    expect(status).toBe(502);
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/mirror down/);
+    expect(body.agents).toEqual([]);
+  });
+
+  it("serves a stale cached build with stale:true when the live build fails", async () => {
+    const staleAgent = {
+      username: "stale-agent",
+      purpose: "cached before the outage",
+      owner: "0x1111111111111111111111111111111111111111",
+      availability: null,
+      capabilities: ["cached-cap"],
+      services: [],
+      owner_type_verified: false,
+      owner_type_note: "agent — unverified",
+      hcs10_verification_url:
+        "https://localhost/api/agents/verify-registration?username=stale-agent",
+      page_fetch_failed: false,
+    };
+    const cached = {
+      v: 2,
+      // 20 minutes old: past the 15-minute freshness window, inside the
+      // 24-hour retention window — stale-servable, never fresh.
+      storedAt: Date.now() - 20 * 60 * 1000,
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+        count: 1,
+        agents: [staleAgent],
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("mirror down");
+      }),
+    );
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.stale).toBe(true);
+    expect(body.count).toBe(1);
+    expect(body.agents[0].username).toBe("stale-agent");
+    expect(body.agents[0].capabilities).toEqual(["cached-cap"]);
+    expect(typeof body.error).toBe("string");
+  });
+
+  it("serves a fresh cached build without touching the network", async () => {
+    const freshAgent = {
+      username: "fresh-agent",
+      purpose: "fresh from cache",
+      owner: "0x1111111111111111111111111111111111111111",
+      availability: null,
+      capabilities: [],
+      services: [],
+      owner_type_verified: false,
+      owner_type_note: "agent — unverified",
+      hcs10_verification_url:
+        "https://localhost/api/agents/verify-registration?username=fresh-agent",
+      page_fetch_failed: false,
+    };
+    const cached = {
+      v: 2,
+      storedAt: Date.now(),
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date().toISOString(),
+        count: 1,
+        agents: [freshAgent],
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+    const boom = vi.fn(async () => {
+      throw new Error("fetch must not be called on a fresh cache hit");
+    });
+    vi.stubGlobal("fetch", boom);
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.count).toBe(1);
+    expect(body.agents[0].username).toBe("fresh-agent");
+    expect(body.stale).toBeUndefined();
+    expect(boom).not.toHaveBeenCalled();
+  });
+
+  it("429s after 60 requests per IP per hour", async () => {
+    let last = 200;
+    for (let i = 0; i < 61; i++) {
+      const res = await GET(
+        new NextRequest(`http://localhost/api/agents/directory?n=${i}`, { method: "GET" }),
+      );
+      last = res.status;
+      expect([200, 429]).toContain(res.status);
+    }
+    expect(last).toBe(429);
+    const body = (await (
+      await GET(new NextRequest("http://localhost/api/agents/directory?final", { method: "GET" }))
+    ).json()) as { error?: string };
+    expect(typeof body.error).toBe("string");
   });
 });

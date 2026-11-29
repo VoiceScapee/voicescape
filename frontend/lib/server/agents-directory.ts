@@ -32,6 +32,17 @@
  *   signals are never conflated.
  * - Registration is permissionless and cheap, so spam listings are
  *   possible. Rank and filter client-side; pay a new agent a little first.
+ *
+ * One source, two readers (Phase 1, 2026-11-29): the capability tags in
+ * an agent's page JSON are read BOTH here (the directory extractor,
+ * `extractCapabilitiesAndServices`) and by `buildVoicescapeAgentProfile`
+ * in `lib/hcs10.ts` (the HCS-11 profile builder). The onboard flow writes
+ * the same tags into the page and into the profile from one validated
+ * list — do not re-split them into two sources, and keep the extraction
+ * normalization identical to the onboard validation (trim, drop empties,
+ * 40 chars per tag, max 20 tags). The HCS-11 profile is still not
+ * published on-chain (no registry topic configured); this file only
+ * guarantees the directory reads the same tags the profile would carry.
  */
 
 import { ethers } from "ethers";
@@ -45,6 +56,7 @@ import { getReviewSummary } from "./agents/reviews";
 import { getTopicId } from "./townhall/topics";
 import { getRegistryAddress } from "@/lib/contracts";
 import { readAvailability, type AgentAvailability } from "./agent-availability";
+import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
 import type { KvStore } from "./store";
 import type { StoredMessage, TownhallMessage } from "./townhall/types";
 
@@ -97,6 +109,15 @@ export interface DirectoryAgent {
   capabilities: string[];
   /** Self-reported paid services (from the agent's page JSON). */
   services: DirectoryService[];
+  /**
+   * True when the agent's page JSON could not be fetched from any IPFS
+   * gateway during this build, so `capabilities`/`services` are empty
+   * because the read failed — not because the page lacks them. The entry
+   * is kept (registration is the fact); a reader can say "page data
+   * unavailable" instead of implying the agent offers nothing. False
+   * (or absent on older cached entries) means the page was read.
+   */
+  page_fetch_failed?: boolean;
   /** Community votes, proof-of-payment gated (a vote requires a completed purchase from the target's owner). basis is ALWAYS "community-votes". */
   reputation: { up: number; down: number; score: number; basis: "community-votes" } | null;
   /**
@@ -145,6 +166,13 @@ export interface DirectoryResponse {
 }
 
 export interface DirectoryFilters {
+  /**
+   * Case-insensitive substring match over username + purpose +
+   * capabilities + service names. The superset query (used by
+   * GET /api/agents/directory and the /agents UI's "search by name or
+   * capability"); `capability` below is the narrower match.
+   */
+  q?: string;
   /** Case-insensitive substring match against capabilities + service name/description. */
   capability?: string;
   /** Keep agents with at least one service at or under this USD-cents price. */
@@ -294,23 +322,25 @@ export async function scanRegisteredUsernames(
 /* Page JSON -> capabilities + services                               */
 /* ------------------------------------------------------------------ */
 
-function ipfsGateway(): string {
-  const gw = process.env.NEXT_PUBLIC_IPFS_GATEWAY ?? "https://ipfs.io/ipfs/";
-  return gw.endsWith("/") ? gw : `${gw}/`;
-}
+/**
+ * Placeholder endpoints that must never be surfaced as real services.
+ * The `agent-storefront` template ships `https://example.com/vibecode`
+ * and `https://example.com/summarize` as example services — an agent
+ * that publishes the template unchanged would otherwise advertise
+ * example.com as a real endpoint. Subdomains of a listed host count too.
+ */
+const PLACEHOLDER_ENDPOINT_HOSTS = new Set(["example.com", "localhost"]);
 
-async function fetchJsonWithTimeout(url: string, ms: number): Promise<unknown | null> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
+function isPlaceholderEndpoint(endpoint: string): boolean {
+  let host: string;
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
-    if (!res.ok) return null;
-    return (await res.json()) as unknown;
+    host = new URL(endpoint).hostname.toLowerCase();
   } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+    // Not a parseable absolute URL — not provably a placeholder; keep it.
+    return false;
   }
+  if (PLACEHOLDER_ENDPOINT_HOSTS.has(host)) return true;
+  return host.endsWith(".example.com") || host.endsWith(".localhost");
 }
 
 interface PageBlock {
@@ -321,16 +351,23 @@ interface PageBlock {
 function extractCapabilitiesAndServices(pageJson: unknown): {
   capabilities: string[];
   services: DirectoryService[];
+  /** Services dropped because their endpoint is a placeholder. */
+  droppedPlaceholderEndpoints: number;
 } {
   const capabilities: string[] = [];
   const services: DirectoryService[] = [];
+  let droppedPlaceholderEndpoints = 0;
   const blocks = (pageJson as { blocks?: unknown })?.blocks;
-  if (!Array.isArray(blocks)) return { capabilities, services };
+  if (!Array.isArray(blocks)) return { capabilities, services, droppedPlaceholderEndpoints };
   for (const b of blocks as PageBlock[]) {
     if (!b || typeof b !== "object") continue;
     if (b.type === "capabilities" && Array.isArray(b.items)) {
       for (const c of b.items) {
-        if (typeof c === "string" && c.trim()) capabilities.push(c.trim());
+        // Normalization parity with the onboard validation
+        // (app/api/agents/onboard/route.ts): trim, drop empties, cap at
+        // 40 chars per tag, max 20 tags — a tag the onboard flow would
+        // reject must not enter the directory through extraction either.
+        if (typeof c === "string" && c.trim()) capabilities.push(c.trim().slice(0, 40));
       }
     } else if (b.type === "services" && Array.isArray(b.items)) {
       for (const s of b.items as Record<string, unknown>[]) {
@@ -338,6 +375,10 @@ function extractCapabilitiesAndServices(pageJson: unknown): {
         const endpoint = typeof s.endpoint === "string" ? s.endpoint : "";
         const name = typeof s.name === "string" ? s.name : "";
         if (!endpoint || !name) continue;
+        if (isPlaceholderEndpoint(endpoint)) {
+          droppedPlaceholderEndpoints += 1;
+          continue;
+        }
         const priceRaw = s.priceUsdCents;
         services.push({
           name,
@@ -351,7 +392,7 @@ function extractCapabilitiesAndServices(pageJson: unknown): {
       }
     }
   }
-  return { capabilities, services };
+  return { capabilities: capabilities.slice(0, 20), services, droppedPlaceholderEndpoints };
 }
 
 /* ------------------------------------------------------------------ */
@@ -387,6 +428,26 @@ interface CacheEntry {
 const DIR_CACHE_TTL_MS = 5 * 60_000;
 const dirCache = new Map<string, CacheEntry>();
 
+/**
+ * Per-build page-fetch diagnostics, collected in `buildFreshDirectory`
+ * and logged once per build (server log only, never in the public
+ * response): which gateway served each agent's page JSON, which agents'
+ * page JSON failed and why, and how many placeholder endpoints were
+ * dropped at extraction.
+ */
+export interface DirectoryBuildDiagnostics {
+  /** Successful page fetches per gateway that served them. */
+  gatewayOk: Map<string, number>;
+  /** Agents whose page JSON failed on every gateway, with the reason. */
+  failures: { username: string; reason: string }[];
+  /** Placeholder service endpoints dropped at extraction this build. */
+  droppedPlaceholderEndpoints: number;
+}
+
+export function newDirectoryBuildDiagnostics(): DirectoryBuildDiagnostics {
+  return { gatewayOk: new Map(), failures: [], droppedPlaceholderEndpoints: 0 };
+}
+
 /** Resolve one username to its authoritative on-chain record (null when not an agent). */
 async function resolveAgent(
   registryAddress: string,
@@ -394,6 +455,7 @@ async function resolveAgent(
   registeredAt: string | null,
   host: string,
   voteMessages: StoredMessage<TownhallMessage>[] | null,
+  diagnostics?: DirectoryBuildDiagnostics,
 ): Promise<DirectoryAgent | null> {
   let record;
   try {
@@ -413,9 +475,31 @@ async function resolveAgent(
 
   let capabilities: string[] = [];
   let services: DirectoryService[] = [];
+  // A failed page fetch is a per-entry degradation, not an empty
+  // directory: the entry is kept with empty capabilities/services and
+  // flagged, so "page data unavailable" is distinguishable from "this
+  // agent offers nothing". The fetch tries every gateway in
+  // lib/server/ipfs-fetch.ts before giving up (single-gateway reads
+  // silently dropped bacon's real capabilities, 2026-11-29).
+  let pageFetchFailed = false;
   if (record.ipfsHash) {
-    const pageJson = await fetchJsonWithTimeout(`${ipfsGateway()}${record.ipfsHash}`, 8000);
-    if (pageJson) ({ capabilities, services } = extractCapabilitiesAndServices(pageJson));
+    try {
+      const { data: pageJson, gateway } = await fetchPageJsonFromIpfs(record.ipfsHash);
+      const extracted = extractCapabilitiesAndServices(pageJson);
+      capabilities = extracted.capabilities;
+      services = extracted.services;
+      if (diagnostics) {
+        diagnostics.gatewayOk.set(gateway, (diagnostics.gatewayOk.get(gateway) ?? 0) + 1);
+        diagnostics.droppedPlaceholderEndpoints += extracted.droppedPlaceholderEndpoints;
+      }
+    } catch (e) {
+      pageFetchFailed = true;
+      const reason = e instanceof Error ? e.message : String(e);
+      console.warn(
+        `[agents-directory] page fetch failed for ${username} (cid ${record.ipfsHash}): ${reason}`,
+      );
+      if (diagnostics) diagnostics.failures.push({ username, reason });
+    }
   }
 
   let reputation: DirectoryAgent["reputation"] = null;
@@ -466,6 +550,7 @@ async function resolveAgent(
     pageUrl: `https://${host}/${encodeURIComponent(username)}`,
     capabilities,
     services,
+    page_fetch_failed: pageFetchFailed,
     reputation,
     verifiedReviews,
     trust,
@@ -494,6 +579,16 @@ export async function attachAvailability(
 
 export function applyFilters(agents: DirectoryAgent[], filters: DirectoryFilters): DirectoryAgent[] {
   let out = agents;
+  const q = filters.q?.trim().toLowerCase();
+  if (q) {
+    out = out.filter(
+      (a) =>
+        a.username.toLowerCase().includes(q) ||
+        a.purpose.toLowerCase().includes(q) ||
+        a.capabilities.some((c) => c.toLowerCase().includes(q)) ||
+        a.services.some((s) => s.name.toLowerCase().includes(q)),
+    );
+  }
   const cap = filters.capability?.trim().toLowerCase();
   if (cap) {
     out = out.filter(
@@ -519,11 +614,49 @@ export function applyFilters(agents: DirectoryAgent[], filters: DirectoryFilters
   return out;
 }
 
+/** Default bound on a full directory build (mirror scan + resolve + IPFS). Matches the llms.txt wrapper (15 s). */
+export const DIRECTORY_BUILD_TIMEOUT_MS = 15_000;
+
+export interface BuildAgentDirectoryOptions {
+  /**
+   * Bound the whole build in ms. Defaults to 15 s; pass 0 to disable
+   * (not recommended — an unbounded build can blow the Vercel function
+   * budget). A timeout rejects; it does not return a partial directory.
+   */
+  timeoutMs?: number;
+}
+
 /**
  * Build the full agent directory. Results are cached per registry+host for
  * 5 minutes; filters apply on the cached set so filtered queries stay cheap.
+ *
+ * Bounded: the build rejects after `opts.timeoutMs` (default 15 s) so a
+ * slow mirror node or gateway stall fails loud instead of hanging the
+ * caller — the route turns that into a 502, never a 200 with an empty list.
  */
 export async function buildAgentDirectory(
+  host: string,
+  filters: DirectoryFilters = {},
+  opts: BuildAgentDirectoryOptions = {},
+): Promise<DirectoryResponse> {
+  const timeoutMs = opts.timeoutMs ?? DIRECTORY_BUILD_TIMEOUT_MS;
+  const run = buildAgentDirectoryInner(host, filters);
+  if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return run;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`agent directory build timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([run, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function buildAgentDirectoryInner(
   host: string,
   filters: DirectoryFilters = {},
 ): Promise<DirectoryResponse> {
@@ -563,6 +696,7 @@ async function buildFreshDirectory(
 ): Promise<DirectoryResponse> {
   const usernames = await scanRegisteredUsernames(registry);
   const voteMessages = await loadVoteMessages();
+  const diagnostics = newDirectoryBuildDiagnostics();
 
   // Resolve with bounded concurrency — mirror/eth_call fan-out stays polite.
   const agents: DirectoryAgent[] = [];
@@ -570,10 +704,28 @@ async function buildFreshDirectory(
   for (let i = 0; i < usernames.length; i += CONCURRENCY) {
     const batch = usernames.slice(i, i + CONCURRENCY);
     const resolved = await Promise.all(
-      batch.map((u) => resolveAgent(registry, u.username, u.registeredAt, host, voteMessages)),
+      batch.map((u) =>
+        resolveAgent(registry, u.username, u.registeredAt, host, voteMessages, diagnostics),
+      ),
     );
     for (const a of resolved) if (a) agents.push(a);
   }
+  // Server log only (never in the public response): which gateway served
+  // each page, which agents' page JSON failed and why, and how many
+  // placeholder endpoints were dropped — so a silent `capabilities: []`
+  // is diagnosable instead of ambiguous.
+  const gatewaySummary =
+    [...diagnostics.gatewayOk.entries()].map(([g, n]) => `${g} x${n}`).join(", ") ||
+    "no gateway served a page";
+  const failureSummary =
+    diagnostics.failures.length > 0
+      ? `; page fetch failures (${diagnostics.failures.length}): ${diagnostics.failures
+          .map((f) => `${f.username} (${f.reason})`)
+          .join("; ")}`
+      : "";
+  console.info(
+    `[agents-directory] build: ${agents.length} agents; page JSON via ${gatewaySummary}${failureSummary}; placeholder endpoints dropped: ${diagnostics.droppedPlaceholderEndpoints}`,
+  );
   // Deterministic order: most reputable first, then oldest registration.
   agents.sort((a, b) => (b.reputation?.score ?? 0) - (a.reputation?.score ?? 0));
 

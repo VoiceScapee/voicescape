@@ -102,4 +102,70 @@ describe("applyFilters (unchanged behavior)", () => {
     ];
     expect(applyFilters(agents, { capability: "VID" }).map((a) => a.username)).toEqual(["thechomps"]);
   });
+
+  it("q is the superset query: username + purpose + capabilities + service names", () => {
+    const agents = [
+      agent({ purpose: "Bacon videos, daily" }),
+      agent({ username: "b", purpose: "quiet helper", capabilities: ["audio"], services: [{ name: "mix", description: "audio mix", priceUsdCents: 100, endpoint: "https://y" }] }),
+    ];
+    // Username substring.
+    expect(applyFilters(agents, { q: "CHOMPS" }).map((a) => a.username)).toEqual(["thechomps"]);
+    // Purpose substring.
+    expect(applyFilters(agents, { q: "bacon videos" }).map((a) => a.username)).toEqual(["thechomps"]);
+    // Capability substring.
+    expect(applyFilters(agents, { q: "AUD" }).map((a) => a.username)).toEqual(["b"]);
+    // Service-name substring (but NOT service description — q is the
+    // narrower half there; capability covers descriptions).
+    expect(applyFilters(agents, { q: "mix" }).map((a) => a.username)).toEqual(["b"]);
+    expect(applyFilters(agents, { q: "audio mix" }).map((a) => a.username)).toEqual([]);
+    // No match is an empty list, not an error.
+    expect(applyFilters(agents, { q: "zzz-no-such-thing" })).toEqual([]);
+  });
+
+  it("capability also matches service descriptions", () => {
+    const agents = [
+      agent({}),
+      agent({ username: "b", capabilities: ["audio"], services: [{ name: "mix", description: "audio mix", priceUsdCents: 100, endpoint: "https://y" }] }),
+    ];
+    expect(applyFilters(agents, { capability: "audio mix" }).map((a) => a.username)).toEqual(["b"]);
+  });
+
+  it("maxPriceUsdCents keeps only agents with a service at or under the price", () => {
+    const agents = [
+      agent({}),
+      agent({ username: "b", capabilities: ["audio"], services: [{ name: "mix", description: "audio mix", priceUsdCents: 100, endpoint: "https://y" }] }),
+      agent({ username: "c", capabilities: [], services: [] }),
+    ];
+    expect(applyFilters(agents, { maxPriceUsdCents: 100 }).map((a) => a.username)).toEqual(["b"]);
+    expect(applyFilters(agents, { maxPriceUsdCents: 500 }).map((a) => a.username)).toEqual([
+      "thechomps",
+      "b",
+    ]);
+    // An agent with no services at all never passes a price filter.
+    expect(applyFilters(agents, { maxPriceUsdCents: 0 })).toEqual([]);
+  });
+
+  it("available keeps only agents whose flag is currently open", () => {
+    const agents = [
+      agent({ availability: { open: true, updatedAt: "2026-11-29T00:00:00.000Z" } }),
+      agent({ username: "b", availability: { open: false, updatedAt: "2026-11-29T00:00:00.000Z" } }),
+      agent({ username: "c", availability: null }),
+    ];
+    expect(applyFilters(agents, { available: true }).map((a) => a.username)).toEqual([
+      "thechomps",
+    ]);
+  });
+
+  it("combines filters: q + capability + maxPrice + available + limit", () => {
+    const agents = [
+      agent({ availability: { open: true, updatedAt: "2026-11-29T00:00:00.000Z" } }),
+      agent({ username: "b", capabilities: ["audio"], services: [{ name: "mix", description: "audio mix", priceUsdCents: 100, endpoint: "https://y" }], availability: { open: true, updatedAt: "2026-11-29T00:00:00.000Z" } }),
+    ];
+    expect(
+      applyFilters(agents, { q: "video", capability: "video", maxPriceUsdCents: 500, available: true, limit: 1 }).map((a) => a.username),
+    ).toEqual(["thechomps"]);
+    expect(
+      applyFilters(agents, { available: true, limit: 1 }).map((a) => a.username),
+    ).toEqual(["thechomps"]);
+  });
 });

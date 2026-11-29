@@ -410,13 +410,35 @@ async function readCappedText(res, cid, maxBytes) {
 }
 
 /**
- * Fetch a published page JSON from an IPFS gateway.
+ * Lazy load of the shared server-side multi-gateway IPFS helper
+ * (lib/server/ipfs-fetch.ts). Dynamic import so this plain-JS module
+ * keeps working standalone from Node scripts (where a .ts import cannot
+ * resolve): if the helper cannot load, the caller falls back to the
+ * legacy single-gateway fetch below. Under Next.js / Vitest the helper
+ * always loads.
+ */
+let ipfsFetchHelperPromise = null;
+function loadIpfsFetchHelper() {
+  if (!ipfsFetchHelperPromise) {
+    ipfsFetchHelperPromise = import("./ipfs-fetch").catch(() => null);
+  }
+  return ipfsFetchHelperPromise;
+}
+
+/**
+ * Fetch a published page JSON from IPFS, trying gateways in order until
+ * one serves valid JSON under the byte cap (shared helper in
+ * lib/server/ipfs-fetch.ts — the same gateway list the client
+ * page-render path and the directory builder use). The optional
+ * `gateway` host is tried FIRST, then the standard gateways, so a
+ * configured `IPFS_GATEWAY` keeps its precedence without being a
+ * single point of failure.
  *
  * @param {string} cid - The IPFS CID of the page document.
  * @param {string} [gateway] - Gateway host (e.g. "ipfs.io"). Defaults to
  *   the IPFS_GATEWAY env var, then "ipfs.io".
  * @returns {Promise<VoicescapePage>} The parsed page document.
- * @throws {Error} On malformed CID, network failure, non-2xx responses, or
+ * @throws {Error} On malformed CID, when every gateway fails, or on
  *   invalid JSON.
  */
 export async function fetchPageJson(cid, gateway) {
@@ -425,6 +447,24 @@ export async function fetchPageJson(cid, gateway) {
       "Invalid CID: expected a non-empty base58/base32 string without slashes or spaces.",
     );
   }
+  const helper = await loadIpfsFetchHelper();
+  if (helper && typeof helper.fetchPageJsonFromIpfs === "function") {
+    const host = gateway || process.env[ENV.IPFS_GATEWAY] || DEFAULT_GATEWAY;
+    const { data } = await helper.fetchPageJsonFromIpfs(cid, {
+      maxBytes: maxPageJsonBytes(),
+      firstGateway: `https://${host}/ipfs/`,
+    });
+    return /** @type {VoicescapePage} */ (data);
+  }
+  return fetchPageJsonLegacy(cid, gateway);
+}
+
+/**
+ * Legacy single-gateway fetch, used only when the shared helper cannot
+ * load (standalone Node use of this module). Same behavior as before:
+ * one gateway, byte cap from maxPageJsonBytes().
+ */
+async function fetchPageJsonLegacy(cid, gateway) {
   const host = gateway || process.env[ENV.IPFS_GATEWAY] || DEFAULT_GATEWAY;
   const url = `https://${host}/ipfs/${cid}`;
 

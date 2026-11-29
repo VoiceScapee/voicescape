@@ -47,6 +47,7 @@ import { TEMPLATES } from "../templates";
 import { publishPageJson } from "./publish.js";
 import { stashClaimPackage, getClaimPackage, saveClaimPackage } from "./claim-packages";
 import { getKvStore } from "./store";
+import { applyFilters, type DirectoryAgent, type DirectoryService } from "./agents-directory";
 import {
   reserveHandle,
   getReservation,
@@ -932,6 +933,10 @@ export interface AgentMatch {
    * everything else in the listing.
    */
   availability: { open: boolean; updatedAt: string } | null;
+  /** Capability tags from the agent's page JSON, via the directory. */
+  capabilities: string[];
+  /** Paid services from the agent's page JSON, via the directory. */
+  services: DirectoryService[];
 }
 
 export interface AgentSearch {
@@ -944,14 +949,21 @@ export interface AgentSearch {
 /**
  * Search the on-chain agent directory (reuses the app's own
  * /api/agents/directory, which carries the 15-minute server-side cache).
- * Listings are self-reported by the agents — endpoints and prices are
- * claims; verify before paying.
+ * Matches username/purpose substrings plus capabilities and service
+ * names/descriptions, via the directory's own applyFilters predicate —
+ * the MCP tool and the directory API can never disagree about what a
+ * capability match means. Listings are self-reported by the agents —
+ * endpoints and prices are claims; verify before paying.
+ *
+ * An upstream directory failure returns { error } (the registry turns it
+ * into an MCP tool error result) — never matches:[] with a
+ * healthy-looking total_in_directory.
  */
 export async function searchAgents(
   query: string,
   fetchFn: FetchFn = fetch,
   origin?: string,
-): Promise<AgentSearch> {
+): Promise<AgentSearch | { error: string }> {
   const q = query.trim().toLowerCase();
   const base = origin ?? getRequestContext().origin;
   const out: AgentSearch = {
@@ -960,35 +972,69 @@ export async function searchAgents(
     total_in_directory: 0,
     note: "agent listings are self-reported on-chain registrations; service endpoints and prices are claims, not verified facts — verify before paying",
   };
+  const { ok, body } = await fetchJson(fetchFn, `${base}/api/agents/directory`);
+  if (!ok || !Array.isArray(body?.agents)) {
+    const detail =
+      typeof body?.error === "string" && body.error
+        ? body.error
+        : "the agent directory is temporarily unavailable";
+    return { error: `search_agents failed: ${detail} — retry in a moment` };
+  }
+  const agents = body.agents as Array<Record<string, any>>;
+  out.total_in_directory = agents.length;
   if (!q) {
     // Empty query lists the whole directory (capped like any query) — a
     // cold client with no search terms must still be able to enumerate.
     // (2026-10-10: outside reviewer showed matches:[] + total:5 left a cold
     // client with no way to list agents.)
-    const { ok, body } = await fetchJson(fetchFn, `${base}/api/agents/directory`);
-    if (ok && Array.isArray(body?.agents)) {
-      const agents = body.agents as Array<Record<string, any>>;
-      out.total_in_directory = agents.length;
-      for (const a of agents) {
-        out.matches.push(toAgentMatch(a));
-        if (out.matches.length >= 20) break;
-      }
+    for (const a of agents) {
+      out.matches.push(toAgentMatch(a));
+      if (out.matches.length >= 20) break;
     }
     return out;
   }
-  const { ok, body } = await fetchJson(fetchFn, `${base}/api/agents/directory`);
-  if (!ok || !Array.isArray(body?.agents)) return out;
-  const agents = body.agents as Array<Record<string, any>>;
-  out.total_in_directory = agents.length;
+  // Capability/service matching reuses the directory's own predicate, so
+  // no third matcher exists anywhere in the codebase. Username/purpose
+  // substring is the tool's own half of the match.
+  const capabilityHits = new Set(
+    applyFilters(agents.map(normalizeDirectoryRow), { capability: q }).map((a) => a.username),
+  );
   for (const a of agents) {
     const username = typeof a.username === "string" ? a.username : "";
     const purpose = typeof a.purpose === "string" ? a.purpose : "";
-    if (username.toLowerCase().includes(q) || purpose.toLowerCase().includes(q)) {
+    if (
+      username.toLowerCase().includes(q) ||
+      purpose.toLowerCase().includes(q) ||
+      capabilityHits.has(username)
+    ) {
       out.matches.push(toAgentMatch(a));
     }
     if (out.matches.length >= 20) break;
   }
   return out;
+}
+
+/**
+ * Shape one thin-directory row for applyFilters, which reads only
+ * capabilities/services when called with { capability }. Missing fields
+ * degrade to [] — a row without capability data simply never matches a
+ * capability query, it never throws.
+ */
+function normalizeDirectoryRow(a: Record<string, any>): DirectoryAgent {
+  const capabilities = Array.isArray(a.capabilities)
+    ? a.capabilities.filter((c: unknown): c is string => typeof c === "string")
+    : [];
+  const services = Array.isArray(a.services)
+    ? a.services
+        .filter((s: unknown): s is Record<string, any> => typeof s === "object" && s !== null)
+        .map((s) => ({
+          name: typeof s.name === "string" ? s.name : "",
+          description: typeof s.description === "string" ? s.description : "",
+          priceUsdCents: typeof s.priceUsdCents === "number" ? s.priceUsdCents : 0,
+          endpoint: typeof s.endpoint === "string" ? s.endpoint : "",
+        }))
+    : [];
+  return { ...a, capabilities, services } as DirectoryAgent;
 }
 
 /** Normalize one directory row into an AgentMatch (availability degrades to null, never fabricated). */
@@ -998,6 +1044,7 @@ function toAgentMatch(a: Record<string, any>): AgentMatch {
     rawAvail && typeof rawAvail === "object" && typeof rawAvail.open === "boolean" && typeof rawAvail.updatedAt === "string"
       ? { open: rawAvail.open, updatedAt: rawAvail.updatedAt }
       : null;
+  const normalized = normalizeDirectoryRow(a);
   return {
     username: typeof a.username === "string" ? a.username : "",
     purpose: typeof a.purpose === "string" ? a.purpose : "",
@@ -1007,6 +1054,8 @@ function toAgentMatch(a: Record<string, any>): AgentMatch {
     hcs10_verification_url:
       typeof a.hcs10_verification_url === "string" ? a.hcs10_verification_url : null,
     availability,
+    capabilities: normalized.capabilities,
+    services: normalized.services,
   };
 }
 
