@@ -1,0 +1,229 @@
+/**
+ * Server-side multi-gateway IPFS page-JSON fetch (shared helper).
+ *
+ * One fetch implementation for every server-side read of page JSON:
+ * `lib/server/agents-directory.ts` (directory builder) and
+ * `lib/server/publish.js` (`fetchPageJson`) both use this. Do not add a
+ * third server-side IPFS fetch — extend this one.
+ *
+ * Gateway strategy — the same as the client page-render path
+ * (`lib/ipfs.ts`, `fetchPageJson`): try `NEXT_PUBLIC_IPFS_GATEWAY`
+ * first, then `cloudflare-ipfs.com`, then `gateway.pinata.cloud`.
+ * `ipfs.io` rate-limits aggressively from shared egress (seen from this
+ * VM; Vercel egress is the same class of problem), so a single-gateway
+ * read silently fails where the three-gateway read succeeds. That was
+ * the directory bug: the old single-gateway fetch returned null on any
+ * failure and the directory surfaced `capabilities: []` for agents whose
+ * page JSON really does carry capability tags (bacon, 2026-11-29).
+ *
+ * Per-gateway timeout: 15 s, matching the client path
+ * (`IPFS_GATEWAY_TIMEOUT_MS` in `lib/ipfs.ts`). Body cap: 1 MB,
+ * matching the pin cap (`DEFAULT_MAX_PAGE_JSON_BYTES` in
+ * `lib/server/publish.js` / `MAX_PAGE_JSON_BYTES` in `lib/ipfs.ts`) —
+ * the server never pins a page larger than this, so a gateway serving
+ * more is bogus or abused.
+ *
+ * Server-only: this module runs in Node (route handlers, MCP tools).
+ * The browser path stays in `lib/ipfs.ts` — do not import this there.
+ */
+
+/** Max page-JSON body we will read from a gateway: 1 MB. */
+export const MAX_IPFS_PAGE_JSON_BYTES = 1 * 1024 * 1024;
+
+/** Per-gateway timeout: a stalled gateway must never hang the caller. */
+export const IPFS_FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * Gateway URL prefixes (each ending in "/"), in try order. The first
+ * entry honors `NEXT_PUBLIC_IPFS_GATEWAY`; the other two are the same
+ * public fallbacks the client page-render path uses. Duplicates are
+ * removed so a configured gateway equal to a fallback is tried once.
+ */
+export function ipfsGateways(): string[] {
+  const configured = process.env.NEXT_PUBLIC_IPFS_GATEWAY ?? "https://ipfs.io/ipfs/";
+  const list = [
+    configured,
+    "https://cloudflare-ipfs.com/ipfs/",
+    "https://gateway.pinata.cloud/ipfs/",
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const g of list) {
+    const gw = g.endsWith("/") ? g : `${g}/`;
+    if (seen.has(gw)) continue;
+    seen.add(gw);
+    out.push(gw);
+  }
+  return out;
+}
+
+export interface IpfsFetchAttempt {
+  /** Gateway URL prefix that was tried. */
+  gateway: string;
+  ok: boolean;
+  /** Why this gateway failed (absent on success). */
+  error?: string;
+}
+
+export interface IpfsFetchResult {
+  /** The parsed page JSON. */
+  data: unknown;
+  /** The gateway that served it. */
+  gateway: string;
+  /** One entry per gateway tried, in order (for server-log diagnostics). */
+  attempts: IpfsFetchAttempt[];
+}
+
+export interface FetchPageJsonFromIpfsOptions {
+  /** Hard byte cap on the response body. Defaults to 1 MB. */
+  maxBytes?: number;
+  /** Per-gateway timeout in ms. Defaults to 15 s. */
+  timeoutMs?: number;
+  /**
+   * Full gateway URL prefix (with trailing slash) to try FIRST, ahead of
+   * the default list — e.g. a caller-supplied `IPFS_GATEWAY` host.
+   * The default gateways are still tried after it.
+   */
+  firstGateway?: string;
+}
+
+/**
+ * Read a gateway response body with a hard byte cap. Prefers a streaming
+ * read so an oversize body is abandoned mid-stream; falls back to
+ * `text()` with a post-read length check, then to `json()` for fetch
+ * implementations without a body stream (test doubles). Throws when the
+ * cap is exceeded.
+ */
+async function readCappedText(res: Response, cid: string, maxBytes: number): Promise<string> {
+  const declared = res.headers?.get?.("content-length");
+  if (declared != null) {
+    const n = Number(declared);
+    if (Number.isFinite(n) && n > maxBytes) {
+      throw new Error(`IPFS response too large (${n} bytes; max ${maxBytes}) for ${cid}`);
+    }
+  }
+  const stream = (res as Response & { body?: ReadableStream<Uint8Array> | null }).body;
+  if (stream && typeof stream.getReader === "function") {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            throw new Error(`IPFS response too large (over ${maxBytes} bytes) for ${cid}`);
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* already closed — ignore */
+      }
+    }
+    const all = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      all.set(c, off);
+      off += c.byteLength;
+    }
+    return new TextDecoder().decode(all);
+  }
+  if (typeof res.text === "function") {
+    const text = await res.text();
+    if (new TextEncoder().encode(text).length > maxBytes) {
+      throw new Error(`IPFS response too large (over ${maxBytes} bytes) for ${cid}`);
+    }
+    return text;
+  }
+  if (typeof (res as Response & { json?: unknown }).json === "function") {
+    const data = await (res as unknown as { json: () => Promise<unknown> }).json();
+    const text = JSON.stringify(data);
+    if (new TextEncoder().encode(text).length > maxBytes) {
+      throw new Error(`IPFS response too large (over ${maxBytes} bytes) for ${cid}`);
+    }
+    return text;
+  }
+  throw new Error(`IPFS gateway response for ${cid} has no readable body`);
+}
+
+/**
+ * Fetch and parse page JSON for a CID, trying each gateway in order
+ * until one serves valid JSON under the byte cap. Throws the last
+ * gateway's error when every gateway fails — the caller decides whether
+ * that is fatal or a per-entry degradation (the directory treats it as
+ * a per-entry `page_fetch_failed`, never as an empty directory).
+ */
+export async function fetchPageJsonFromIpfs(
+  cid: string,
+  options: FetchPageJsonFromIpfsOptions = {},
+): Promise<IpfsFetchResult> {
+  const maxBytes = options.maxBytes ?? MAX_IPFS_PAGE_JSON_BYTES;
+  const timeoutMs = options.timeoutMs ?? IPFS_FETCH_TIMEOUT_MS;
+  const gateways = options.firstGateway
+    ? [
+        options.firstGateway.endsWith("/") ? options.firstGateway : `${options.firstGateway}/`,
+        ...ipfsGateways(),
+      ].filter((g, i, arr) => arr.indexOf(g) === i)
+    : ipfsGateways();
+
+  const attempts: IpfsFetchAttempt[] = [];
+  let lastError: Error | null = null;
+  for (const gw of gateways) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${gw}${cid}`, {
+        signal: ctrl.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        lastError = new Error(`IPFS fetch failed (HTTP ${res.status}) for ${cid} via ${gw}`);
+        attempts.push({ gateway: gw, ok: false, error: lastError.message });
+        continue;
+      }
+      // Bounded read: an oversize body is skipped like any other gateway
+      // failure; the next gateway is tried.
+      const text = await readCappedText(res, cid, maxBytes);
+      // An empty body is not a page — skip the gateway like any other
+      // failure (a consumed/empty stream must never be served as JSON).
+      if (!text.trim()) {
+        lastError = new Error(`IPFS gateway returned an empty body for ${cid} via ${gw}`);
+        attempts.push({ gateway: gw, ok: false, error: lastError.message });
+        continue;
+      }
+      // Gateway returned HTML (error page) instead of JSON — try next.
+      if (text.trimStart().startsWith("<")) {
+        lastError = new Error(`IPFS gateway returned HTML for ${cid} via ${gw}`);
+        attempts.push({ gateway: gw, ok: false, error: lastError.message });
+        continue;
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        lastError = new Error(`IPFS gateway returned invalid JSON for ${cid} via ${gw}`);
+        attempts.push({ gateway: gw, ok: false, error: lastError.message });
+        continue;
+      }
+      attempts.push({ gateway: gw, ok: true });
+      return { data, gateway: gw, attempts };
+    } catch (e) {
+      lastError =
+        e instanceof DOMException && e.name === "AbortError"
+          ? new Error(`IPFS gateway timed out after ${timeoutMs / 1000}s for ${cid} via ${gw}`)
+          : e instanceof Error
+            ? e
+            : new Error(String(e));
+      attempts.push({ gateway: gw, ok: false, error: lastError.message });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError ?? new Error(`IPFS fetch failed for ${cid}`);
+}

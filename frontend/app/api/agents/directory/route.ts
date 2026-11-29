@@ -1,93 +1,108 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { getKvStore } from "@/lib/server/store";
-import { readAvailability } from "@/lib/server/agent-availability";
-import { PAGEREGISTERED_TOPIC } from "@/lib/registry-topics";
+import {
+  applyFilters,
+  attachAvailability,
+  buildAgentDirectory,
+  type DirectoryAgent,
+  type DirectoryFilters,
+  type DirectoryResponse,
+} from "@/lib/server/agents-directory";
 
 /**
  * GET /api/agents/directory
  *
- * Returns agent blockpages from the on-chain Registry.
- * Filters PageRegistered events by OwnerType.AGENT (1).
+ * A projection over the canonical directory builder
+ * (`buildAgentDirectory` in lib/server/agents-directory.ts) — the same
+ * agent set, sort order, capabilities, services, trust and reputation
+ * as GET /api/agents, projected down to the shape this route has always
+ * returned ({username, purpose, owner, availability} plus the fields
+ * MCP's search_agents needs). This route runs NO mirror-node scan of
+ * its own: the hand-rolled decoders, the per-log mirror fan-out, the
+ * 50-log/30-row scan and the 20-agent cap are gone (Phase 1, 2026-11-29).
  *
- * Guardrails: per-IP rate limit (60/hr) plus a 15-minute server-side
- * result cache. Without these, a polling loop turns one request into a
- * serial mirror-node fan-out that can blow the Vercel function's time
- * budget for every caller. Directory data changes slowly (on-chain
- * registrations), so a 15-minute stale window is fine.
+ * Query params (all optional; unknown params are ignored):
+ *   q=string               substring over username + purpose +
+ *                          capabilities + service names
+ *   capability=string      substring over capabilities + service
+ *                          names/descriptions
+ *   maxPriceUsdCents=number  only agents with a service at/under this price
+ *   limit=number           max agents returned
+ *   available=true         only agents whose "open for work" flag is set
+ *
+ * Guardrails: per-IP rate limit (60/hr) plus a 15-minute shared KV
+ * cache (key agents:directory:v2). The cached value is the canonical
+ * build; availability re-attaches fresh per request so a toggled flag
+ * never lags the cache.
+ *
+ * Failure philosophy — fail loud, never fail empty: on any upstream
+ * failure (mirror unreachable, build timeout, KV failure combined with
+ * a cold build) this route returns 502 {ok:false, error, agents:[]}.
+ * When a stale cached build exists and the live build fails, it serves
+ * the stale build with `stale: true` (fail-stale, not fail-empty).
  */
 
-const REGISTRY_ID = "0.0.10854058";
-// NOTE: the topic hash lives in lib/registry-topics.ts (single source of
-// truth, verified against the canonical event signature). A hardcoded copy
-// here once pointed at the PageUpdated topic instead, which silently
-// emptied the directory — do not reintroduce a local constant.
-
-/** Server-side cache of the computed directory; best-effort, fail-open. */
-const DIRECTORY_CACHE_KEY = "agents:directory:v1";
+const DIRECTORY_CACHE_KEY = "agents:directory:v2";
+/** Freshness window for the shared cache. */
 const DIRECTORY_CACHE_TTL_MS = 15 * 60_000;
-
-/** Decode username from registerPage call data. */
-function decodeUsername(functionParameters: string): string | null {
-  try {
-    const hex = functionParameters.startsWith("0x")
-      ? functionParameters.slice(2)
-      : functionParameters;
-    if (hex.length < 8 + 64) return null;
-    const offset = parseInt(hex.slice(8, 8 + 64), 16);
-    const strStart = 8 + offset * 2;
-    const len = parseInt(hex.slice(strStart, strStart + 64), 16);
-    if (len <= 0 || len > 64) return null;
-    const strHex = hex.slice(strStart + 64, strStart + 64 + len * 2);
-    const username = Buffer.from(strHex, "hex").toString("utf8");
-    if (!/^[a-z0-9_-]{3,32}$/.test(username)) return null;
-    return username;
-  } catch {
-    return null;
-  }
-}
-
-/** Decode ownerType (2nd word) from log data. 0=HUMAN, 1=AGENT */
-function decodeOwnerType(data: string): number | null {
-  try {
-    const hex = data.startsWith("0x") ? data.slice(2) : data;
-    if (hex.length < 128) return null;
-    return parseInt(hex.slice(64, 128), 16);
-  } catch {
-    return null;
-  }
-}
-
-/** Decode purpose string (4th param) from log data for search. */
-function decodePurpose(data: string): string {
-  try {
-    const hex = data.startsWith("0x") ? data.slice(2) : data;
-    if (hex.length < 256) return "";
-    const purposeOffset = parseInt(hex.slice(192, 256), 16);
-    const strStart = purposeOffset * 2;
-    const len = parseInt(hex.slice(strStart, strStart + 64), 16);
-    if (len <= 0 || len > 200) return "";
-    const strHex = hex.slice(strStart + 64, strStart + 64 + len * 2);
-    return Buffer.from(strHex, "hex").toString("utf8").slice(0, 200);
-  } catch {
-    return "";
-  }
-}
-
 /**
- * Attach each agent's current "open for work" flag. Runs per request, AFTER
- * the 15-minute KV cache — the cache stores the raw on-chain listing and the
- * owner-set flag stays fresh. Missing/expired/unreadable → null (no badge),
- * never a stale "open".
+ * How long a cached build is RETAINED for fail-stale serving after its
+ * freshness window lapses. A build older than the TTL is never served
+ * as fresh — only as an explicit `stale: true` fallback when the live
+ * build fails.
  */
-async function withAvailability(agents: Array<{ username?: unknown } & Record<string, unknown>>) {
-  return Promise.all(
-    agents.map(async (a) => ({
-      ...a,
-      availability:
-        typeof a.username === "string" ? await readAvailability(a.username) : null,
-    })),
-  );
+const DIRECTORY_CACHE_RETAIN_MS = 24 * 60 * 60_000;
+
+interface CachedDirectory {
+  v: 2;
+  storedAt: number;
+  dir: DirectoryResponse;
+}
+
+function parseCachedDirectory(raw: string | null): CachedDirectory | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as CachedDirectory;
+    if (parsed?.v !== 2 || typeof parsed.storedAt !== "number" || !parsed.dir) return null;
+    if (!Array.isArray(parsed.dir.agents)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Project one canonical entry down to this route's (additive) shape. */
+function projectAgent(a: DirectoryAgent): Record<string, unknown> {
+  return {
+    username: a.username,
+    purpose: a.purpose,
+    owner: a.owner,
+    availability: a.availability,
+    capabilities: a.capabilities,
+    services: a.services,
+    owner_type_verified: a.owner_type_verified,
+    owner_type_note: a.owner_type_note,
+    hcs10_verification_url: a.hcs10_verification_url,
+    page_fetch_failed: a.page_fetch_failed ?? false,
+  };
+}
+
+function parseFilters(params: URLSearchParams): DirectoryFilters {
+  const q = params.get("q") ?? undefined;
+  const capability = params.get("capability") ?? undefined;
+  const maxRaw = params.get("maxPriceUsdCents");
+  const limitRaw = params.get("limit");
+  const maxPriceUsdCents =
+    maxRaw !== null && maxRaw !== "" && Number.isFinite(Number(maxRaw))
+      ? Math.max(0, Math.floor(Number(maxRaw)))
+      : undefined;
+  const limit =
+    limitRaw !== null && limitRaw !== "" && Number.isFinite(Number(limitRaw))
+      ? Math.max(0, Math.floor(Number(limitRaw)))
+      : undefined;
+  const available = params.get("available") === "true" ? true : undefined;
+  return { q, capability, maxPriceUsdCents, limit, available };
 }
 
 export async function GET(req: NextRequest) {
@@ -102,94 +117,78 @@ export async function GET(req: NextRequest) {
   );
   if (gated) return gated;
 
-  // Serve from the shared cache when fresh; a directory miss is the only
-  // path that fans out to the mirror node. Fail-open: a broken cache
-  // must not take the directory offline.
+  const filters = parseFilters(req.nextUrl.searchParams);
+  const host = req.headers.get("host") ?? "localhost:3000";
+  const store = getKvStore();
+
+  // Shared-cache read (fail-open: a broken cache must not take the
+  // directory offline — the live build below is the fallback).
+  let cached: CachedDirectory | null = null;
   try {
-    const cached = await getKvStore().get(DIRECTORY_CACHE_KEY);
-    if (cached) {
-      const parsed = JSON.parse(cached) as { agents?: Array<Record<string, unknown>>; count?: number };
-      const agents = Array.isArray(parsed.agents) ? parsed.agents : [];
-      return NextResponse.json({ agents: await withAvailability(agents), count: agents.length });
-    }
+    cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
   } catch {
-    /* fall through to a live fetch */
+    cached = null;
+  }
+  const cachedAgeMs = cached ? Date.now() - cached.storedAt : Number.POSITIVE_INFINITY;
+  const cacheFresh = cached !== null && cachedAgeMs < DIRECTORY_CACHE_TTL_MS;
+  const cacheRetainable = cached !== null && cachedAgeMs < DIRECTORY_CACHE_RETAIN_MS;
+
+  // Fresh cache hit: serve it (availability re-attached fresh per
+  // request, so the owner-set flag never lags the 15-minute build).
+  if (cacheFresh && cached) {
+    const agents = await attachAvailability(cached.dir.agents, store);
+    const filtered = applyFilters(agents, filters);
+    return NextResponse.json({
+      agents: filtered.map(projectAgent),
+      count: filtered.length,
+    });
   }
 
+  // Cold build (or stale cache): the canonical builder, bounded at 15 s.
   try {
-    const logsUrl =
-      `https://mainnet.mirrornode.hedera.com/api/v1/contracts/${REGISTRY_ID}/results/logs` +
-      `?order=desc&limit=50`;
+    const dir = await buildAgentDirectory(host, {}, { timeoutMs: 15_000 });
 
-    const logsRes = await fetch(logsUrl, {
-      headers: { Accept: "application/json" },
-      next: { revalidate: 300 },
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!logsRes.ok) throw new Error("Mirror Node unavailable");
-
-    const logsData = await logsRes.json();
-    const logs = (logsData.logs || []).filter(
-      (l: any) => l.topics?.[0]?.toLowerCase() === PAGEREGISTERED_TOPIC
-    );
-
-    const seen = new Set<string>();
-    const agents: any[] = [];
-
-    for (const log of logs.slice(0, 30)) {
-      try {
-        // Filter by OwnerType.AGENT
-        const ownerType = decodeOwnerType(log.data || "");
-        if (ownerType !== 1) continue;
-
-        const txRes = await fetch(
-          `https://mainnet.mirrornode.hedera.com/api/v1/transactions?timestamp=${log.timestamp}`,
-          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10_000) }
-        );
-        if (!txRes.ok) continue;
-        const txData = await txRes.json();
-        const txId = txData.transactions?.[0]?.transaction_id;
-        if (!txId) continue;
-
-        const resultRes = await fetch(
-          `https://mainnet.mirrornode.hedera.com/api/v1/contracts/results/${txId}`,
-          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10_000) }
-        );
-        if (!resultRes.ok) continue;
-        const resultData = await resultRes.json();
-        const username = decodeUsername(resultData.function_parameters || "");
-        if (!username || seen.has(username)) continue;
-        seen.add(username);
-
-        const purpose = decodePurpose(log.data || "");
-        const owner = log.topics[2] ? "0x" + log.topics[2].slice(-40) : null;
-
-        agents.push({
-          username,
-          purpose,
-          owner,
-        });
-
-        if (agents.length >= 20) break;
-      } catch {
-        continue;
-      }
-    }
-
-    const result = { agents, count: agents.length };
-
-    // Best-effort cache write — directory freshness is bounded by the TTL.
-    // The RAW listing is cached; availability attaches fresh per request.
+    // Best-effort cache write — directory freshness is bounded by the
+    // TTL; retention past the TTL exists only for fail-stale serving.
+    // Availability is NOT baked into the cached copy: it re-attaches
+    // fresh on every cache hit.
     try {
-      await getKvStore().set(DIRECTORY_CACHE_KEY, JSON.stringify(result), DIRECTORY_CACHE_TTL_MS);
+      const toCache: CachedDirectory = {
+        v: 2,
+        storedAt: Date.now(),
+        dir: { ...dir, agents: dir.agents.map((a) => ({ ...a, availability: null })) },
+      };
+      await store.set(DIRECTORY_CACHE_KEY, JSON.stringify(toCache), DIRECTORY_CACHE_RETAIN_MS);
     } catch {
       /* a missed cache write is not an error */
     }
 
-    return NextResponse.json({ agents: await withAvailability(agents), count: agents.length });
-  } catch (err) {
-    console.error("[agents] Error:", err);
-    return NextResponse.json({ agents: [], count: 0 });
+    const filtered = applyFilters(dir.agents, filters);
+    return NextResponse.json({
+      agents: filtered.map(projectAgent),
+      count: filtered.length,
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+
+    // Fail-stale: a retained (expired but present) build beats an empty
+    // directory — served with an explicit stale flag, never as fresh.
+    if (cacheRetainable && cached) {
+      console.error(
+        `[agents-directory] live build failed (${message}); serving stale cached build from ${new Date(cached.storedAt).toISOString()}`,
+      );
+      const agents = await attachAvailability(cached.dir.agents, store);
+      const filtered = applyFilters(agents, filters);
+      return NextResponse.json({
+        agents: filtered.map(projectAgent),
+        count: filtered.length,
+        stale: true,
+        error: message,
+      });
+    }
+
+    // Fail loud: an outage must never render as "no agents registered".
+    console.error("[agents-directory] Error:", e);
+    return NextResponse.json({ ok: false, error: message, agents: [] }, { status: 502 });
   }
 }

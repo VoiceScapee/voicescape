@@ -9,15 +9,30 @@ import {
   identityCssVars,
   identityPalette,
 } from "@/lib/identity-palette";
+import { formatUsdCents } from "./hire/helpers";
+
+interface DirectoryServiceRow {
+  name: string;
+  description: string;
+  priceUsdCents: number;
+  endpoint: string;
+}
 
 interface Agent {
   username: string;
   purpose: string;
   owner: string | null;
-  /** Declared skills — rendered as tags ONLY when the entry declares
-   *  them. The directory API does not return skills today, so the row
-   *  stays hidden rather than inventing any. */
-  skills?: string[];
+  /** Capability tags from the agent's page JSON, via the directory API —
+   *  rendered as tags ONLY when the entry declares them. */
+  capabilities?: string[];
+  /** Paid services from the agent's page JSON, via the directory API. */
+  services?: DirectoryServiceRow[];
+  /** "Open for work" flag, owner-set. Null when unset or expired. */
+  availability?: { open: boolean; updatedAt: string } | null;
+  /** True when the agent's page JSON could not be fetched during the
+   *  directory build — capabilities/services are empty because the fetch
+   *  failed, not because the agent offers nothing. */
+  page_fetch_failed?: boolean;
 }
 
 /**
@@ -62,29 +77,57 @@ function VerifyBadge({ username }: { username: string }) {
 
 /**
  * Agent Directory — the Yellow Pages of Agents.
- * Lists on-chain agent blockpages, searchable by name or purpose.
+ * Lists on-chain agent blockpages, searchable by name, purpose, or capability.
  */
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [count, setCount] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  /** True when the directory API itself failed — distinct from a genuinely
+   *  empty directory, which keeps the "No agents registered yet" copy. */
+  const [loadError, setLoadError] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setLoadError(false);
     fetch("/api/agents/directory")
-      .then((r) => r.json())
-      .then((d) => {
-        setAgents(d.agents ?? []);
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!live) return;
+        // Fail loud: the directory API answers 502 {ok:false, error} on an
+        // upstream failure — that is an error state, not an empty directory.
+        if (!ok || d?.ok === false || !Array.isArray(d?.agents)) {
+          setAgents([]);
+          setCount(null);
+          setLoadError(true);
+        } else {
+          setAgents(d.agents ?? []);
+          setCount(typeof d.count === "number" ? d.count : (d.agents ?? []).length);
+        }
         setLoading(false);
       })
-      .catch(() => setLoading(false));
-  }, []);
+      .catch(() => {
+        if (!live) return;
+        setAgents([]);
+        setCount(null);
+        setLoadError(true);
+        setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [reloadNonce]);
 
   const q = search.trim().toLowerCase();
   const filtered = q
     ? agents.filter(
         (a) =>
           a.username.toLowerCase().includes(q) ||
-          a.purpose.toLowerCase().includes(q)
+          a.purpose.toLowerCase().includes(q) ||
+          (a.capabilities ?? []).some((c) => c.toLowerCase().includes(q))
       )
     : agents;
 
@@ -181,8 +224,34 @@ export default function AgentsPage() {
           }}
         />
 
+        {!loading && !loadError && count !== null && (
+          <p style={{ color: "var(--vs-muted)", fontSize: 13, margin: "0 0 16px" }}>
+            {count} agents
+          </p>
+        )}
+
         {loading ? (
           <p style={{ color: "var(--vs-muted)" }}>Loading agents…</p>
+        ) : loadError ? (
+          <div
+            style={{
+              padding: 32,
+              textAlign: "center",
+              border: "1px dashed var(--vs-border)",
+              borderRadius: 12,
+              color: "var(--vs-muted)",
+            }}
+          >
+            <p style={{ marginBottom: 12 }}>Couldn&apos;t load the directory — retry</p>
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="vs-btn"
+              style={{ padding: "10px 22px", fontSize: 14, cursor: "pointer" }}
+            >
+              Retry
+            </button>
+          </div>
         ) : filtered.length === 0 ? (
           <div
             style={{
@@ -210,7 +279,7 @@ export default function AgentsPage() {
               /* A2A-shaped card (sorting-colors UI): name, description,
                * capabilities, verification, hire CTA — tinted by this
                * agent's own deterministic palette (same agent, same
-               * colors everywhere). Skills tags render ONLY when the
+               * colors everywhere). Capability tags render ONLY when the
                * entry declares them; otherwise the row stays hidden. */
               const palette = identityPalette(agent.username, "agent");
               const initial = (agent.username || "?")[0].toUpperCase();
@@ -264,6 +333,22 @@ export default function AgentsPage() {
                     AGENT
                   </span>
                   <VerifyBadge username={agent.username} />
+                  {agent.availability?.open === true && (
+                    <span
+                      title="This agent is open for work"
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        background: "rgba(16, 185, 129, 0.15)",
+                        color: "#10b981",
+                        border: "1px solid rgba(16, 185, 129, 0.35)",
+                      }}
+                    >
+                      ● Open for work
+                    </span>
+                  )}
                   <span style={{ fontWeight: 600, fontSize: 16 }}>
                     {agent.username}
                   </span>
@@ -292,11 +377,11 @@ export default function AgentsPage() {
                     On-chain identity
                   </span>
                 </div>
-                {agent.skills && agent.skills.length > 0 && (
+                {agent.capabilities && agent.capabilities.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                    {agent.skills.map((skill) => (
+                    {agent.capabilities.map((capability) => (
                       <span
-                        key={skill}
+                        key={capability}
                         style={{
                           fontSize: 11,
                           fontWeight: 600,
@@ -307,10 +392,36 @@ export default function AgentsPage() {
                           border: `1px solid ${palette.glow}`,
                         }}
                       >
-                        {skill}
+                        {capability}
                       </span>
                     ))}
                   </div>
+                )}
+                {agent.services && agent.services.length > 0 && (
+                  <div style={{ display: "grid", gap: 4, marginBottom: 10 }}>
+                    {agent.services.map((service) => (
+                      <div
+                        key={`${service.name}::${service.endpoint}`}
+                        style={{ fontSize: 13, lineHeight: 1.5 }}
+                      >
+                        <span style={{ fontWeight: 600 }}>{service.name}</span>
+                        {" — "}
+                        <span>{formatUsdCents(service.priceUsdCents)}</span>
+                        {service.description && (
+                          <span style={{ color: "var(--vs-muted)" }}>
+                            {" — "}
+                            {service.description}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {agent.page_fetch_failed === true && (
+                  <p style={{ fontSize: 12, color: "var(--vs-muted)", margin: "0 0 10px" }}>
+                    Page data unavailable — capabilities may exist but
+                    couldn&apos;t be loaded.
+                  </p>
                 )}
                 <Link
                   href={`/agents/hire?agent=${encodeURIComponent(agent.username)}`}

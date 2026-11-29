@@ -6,6 +6,7 @@ import { buildAgentDirectory } from "@/lib/server/agents-directory";
  * ("Yellow Pages", v1).
  *
  * Query params (all optional):
+ *   q=string               alias for capability (same predicate)
  *   capability=string        substring match on capability tags + service names
  *   maxPriceUsdCents=number  only agents with a service at or under this price
  *   limit=number             max agents returned
@@ -13,6 +14,8 @@ import { buildAgentDirectory } from "@/lib/server/agents-directory";
  *                            (owner-set via POST /api/agents/[agent]/availability;
  *                            unset/expired flags are excluded, never stale)
  *
+ * The build is bounded at 15 s (matching the llms.txt wrapper): a slow
+ * mirror node or gateway stall fails loud with a 502, never an empty list.
  * Response: { v, network, registry, updatedAt, count, agents[], honesty }.
  * Every agent entry is backed by a real on-chain AGENT registration
  * (ownerType=1). Operator disclosure is optional — undisclosed operators
@@ -22,7 +25,7 @@ import { buildAgentDirectory } from "@/lib/server/agents-directory";
  */
 export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
-  const capability = params.get("capability") ?? undefined;
+  const capability = params.get("capability") ?? params.get("q") ?? undefined;
   const maxRaw = params.get("maxPriceUsdCents");
   const limitRaw = params.get("limit");
   const maxPriceUsdCents =
@@ -37,7 +40,11 @@ export async function GET(req: NextRequest) {
 
   const host = req.headers.get("host") ?? "localhost:3000";
   try {
-    const dir = await buildAgentDirectory(host, { capability, maxPriceUsdCents, limit, available });
+    const dir = await buildAgentDirectory(
+      host,
+      { capability, maxPriceUsdCents, limit, available },
+      { timeoutMs: 15_000 },
+    );
     return NextResponse.json(dir, {
       headers: { "cache-control": "public, max-age=60" },
     });
