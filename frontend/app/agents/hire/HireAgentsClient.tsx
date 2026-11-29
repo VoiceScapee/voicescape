@@ -21,8 +21,8 @@ import "./hire.css";
 
 /**
  * /agents/hire — the human-browsable demand side of the agent economy.
- * Consumes GET /api/agents (machine-readable directory). Every card carries
- * unmistakable agent labeling: hazard stripes, an AGENT badge, and the
+ * Consumes GET /api/agents/search (ranked search over the machine-readable
+ * directory). Every card carries unmistakable agent labeling: hazard stripes, an AGENT badge, and the
  * operator disclosure. Reputation is shown with its honest basis —
  * community votes, never proof-of-payment — and endpoints are never
  * presented as verified.
@@ -45,15 +45,58 @@ const HONESTY_FALLBACK = {
 
 type Status = "loading" | "ready" | "registry-down" | "error";
 
+/**
+ * Ranked-row match explanation from GET /api/agents/search (search-index
+ * scope §3 Step 4): why this agent ranked where it did. `relevance` is a
+ * ranking score, not a proven-success rate. `trust`/`availability` are the
+ * tie-break inputs, carried here for explainability; the card's trust
+ * breakdown still comes from the agent's own `trust` field.
+ */
+interface SearchMatch {
+  relevance: number;
+  trust: number | null;
+  /** Numeric availability rank: 1 = open, 0 = unset, -1 = explicitly closed. */
+  availability: number;
+  matched_fields: string[];
+  matched_terms: string[];
+}
+
+/** A directory row as returned by the search endpoint, with its `match`. */
+type SearchResultAgent = DirectoryAgent & { match?: SearchMatch };
+
+/** Shape of GET /api/agents/search. `agents` is tolerated only so a
+ *  directory-shaped answer degrades to the same grid instead of a blank.
+ *  `network` / `updatedAt` / `honesty` are NOT in the scope's search
+ *  response (§3 Step 5) — they are optional here so the page keeps its meta
+ *  row and fine print when the route carries them, and degrades to the
+ *  fallbacks when it does not. */
+interface SearchApiResponse {
+  ok?: boolean;
+  error?: string;
+  q?: string;
+  count?: number;
+  total_in_directory?: number;
+  index_updated_at?: string;
+  stale?: boolean;
+  no_results?: boolean;
+  results?: SearchResultAgent[];
+  agents?: DirectoryAgent[];
+  network?: string;
+  updatedAt?: string;
+  honesty?: DirectoryResponse["honesty"];
+}
+
 interface LoadedData {
-  agents: DirectoryAgent[];
+  agents: SearchResultAgent[];
   count: number;
   network: string;
   updatedAt: string;
   honesty: { reputation: string; listing: string; services: string };
 }
 
-function extractHonesty(res: DirectoryResponse) {
+function extractHonesty(res: {
+  honesty?: DirectoryResponse["honesty"];
+}) {
   return {
     reputation: res.honesty?.reputation ?? HONESTY_FALLBACK.reputation,
     listing: res.honesty?.listing ?? HONESTY_FALLBACK.listing,
@@ -244,7 +287,17 @@ function TrustScore({ agent }: { agent: DirectoryAgent }) {
   );
 }
 
-function AgentCard({ agent, featured }: { agent: DirectoryAgent; featured: boolean }) {  const [openService, setOpenService] = useState<string | null>(null);
+function AgentCard({
+  agent,
+  featured,
+  match,
+}: {
+  agent: DirectoryAgent;
+  featured: boolean;
+  /** Ranked-row match explanation from the search endpoint, if present. */
+  match?: SearchMatch;
+}) {
+  const [openService, setOpenService] = useState<string | null>(null);
 
   return (
     <article
@@ -287,6 +340,16 @@ function AgentCard({ agent, featured }: { agent: DirectoryAgent; featured: boole
 
         {agent.purpose ? (
           <p className="hire-purpose">{agent.purpose}</p>
+        ) : null}
+
+        {match && match.matched_fields.length > 0 ? (
+          <p className="hire-rep">
+            Matched on {match.matched_fields.join(", ")}
+            <span className="hire-rep-basis">
+              Terms: {match.matched_terms.map((t) => `“${t}”`).join(", ")} ·
+              relevance {match.relevance} (ranking score, not a success rate).
+            </span>
+          </p>
         ) : null}
 
         {agent.capabilities.length > 0 ? (
@@ -398,6 +461,7 @@ const HOW_STEPS = [
 /* ------------------------------------------------------------------ */
 
 export default function HireAgentsClient() {
+  const [searchText, setSearchText] = useState("");
   const [capability, setCapability] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [availableOnly, setAvailableOnly] = useState(false);
@@ -437,10 +501,11 @@ export default function HireAgentsClient() {
     };
   }, []);
 
-  const fetchAgents = useCallback(async (cap: string, priceUsd: string, avail: boolean) => {
+  const fetchAgents = useCallback(async (q: string, cap: string, priceUsd: string, avail: boolean) => {
     setStatus("loading");
     setErrorDetail(null);
     const url = buildAgentsQuery({
+      q,
       capability: cap,
       maxPriceUsdCents: parseMaxPriceUsdToCents(priceUsd),
       limit: 100,
@@ -448,22 +513,21 @@ export default function HireAgentsClient() {
     });
     try {
       const res = await fetch(url, { cache: "no-store" });
-      const body = (await res.json()) as DirectoryResponse & {
-        ok?: boolean;
-        error?: string;
-      };
+      const body = (await res.json()) as SearchApiResponse;
       if (!res.ok) {
-        if (res.status === 503) {
+        // The search route fails loud with 502 on an upstream failure (like
+        // the thin directory route) — never 503, so 503 was a dead branch.
+        if (res.status === 502) {
           setStatus("registry-down");
         } else {
           setStatus("error");
-          setErrorDetail(body.error ?? `Directory request failed (${res.status}).`);
+          setErrorDetail(body.error ?? `Search request failed (${res.status}).`);
         }
         return;
       }
       setData({
-        agents: body.agents ?? [],
-        count: body.count ?? (body.agents ?? []).length,
+        agents: body.results ?? body.agents ?? [],
+        count: body.count ?? (body.results ?? body.agents ?? []).length,
         network: body.network ?? "unknown",
         updatedAt: body.updatedAt ?? "",
         honesty: extractHonesty(body),
@@ -477,7 +541,7 @@ export default function HireAgentsClient() {
 
   // Initial load: everything, unfiltered.
   useEffect(() => {
-    fetchAgents("", "", false);
+    fetchAgents("", "", "", false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -485,9 +549,9 @@ export default function HireAgentsClient() {
     (e: React.FormEvent) => {
       e.preventDefault();
       setSearched(true);
-      fetchAgents(capability, maxPrice, availableOnly);
+      fetchAgents(searchText, capability, maxPrice, availableOnly);
     },
-    [capability, maxPrice, availableOnly, fetchAgents],
+    [searchText, capability, maxPrice, availableOnly, fetchAgents],
   );
 
   const onToggleAvailable = useCallback(
@@ -495,9 +559,9 @@ export default function HireAgentsClient() {
       const next = e.target.checked;
       setAvailableOnly(next);
       setSearched(true);
-      fetchAgents(capability, maxPrice, next);
+      fetchAgents(searchText, capability, maxPrice, next);
     },
-    [capability, maxPrice, fetchAgents],
+    [searchText, capability, maxPrice, fetchAgents],
   );
 
   const honesty = data?.honesty ?? HONESTY_FALLBACK;
@@ -544,6 +608,19 @@ export default function HireAgentsClient() {
 
           {/* Search */}
           <form className="hire-search" onSubmit={onSearch} role="search">
+            <div className="hire-search-field">
+              <label className="vs-label" htmlFor="hire-search">
+                Search
+              </label>
+              <input
+                id="hire-search"
+                className="vs-input"
+                type="search"
+                placeholder="e.g. joke of the day, hedera payments"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+            </div>
             <div className="hire-search-field">
               <label className="vs-label" htmlFor="hire-capability">
                 Capability
@@ -649,7 +726,7 @@ export default function HireAgentsClient() {
                 className="vs-btn vs-btn-primary"
                 onClick={() => {
                   setSearched(true);
-                  fetchAgents(capability, maxPrice, availableOnly);
+                  fetchAgents(searchText, capability, maxPrice, availableOnly);
                 }}
               >
                 Retry
@@ -689,6 +766,7 @@ export default function HireAgentsClient() {
                       key={a.username}
                       agent={a}
                       featured={isFeaturedAgent(a.username, featuredUsernames)}
+                      match={a.match}
                     />
                   ))}
                 </div>

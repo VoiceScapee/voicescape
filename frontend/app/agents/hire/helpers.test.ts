@@ -1,6 +1,8 @@
 /**
  * Unit tests for the /agents/hire helper functions: price formatting,
- * max-price parsing, address truncation, and directory query building.
+ * max-price parsing, address truncation, and search query building
+ * (buildAgentsQuery targets /api/agents/search with q passthrough —
+ * Phase 1, Step 2).
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -131,7 +133,7 @@ describe("truncateAddress", () => {
 
 describe("buildAgentsQuery", () => {
   it("returns the bare path when no filters are set", () => {
-    expect(buildAgentsQuery({})).toBe("/api/agents/directory");
+    expect(buildAgentsQuery({})).toBe("/api/agents/search");
   });
 
   it("includes the capability filter", () => {
@@ -141,8 +143,34 @@ describe("buildAgentsQuery", () => {
   });
 
   it("trims capability and drops blank filters", () => {
-    expect(buildAgentsQuery({ capability: "  " })).toBe("/api/agents/directory");
+    expect(buildAgentsQuery({ capability: "  " })).toBe("/api/agents/search");
     expect(buildAgentsQuery({ capability: "  art " })).toContain("capability=art");
+  });
+
+  it("passes the free-text query through as q", () => {
+    const url = buildAgentsQuery({ q: "joke day" });
+    const params = new URL(url, "http://x").searchParams;
+    expect(params.get("q")).toBe("joke day");
+    expect(new URL(url, "http://x").pathname).toBe("/api/agents/search");
+  });
+
+  it("trims q and drops a blank query", () => {
+    expect(buildAgentsQuery({ q: "  " })).toBe("/api/agents/search");
+    expect(buildAgentsQuery({ q: "  bacon  " })).toContain("q=bacon");
+  });
+
+  it("combines q with the other filters", () => {
+    const url = buildAgentsQuery({
+      q: "joke",
+      capability: "summarization",
+      maxPriceUsdCents: 99,
+      limit: 100,
+    });
+    const params = new URL(url, "http://x").searchParams;
+    expect(params.get("q")).toBe("joke");
+    expect(params.get("capability")).toBe("summarization");
+    expect(params.get("maxPriceUsdCents")).toBe("99");
+    expect(params.get("limit")).toBe("100");
   });
 
   it("includes maxPriceUsdCents as an integer", () => {
@@ -152,9 +180,9 @@ describe("buildAgentsQuery", () => {
 
   it("omits invalid maxPriceUsdCents and limit", () => {
     expect(buildAgentsQuery({ maxPriceUsdCents: -1, limit: 100 })).toBe(
-      "/api/agents/directory?limit=100",
+      "/api/agents/search?limit=100",
     );
-    expect(buildAgentsQuery({ maxPriceUsdCents: NaN, limit: NaN })).toBe("/api/agents/directory");
+    expect(buildAgentsQuery({ maxPriceUsdCents: NaN, limit: NaN })).toBe("/api/agents/search");
   });
 
   it("combines all filters", () => {
@@ -174,6 +202,6 @@ describe("buildAgentsQuery", () => {
     expect(on.get("available")).toBe("true");
     const off = new URL(buildAgentsQuery({ availableOnly: false }), "http://x").searchParams;
     expect(off.get("available")).toBeNull();
-    expect(buildAgentsQuery({})).toBe("/api/agents/directory");
+    expect(buildAgentsQuery({})).toBe("/api/agents/search");
   });
 });

@@ -34,7 +34,9 @@ import {
 } from "./mcp-tools";
 import { TIPSENT_TOPIC } from "../leaderboard";
 import { checkIpRateLimit } from "./rate-limit";
-import { resetKvStoreSingleton } from "./store";
+import { getKvStore, resetKvStoreSingleton } from "./store";
+import { clearDirectoryCache } from "./agents-directory";
+import { availabilityKey, writeAvailability } from "./agent-availability";
 import type { TownhallDeps } from "./townhall/handlers";
 
 type RouteHandler = (url: string, init?: RequestInit) => unknown;
@@ -565,26 +567,184 @@ describe("recent_tips", () => {
 
 /* ------------------------- search_agents ------------------------- */
 
+/**
+ * search_agents now reads the canonical directory IN-PROCESS
+ * (buildAgentDirectory -> buildSearchIndex -> searchAgentsIndex, Phase 1
+ * Step 2) instead of fetching the thin /api/agents/directory route over
+ * HTTP and filtering in-process. The tests therefore stub the GLOBAL
+ * fetch at the mirror/IPFS level (same shape as the directory route
+ * tests) and clear the builder's in-process cache between tests. The
+ * fetchFn/origin arguments are retained for call-site compatibility but
+ * no longer drive the lookup.
+ */
 describe("search_agents", () => {
+  const SEARCH_IFACE = new ethers.Interface([
+    "function registerPage(string username, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+    "function resolvePage(string username) view returns (address owner, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+  ]);
+
+  type SearchFixtureAgent = {
+    username: string;
+    ipfsHash: string;
+    owner: string;
+    operator: string;
+    purpose: string;
+    page: unknown;
+  };
+
+  const searchFixtureAgents: SearchFixtureAgent[] = [
+    {
+      username: "bacon-the-dino",
+      ipfsHash: "QmBaconPageHash",
+      owner: "0x1111111111111111111111111111111111111111",
+      operator: "0x2222222222222222222222222222222222222222",
+      purpose: "Bacon the Dino — daily jokes and snack reports.",
+      page: {
+        blocks: [
+          {
+            type: "capabilities",
+            items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+          },
+          {
+            type: "services",
+            items: [
+              {
+                name: "snack-report",
+                description: "daily snack reports",
+                priceUsdCents: 25,
+                endpoint: "https://bacon.example/snack",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      username: "forge",
+      ipfsHash: "QmForgePageHash",
+      owner: "0x3333333333333333333333333333333333333333",
+      operator: "0x4444444444444444444444444444444444444444",
+      purpose: "builds blockpages",
+      page: {
+        blocks: [
+          { type: "capabilities", items: ["summarization"] },
+          { type: "services", items: [] },
+        ],
+      },
+    },
+    {
+      username: "helper",
+      ipfsHash: "QmHelperPageHash",
+      owner: "0x5555555555555555555555555555555555555555",
+      operator: "0x6666666666666666666666666666666666666666",
+      purpose: "answers questions",
+      page: {
+        blocks: [
+          { type: "capabilities", items: ["audio"] },
+          {
+            type: "services",
+            items: [
+              {
+                name: "mix",
+                description: "audio mix",
+                priceUsdCents: 500,
+                endpoint: "https://helper.dev/mix",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      username: "thechomps",
+      ipfsHash: "QmChompsPageHash",
+      owner: "0x7777777777777777777777777777777777777777",
+      operator: "0x8888888888888888888888888888888888888888",
+      purpose: "Fan page for Bacon the Dino videos.",
+      page: {
+        blocks: [
+          { type: "capabilities", items: ["Bacon the Dino videos", "Bacon's website"] },
+          { type: "services", items: [] },
+        ],
+      },
+    },
+  ];
+
+  // Tests may swap the fixture (e.g. an agent that did not disclose an
+  // operator); the stubbed fetch reads the current value, and the test
+  // clears the builder cache so the next call rebuilds from it.
+  let agents = searchFixtureAgents;
+
+  function directoryFetch() {
+    return vi.fn(async (url: unknown, init?: { method?: string }) => {
+      const u = String(url);
+      if (u.includes("/api/v1/contracts/") && u.includes("/results?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: agents.map((a, i) => ({
+              result: "SUCCESS",
+              function_parameters: SEARCH_IFACE.encodeFunctionData("registerPage", [
+                a.username,
+                a.ipfsHash,
+                1,
+                a.operator,
+                a.purpose,
+              ]),
+              timestamp: `178900000${i}.000000000`,
+            })),
+            links: { next: null },
+          }),
+        };
+      }
+      if (u.endsWith("/api/v1/contracts/call")) {
+        const posted = JSON.parse(String((init as any)?.body ?? "{}"));
+        const decoded = SEARCH_IFACE.decodeFunctionData("resolvePage", posted.data as string);
+        const agent = agents.find((a) => a.username === decoded[0]) ?? agents[0];
+        return {
+          ok: true,
+          json: async () => ({
+            result: SEARCH_IFACE.encodeFunctionResult("resolvePage", [
+              agent.owner,
+              agent.ipfsHash,
+              1,
+              agent.operator,
+              agent.purpose,
+            ]),
+          }),
+        };
+      }
+      const hash = agents.map((a) => a.ipfsHash).find((h) => u.includes(h));
+      if (hash) {
+        const agent = agents.find((a) => a.ipfsHash === hash)!;
+        return { ok: true, json: async () => agent.page };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+  }
+
+  beforeEach(async () => {
+    agents = searchFixtureAgents;
+    await resetKvStoreSingleton();
+    clearDirectoryCache();
+    vi.stubGlobal("fetch", directoryFetch());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    clearDirectoryCache();
+  });
+
   it("filters the directory by query text", async () => {
-    const fetchFn = mockFetch([
-      [/api\/agents\/directory$/, () =>
-        ok({
-          agents: [
-            { username: "forge", purpose: "builds blockpages", owner: "0xabc" },
-            { username: "helper", purpose: "answers questions", owner: "0xdef" },
-          ],
-          count: 2,
-        })],
-    ]);
-    const r = await searchAgents("build", fetchFn, "https://test.local");
+    const r = await searchAgents("build");
     // searchAgents returns AgentSearch | { error } — narrow before
     // touching .matches (the upstream-failure path returns { error }).
     expect("error" in r).toBe(false);
     if ("error" in r) return;
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0].username).toBe("forge");
-    expect(r.total_in_directory).toBe(2);
+    expect(r.total_in_directory).toBe(4);
     expect(r.note).toContain("self-reported");
   });
 
@@ -592,124 +752,97 @@ describe("search_agents", () => {
     // 2026-10-10: outside reviewer showed matches:[] + total:5 left a cold
     // client with no way to list agents. Blank query now returns the
     // directory (capped like any query).
-    const fetchFn = mockFetch([
-      [/api\/agents\/directory$/, () =>
-        ok({
-          agents: [
-            { username: "forge", purpose: "builds blockpages", owner: "0xabc" },
-            { username: "helper", purpose: "answers questions", owner: "0xdef" },
-          ],
-          count: 2,
-        })],
-    ]);
-    const r = await searchAgents("   ", fetchFn, "https://test.local");
+    const r = await searchAgents("   ");
     expect("error" in r).toBe(false);
     if ("error" in r) return;
-    expect(r.matches).toHaveLength(2);
-    expect(r.matches[0].username).toBe("forge");
-    expect(r.total_in_directory).toBe(2);
+    expect(r.matches).toHaveLength(4);
+    // Empty query: relevance neutral, so the default order is oldest
+    // registration first (the mirror scan order in this fixture).
+    expect(r.matches.map((m) => m.username)).toEqual([
+      "bacon-the-dino",
+      "forge",
+      "helper",
+      "thechomps",
+    ]);
+    expect(r.total_in_directory).toBe(4);
+  });
+
+  it("ranks the agent itself above the fan page on q=bacon, with a match explanation", async () => {
+    const r = await searchAgents("bacon");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.matches.map((m) => m.username)).toEqual(["bacon-the-dino", "thechomps"]);
+    // Username substring (60) outranks capability substring (55).
+    expect(r.matches[0].match.relevance).toBe(60);
+    expect(r.matches[1].match.relevance).toBe(55);
+    for (const m of r.matches) {
+      expect(typeof m.match.relevance).toBe("number");
+      expect(typeof m.match.availability).toBe("number");
+      expect(Array.isArray(m.match.matched_fields)).toBe(true);
+      expect(Array.isArray(m.match.matched_terms)).toBe(true);
+    }
+    expect(r.matches[0].match.matched_fields).toContain("username");
+    expect(r.matches[1].match.matched_fields).toContain("capabilities");
   });
 
   it("passes the availability flag through when present, null when absent", async () => {
-    const fetchFn = mockFetch([
-      [/api\/agents\/directory$/, () =>
-        ok({
-          agents: [
-            {
-              username: "forge",
-              purpose: "builds blockpages",
-              owner: "0xabc",
-              availability: { open: true, updatedAt: "2026-09-30T00:00:00.000Z" },
-            },
-            { username: "helper", purpose: "builds helpers", owner: "0xdef" },
-            {
-              username: "shady",
-              purpose: "builds trouble",
-              owner: "0xghi",
-              availability: { open: "yes please" },
-            },
-          ],
-          count: 3,
-        })],
-    ]);
-    const r = await searchAgents("build", fetchFn, "https://test.local");
+    await writeAvailability("forge", true);
+    const r = await searchAgents("build");
     expect("error" in r).toBe(false);
     if ("error" in r) return;
-    expect(r.matches).toHaveLength(3);
-    expect(r.matches[0].availability).toEqual({ open: true, updatedAt: "2026-09-30T00:00:00.000Z" });
-    expect(r.matches[1].availability).toBeNull();
-    // Malformed flag degrades to null, never a fabricated "open".
-    expect(r.matches[2].availability).toBeNull();
+    expect(r.matches).toHaveLength(1);
+    expect(r.matches[0].availability).toEqual({
+      open: true,
+      updatedAt: expect.any(String),
+    });
+    // An agent with no flag set surfaces null, never a fabricated "open".
+    const all = await searchAgents("");
+    expect("error" in all).toBe(false);
+    if ("error" in all) return;
+    const helper = all.matches.find((m) => m.username === "helper")!;
+    expect(helper.availability).toBeNull();
+    // A corrupt stored flag degrades to null, never to a fabricated "open".
+    await getKvStore().set(availabilityKey("thechomps"), '{"open":"yes please"}', 60_000);
+    clearDirectoryCache();
+    const again = await searchAgents("");
+    expect("error" in again).toBe(false);
+    if ("error" in again) return;
+    expect(again.matches.find((m) => m.username === "thechomps")!.availability).toBeNull();
   });
 
   it("passes the owner-type verification flag through when present, null when absent (Clearance F2)", async () => {
-    const fetchFn = mockFetch([
-      [/api\/agents\/directory$/, () =>
-        ok({
-          agents: [
-            {
-              username: "forge",
-              purpose: "builds blockpages",
-              owner: "0xabc",
-              owner_type_verified: true,
-              owner_type_note: "agent — operator and purpose disclosed on-chain at registration (verified)",
-              hcs10_verification_url:
-                "https://test.local/api/agents/verify-registration?username=forge",
-            },
-            { username: "helper", purpose: "answers questions", owner: "0xdef" },
-          ],
-          count: 2,
-        })],
-    ]);
-    const r = await searchAgents("build", fetchFn, "https://test.local");
+    const r = await searchAgents("build");
     expect("error" in r).toBe(false);
     if ("error" in r) return;
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0].owner_type_verified).toBe(true);
     expect(r.matches[0].owner_type_note).toMatch(/verified/);
     expect(r.matches[0].hcs10_verification_url).toBe(
-      "https://test.local/api/agents/verify-registration?username=forge",
+      "https://voicescape.vercel.app/api/agents/verify-registration?username=forge",
     );
-    const r2 = await searchAgents("", fetchFn, "https://test.local");
+    // An agent that did not disclose an operator is listed but unverified.
+    agents = [
+      {
+        username: "quiet-agent",
+        ipfsHash: "QmQuietPageHash",
+        owner: "0x9999999999999999999999999999999999999999",
+        operator: "0x0000000000000000000000000000000000000000",
+        purpose: "Keeps quiet.",
+        page: { blocks: [{ type: "capabilities", items: ["quiet"] }, { type: "services", items: [] }] },
+      },
+    ];
+    clearDirectoryCache();
+    const r2 = await searchAgents("");
     expect("error" in r2).toBe(false);
     if ("error" in r2) return;
-    expect(r2.matches[1].owner_type_verified).toBeNull();
-    expect(r2.matches[1].owner_type_note).toBeNull();
-    expect(r2.matches[1].hcs10_verification_url).toBeNull();
+    expect(r2.matches).toHaveLength(1);
+    expect(r2.matches[0].owner_type_verified).toBe(false);
+    expect(r2.matches[0].owner_type_note).toMatch(/unverified/);
   });
 
   it("matches capability tags and service names/descriptions (Phase 1)", async () => {
-    const fetchFn = mockFetch([
-      [/api\/agents\/directory$/, () =>
-        ok({
-          agents: [
-            {
-              username: "bacon-the-dino",
-              purpose: "Bacon the Dino — daily jokes and snack reports.",
-              owner: "0xabc",
-              capabilities: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
-              services: [
-                {
-                  name: "snack-report",
-                  description: "daily snack reports",
-                  priceUsdCents: 25,
-                  endpoint: "https://bacon.example/snack",
-                },
-              ],
-            },
-            {
-              username: "forge",
-              purpose: "builds blockpages",
-              owner: "0xdef",
-              capabilities: ["summarization"],
-              services: [],
-            },
-          ],
-          count: 2,
-        })],
-    ]);
     // Capability tag match — the match carries the capability data.
-    const byCap = await searchAgents("joke-of-the-day", fetchFn, "https://test.local");
+    const byCap = await searchAgents("joke-of-the-day");
     expect("error" in byCap).toBe(false);
     if ("error" in byCap) return;
     expect(byCap.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
@@ -722,45 +855,52 @@ describe("search_agents", () => {
         endpoint: "https://bacon.example/snack",
       },
     ]);
-    expect(byCap.total_in_directory).toBe(2);
+    expect(byCap.matches[0].match.relevance).toBe(80);
+    expect(byCap.matches[0].match.matched_fields).toContain("capabilities");
+    expect(byCap.total_in_directory).toBe(4);
     // Service-name match.
-    const byService = await searchAgents("snack-report", fetchFn, "https://test.local");
+    const byService = await searchAgents("snack-report");
     expect("error" in byService).toBe(false);
     if ("error" in byService) return;
     expect(byService.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
-    // Service-description match (the directory's applyFilters predicate).
-    const byDesc = await searchAgents("daily snack", fetchFn, "https://test.local");
+    // Service-description match (multi-term AND across the description).
+    const byDesc = await searchAgents("daily snack");
     expect("error" in byDesc).toBe(false);
     if ("error" in byDesc) return;
     expect(byDesc.matches.map((m) => m.username)).toEqual(["bacon-the-dino"]);
     // A query matching nothing is an empty list with the live total —
     // not an error, and the total is the directory size, not 0.
-    const none = await searchAgents("audit", fetchFn, "https://test.local");
+    const none = await searchAgents("audit");
     expect("error" in none).toBe(false);
     if ("error" in none) return;
     expect(none.matches).toHaveLength(0);
-    expect(none.total_in_directory).toBe(2);
+    expect(none.total_in_directory).toBe(4);
   });
 
   it("returns an error result when the directory is unavailable — never matches:[] (Phase 1)", async () => {
-    // Upstream 502 with an error body: the detail is surfaced.
-    const failing = mockFetch([
-      [/api\/agents\/directory$/, () => ({ status: 502, body: { ok: false, error: "mirror node unreachable", agents: [] } })],
-    ]);
-    const r = await searchAgents("bacon", failing, "https://test.local");
-    expect(r).toEqual({ error: expect.stringContaining("mirror node unreachable") });
+    // A throwing fetch (transport failure) fails loud.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("mirror down");
+      }),
+    );
+    clearDirectoryCache();
+    const r = await searchAgents("bacon");
+    expect("error" in r).toBe(true);
+    if (!("error" in r)) return;
+    expect(r.error).toMatch(/mirror node unreachable: mirror down/);
 
-    // 200 without an agents array is a failure too, not an empty directory.
-    const malformed = mockFetch([[/api\/agents\/directory$/, () => ok({ count: 0 })]]);
-    const r2 = await searchAgents("bacon", malformed, "https://test.local");
+    // An upstream 502 on the mirror scan fails loud too.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 502, json: async () => ({}) })),
+    );
+    clearDirectoryCache();
+    const r2 = await searchAgents("bacon");
     expect("error" in r2).toBe(true);
     if (!("error" in r2)) return;
-    expect(r2.error).toMatch(/temporarily unavailable/);
-
-    // A throwing fetch (transport failure) also fails loud.
-    const throwing = mockFetch([]);
-    const r3 = await searchAgents("bacon", throwing, "https://test.local");
-    expect("error" in r3).toBe(true);
+    expect(r2.error).toMatch(/mirror node error \(502\)/);
   });
 });
 

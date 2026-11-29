@@ -25,11 +25,13 @@ export function isFeaturedAgent(username: string, featuredUsernames: string[]): 
 /**
  * Sort featured agents first, preserving original order within each group.
  * Non-array / empty input is a no-op — the directory ordering is untouched.
+ * Generic over the agent row so ranked search results keep their `match`
+ * explanation through the reorder.
  */
-export function sortFeaturedFirst(
-  agents: DirectoryAgent[],
+export function sortFeaturedFirst<T extends DirectoryAgent>(
+  agents: T[],
   featuredUsernames: string[],
-): DirectoryAgent[] {
+): T[] {
   if (!Array.isArray(featuredUsernames) || featuredUsernames.length === 0) {
     return [...agents];
   }
@@ -66,6 +68,8 @@ export function truncateAddress(address: string): string {
 }
 
 export interface AgentsQueryInput {
+  /** Free-text search query — multi-term AND, OR across fields (search index). */
+  q?: string;
   capability?: string;
   maxPriceUsdCents?: number;
   limit?: number;
@@ -74,11 +78,13 @@ export interface AgentsQueryInput {
 }
 
 /**
- * Build the /api/agents URL for the given filters. Blank/invalid values are
- * omitted so the directory applies its defaults.
+ * Build the /api/agents/search URL for the given filters. Blank/invalid
+ * values are omitted so the search endpoint applies its defaults.
  */
 export function buildAgentsQuery(input: AgentsQueryInput): string {
   const params = new URLSearchParams();
+  const q = input.q?.trim();
+  if (q) params.set("q", q);
   const capability = input.capability?.trim();
   if (capability) params.set("capability", capability);
   if (
@@ -95,5 +101,5 @@ export function buildAgentsQuery(input: AgentsQueryInput): string {
     params.set("available", "true");
   }
   const qs = params.toString();
-  return qs ? `/api/agents/directory?${qs}` : "/api/agents/directory";
+  return qs ? `/api/agents/search?${qs}` : "/api/agents/search";
 }
