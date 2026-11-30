@@ -4,7 +4,7 @@ import { getKvStore } from "@/lib/server/store";
 import {
   applyFilters,
   attachAvailability,
-  buildAgentDirectory,
+  buildAgentDirectoryDetailed,
   type DirectoryAgent,
   type DirectoryFilters,
   type DirectoryResponse,
@@ -150,7 +150,42 @@ export async function GET(req: NextRequest) {
 
   // Cold build (or stale cache): the canonical builder, bounded at 15 s.
   try {
-    const dir = await buildAgentDirectory(host, {}, { timeoutMs: 15_000 });
+    const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
+      host,
+      {},
+      { timeoutMs: 15_000 },
+    );
+
+    // An incomplete build is served for this request but NEVER written
+    // as fresh — a partial build cached as fresh served 4/8 agents for
+    // 27 minutes (2026-11-29). Prefer the retained stale build when one
+    // exists; otherwise serve the partial build uncached, flagged.
+    if (!complete) {
+      const message = `agent directory build incomplete: ${resolveErrors
+        .map((e) => `${e.username} (${e.reason})`)
+        .join("; ")}`;
+      console.error(`[agents-directory] ${message}`);
+      if (cacheRetainable && cached) {
+        console.error(
+          `[agents-directory] serving stale cached build from ${new Date(cached.storedAt).toISOString()} instead of the partial build`,
+        );
+        const agents = await attachAvailability(cached.dir.agents, store);
+        const filtered = applyFilters(agents, filters);
+        return NextResponse.json({
+          agents: filtered.map(projectAgent),
+          count: filtered.length,
+          stale: true,
+          error: message,
+        });
+      }
+      const filtered = applyFilters(dir.agents, filters);
+      return NextResponse.json({
+        agents: filtered.map(projectAgent),
+        count: filtered.length,
+        partial: true,
+        error: message,
+      });
+    }
 
     // Best-effort cache write — directory freshness is bounded by the
     // TTL; retention past the TTL exists only for fail-stale serving.

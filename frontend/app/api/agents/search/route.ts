@@ -3,7 +3,7 @@ import { ipGate } from "@/lib/server/rate-limit";
 import { getKvStore } from "@/lib/server/store";
 import {
   attachAvailability,
-  buildAgentDirectory,
+  buildAgentDirectoryDetailed,
   type DirectoryResponse,
 } from "@/lib/server/agents-directory";
 import {
@@ -147,7 +147,7 @@ export async function GET(req: NextRequest) {
   const cacheFresh = cached !== null && cachedAgeMs < DIRECTORY_CACHE_TTL_MS;
   const cacheRetainable = cached !== null && cachedAgeMs < DIRECTORY_CACHE_RETAIN_MS;
 
-  const respond = async (dir: DirectoryResponse, stale: boolean, error?: string) => {
+  const respond = async (dir: DirectoryResponse, stale: boolean, error?: string, partial = false) => {
     // Availability attaches fresh per request (it is owner-set and
     // changes faster than the build), so the index is built from the
     // availability-attached agents — same canonical build, same updatedAt.
@@ -167,6 +167,7 @@ export async function GET(req: NextRequest) {
       updatedAt: dir.updatedAt,
       honesty: dir.honesty,
       stale,
+      ...(partial ? { partial: true } : {}),
       ...(error !== undefined ? { error } : {}),
       no_results: results.length === 0,
       results: results.map(projectResult),
@@ -181,7 +182,29 @@ export async function GET(req: NextRequest) {
 
   // Cold build (or stale cache): the canonical builder, bounded at 15 s.
   try {
-    const dir = await buildAgentDirectory(host, {}, { timeoutMs: 15_000 });
+    const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
+      host,
+      {},
+      { timeoutMs: 15_000 },
+    );
+
+    // An incomplete build is served for this request but NEVER written
+    // as fresh — a partial build cached as fresh served 4/8 agents for
+    // 27 minutes (2026-11-29). Prefer the retained stale build when one
+    // exists; otherwise serve the partial build uncached, flagged.
+    if (!complete) {
+      const message = `agent directory build incomplete: ${resolveErrors
+        .map((e) => `${e.username} (${e.reason})`)
+        .join("; ")}`;
+      console.error(`[agents-search] ${message}`);
+      if (cacheRetainable && cached) {
+        console.error(
+          `[agents-search] serving stale cached build from ${new Date(cached.storedAt).toISOString()} instead of the partial build`,
+        );
+        return respond(cached.dir, true, message);
+      }
+      return respond(dir, false, message, true);
+    }
 
     // Best-effort cache write — directory freshness is bounded by the
     // TTL; retention past the TTL exists only for fail-stale serving.

@@ -14,12 +14,14 @@ import { ethers } from "ethers";
 import {
   applyFilters,
   buildAgentDirectory,
+  buildAgentDirectoryDetailed,
   clearDirectoryCache,
   contractIdString,
   decodeRegisterCalldata,
   evmAddressToAccountId,
   verifyCacheKey,
 } from "./agents-directory";
+import { verifyCacheTtlMs } from "./agents/verify-registration";
 import { getKvStore } from "./store";
 
 const EVM_REGISTRY = "0xd87F8113C5bcc47c40dC26a43fFa9B1629385a58";
@@ -541,14 +543,21 @@ function qFetch() {
 }
 
 describe("GET /api/agents q reconciliation (Phase 1, Step 2)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     clearDirectoryCache();
+    // GET /api/agents now reads/writes the shared KV build — clear it
+    // so each test builds from its own stubbed fetch (directory-build-
+    // timeout fix, 2026-11-29).
+    await getKvStore().clearPrefix("agents:directory:");
+    await getKvStore().clearPrefix("agents:pagejson:");
     vi.stubGlobal("fetch", qFetch());
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals();
     clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:directory:");
+    await getKvStore().clearPrefix("agents:pagejson:");
   });
 
   async function getAgents(query = "") {
@@ -992,5 +1001,267 @@ describe("buildAgentDirectory hcs10_verified slow-mirror read path (read-path fi
       String(u).includes("/api/v1/accounts/0x"),
     ).length;
     expect(evmLookupsAfterSecond).toBe(2); // still 2 — the second build read the EVM cache
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Directory build timeout fix (2026-11-29): a cold build took       */
+/* ~29 s against a 15 s budget (measured live: scan 3 s, viewResolve  */
+/* ~3.4 s/agent, IPFS 9.7–12.9 s/agent, trust 3.9–6.9 s/agent — all   */
+/* sequential inside resolveAgent), and a deploy-window build that    */
+/* resolved 4/8 was cached as fresh for 27 minutes. These tests pin   */
+/* the fix: per-agent bounds, parallel enrichment, the page-JSON      */
+/* cache, completeness (partial builds are never cached as fresh),    */
+/* and the split verify-cache TTL.                                    */
+/* ------------------------------------------------------------------ */
+
+describe("directory build timeout fix", () => {
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  /**
+   * verifyFetch-based stub with per-agent failure injection:
+   * - resolveHang: usernames whose viewResolve never returns (the 8 s
+   *   per-agent race must fire instead of stalling the batch);
+   * - resolveThrow: usernames whose viewResolve fails at the mirror
+   *   (HTTP 500 → MirrorUnreachable → a resolve error, not "not an agent");
+   * - ipfsHang: page hashes whose IPFS fetch never returns (the 8 s
+   *   total IPFS race must degrade the entry, not the build).
+   */
+  function timeoutFetch(opts: {
+    resolveHang?: string[];
+    resolveThrow?: string[];
+    ipfsHang?: string[];
+  } = {}) {
+    const base = verifyFetch();
+    return vi.fn(async (url: unknown, init?: { method?: string; signal?: AbortSignal }) => {
+      const u = String(url);
+      if (u.endsWith("/api/v1/contracts/call")) {
+        const posted = JSON.parse(String((init as unknown as { body?: string })?.body ?? "{}"));
+        const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+        const username = decoded[0] as string;
+        if (opts.resolveThrow?.includes(username)) {
+          return { ok: false, status: 500, json: async () => ({}) };
+        }
+        if (opts.resolveHang?.includes(username)) {
+          await new Promise<never>(() => {});
+        }
+        return base(url, init as never);
+      }
+      const ipfsAgent = AGENTS.find((a) => u.includes(a.ipfsHash));
+      if (ipfsAgent) {
+        if (opts.ipfsHang?.includes(ipfsAgent.ipfsHash)) {
+          await new Promise<never>(() => {});
+        }
+        return base(url, init as never);
+      }
+      return base(url, init as never);
+    });
+  }
+
+  beforeEach(async () => {
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
+    await getKvStore().clearPrefix("agents:pagejson:");
+    await getKvStore().clearPrefix("agents:directory:");
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
+    await getKvStore().clearPrefix("agents:pagejson:");
+    await getKvStore().clearPrefix("agents:directory:");
+  });
+
+  it("a stalled IPFS gateway does not stall the build once the page JSON is cached", async () => {
+    // Build 1 populates the CID-keyed page cache; build 2 hangs every
+    // gateway, yet must complete fast with capabilities intact — the
+    // cold-cache first load must not pay the full IPFS cost again.
+    vi.stubGlobal("fetch", timeoutFetch());
+    const first = await buildAgentDirectory("example.com", {});
+    expect(first.count).toBe(2);
+    expect(first.agents.find((a) => a.username === AGENT.username)?.capabilities).toEqual([
+      "testing",
+    ]);
+
+    clearDirectoryCache(); // in-process cache gone; the KV page cache stays
+    vi.stubGlobal(
+      "fetch",
+      timeoutFetch({ ipfsHang: [AGENT.ipfsHash, AGENT_NO_OPERATOR.ipfsHash] }),
+    );
+    const t0 = Date.now();
+    const second = await buildAgentDirectory("example.com", {});
+    const elapsed = Date.now() - t0;
+    expect(second.count).toBe(2);
+    expect(second.agents.find((a) => a.username === AGENT.username)?.capabilities).toEqual([
+      "testing",
+    ]);
+    expect(elapsed).toBeLessThan(8000);
+  });
+
+  it("one stalled agent degrades the build instead of timing it out", { timeout: 30000 }, async () => {
+    // Agent 2's viewResolve never returns. The 8 s per-agent race must
+    // fire, the build must complete inside the 15 s budget with the
+    // healthy agent, and the missing agent must be reported as a
+    // resolve error (incomplete), never as "not registered".
+    vi.stubGlobal("fetch", timeoutFetch({ resolveHang: [AGENT_NO_OPERATOR.username] }));
+    const t0 = Date.now();
+    const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
+      "example.com",
+      {},
+      { timeoutMs: 15_000 },
+    );
+    const elapsed = Date.now() - t0;
+    expect(dir.count).toBe(1);
+    expect(dir.agents[0].username).toBe(AGENT.username);
+    expect(complete).toBe(false);
+    expect(resolveErrors.map((e) => e.username)).toEqual([AGENT_NO_OPERATOR.username]);
+    expect(elapsed).toBeGreaterThanOrEqual(7000);
+    expect(elapsed).toBeLessThan(15000);
+  });
+
+  it("a partial build is never cached: the next healthy build resolves everyone", async () => {
+    // Build 1 resolves 1/2 (agent 2's mirror read 500s). Build 2 runs
+    // with a healthy mirror and WITHOUT clearing the in-process cache:
+    // if build 1 had been cached as fresh, build 2 would return the
+    // 1-agent partial build.
+    vi.stubGlobal("fetch", timeoutFetch({ resolveThrow: [AGENT_NO_OPERATOR.username] }));
+    const first = await buildAgentDirectoryDetailed("example.com", {});
+    expect(first.dir.count).toBe(1);
+    expect(first.complete).toBe(false);
+
+    vi.stubGlobal("fetch", timeoutFetch());
+    const second = await buildAgentDirectoryDetailed("example.com", {});
+    expect(second.dir.count).toBe(2);
+    expect(second.complete).toBe(true);
+  });
+
+  it("a stalled IPFS fetch degrades the entry instead of failing the build", { timeout: 30000 }, async () => {
+    // Agent 2's page never loads. The entry is kept with empty
+    // capabilities and page_fetch_failed=true — and the build is still
+    // COMPLETE, because a failed page read is per-entry degradation,
+    // not a missing agent.
+    vi.stubGlobal("fetch", timeoutFetch({ ipfsHang: [AGENT_NO_OPERATOR.ipfsHash] }));
+    const t0 = Date.now();
+    const { dir, complete } = await buildAgentDirectoryDetailed(
+      "example.com",
+      {},
+      { timeoutMs: 15_000 },
+    );
+    const elapsed = Date.now() - t0;
+    expect(dir.count).toBe(2);
+    const two = dir.agents.find((a) => a.username === AGENT_NO_OPERATOR.username)!;
+    expect(two.page_fetch_failed).toBe(true);
+    expect(two.capabilities).toEqual([]);
+    expect(complete).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(7000);
+    expect(elapsed).toBeLessThan(15000);
+  });
+
+  it("verify cache TTL is split by verdict: proven true lives 60 min, unproven false 10 min", async () => {
+    expect(verifyCacheTtlMs(true)).toBe(60 * 60_000);
+    expect(verifyCacheTtlMs(false)).toBe(10 * 60_000);
+  });
+
+  it("a live verification writes true with the 60-minute TTL and false with the 10-minute TTL", async () => {
+    // Agent 1 verifies live (topics + register + profile under the
+    // stub below, zero delays); agent 2 has no topics anywhere.
+    // Spy on the KV writes to pin the TTL each verdict is stored with.
+    const profile = {
+      version: "1.0",
+      type: 1,
+      display_name: "Test Agent 1",
+      uaid: "uaid:aid:test1",
+      inboundTopicId: "0.0.111001",
+      outboundTopicId: "0.0.111002",
+      aiAgent: { type: 1, capabilities: [0, 4], model: "Muse Spark" },
+    };
+    const registerB64 = Buffer.from(
+      JSON.stringify({ p: "hcs-10", op: "register", account_id: "0.0.123456" }),
+    ).toString("base64");
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.10971599");
+    const base = verifyFetch();
+    const f = vi.fn(async (url: unknown, init?: { method?: string }) => {
+      const u = String(url);
+      if (u.includes("transactiontype=CONSENSUSCREATETOPIC") && u.includes("0.0.123456")) {
+        return {
+          ok: true,
+          json: async () => ({
+            transactions: [{ entity_id: "0.0.111001" }, { entity_id: "0.0.111002" }],
+          }),
+        };
+      }
+      if (u.includes("transactiontype=CONSENSUSCREATETOPIC") && u.includes("0.0.654321")) {
+        // Agent 2 created no topics: the live verification SUCCEEDS
+        // with verified:false (empty topic list, not a mirror error),
+        // so the false verdict is written to the cache — a throwing
+        // verification never writes anything.
+        return { ok: true, json: async () => ({ transactions: [] }) };
+      }
+      if (u.includes("/api/v1/topics/0.0.111001") && !u.includes("/messages")) {
+        return {
+          ok: true,
+          json: async () => ({ topic_id: "0.0.111001", memo: "hcs-10:0:86400:0:0.0.123456" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.111002") && !u.includes("/messages")) {
+        return {
+          ok: true,
+          json: async () => ({ topic_id: "0.0.111002", memo: "hcs-10:0:86400:1" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.10971599/messages")) {
+        return {
+          ok: true,
+          json: async () => ({
+            messages: [
+              {
+                message: registerB64,
+                consensus_timestamp: "1795995994.174074447",
+                sequence_number: "1",
+              },
+            ],
+            links: { next: null },
+          }),
+        };
+      }
+      if (u.includes("/api/v1/accounts/0.0.123456")) {
+        return {
+          ok: true,
+          json: async () => ({ account: "0.0.123456", memo: "hcs-11:hcs://1/0.0.111003" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.111003/messages")) {
+        return {
+          ok: true,
+          json: async () => ({
+            messages: [{ message: JSON.stringify(profile), consensus_timestamp: "1", sequence_number: "1" }],
+          }),
+        };
+      }
+      return base(url, init as never);
+    });
+    vi.stubGlobal("fetch", f);
+    const setSpy = vi.spyOn(getKvStore(), "set");
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.agents.find((a) => a.username === AGENT.username)?.hcs10_verified).toBe(true);
+    expect(dir.agents.find((a) => a.username === AGENT_NO_OPERATOR.username)?.hcs10_verified).toBe(false);
+    const trueWrite = setSpy.mock.calls.find(
+      ([key]) => key === verifyCacheKey("0.0.123456"),
+    );
+    const falseWrite = setSpy.mock.calls.find(
+      ([key]) => key === verifyCacheKey("0.0.654321"),
+    );
+    expect(trueWrite).toBeDefined();
+    expect(trueWrite![2]).toBe(60 * 60_000);
+    expect(JSON.parse(String(trueWrite![1])).verified).toBe(true);
+    expect(falseWrite).toBeDefined();
+    expect(falseWrite![2]).toBe(10 * 60_000);
+    expect(JSON.parse(String(falseWrite![1])).verified).toBe(false);
+    setSpy.mockRestore();
   });
 });

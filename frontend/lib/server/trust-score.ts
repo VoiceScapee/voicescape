@@ -157,9 +157,119 @@ export interface PaymentStats {
   uniquePayers: number;
 }
 
+type MirrorLog = { topics?: string[]; data?: string };
+
 interface MirrorLogsResponse {
-  logs?: Array<{ topics?: string[]; data?: string }>;
+  logs?: MirrorLog[];
   links?: { next?: string | null };
+}
+
+/**
+ * Shared Tips-logs feed cache (directory-build-timeout fix, 2026-11-29):
+ * the logs feed is GLOBAL — one feed for the whole Tips contract, filtered
+ * per username in code — but fetchPaymentStats used to page it once PER
+ * agent (measured 2026-11-29: 3.9–6.9 s per agent, 8x redundant work on a
+ * cold build). The feed is now fetched once and shared across agents in
+ * the same build; the per-username filtering below is unchanged.
+ * TTL 5 min — shorter than the 15-min per-agent trust cache, so the feed
+ * is never staler than the scores built from it. A failed feed fetch
+ * throws (the caller degrades to a null score); a stale feed is never
+ * served past its TTL.
+ */
+const TIPS_LOGS_FEED_CACHE_TTL_MS = 5 * 60_000;
+/** Timeout for one mirror page read while paging the feed. */
+const TIPS_LOGS_PAGE_TIMEOUT_MS = 10_000;
+let tipsLogsFeedCache: { at: number; logs: MirrorLog[] } | null = null;
+/**
+ * In-flight feed fetch, shared by concurrent callers: all agents in a
+ * build fire at once, and without this they would each page the feed
+ * (the 8x redundant work the cache exists to remove).
+ */
+let tipsLogsFeedInflight: Promise<MirrorLog[]> | null = null;
+
+/** Test helper: clear the shared feed cache. */
+export function clearTrustFeedCache(): void {
+  tipsLogsFeedCache = null;
+  tipsLogsFeedInflight = null;
+}
+
+/** The Tips contract path for the mirror logs feed (EVM form preferred). */
+function tipsContractPath(): string {
+  const tips = getTipsAddress();
+  if (!tips) throw new Error("Tips contract address is not configured");
+  // getTipsAddress() returns the EVM address form; the logs endpoint also
+  // accepts 0.0.x — normalize via the known mainnet id when needed.
+  return tips.startsWith("0x") ? tips : "0.0.10854060";
+}
+
+/**
+ * Warm the shared Tips-logs feed cache ahead of a directory build.
+ * The directory calls this concurrently with its mirror scan, so the
+ * feed fetch overlaps the enumeration + resolve work instead of being
+ * paid serially by the first agent's trust computation (measured
+ * 2026-11-29: 3.9–6.9 s — the difference between a cold build fitting
+ * the 15 s budget and missing it). Best-effort: a failure leaves the
+ * feed cache cold and per-agent trust degrades to null as before —
+ * callers ignore the rejection.
+ */
+export async function warmTrustFeedCache(): Promise<void> {
+  if (getActiveChain().key !== "hedera-mainnet") return;
+  await fetchTipsLogsFeed(fetch, tipsContractPath());
+}
+
+/**
+ * Page the Tips contract's full log feed once (bounded at 20 pages ×
+ * 100 logs) and return every log. Shared across agents via the feed
+ * cache above — callers filter by username topic in code.
+ */
+async function fetchTipsLogsFeed(
+  fetchImpl: typeof fetch,
+  contractPath: string,
+): Promise<MirrorLog[]> {
+  const now = Date.now();
+  if (tipsLogsFeedCache && now - tipsLogsFeedCache.at < TIPS_LOGS_FEED_CACHE_TTL_MS) {
+    return tipsLogsFeedCache.logs;
+  }
+  // Concurrent callers (all agents in a build fire at once) share one
+  // in-flight fetch instead of each paging the feed.
+  if (tipsLogsFeedInflight) return tipsLogsFeedInflight;
+  const inflight = (async (): Promise<MirrorLog[]> => {
+    const base = "https://mainnet.mirrornode.hedera.com";
+    let url: string | null =
+      `${base}/api/v1/contracts/${contractPath}/results/logs?order=asc&limit=100`;
+    const logs: MirrorLog[] = [];
+    let pages = 0;
+    while (url && pages < 20) {
+      pages += 1;
+      let res: Response;
+      try {
+        res = await fetchImpl(url, { signal: AbortSignal.timeout(TIPS_LOGS_PAGE_TIMEOUT_MS) });
+      } catch (e) {
+        throw new Error(`mirror node unreachable: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (!res.ok) {
+        throw new Error(`mirror node error (${res.status}) reading TipSent logs`);
+      }
+      const data = (await res.json()) as MirrorLogsResponse;
+      logs.push(...(data.logs ?? []));
+      const next = data.links?.next;
+      url = next ? `${base}${next}` : null;
+    }
+    tipsLogsFeedCache = { at: Date.now(), logs };
+    return logs;
+  })();
+  tipsLogsFeedInflight = inflight;
+  try {
+    return await inflight;
+  } catch (e) {
+    // A failed fetch must not poison the dedupe: the next caller retries.
+    if (tipsLogsFeedInflight === inflight) tipsLogsFeedInflight = null;
+    throw e;
+  } finally {
+    if (tipsLogsFeedInflight === inflight && tipsLogsFeedCache) {
+      tipsLogsFeedInflight = null;
+    }
+  }
 }
 
 /**
@@ -185,45 +295,23 @@ export async function fetchPaymentStats(
   if (chainKey !== "hedera-mainnet") {
     throw new Error(`trust score is mainnet-only (chain: ${chainKey})`);
   }
-  const tips = getTipsAddress();
-  if (!tips) throw new Error("Tips contract address is not configured");
-  // getTipsAddress() returns the EVM address form; the logs endpoint also
-  // accepts 0.0.x — normalize via the known mainnet id when needed.
-  const contractPath = tips.startsWith("0x") ? tips : "0.0.10854060";
+  const contractPath = tipsContractPath();
 
   const usernameTopic = ethers.keccak256(ethers.toUtf8Bytes(username.toLowerCase()));
-  const base = "https://mainnet.mirrornode.hedera.com";
-  let url: string | null =
-    `${base}/api/v1/contracts/${contractPath}/results/logs?order=asc&limit=100`;
+  const logs = await fetchTipsLogsFeed(fetchImpl, contractPath);
 
   const payers = new Set<string>();
   let txCount = 0;
-  let pages = 0;
-  while (url && pages < 20) {
-    pages += 1;
-    let res: Response;
-    try {
-      res = await fetchImpl(url);
-    } catch (e) {
-      throw new Error(`mirror node unreachable: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    if (!res.ok) {
-      throw new Error(`mirror node error (${res.status}) reading TipSent logs`);
-    }
-    const data = (await res.json()) as MirrorLogsResponse;
-    for (const log of data.logs ?? []) {
-      const topics = log.topics ?? [];
-      // topics[0] = event sig, topics[1] = username hash, topics[2] = from (payer)
-      if (topics.length < 3) continue;
-      if (topics[0].toLowerCase() !== TIPSENT_TOPIC0.toLowerCase()) continue;
-      if (topics[1].toLowerCase() !== usernameTopic.toLowerCase()) continue;
-      const payerTopic = topics[2];
-      const payer = "0x" + payerTopic.slice(-40).toLowerCase();
-      payers.add(payer);
-      txCount += 1;
-    }
-    const next = data.links?.next;
-    url = next ? `${base}${next}` : null;
+  for (const log of logs) {
+    const topics = log.topics ?? [];
+    // topics[0] = event sig, topics[1] = username hash, topics[2] = from (payer)
+    if (topics.length < 3) continue;
+    if (topics[0].toLowerCase() !== TIPSENT_TOPIC0.toLowerCase()) continue;
+    if (topics[1].toLowerCase() !== usernameTopic.toLowerCase()) continue;
+    const payerTopic = topics[2];
+    const payer = "0x" + payerTopic.slice(-40).toLowerCase();
+    payers.add(payer);
+    txCount += 1;
   }
   return { txCount, uniquePayers: payers.size };
 }
@@ -295,7 +383,8 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   return result;
 }
 
-/** Test helper: clear the trust cache. */
+/** Test helper: clear the trust cache (per-agent scores AND the shared feed). */
 export function clearTrustCache(): void {
   trustCache.clear();
+  clearTrustFeedCache();
 }

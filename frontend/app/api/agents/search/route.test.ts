@@ -179,6 +179,7 @@ type SearchBody = {
   updatedAt: string;
   honesty: Record<string, string>;
   stale: boolean;
+  partial?: boolean;
   error?: string;
   no_results: boolean;
   results: {
@@ -389,6 +390,34 @@ describe("GET /api/agents/search — ranked search", () => {
     expect(body.ok).toBe(false);
     expect(body.error).toMatch(/mirror down/);
     expect(body.results).toBeUndefined();
+  });
+
+  it("a partial build is served flagged with partial:true, never cached as fresh", async () => {
+    // Directory-build-timeout fix (2026-11-29): a build that resolves
+    // only 2/3 agents is served for this request but never written to
+    // the shared cache — the next healthy build still sees all three.
+    const base = directoryFetch();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: { method?: string }) => {
+        const u = String(url);
+        if (u.endsWith("/api/v1/contracts/call")) {
+          const posted = JSON.parse(String((init as unknown as { body?: string })?.body ?? "{}"));
+          const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+          if (decoded[0] === "helper") {
+            return { ok: false, status: 500, json: async () => ({}) };
+          }
+        }
+        return base(url, init as never);
+      }),
+    );
+    const { status, body } = await getBody("");
+    expect(status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.partial).toBe(true);
+    expect(body.total_in_directory).toBe(2);
+    expect(typeof body.error).toBe("string");
+    expect(await getKvStore().get("agents:directory:v2")).toBeNull();
   });
 
   it("serves a stale cached build with stale:true when the live build fails", async () => {

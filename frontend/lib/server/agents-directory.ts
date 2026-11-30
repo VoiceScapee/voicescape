@@ -45,8 +45,9 @@
  * HCS-10 verification (Phase 1 Step 3, 2026-11-29; read path fixed
  * 2026-11-29): each entry carries `hcs10_verified`, populated in
  * `resolveAgent` from a CACHED read of the verify route's result (KV
- * key `agents:verify:mainnet:<acct>:v1`, 10-min TTL; live refresh on
- * miss, raced against a 10 s per-agent sub-timeout). The read path no
+ * key `agents:verify:mainnet:<acct>:v1`, split TTL — a proven `true`
+ * lives 60 min, an unproven `false` 10 min; live refresh on miss,
+ * raced against a 10 s per-agent sub-timeout). The read path no
  * longer pays a mirror round-trip on every build to learn the account
  * id: long-zero owner addresses decode locally, and alias (ECDSA)
  * owners resolve through a 7-day KV cache (`agents:evm:<evm>:v1` —
@@ -62,7 +63,7 @@
 import { ethers } from "ethers";
 import { getActiveChain } from "../chains";
 import { assessOwnerType } from "../owner-type";
-import { computeTrustScore, type TrustScore } from "./trust-score";
+import { computeTrustScore, warmTrustFeedCache, type TrustScore } from "./trust-score";
 import { REGISTRY_ABI, ZERO_ADDRESS, createReadOnlySender } from "../tx";
 import { defaultHcsPort } from "./townhall/hcs";
 import { aggregateRepVotes } from "./townhall/votes";
@@ -73,8 +74,16 @@ import { readAvailability, type AgentAvailability } from "./agent-availability";
 import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
 import type { KvStore } from "./store";
 import { getKvStore } from "./store";
-import { verifyAgentRegistration } from "./agents/verify-registration";
+import {
+  verifyAgentRegistration,
+  verifyCacheKey,
+  verifyCacheTtlMs,
+} from "./agents/verify-registration";
 import type { StoredMessage, TownhallMessage } from "./townhall/types";
+
+// Re-exported for existing callers/tests: the canonical verify-cache key
+// lives in ./agents/verify-registration (shared with the verify route).
+export { verifyCacheKey };
 
 /* ------------------------------------------------------------------ */
 /* Public response schema (v1 — stable; additive changes only)         */
@@ -311,6 +320,9 @@ function mirrorBaseForChain(): string | null {
  */
 const MAX_RESULTS = 5000;
 
+/** Timeout for one mirror page read while scanning registrations. */
+const SCAN_FETCH_TIMEOUT_MS = 10_000;
+
 export async function scanRegisteredUsernames(
   registryAddress: string,
 ): Promise<{ username: string; registeredAt: string | null }[]> {
@@ -329,7 +341,11 @@ export async function scanRegisteredUsernames(
     pages += 1;
     let res: Response;
     try {
-      res = await fetch(url);
+      // Bounded (10 s per page): the scan runs sequentially before the
+      // resolve batch, so a stalled mirror page must fail loud instead
+      // of eating the whole 15 s build budget (directory-build-timeout
+      // fix, 2026-11-29). A failed scan throws and the routes fail-stale.
+      res = await fetch(url, { signal: AbortSignal.timeout(SCAN_FETCH_TIMEOUT_MS) });
     } catch (e) {
       throw new Error(`mirror node unreachable: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -479,28 +495,27 @@ export interface DirectoryBuildDiagnostics {
   failures: { username: string; reason: string }[];
   /** Placeholder service endpoints dropped at extraction this build. */
   droppedPlaceholderEndpoints: number;
+  /**
+   * Agents whose on-chain record could not be read at all this build
+   * (viewResolve transport failure or timeout) — NOT "not an agent":
+   * a revert / non-agent ownerType is a legitimate exclusion and is
+   * never recorded here. Any entry here makes the build INCOMPLETE:
+   * the agent is missing from the result for a transient reason, so
+   * the build must not be cached as fresh (directory-build-timeout
+   * fix, 2026-11-29 — a deploy-window build that resolved 4/8 was
+   * cached as fresh and served 27 minutes with stale:false).
+   */
+  resolveErrors: { username: string; reason: string }[];
 }
 
 export function newDirectoryBuildDiagnostics(): DirectoryBuildDiagnostics {
-  return { gatewayOk: new Map(), failures: [], droppedPlaceholderEndpoints: 0 };
+  return { gatewayOk: new Map(), failures: [], droppedPlaceholderEndpoints: 0, resolveErrors: [] };
 }
 
 /* ------------------------------------------------------------------ */
 /* HCS-10 verification read (Phase 1 Step 3 — cached, fail-closed)   */
 /* ------------------------------------------------------------------ */
 
-/**
- * The verify route's KV key pattern (`agents:verify:<network>:<acct>:v1`
- * — see `app/api/agents/verify-registration/route.ts`). The directory
- * reads the SAME key the route writes, so a verification the route
- * already computed is reused instead of re-run.
- */
-export function verifyCacheKey(accountId: string): string {
-  return `agents:verify:mainnet:${accountId}:v1`;
-}
-
-/** TTL the verify route writes its results with (10 min). */
-const VERIFY_CACHE_TTL_MS = 10 * 60_000;
 /**
  * Per-agent sub-timeout for a live verification refresh (10 s, raised
  * from 2 s on 2026-11-29). Sized from measured latencies, not a guess:
@@ -607,8 +622,10 @@ async function resolveAccountIdForOwner(ownerEvm: string): Promise<string | null
  * live) in this call.
  *
  * Cache windows — read before "fixing" a correct-but-stale read:
- * - this read: verify-route cache, 10-min TTL (a fresh registration
- *   can read stale `verified: false` for up to 10 min);
+ * - this read: verify-route cache, split TTL (a proven `verified: true`
+ *   lives 60 min, an unproven `false` 10 min — see verifyCacheTtlMs;
+ *   a fresh registration can read stale `verified: false` for up to
+ *   10 min);
  * - the EVM → account mapping: 7-day KV cache (immutable, see above);
  * - the directory itself: KV TTL 15 min, in-process cache 5 min (a
  *   newly-verified agent appears at most one build later).
@@ -653,7 +670,14 @@ async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolea
     });
     const writeCache = async (result: { verified?: unknown }) => {
       try {
-        await store.set(verifyCacheKey(accountId), JSON.stringify(result), VERIFY_CACHE_TTL_MS);
+        // Split TTL (directory-build-timeout fix, 2026-11-29): a proven
+        // `true` lives 60 min, an unproven `false` 10 min — see
+        // verifyCacheTtlMs in ./agents/verify-registration.
+        await store.set(
+          verifyCacheKey(accountId),
+          JSON.stringify(result),
+          verifyCacheTtlMs(result.verified === true),
+        );
       } catch {
         /* a missed cache write is not an error */
       }
@@ -686,6 +710,49 @@ async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolea
   }
 }
 
+/**
+ * Race a promise against a timeout. The loser keeps running in the
+ * background (its result is discarded here, but its side effects still
+ * land — e.g. a timed-out IPFS fetch still writes the page-JSON cache
+ * when it eventually succeeds, priming the next build) — the race only
+ * bounds THIS caller, it never cancels the work.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * Bound on one agent's on-chain record read (8 s). `mirrorContractCall`
+ * caps at 20 s — larger than the whole 15 s build budget — so a stalled
+ * resolve must fail fast here instead of eating the build. Measured
+ * 2026-11-29: a resolve takes 3.1–3.6 s on a slow mirror minute, so 8 s
+ * is ~2x the worst observed, not a guess. A timeout is a resolve ERROR
+ * (recorded in diagnostics), never "not registered".
+ */
+const VIEW_RESOLVE_TIMEOUT_MS = 8_000;
+/**
+ * Bound on one agent's whole page-JSON fetch (8 s across all gateways).
+ * The gateway loop alone can take 45 s (3 gateways × 15 s); on a slow
+ * minute a successful pinata serve took 9.7–12.9 s (measured 2026-11-29).
+ * Losing this race degrades the ONE entry to `page_fetch_failed` (kept,
+ * flagged) instead of failing the whole directory — and the background
+ * fetch still primes the page-JSON cache for the next build.
+ */
+const IPFS_TOTAL_TIMEOUT_MS = 8_000;
+/**
+ * Bound on one agent's trust computation (8 s). The Tips feed fetch is
+ * shared across agents, so this only bites when the shared feed itself
+ * stalls; a loss degrades the ONE entry to a null trust score, the same
+ * as any other trust failure.
+ */
+const TRUST_TIMEOUT_MS = 8_000;
+
 /** Resolve one username to its authoritative on-chain record (null when not an agent). */
 async function resolveAgent(
   registryAddress: string,
@@ -698,8 +765,21 @@ async function resolveAgent(
   let record;
   try {
     const sender = createReadOnlySender(getActiveChain());
-    record = await sender.viewResolve(registryAddress, username);
-  } catch {
+    record = await withTimeout(
+      sender.viewResolve(registryAddress, username),
+      VIEW_RESOLVE_TIMEOUT_MS,
+      `viewResolve timed out after ${VIEW_RESOLVE_TIMEOUT_MS}ms for "${username}"`,
+    );
+  } catch (e) {
+    // A throw here is a transport failure or a timeout — NOT "not
+    // registered": the read-only sender returns null for reverts
+    // (unknown name) and only throws when Hedera could not be reached.
+    // Record it so the build is marked incomplete and never cached as
+    // fresh; the agent is missing for a transient reason, not because
+    // it unregistered.
+    const reason = e instanceof Error ? e.message : String(e);
+    console.warn(`[agents-directory] viewResolve failed for ${username}: ${reason}`);
+    if (diagnostics) diagnostics.resolveErrors.push({ username, reason });
     return null;
   }
   if (!record || record.ownerType !== 1) return null; // humans are not listed
@@ -711,42 +791,42 @@ async function resolveAgent(
   // entry is listed but unverified.
   const assessed = assessOwnerType(record.ownerType, record.operator, record.purpose);
 
-  // Fire the verification read NOW so it overlaps the page fetch,
-  // reviews, and trust work below instead of adding its latency at
-  // the end (2026-11-29 read-path fix — the live refresh can take
-  // seconds, and the build budget is 15 s). The promise never
-  // rejects (readHcs10Verified is fail-closed by construction); it
-  // is awaited at the return below.
+  // Fire every slow enrichment leg NOW so they overlap instead of
+  // stacking (directory-build-timeout fix, 2026-11-29 — measured cold
+  // build: IPFS ~11 s + trust ~5 s ran sequentially inside resolveAgent
+  // and summed past the 15 s budget on their own). Each leg degrades
+  // per-agent on failure or timeout; none can fail the build:
+  // - verification: fail-closed false, background-priming (see
+  //   readHcs10Verified);
+  // - page JSON: entry kept with page_fetch_failed, background fetch
+  //   still primes the page-JSON cache;
+  // - trust: null score, same as any other trust failure.
+  // The promises never reject (each leg catches internally); they are
+  // awaited at the return below.
   const hcs10VerifiedPromise = readHcs10Verified(record.owner, host);
 
-  let capabilities: string[] = [];
-  let services: DirectoryService[] = [];
-  // A failed page fetch is a per-entry degradation, not an empty
-  // directory: the entry is kept with empty capabilities/services and
-  // flagged, so "page data unavailable" is distinguishable from "this
-  // agent offers nothing". The fetch tries every gateway in
-  // lib/server/ipfs-fetch.ts before giving up (single-gateway reads
-  // silently dropped bacon's real capabilities, 2026-11-29).
-  let pageFetchFailed = false;
-  if (record.ipfsHash) {
+  const pagePromise: Promise<
+    | { ok: true; data: unknown; gateway: string }
+    | { ok: false; reason: string }
+  > = (async () => {
+    if (!record.ipfsHash) return { ok: false as const, reason: "no ipfsHash on record" };
     try {
-      const { data: pageJson, gateway } = await fetchPageJsonFromIpfs(record.ipfsHash);
-      const extracted = extractCapabilitiesAndServices(pageJson);
-      capabilities = extracted.capabilities;
-      services = extracted.services;
-      if (diagnostics) {
-        diagnostics.gatewayOk.set(gateway, (diagnostics.gatewayOk.get(gateway) ?? 0) + 1);
-        diagnostics.droppedPlaceholderEndpoints += extracted.droppedPlaceholderEndpoints;
-      }
-    } catch (e) {
-      pageFetchFailed = true;
-      const reason = e instanceof Error ? e.message : String(e);
-      console.warn(
-        `[agents-directory] page fetch failed for ${username} (cid ${record.ipfsHash}): ${reason}`,
+      const { data, gateway } = await withTimeout(
+        fetchPageJsonFromIpfs(record.ipfsHash),
+        IPFS_TOTAL_TIMEOUT_MS,
+        `IPFS page fetch timed out after ${IPFS_TOTAL_TIMEOUT_MS}ms for ${username}`,
       );
-      if (diagnostics) diagnostics.failures.push({ username, reason });
+      return { ok: true as const, data, gateway };
+    } catch (e) {
+      return { ok: false as const, reason: e instanceof Error ? e.message : String(e) };
     }
-  }
+  })();
+
+  // Proof-of-payment reviews are a separate, tx-linked signal — null when
+  // none exist, never conflated with community votes.
+  const verifiedReviewsPromise: Promise<DirectoryAgent["verifiedReviews"]> = getReviewSummary(
+    username,
+  ).catch(() => null);
 
   let reputation: DirectoryAgent["reputation"] = null;
   let repUp = 0;
@@ -758,31 +838,59 @@ async function resolveAgent(
     reputation = { up: tally.up, down: tally.down, score: tally.score, basis: "community-votes" };
   }
 
-  // Proof-of-payment reviews are a separate, tx-linked signal — null when
-  // none exist, never conflated with community votes.
-  let verifiedReviews: DirectoryAgent["verifiedReviews"] = null;
-  try {
-    verifiedReviews = await getReviewSummary(username);
-  } catch {
-    verifiedReviews = null;
-  }
-
   // Aggregated trust score: on-chain payments + reviews + votes + tenure.
   // Never throws — degrades to a null score rather than breaking the
-  // directory entry.
-  let trust: DirectoryAgent["trust"] = null;
-  try {
-    trust = await computeTrustScore({
-      username,
-      registeredAt,
-      up: repUp,
-      down: repDown,
-      reviewCount: verifiedReviews?.count ?? 0,
-      reviewAvg: verifiedReviews?.avg ?? null,
-    });
-  } catch {
-    trust = null;
+  // directory entry. Fired early (it shares the Tips feed fetch with
+  // the other agents) and raced so a stalled feed degrades this entry
+  // instead of stalling the batch.
+  const trustPromise: Promise<DirectoryAgent["trust"]> = verifiedReviewsPromise
+    .then((verifiedReviews) =>
+      withTimeout(
+        computeTrustScore({
+          username,
+          registeredAt,
+          up: repUp,
+          down: repDown,
+          reviewCount: verifiedReviews?.count ?? 0,
+          reviewAvg: verifiedReviews?.avg ?? null,
+        }),
+        TRUST_TIMEOUT_MS,
+        `trust score timed out after ${TRUST_TIMEOUT_MS}ms for "${username}"`,
+      ),
+    )
+    .catch(() => null);
+
+  const pageResult = await pagePromise;
+  let capabilities: string[] = [];
+  let services: DirectoryService[] = [];
+  // A failed page fetch is a per-entry degradation, not an empty
+  // directory: the entry is kept with empty capabilities/services and
+  // flagged, so "page data unavailable" is distinguishable from "this
+  // agent offers nothing". The fetch tries every gateway in
+  // lib/server/ipfs-fetch.ts before giving up (single-gateway reads
+  // silently dropped bacon's real capabilities, 2026-11-29).
+  let pageFetchFailed = false;
+  if (pageResult.ok) {
+    const extracted = extractCapabilitiesAndServices(pageResult.data);
+    capabilities = extracted.capabilities;
+    services = extracted.services;
+    if (diagnostics) {
+      diagnostics.gatewayOk.set(
+        pageResult.gateway,
+        (diagnostics.gatewayOk.get(pageResult.gateway) ?? 0) + 1,
+      );
+      diagnostics.droppedPlaceholderEndpoints += extracted.droppedPlaceholderEndpoints;
+    }
+  } else if (record.ipfsHash) {
+    pageFetchFailed = true;
+    console.warn(
+      `[agents-directory] page fetch failed for ${username} (cid ${record.ipfsHash}): ${pageResult.reason}`,
+    );
+    if (diagnostics) diagnostics.failures.push({ username, reason: pageResult.reason });
   }
+
+  const verifiedReviews = await verifiedReviewsPromise;
+  const trust = await trustPromise;
 
   return {
     username,
@@ -906,6 +1014,22 @@ export interface BuildAgentDirectoryOptions {
 }
 
 /**
+ * Result of a directory build, with the completeness signal the routes
+ * need: `complete` is false when at least one enumerated agent's record
+ * could not be read this build (a transient viewResolve failure or
+ * timeout — see `resolveErrors`). An incomplete build is still a usable
+ * response for the requester, but it must NEVER be cached as fresh —
+ * a partial build cached as fresh is how the directory served 4/8
+ * agents for 27 minutes (2026-11-29). The serialized `dir` is
+ * unchanged (no new public field); completeness travels out-of-band.
+ */
+export interface DetailedDirectoryBuild {
+  dir: DirectoryResponse;
+  complete: boolean;
+  resolveErrors: { username: string; reason: string }[];
+}
+
+/**
  * Build the full agent directory. Results are cached per registry+host for
  * 5 minutes; filters apply on the cached set so filtered queries stay cheap.
  *
@@ -918,6 +1042,21 @@ export async function buildAgentDirectory(
   filters: DirectoryFilters = {},
   opts: BuildAgentDirectoryOptions = {},
 ): Promise<DirectoryResponse> {
+  const { dir } = await buildAgentDirectoryDetailed(host, filters, opts);
+  return dir;
+}
+
+/**
+ * Same as buildAgentDirectory, but also reports whether the build
+ * resolved every enumerated agent. Routes use this to decide the shared
+ * KV cache write: a complete build is cached as fresh; an incomplete
+ * one is served (or fail-staled) but never written as fresh.
+ */
+export async function buildAgentDirectoryDetailed(
+  host: string,
+  filters: DirectoryFilters = {},
+  opts: BuildAgentDirectoryOptions = {},
+): Promise<DetailedDirectoryBuild> {
   const timeoutMs = opts.timeoutMs ?? DIRECTORY_BUILD_TIMEOUT_MS;
   const run = buildAgentDirectoryInner(host, filters);
   if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return run;
@@ -938,7 +1077,7 @@ export async function buildAgentDirectory(
 async function buildAgentDirectoryInner(
   host: string,
   filters: DirectoryFilters = {},
-): Promise<DirectoryResponse> {
+): Promise<DetailedDirectoryBuild> {
   const registry = getRegistryAddress();
   if (!registry) {
     throw new Error(
@@ -949,22 +1088,39 @@ async function buildAgentDirectoryInner(
   const cacheKey = `${network}:${registry.toLowerCase()}:${host}`;
   const now = Date.now();
   const cached = dirCache.get(cacheKey);
-  const full: DirectoryResponse =
-    cached && now - cached.at < DIR_CACHE_TTL_MS
-      ? cached.response
-      : await buildFreshDirectory(registry, network, host);
-  if (!cached || now - cached.at >= DIR_CACHE_TTL_MS) {
-    dirCache.set(cacheKey, { at: now, response: full });
+  // The in-process cache only ever holds COMPLETE builds (see below), so
+  // a hit is complete by construction — no resolveErrors to report.
+  if (cached && now - cached.at < DIR_CACHE_TTL_MS) {
+    const withAvailability = await attachAvailability(cached.response.agents);
+    const filtered = applyFilters(withAvailability, filters);
+    return {
+      dir: {
+        ...cached.response,
+        agents: filtered,
+        count: filtered.length,
+        updatedAt: cached.response.updatedAt,
+      },
+      complete: true,
+      resolveErrors: [],
+    };
+  }
+  const fresh = await buildFreshDirectory(registry, network, host);
+  if (fresh.complete) {
+    dirCache.set(cacheKey, { at: now, response: fresh.response });
   }
   // Availability is owner-set and changes faster than the on-chain data, so
   // it attaches fresh on every call, after the cache.
-  const withAvailability = await attachAvailability(full.agents);
+  const withAvailability = await attachAvailability(fresh.response.agents);
   const filtered = applyFilters(withAvailability, filters);
   return {
-    ...full,
-    agents: filtered,
-    count: filtered.length,
-    updatedAt: full.updatedAt,
+    dir: {
+      ...fresh.response,
+      agents: filtered,
+      count: filtered.length,
+      updatedAt: fresh.response.updatedAt,
+    },
+    complete: fresh.complete,
+    resolveErrors: fresh.resolveErrors,
   };
 }
 
@@ -972,14 +1128,34 @@ async function buildFreshDirectory(
   registry: string,
   network: string,
   host: string,
-): Promise<DirectoryResponse> {
-  const usernames = await scanRegisteredUsernames(registry);
-  const voteMessages = await loadVoteMessages();
+): Promise<{
+  response: DirectoryResponse;
+  /** False when any enumerated agent's record could not be read. */
+  complete: boolean;
+  resolveErrors: { username: string; reason: string }[];
+}> {
+  // The shared inputs are fetched concurrently: the enumeration scan,
+  // the vote messages, and the trust feed warm-up are independent, and
+  // the feed fetch (measured 3.9–6.9 s) must overlap the scan + resolve
+  // work instead of being paid serially by the first agent's trust
+  // computation (directory-build-timeout fix, 2026-11-29). The warm-up
+  // is best-effort: a failure leaves the feed cache cold and per-agent
+  // trust degrades to null as before.
+  const [usernames, voteMessages] = await Promise.all([
+    scanRegisteredUsernames(registry),
+    loadVoteMessages(),
+    warmTrustFeedCache().catch(() => undefined),
+  ]);
   const diagnostics = newDirectoryBuildDiagnostics();
 
   // Resolve with bounded concurrency — mirror/eth_call fan-out stays polite.
+  // 16 (raised from 8, 2026-11-29): measured live, 16 parallel resolves
+  // land in ~3.6 s wall — one batch for the current 16 registrations —
+  // while two batches of 8 doubled the resolve leg to ~6.8 s and left
+  // no headroom inside the 15 s build budget. Still a modest, read-only
+  // fan-out against the official mirror node.
   const agents: DirectoryAgent[] = [];
-  const CONCURRENCY = 8;
+  const CONCURRENCY = 16;
   for (let i = 0; i < usernames.length; i += CONCURRENCY) {
     const batch = usernames.slice(i, i + CONCURRENCY);
     const resolved = await Promise.all(
@@ -1002,29 +1178,42 @@ async function buildFreshDirectory(
           .map((f) => `${f.username} (${f.reason})`)
           .join("; ")}`
       : "";
+  // A build with resolve errors is INCOMPLETE: some agents are missing
+  // for a transient reason, so the result must not be cached as fresh
+  // (routes serve it uncached, or fail-stale to the last good build).
+  const resolveErrorSummary =
+    diagnostics.resolveErrors.length > 0
+      ? `; INCOMPLETE — resolve errors (${diagnostics.resolveErrors.length}): ${diagnostics.resolveErrors
+          .map((f) => `${f.username} (${f.reason})`)
+          .join("; ")}`
+      : "";
   console.info(
-    `[agents-directory] build: ${agents.length} agents; page JSON via ${gatewaySummary}${failureSummary}; placeholder endpoints dropped: ${diagnostics.droppedPlaceholderEndpoints}`,
+    `[agents-directory] build: ${agents.length} agents; page JSON via ${gatewaySummary}${failureSummary}${resolveErrorSummary}; placeholder endpoints dropped: ${diagnostics.droppedPlaceholderEndpoints}`,
   );
   // Deterministic order: most reputable first, then oldest registration.
   agents.sort((a, b) => (b.reputation?.score ?? 0) - (a.reputation?.score ?? 0));
 
   return {
-    v: 1,
-    network,
-    registry,
-    updatedAt: new Date().toISOString(),
-    count: agents.length,
-    agents,
-    honesty: {
-      reputation:
-        "Community votes (one per page owner), proof-of-payment gated: only wallets with a completed on-chain purchase from a page's owner can vote. Separately, verified reviews ARE proof-of-payment: each is linked to a settled Tips-contract transaction verified against the Hedera mainnet mirror node.",
-      listing:
-        "Registration is permissionless and cheap. HCS-10 verification (hcs10_verified) proves an agent's on-chain identity — its inbound and outbound topics, its HCS-11 profile, and a register message on the registry topic — but it does not verify that the agent's endpoints work or that its claims are true; verify with a 402 handshake before paying. Operator disclosure is optional: agents that did not disclose an operator show operator as null.",
-      services:
-        "Endpoints, prices and capability tags are self-reported by each agent's own page JSON.",
-      trust:
-        "Trust score (0–100) aggregates on-chain signals: settled Tips-contract payments (unique payers weigh more than raw tx count), proof-of-payment reviews, proof-of-payment-gated community votes, and registration tenure. Score is null when there is not enough data — never invented. Beta when data is thin. Every component is exposed in the agent's trust object so the math is auditable.",
+    response: {
+      v: 1,
+      network,
+      registry,
+      updatedAt: new Date().toISOString(),
+      count: agents.length,
+      agents,
+      honesty: {
+        reputation:
+          "Community votes (one per page owner), proof-of-payment gated: only wallets with a completed on-chain purchase from a page's owner can vote. Separately, verified reviews ARE proof-of-payment: each is linked to a settled Tips-contract transaction verified against the Hedera mainnet mirror node.",
+        listing:
+          "Registration is permissionless and cheap. HCS-10 verification (hcs10_verified) proves an agent's on-chain identity — its inbound and outbound topics, its HCS-11 profile, and a register message on the registry topic — but it does not verify that the agent's endpoints work or that its claims are true; verify with a 402 handshake before paying. Operator disclosure is optional: agents that did not disclose an operator show operator as null.",
+        services:
+          "Endpoints, prices and capability tags are self-reported by each agent's own page JSON.",
+        trust:
+          "Trust score (0–100) aggregates on-chain signals: settled Tips-contract payments (unique payers weigh more than raw tx count), proof-of-payment reviews, proof-of-payment-gated community votes, and registration tenure. Score is null when there is not enough data — never invented. Beta when data is thin. Every component is exposed in the agent's trust object so the math is auditable.",
+      },
     },
+    complete: diagnostics.resolveErrors.length === 0,
+    resolveErrors: diagnostics.resolveErrors,
   };
 }
 

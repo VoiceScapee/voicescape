@@ -101,6 +101,28 @@ describe("GET /api/agents/verify-registration", () => {
     expect((await res.json()).verified).toBe(false);
   });
 
+  it("caches a proven true for 60 minutes and an unproven false for 10", async () => {
+    // Directory-build-timeout fix (2026-11-29): split TTL — a proven
+    // `true` survives cold builds, an unproven `false` re-proves soon.
+    const setSpy = vi.spyOn(getKvStore(), "set");
+    const first = await GET(req(`?accountId=${ACCT}`));
+    expect((await first.json()).verified).toBe(true);
+    const trueWrite = setSpy.mock.calls.find(
+      ([key]) => key === `agents:verify:mainnet:${ACCT}:v1`,
+    );
+    expect(trueWrite?.[2]).toBe(60 * 60_000);
+
+    setSpy.mockClear();
+    vi.mocked(fetch).mockImplementation(stubMirror([]));
+    const second = await GET(req(`?accountId=0.0.999999`));
+    expect((await second.json()).verified).toBe(false);
+    const falseWrite = setSpy.mock.calls.find(
+      ([key]) => key === "agents:verify:mainnet:0.0.999999:v1",
+    );
+    expect(falseWrite?.[2]).toBe(10 * 60_000);
+    setSpy.mockRestore();
+  });
+
   it("404s for an unknown username", async () => {
     vi.mocked(fetch).mockImplementation(async (url: any) =>
       String(url).includes("/api/agents/directory")

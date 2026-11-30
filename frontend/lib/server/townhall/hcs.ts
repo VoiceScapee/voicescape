@@ -141,7 +141,11 @@ export class RealHcsClient implements HcsPort {
     const params = new URLSearchParams({ order: "asc", limit: String(limit) });
     if (opts.afterSeq !== undefined) params.set("sequencenumber", `gt:${opts.afterSeq}`);
     const url = `${mirrorBaseUrl()}/api/v1/topics/${topicId}/messages?${params}`;
-    const res = await fetch(url);
+    // Bounded (10 s): this read runs sequentially before the directory
+    // resolve batch, so a stalled mirror page must fail loud instead of
+    // eating the whole 15 s build budget (directory-build-timeout fix,
+    // 2026-11-29). Callers degrade to a null vote set on failure.
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) {
       throw new Error(`Mirror node query failed (${res.status}) for topic ${topicId}`);
     }

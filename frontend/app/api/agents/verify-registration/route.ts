@@ -4,6 +4,8 @@ import { getKvStore } from "@/lib/server/store";
 import {
   VerifierError,
   verifyAgentRegistration,
+  verifyCacheKey,
+  verifyCacheTtlMs,
   type VerifyNetwork,
 } from "@/lib/server/agents/verify-registration";
 
@@ -16,13 +18,13 @@ import {
  * registry `register` message — via mirror-node REST only. No keys, no
  * chain writes, $0.
  *
- * Guardrails: per-IP rate limit (60/hr) plus a 10-minute server-side
- * result cache keyed by account. Without these, one polling client turns
- * each call into a mirror-node fan-out (topics scan + registry message
- * scan) that can blow the Vercel function's time budget.
+ * Guardrails: per-IP rate limit (60/hr) plus a server-side result cache
+ * keyed by account. Without these, one polling client turns each call
+ * into a mirror-node fan-out (topics scan + registry message scan) that
+ * can blow the Vercel function's time budget. The cache TTL is split by
+ * verdict (see verifyCacheTtlMs): a proven `true` lives 60 min, an
+ * unproven `false` 10 min.
  */
-
-const CACHE_TTL_MS = 10 * 60_000;
 
 export async function GET(req: NextRequest) {
   const gated = await ipGate(
@@ -54,8 +56,9 @@ export async function GET(req: NextRequest) {
 
   // Cache key needs the resolved account; when only a username is given we
   // resolve first (cheap: our own cached directory + one mirror lookup),
-  // then serve/cache on the canonical key.
-  const cacheKey = (acct: string) => `agents:verify:${network}:${acct}:v1`;
+  // then serve/cache on the canonical key (shared with the directory
+  // builder — one key, one TTL rule, both writers).
+  const cacheKey = (acct: string) => verifyCacheKey(acct);
   const serve = async (acct: string | null) => {
     if (acct) {
       try {
@@ -73,7 +76,11 @@ export async function GET(req: NextRequest) {
         origin: req.nextUrl.origin,
       });
       try {
-        await getKvStore().set(cacheKey(result.accountId), JSON.stringify(result), CACHE_TTL_MS);
+        await getKvStore().set(
+          cacheKey(result.accountId),
+          JSON.stringify(result),
+          verifyCacheTtlMs(result.verified),
+        );
       } catch {
         /* a missed cache write is not an error */
       }
