@@ -472,4 +472,156 @@ describe("GET /api/agents/directory — canonical projection", () => {
     ).json()) as { error?: string };
     expect(typeof body.error).toBe("string");
   });
+
+  it("GET /api/agents serves a fresh shared-cache build without building (cold instance)", async () => {
+    // Directory-build-timeout fix (2026-11-29): /api/agents used to
+    // have no shared cache, so every cold serverless instance paid a
+    // full build and a cold first load timed out at the 15 s budget
+    // (measured: ~29 s). A fresh KV build is now served with no build.
+    const freshAgent = {
+      username: "fresh-agent",
+      purpose: "fresh from cache",
+      owner: "0x1111111111111111111111111111111111111111",
+      availability: null,
+      capabilities: [],
+      services: [],
+      owner_type_verified: false,
+      owner_type_note: "agent — unverified",
+      hcs10_verification_url:
+        "https://localhost/api/agents/verify-registration?username=fresh-agent",
+      hcs10_verified: false,
+      page_fetch_failed: false,
+    };
+    const cached = {
+      v: 2,
+      storedAt: Date.now(),
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date().toISOString(),
+        count: 1,
+        agents: [freshAgent],
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+    const boom = vi.fn(async () => {
+      throw new Error("fetch must not be called on a fresh cache hit");
+    });
+    vi.stubGlobal("fetch", boom);
+    const res = await GET_AGENTS(new NextRequest("http://localhost/api/agents", { method: "GET" }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { count: number; agents: { username: string }[] };
+    expect(body.count).toBe(1);
+    expect(body.agents[0].username).toBe("fresh-agent");
+    expect(boom).not.toHaveBeenCalled();
+  });
+
+  it("GET /api/agents writes the shared cache on a complete build, and a cold instance reuses it", async () => {
+    const first = await GET_AGENTS(new NextRequest("http://localhost/api/agents", { method: "GET" }));
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { count: number }).count).toBe(3);
+    const stored = await getKvStore().get("agents:directory:v2");
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored!).dir.agents).toHaveLength(3);
+
+    // Cold instance: in-process cache cleared, mirror down — the KV
+    // build must still serve.
+    clearDirectoryCache();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("mirror down");
+      }),
+    );
+    const second = await GET_AGENTS(
+      new NextRequest("http://localhost/api/agents", { method: "GET" }),
+    );
+    expect(second.status).toBe(200);
+    expect(((await second.json()) as { count: number }).count).toBe(3);
+  });
+
+  it("a partial build never overwrites the cache: the retained stale build wins", async () => {
+    // Seed a complete 3-agent build, 20 minutes old (stale-servable).
+    const staleAgents = AGENTS.map((a) => ({
+      username: a.username,
+      purpose: a.purpose,
+      owner: a.owner,
+      availability: null,
+      capabilities: [],
+      services: [],
+      owner_type_verified: false,
+      owner_type_note: "agent — unverified",
+      hcs10_verification_url: `https://localhost/api/agents/verify-registration?username=${a.username}`,
+      hcs10_verified: false,
+      page_fetch_failed: false,
+    }));
+    const cached = {
+      v: 2,
+      storedAt: Date.now() - 20 * 60 * 1000,
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+        count: 3,
+        agents: staleAgents,
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+    const before = await getKvStore().get("agents:directory:v2");
+
+    // The fresh build resolves only 2/3 (helper's mirror read 500s).
+    const base = directoryFetch();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: { method?: string }) => {
+        const u = String(url);
+        if (u.endsWith("/api/v1/contracts/call")) {
+          const posted = JSON.parse(String((init as unknown as { body?: string })?.body ?? "{}"));
+          const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+          if (decoded[0] === "helper") {
+            return { ok: false, status: 500, json: async () => ({}) };
+          }
+        }
+        return base(url, init as never);
+      }),
+    );
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.stale).toBe(true);
+    expect(body.count).toBe(3);
+    expect(usernames(body)).toEqual(["bacon-the-dino", "forge", "helper"]);
+    expect(typeof body.error).toBe("string");
+    // The partial build did not overwrite the retained cache.
+    expect(await getKvStore().get("agents:directory:v2")).toBe(before);
+  });
+
+  it("a partial build with no retained cache is served flagged, never cached", async () => {
+    const base = directoryFetch();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: { method?: string }) => {
+        const u = String(url);
+        if (u.endsWith("/api/v1/contracts/call")) {
+          const posted = JSON.parse(String((init as unknown as { body?: string })?.body ?? "{}"));
+          const decoded = iface.decodeFunctionData("resolvePage", posted.data as string);
+          if (decoded[0] === "helper") {
+            return { ok: false, status: 500, json: async () => ({}) };
+          }
+        }
+        return base(url, init as never);
+      }),
+    );
+    const { status, body } = await getBody();
+    expect(status).toBe(200);
+    expect(body.count).toBe(2);
+    expect(usernames(body)).toEqual(["bacon-the-dino", "forge"]);
+    expect((body as { partial?: boolean }).partial).toBe(true);
+    expect(typeof body.error).toBe("string");
+    // Served for this request only — nothing was written as fresh.
+    expect(await getKvStore().get("agents:directory:v2")).toBeNull();
+  });
 });

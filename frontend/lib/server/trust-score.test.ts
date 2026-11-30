@@ -222,6 +222,36 @@ describe("fetchPaymentStats", () => {
     // only the one genuine TipSent-for-someagent log counts
     expect(stats).toEqual({ txCount: 1, uniquePayers: 1 });
   });
+
+  it("shares one feed fetch across agents instead of re-paging per agent", async () => {
+    // Directory-build-timeout fix (2026-11-29): the logs feed is global
+    // (one feed, filtered per username in code), but every agent used
+    // to page it separately — measured 3.9–6.9 s per agent, 8x redundant
+    // work on a cold build. Two agents now cost one paging sequence.
+    const { impl, calls } = mockFetch([
+      { logs: [logFor(payerA, "someagent"), logFor(payerB, "otheragent")], next: "/page2" },
+      { logs: [logFor(payerA, "someagent")], next: null },
+    ]);
+    const first = await fetchPaymentStats("someagent", impl as unknown as typeof fetch);
+    expect(first).toEqual({ txCount: 2, uniquePayers: 1 });
+    expect(calls()).toBe(2); // both pages, once
+    const second = await fetchPaymentStats("otheragent", impl as unknown as typeof fetch);
+    expect(second).toEqual({ txCount: 1, uniquePayers: 1 });
+    expect(calls()).toBe(2); // still 2 — the second agent reused the feed
+  });
+
+  it("concurrent callers share one in-flight feed fetch", async () => {
+    const { impl, calls } = mockFetch([
+      { logs: [logFor(payerA, "someagent")], next: null },
+    ]);
+    const [a, b] = await Promise.all([
+      fetchPaymentStats("someagent", impl as unknown as typeof fetch),
+      fetchPaymentStats("someagent", impl as unknown as typeof fetch),
+    ]);
+    expect(a).toEqual({ txCount: 1, uniquePayers: 1 });
+    expect(b).toEqual({ txCount: 1, uniquePayers: 1 });
+    expect(calls()).toBe(1);
+  });
 });
 
 describe("computeTrustScore", () => {

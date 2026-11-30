@@ -34,6 +34,40 @@ import {
   parseHcs10TopicMemo,
 } from "@/lib/hcs10";
 
+/**
+ * The KV key for a cached verification result, shared by every writer
+ * and reader (the verify route, the directory builder). Keyed by
+ * account id — the same result no matter which username resolved to it.
+ */
+export function verifyCacheKey(accountId: string): string {
+  return `agents:verify:mainnet:${accountId}:v1`;
+}
+
+/**
+ * How long a cached verification result lives (directory-build-timeout
+ * fix, 2026-11-29 — the TTL used to be a flat 10 min, shorter than the
+ * 15-minute directory build cadence, so every fresh build live-refreshed
+ * and re-proved the flag, and a cold build could flip the flag false).
+ *
+ * Split by verdict, because the two verdicts age differently:
+ * - `verified: true` (60 min): a proven registration is append-only on
+ *   chain — the register op, the topics, the profile pointer do not
+ *   un-happen — so a proven `true` stays true across cold builds and
+ *   slow mirror minutes. Only a proven `true` is ever cached long.
+ * - `verified: false` (10 min): "not yet proven" must re-prove soon, so
+ *   a newly-registered agent flips true at most one short window after
+ *   its registration lands.
+ * Fail-closed is unchanged: a `true` in the cache is still a `true` that
+ * was proven by a full live verification; a failure or timeout still
+ * reads `false`, never a stale `true`.
+ */
+export const VERIFY_CACHE_TTL_MS_TRUE = 60 * 60_000;
+export const VERIFY_CACHE_TTL_MS_FALSE = 10 * 60_000;
+
+export function verifyCacheTtlMs(verified: boolean): number {
+  return verified ? VERIFY_CACHE_TTL_MS_TRUE : VERIFY_CACHE_TTL_MS_FALSE;
+}
+
 export type VerifyNetwork = "mainnet"; // mainnet only — no testnet
 
 export interface TopicCheck {

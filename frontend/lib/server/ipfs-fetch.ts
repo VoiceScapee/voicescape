@@ -6,6 +6,19 @@
  * `lib/server/publish.js` (`fetchPageJson`) both use this. Do not add a
  * third server-side IPFS fetch — extend this one.
  *
+ * Page-JSON cache (directory-build-timeout fix, 2026-11-29): a page's
+ * bytes are addressed by CID, and a CID's bytes never change — so a
+ * fetched page JSON is cached in KV keyed by CID (`agents:pagejson:<cid>:v1`,
+ * 7-day TTL) and every later read of the same CID is a cache hit instead
+ * of a multi-gateway fetch. Measured 2026-11-29: a cold directory build
+ * paid 9.7–12.9 s PER agent on IPFS (gateways 1–2 fail first, pinata
+ * serves slow), which alone nearly consumed the 15 s build budget.
+ * The cache removes that leg from every build after the first fetch per
+ * CID; a new page CID still pays one slow fetch, then is cached too.
+ * A corrupt cache entry falls through to the gateways (and is
+ * overwritten), never served. Fail-open: a broken cache read/write
+ * never fails the fetch — the gateways are the fallback.
+ *
  * Gateway strategy — the same as the client page-render path
  * (`lib/ipfs.ts`, `fetchPageJson`): try `NEXT_PUBLIC_IPFS_GATEWAY`
  * first, then `cloudflare-ipfs.com`, then `gateway.pinata.cloud`.
@@ -27,11 +40,28 @@
  * The browser path stays in `lib/ipfs.ts` — do not import this there.
  */
 
+import { getKvStore } from "./store";
+
 /** Max page-JSON body we will read from a gateway: 1 MB. */
 export const MAX_IPFS_PAGE_JSON_BYTES = 1 * 1024 * 1024;
 
 /** Per-gateway timeout: a stalled gateway must never hang the caller. */
 export const IPFS_FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * KV key for a cached page JSON. Keyed by CID only — the bytes for a
+ * CID are immutable, so no gateway or caller qualifier is needed.
+ */
+export function pageJsonCacheKey(cid: string): string {
+  return `agents:pagejson:${cid}:v1`;
+}
+
+/**
+ * How long a fetched page JSON is cached (7 days). The content is
+ * immutable by CID — a page update publishes under a NEW CID — so a
+ * long TTL cannot serve stale page data; it only bounds KV growth.
+ */
+export const PAGE_JSON_CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Gateway URL prefixes (each ending in "/"), in try order. The first
@@ -165,6 +195,24 @@ export async function fetchPageJsonFromIpfs(
 ): Promise<IpfsFetchResult> {
   const maxBytes = options.maxBytes ?? MAX_IPFS_PAGE_JSON_BYTES;
   const timeoutMs = options.timeoutMs ?? IPFS_FETCH_TIMEOUT_MS;
+
+  // Content-addressed cache first: a CID's bytes never change, so a hit
+  // skips the gateway fan-out entirely. A corrupt entry falls through
+  // to the gateways (and is overwritten below), never served.
+  try {
+    const cached = await getKvStore().get(pageJsonCacheKey(cid));
+    if (cached) {
+      const data: unknown = JSON.parse(cached);
+      return {
+        data,
+        gateway: "kv-cache",
+        attempts: [{ gateway: "kv-cache", ok: true }],
+      };
+    }
+  } catch {
+    /* a broken cache read falls through to the gateways, not a failure */
+  }
+
   const gateways = options.firstGateway
     ? [
         options.firstGateway.endsWith("/") ? options.firstGateway : `${options.firstGateway}/`,
@@ -212,6 +260,18 @@ export async function fetchPageJsonFromIpfs(
         continue;
       }
       attempts.push({ gateway: gw, ok: true });
+      // Best-effort cache write — the next read of this CID skips the
+      // gateways. The write happens even when the caller raced away
+      // (a timed-out caller still primes the cache for the next build).
+      try {
+        await getKvStore().set(
+          pageJsonCacheKey(cid),
+          JSON.stringify(data),
+          PAGE_JSON_CACHE_TTL_MS,
+        );
+      } catch {
+        /* a missed cache write is not an error */
+      }
       return { data, gateway: gw, attempts };
     } catch (e) {
       lastError =

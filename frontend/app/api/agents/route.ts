@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildAgentDirectory } from "@/lib/server/agents-directory";
+import { getKvStore } from "@/lib/server/store";
+import {
+  applyFilters,
+  attachAvailability,
+  buildAgentDirectoryDetailed,
+  type DirectoryResponse,
+} from "@/lib/server/agents-directory";
 import { buildSearchIndex, searchAgents } from "@/lib/server/agent-search";
 
 /**
@@ -26,15 +32,66 @@ import { buildSearchIndex, searchAgents } from "@/lib/server/agent-search";
  * here — this response shape is unchanged except for the `q` semantics).
  * When `q` is absent the path below is exactly the pre-Step-2 behavior.
  *
- * The build is bounded at 15 s (matching the llms.txt wrapper): a slow
- * mirror node or gateway stall fails loud with a 502, never an empty list.
  * Response: { v, network, registry, updatedAt, count, agents[], honesty }.
  * Every agent entry is backed by a real on-chain AGENT registration
  * (ownerType=1). Operator disclosure is optional — undisclosed operators
  * surface as null. See lib/server/agents-directory.ts
  * for the honesty notes — reputation is community votes, NOT
  * proof-of-payment; endpoints are self-reported.
+ *
+ * Caching (directory-build-timeout fix, 2026-11-29): this route used to
+ * have NO shared cache — only the 5-minute in-process cache — so every
+ * cold serverless instance paid a full build, and a cold first load
+ * timed out at the 15 s budget (measured: a cold build takes ~29 s,
+ * mostly IPFS + trust). It now reads the same shared KV build
+ * (`agents:directory:v2`, 15 min fresh, 24 h fail-stale) as
+ * GET /api/agents/directory and GET /api/agents/search, so a cold
+ * instance serves the warm build instead of building cold. The build
+ * itself runs with NO filters (the cached copy is the unfiltered
+ * build); filters and the `q` index apply per request, on top.
+ * Availability re-attaches fresh per request, so the owner-set flag
+ * never lags the cache.
+ *
+ * Failure philosophy — fail loud, never fail empty: on any upstream
+ * failure (mirror unreachable, build timeout, KV failure combined with
+ * a cold build) this route returns 502 {ok:false, error, agents:[]}.
+ * When a stale cached build exists and the live build fails, it serves
+ * the stale build with `stale: true` (fail-stale, not fail-empty).
+ * When a fresh build resolves only SOME agents (a transient resolve
+ * failure), that partial build is served with `partial: true` but never
+ * written as fresh — and the retained stale build is preferred when one
+ * exists, so a partial build can never masquerade as the directory.
  */
+
+const DIRECTORY_CACHE_KEY = "agents:directory:v2";
+/** Freshness window for the shared cache. */
+const DIRECTORY_CACHE_TTL_MS = 15 * 60_000;
+/**
+ * How long a cached build is RETAINED for fail-stale serving after its
+ * freshness window lapses. A build older than the TTL is never served
+ * as fresh — only as an explicit `stale: true` fallback when the live
+ * build fails.
+ */
+const DIRECTORY_CACHE_RETAIN_MS = 24 * 60 * 60_000;
+
+interface CachedDirectory {
+  v: 2;
+  storedAt: number;
+  dir: DirectoryResponse;
+}
+
+function parseCachedDirectory(raw: string | null): CachedDirectory | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as CachedDirectory;
+    if (parsed?.v !== 2 || typeof parsed.storedAt !== "number" || !parsed.dir) return null;
+    if (!Array.isArray(parsed.dir.agents)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const q = params.get("q")?.trim() || undefined;
@@ -52,39 +109,117 @@ export async function GET(req: NextRequest) {
   const available = params.get("available") === "true" ? true : undefined;
 
   const host = req.headers.get("host") ?? "localhost:3000";
+  const store = getKvStore();
+
+  // Shared-cache read (fail-open: a broken cache must not take the
+  // directory offline — the live build below is the fallback).
+  let cached: CachedDirectory | null = null;
   try {
+    cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
+  } catch {
+    cached = null;
+  }
+  const cachedAgeMs = cached ? Date.now() - cached.storedAt : Number.POSITIVE_INFINITY;
+  const cacheFresh = cached !== null && cachedAgeMs < DIRECTORY_CACHE_TTL_MS;
+  const cacheRetainable = cached !== null && cachedAgeMs < DIRECTORY_CACHE_RETAIN_MS;
+
+  // Apply the request's filters (and the `q` index) to a build whose
+  // agents already carry fresh availability. `dir` is the UNFILTERED
+  // build; `extra` carries stale/partial flags when serving one.
+  const respondFromDir = (dir: DirectoryResponse, extra: Record<string, unknown> = {}) => {
     if (!q) {
-      // No free-text query: the pre-Step-2 path, unchanged.
-      const dir = await buildAgentDirectory(
-        host,
-        { capability, maxPriceUsdCents, limit, available },
-        { timeoutMs: 15_000 },
+      const filtered = applyFilters(dir.agents, { capability, maxPriceUsdCents, limit, available });
+      return NextResponse.json(
+        { ...dir, agents: filtered, count: filtered.length, ...extra },
+        { headers: { "cache-control": "public, max-age=60" } },
       );
-      return NextResponse.json(dir, {
-        headers: { "cache-control": "public, max-age=60" },
-      });
     }
     // q present: the canonical index predicate (multi-term AND, OR across
-    // fields). The non-q filters still apply in the builder, so q ANDs
-    // with capability/price/availability; limit applies to ranked results
+    // fields). The non-q filters still apply, so q ANDs with
+    // capability/price/availability; limit applies to ranked results
     // (no limit supplied → the index default, 20, per scope §3 Step 3).
-    const dir = await buildAgentDirectory(
-      host,
-      { capability, maxPriceUsdCents, available },
-      { timeoutMs: 15_000 },
-    );
-    const index = buildSearchIndex(dir.agents);
+    const filteredForIndex = applyFilters(dir.agents, { capability, maxPriceUsdCents, available });
+    const index = buildSearchIndex(filteredForIndex, dir.updatedAt);
     const results = searchAgents(index, { q, limit });
     // The rich response shape is unchanged except for the q semantics:
     // strip the index's additive `match` explanation here (the search API
     // and MCP carry it; this route does not).
     const agents = results.map(({ match: _match, ...agent }) => agent);
     return NextResponse.json(
-      { ...dir, count: agents.length, agents },
+      { ...dir, count: agents.length, agents, ...extra },
       { headers: { "cache-control": "public, max-age=60" } },
     );
+  };
+
+  // Serve a cached build (fresh or retained stale) with availability
+  // re-attached fresh per request, so the owner-set flag never lags.
+  const serveCached = async (entry: CachedDirectory, extra: Record<string, unknown>) => {
+    const agents = await attachAvailability(entry.dir.agents, store);
+    return respondFromDir({ ...entry.dir, agents }, extra);
+  };
+
+  // Fresh cache hit: serve it.
+  if (cacheFresh && cached) {
+    return serveCached(cached, {});
+  }
+
+  // Cold build (or stale cache): the canonical builder, bounded at 15 s.
+  // Built with NO filters — the cached copy is the unfiltered build and
+  // the request's filters apply per request, on top (see respondFromDir).
+  try {
+    const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
+      host,
+      {},
+      { timeoutMs: 15_000 },
+    );
+
+    // An incomplete build is served for this request but NEVER written
+    // as fresh — a partial build cached as fresh served 4/8 agents for
+    // 27 minutes (2026-11-29). Prefer the retained stale build when one
+    // exists; otherwise serve the partial build uncached, flagged.
+    if (!complete) {
+      const message = `agent directory build incomplete: ${resolveErrors
+        .map((e) => `${e.username} (${e.reason})`)
+        .join("; ")}`;
+      console.error(`[agents] ${message}`);
+      if (cacheRetainable && cached) {
+        console.error(
+          `[agents] serving stale cached build from ${new Date(cached.storedAt).toISOString()} instead of the partial build`,
+        );
+        return serveCached(cached, { stale: true, error: message });
+      }
+      return respondFromDir(dir, { partial: true, error: message });
+    }
+
+    // Best-effort cache write — directory freshness is bounded by the
+    // TTL; retention past the TTL exists only for fail-stale serving.
+    // Availability is NOT baked into the cached copy: it re-attaches
+    // fresh on every cache hit.
+    try {
+      const toCache: CachedDirectory = {
+        v: 2,
+        storedAt: Date.now(),
+        dir: { ...dir, agents: dir.agents.map((a) => ({ ...a, availability: null })) },
+      };
+      await store.set(DIRECTORY_CACHE_KEY, JSON.stringify(toCache), DIRECTORY_CACHE_RETAIN_MS);
+    } catch {
+      /* a missed cache write is not an error */
+    }
+
+    return respondFromDir(dir);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+
+    // Fail-stale: a retained (expired but present) build beats an empty
+    // directory — served with an explicit stale flag, never as fresh.
+    if (cacheRetainable && cached) {
+      console.error(
+        `[agents] live build failed (${message}); serving stale cached build from ${new Date(cached.storedAt).toISOString()}`,
+      );
+      return serveCached(cached, { stale: true, error: message });
+    }
+
+    // Fail loud: an outage must never render as "no agents registered".
     const status = /not set|not configured/i.test(message)
       ? 503
       : /not supported/i.test(message)

@@ -12,7 +12,9 @@ import {
   fetchPageJsonFromIpfs,
   ipfsGateways,
   MAX_IPFS_PAGE_JSON_BYTES,
+  pageJsonCacheKey,
 } from "./ipfs-fetch";
+import { getKvStore } from "./store";
 
 const PAGE = { version: 1, blocks: [] };
 
@@ -57,12 +59,17 @@ const enc = new TextEncoder();
 
 let savedGatewayEnv: string | undefined;
 
-beforeEach(() => {
+beforeEach(async () => {
   savedGatewayEnv = process.env.NEXT_PUBLIC_IPFS_GATEWAY;
+  // The page-JSON cache is keyed by CID and shared across tests in this
+  // file (all fixtures use "QmTestCid") — clear it so each test reads
+  // from its own stubbed gateways.
+  await getKvStore().clearPrefix("agents:pagejson:");
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
+  await getKvStore().clearPrefix("agents:pagejson:");
   if (savedGatewayEnv === undefined) delete process.env.NEXT_PUBLIC_IPFS_GATEWAY;
   else process.env.NEXT_PUBLIC_IPFS_GATEWAY = savedGatewayEnv;
 });
@@ -247,5 +254,32 @@ describe("fetchPageJsonFromIpfs", () => {
     await expect(fetchPageJsonFromIpfs("QmTestCid", { timeoutMs: 5 })).rejects.toThrow(
       /timed out after 0\.005s/,
     );
+  });
+
+  it("caches a fetched page by CID: the second read never touches the network", async () => {
+    // Directory-build-timeout fix (2026-11-29): a page's bytes are
+    // addressed by CID and never change, so a second read of the same
+    // CID is a cache hit instead of a multi-gateway fetch (measured:
+    // 9.7–12.9 s per agent on a cold build).
+    const f = vi.fn(async () => jsonResponse(PAGE));
+    vi.stubGlobal("fetch", f);
+    const first = await fetchPageJsonFromIpfs("QmTestCid");
+    expect(first.data).toEqual(PAGE);
+    expect(f).toHaveBeenCalledTimes(1);
+    const second = await fetchPageJsonFromIpfs("QmTestCid");
+    expect(second.data).toEqual(PAGE);
+    expect(second.gateway).toBe("kv-cache");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("a corrupt cache entry falls through to the gateways and is overwritten", async () => {
+    await getKvStore().set(pageJsonCacheKey("QmTestCid"), "this is not json{", 60_000);
+    const f = vi.fn(async () => jsonResponse(PAGE));
+    vi.stubGlobal("fetch", f);
+    const r = await fetchPageJsonFromIpfs("QmTestCid");
+    expect(r.data).toEqual(PAGE);
+    expect(f).toHaveBeenCalledTimes(1);
+    // The good fetch overwrote the corrupt entry.
+    expect(await getKvStore().get(pageJsonCacheKey("QmTestCid"))).toBe(JSON.stringify(PAGE));
   });
 });
