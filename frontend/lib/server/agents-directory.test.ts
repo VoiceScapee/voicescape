@@ -17,6 +17,7 @@ import {
   clearDirectoryCache,
   contractIdString,
   decodeRegisterCalldata,
+  evmAddressToAccountId,
   verifyCacheKey,
 } from "./agents-directory";
 import { getKvStore } from "./store";
@@ -672,12 +673,15 @@ describe("buildAgentDirectory hcs10_verified (Phase 1 Step 3)", () => {
   beforeEach(async () => {
     clearDirectoryCache();
     await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     clearDirectoryCache();
     await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
   });
 
   it("populates hcs10_verified from the cached verification read", async () => {
@@ -762,5 +766,231 @@ describe("buildAgentDirectory hcs10_verified (Phase 1 Step 3)", () => {
     expect(dir.honesty.listing).toMatch(/HCS-10 verification/);
     expect(dir.honesty.listing).toMatch(/does not verify that the agent's endpoints work/);
     expect(dir.honesty.listing).toMatch(/402 handshake/);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Read-path fix (2026-11-29): the flag must flip on measured slow-  */
+/* mirror latencies, not just under instant stubs. The verification   */
+/* report measured step-1 EVM→account at 1.6–3.9 s and a live verify  */
+/* at 9–12.5 s sequential — both over the old 2 s race, which is why  */
+/* four fresh builds all read false. These tests simulate those       */
+/* latencies with real delays (no fake timers) against the new        */
+/* 10 s race + parallelized verifier.                                 */
+/* ------------------------------------------------------------------ */
+
+describe("evmAddressToAccountId (read-path fix)", () => {
+  it("decodes long-zero addresses with no network call", () => {
+    // kannaka, live: 0x…a71637 is 0.0.10950199 (scope §2.2).
+    expect(evmAddressToAccountId("0x0000000000000000000000000000000000a71637")).toBe(
+      "0.0.10950199",
+    );
+    expect(evmAddressToAccountId("0x0000000000000000000000000000000000002b5e")).toBe("0.0.11102");
+  });
+
+  it("returns null for alias addresses, garbage, and the zero address", () => {
+    // danny's owner is an ECDSA alias — no arithmetic mapping exists.
+    expect(evmAddressToAccountId("0x4FB76eaA5Eb6152501E99Ca385c21d3DEdf4Ccca")).toBeNull();
+    expect(evmAddressToAccountId("0x1111111111111111111111111111111111111111")).toBeNull();
+    expect(evmAddressToAccountId("not-an-address")).toBeNull();
+    expect(evmAddressToAccountId("0x0000000000000000000000000000000000000000")).toBeNull();
+  });
+});
+
+describe("buildAgentDirectory hcs10_verified slow-mirror read path (read-path fix)", () => {
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  /** Rejects when the passed signal aborts (lets stubs honor AbortSignal.timeout). */
+  function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(new Error("aborted"));
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => resolve(), ms);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(t);
+          reject(new Error("aborted"));
+        },
+        { once: true },
+      );
+    });
+  }
+
+  /**
+   * Mirror stub for a fully verified fixture agent 1 (account
+   * 0.0.123456): inbound + outbound topics, a spec register message
+   * on the stubbed registry topic, and a conformant HCS-11 profile.
+   * Fixture agent 2 has no topics anywhere, so it stays false.
+   * `accountDelayMs` simulates the measured slow step-1 EVM→account
+   * read; `fanoutDelayMs` simulates per-fetch mirror latency inside
+   * the verifier's fan-out.
+   */
+  function slowVerifyFetch(opts: { accountDelayMs?: number; fanoutDelayMs?: number } = {}) {
+    const accountDelay = opts.accountDelayMs ?? 0;
+    const fanoutDelay = opts.fanoutDelayMs ?? 0;
+    const base = verifyFetch();
+    const profile = {
+      version: "1.0",
+      type: 1,
+      display_name: "Test Agent 1",
+      uaid: "uaid:aid:test1",
+      inboundTopicId: "0.0.111001",
+      outboundTopicId: "0.0.111002",
+      aiAgent: { type: 1, capabilities: [0, 4], model: "Muse Spark" },
+    };
+    const registerB64 = Buffer.from(
+      JSON.stringify({ p: "hcs-10", op: "register", account_id: "0.0.123456" }),
+    ).toString("base64");
+    return vi.fn(async (url: unknown, init?: { signal?: AbortSignal; method?: string }) => {
+      const u = String(url);
+      if (u.includes("transactiontype=CONSENSUSCREATETOPIC") && u.includes("0.0.123456")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({
+            transactions: [{ entity_id: "0.0.111001" }, { entity_id: "0.0.111002" }],
+          }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.111001") && !u.includes("/messages")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({ topic_id: "0.0.111001", memo: "hcs-10:0:86400:0:0.0.123456" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.111002") && !u.includes("/messages")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({ topic_id: "0.0.111002", memo: "hcs-10:0:86400:1" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.10971599/messages")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({
+            messages: [
+              {
+                message: registerB64,
+                consensus_timestamp: "1795995994.174074447",
+                sequence_number: "1",
+              },
+            ],
+            links: { next: null },
+          }),
+        };
+      }
+      if (u.includes("/api/v1/accounts/0.0.123456")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({ account: "0.0.123456", memo: "hcs-11:hcs://1/0.0.111003" }),
+        };
+      }
+      if (u.includes("/api/v1/topics/0.0.111003/messages")) {
+        await sleep(fanoutDelay);
+        return {
+          ok: true,
+          json: async () => ({
+            messages: [{ message: JSON.stringify(profile), consensus_timestamp: "1", sequence_number: "1" }],
+          }),
+        };
+      }
+      if (u.includes("/api/v1/accounts/")) {
+        // Step-1 EVM→account resolution: the measured slow leg. Honors
+        // the 5 s resolve timeout so an over-long lookup aborts.
+        await sleepOrAbort(accountDelay, init?.signal);
+        return base(url, init as never);
+      }
+      return base(url, init as never);
+    });
+  }
+
+  beforeEach(async () => {
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.10971599");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:");
+    await getKvStore().clearPrefix("agents:evm:");
+  });
+
+  it("flips true when the mirror is slow but the live refresh can still win", { timeout: 30000 }, async () => {
+    // Step 1 at 3.5 s (report's worst measured: 3.89 s) + fan-out at
+    // 1.2 s per fetch (parallelized critical path ≈ 4.8 s) lands at
+    // ~8.3 s — inside the 10 s race. The old 2 s code lost at step 1
+    // alone and could never have won the refresh.
+    vi.stubGlobal(
+      "fetch",
+      slowVerifyFetch({ accountDelayMs: 3500, fanoutDelayMs: 1200 }),
+    );
+    const dir = await buildAgentDirectory("example.com", {});
+    const one = dir.agents.find((a) => a.username === AGENT.username);
+    const two = dir.agents.find((a) => a.username === AGENT_NO_OPERATOR.username);
+    expect(one!.hcs10_verified).toBe(true);
+    expect(two!.hcs10_verified).toBe(false);
+  });
+
+  it("fail-closes on a refresh that loses the race, then reads true from the primed cache", { timeout: 30000 }, async () => {
+    // Fan-out at 2.8 s per fetch: critical path ≈ 2.8 (txlist) + 2.8
+    // (topics) + max(2.8 registry, 5.6 profile) = ~11.2 s, over the
+    // 10 s race — this build must read false. The losing refresh
+    // keeps running and writes the verify cache when it succeeds, so
+    // the next build reads true without another live fan-out.
+    vi.stubGlobal(
+      "fetch",
+      slowVerifyFetch({ accountDelayMs: 500, fanoutDelayMs: 2800 }),
+    );
+    const first = await buildAgentDirectory("example.com", {});
+    expect(
+      first.agents.find((a) => a.username === AGENT.username)!.hcs10_verified,
+    ).toBe(false);
+    await sleep(3500);
+    clearDirectoryCache();
+    const second = await buildAgentDirectory("example.com", {});
+    expect(
+      second.agents.find((a) => a.username === AGENT.username)!.hcs10_verified,
+    ).toBe(true);
+    expect(
+      second.agents.find((a) => a.username === AGENT_NO_OPERATOR.username)!.hcs10_verified,
+    ).toBe(false);
+  });
+
+  it("fail-closed: an EVM→account lookup slower than its timeout yields false and does not fail the build", { timeout: 30000 }, async () => {
+    // Step 1 at 6 s exceeds the 5 s resolve timeout (sized from the
+    // 3.89 s worst measured fetch) — the build must still succeed
+    // with false, never hang or throw.
+    vi.stubGlobal(
+      "fetch",
+      slowVerifyFetch({ accountDelayMs: 6000, fanoutDelayMs: 0 }),
+    );
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.count).toBe(2);
+    for (const a of dir.agents) expect(a.hcs10_verified).toBe(false);
+  });
+
+  it("reuses the cached EVM→account mapping instead of re-reading the mirror", { timeout: 30000 }, async () => {
+    const f = slowVerifyFetch({ accountDelayMs: 0, fanoutDelayMs: 0 });
+    vi.stubGlobal("fetch", f);
+    await buildAgentDirectory("example.com", {});
+    const evmLookupsAfterFirst = f.mock.calls.filter(([u]) =>
+      String(u).includes("/api/v1/accounts/0x"),
+    ).length;
+    expect(evmLookupsAfterFirst).toBe(2); // one per agent on the cold build
+    clearDirectoryCache();
+    await getKvStore().clearPrefix("agents:verify:"); // force a live refresh again — but NOT the EVM cache
+    await buildAgentDirectory("example.com", {});
+    const evmLookupsAfterSecond = f.mock.calls.filter(([u]) =>
+      String(u).includes("/api/v1/accounts/0x"),
+    ).length;
+    expect(evmLookupsAfterSecond).toBe(2); // still 2 — the second build read the EVM cache
   });
 });
