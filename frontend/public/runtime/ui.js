@@ -70,12 +70,15 @@ const BASE_CSS = PRESENTATION_CSS + `
 .ns-modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;z-index:50}
 .ns-modal[hidden]{display:none}
 .ns-modal-card{background:#fff;border-radius:12px;max-width:560px;width:92%;max-height:80vh;overflow:auto;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
-.ns-modal-card h4{margin:0 0 4px;font-size:16px}
-.ns-modal-card .ns-mrole{font-size:12px;color:var(--ns-muted,#888);margin-bottom:12px}
-.ns-modal-card h5{margin:14px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--ns-muted,#888)}
-.ns-modal-card pre{white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:10px;font-size:12px;line-height:1.4;margin:0}
-.ns-mact{font-size:12px;border-left:3px solid var(--ns-border,#ddd);padding:4px 8px;margin:4px 0;background:#fafafa;border-radius:4px}
-.ns-modal-close{float:right;border:0;background:transparent;font-size:20px;cursor:pointer;color:#888;line-height:1}
+.ns-modal-card h4{margin:0 0 4px;font-size:16px;color:#111}
+.ns-modal-card .ns-mrole{font-size:13px;color:#555;margin-bottom:12px}
+.ns-modal-card h5{margin:14px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#444}
+.ns-modal-card pre{white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:12px;font-size:14px;line-height:1.5;color:#111;margin:0}
+.ns-mact{font-size:14px;line-height:1.5;color:#111;border-left:3px solid var(--ns-border,#ddd);padding:6px 8px;margin:4px 0;background:#fafafa;border-radius:4px}
+.ns-modal-close{float:right;border:0;background:transparent;font-size:28px;cursor:pointer;color:#111;line-height:1;min-width:44px;min-height:44px;padding:0 6px;text-align:center}
+.ns-minst{margin-top:14px}
+.ns-minst summary{cursor:pointer;font-size:14px;font-weight:600;color:#111;padding:10px 0}
+.ns-minst pre{margin-top:8px}
 .ns-consent{background:#fffbeb;border:1px solid #f59e0b;max-width:95%}
 .ns-consent-title{font-size:14px;margin-bottom:2px}
 .ns-consent-sub{font-size:12px;color:var(--ns-muted,#92704a);font-family:ui-monospace,monospace;margin-bottom:6px}
@@ -835,13 +838,14 @@ export function mountApp(root, { engine, trace, manifest }) {
     }
     const acts = trace.events.filter((ev) => ev.phase !== "update" && (ev.origin === host || ev.peerOrigin === host)).map(friendlyActivity).filter(Boolean);
     modalCard.innerHTML =
-      `<button class="ns-modal-close" title="Close">×</button>` +
+      `<button class="ns-modal-close" title="Close" aria-label="Close">×</button>` +
       `<h4>${escapeHtml(meta.icon)} ${escapeHtml(meta.label)}</h4>` +
       `<div class="ns-mrole">${escapeHtml(meta.role)} · ${escapeHtml(host)}</div>` +
-      `<h5>Instructions</h5>` +
-      (instructions ? `<pre>${escapeHtml(instructions)}</pre>` : `<div class="ns-mrole">Loaded when first contacted.</div>`) +
       `<h5>What it did this session</h5>` +
-      (acts.length ? acts.map((a) => `<div class="ns-mact">${escapeHtml(a)}</div>`).join("") : `<div class="ns-mrole">Nothing yet.</div>`);
+      (acts.length ? acts.map((a) => `<div class="ns-mact">${escapeHtml(a)}</div>`).join("") : `<div class="ns-mrole">Nothing yet.</div>`) +
+      `<details class="ns-minst"><summary>View instructions</summary>` +
+      (instructions ? `<pre>${escapeHtml(instructions)}</pre>` : `<div class="ns-mrole">Loaded when first contacted.</div>`) +
+      `</details>`;
     modalCard.querySelector(".ns-modal-close").addEventListener("click", closeModal);
     modal.hidden = false;
   }
