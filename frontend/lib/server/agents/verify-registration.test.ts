@@ -487,4 +487,49 @@ describe("verifyAgentRegistration", () => {
     expect(err).toBeInstanceOf(VerifierError);
     expect(err.status).toBe(404);
   });
+
+  it("parallelizes the fan-out: a slow mirror still verifies in ~4 fetch-latencies, not the sequential sum", { timeout: 15000 }, async () => {
+    // Read-path fix (2026-11-29): every mirror fetch takes 1 s here —
+    // the measured per-fetch range is 0.5–3.9 s. The old sequential
+    // fan-out cost txlist (1) + 3 topic reads (3) + registry (1) +
+    // profile account + profile messages (2) = ~7 s, which is why the
+    // directory's 2 s race could never win and the route took 9–12.5 s
+    // live. Parallelized, the critical path is txlist (1) + one topic
+    // round (1) + max(registry 1, profile 2) = ~4 s. A third created
+    // topic (decoy memo) proves the topic reads overlap instead of
+    // queueing: sequential would add another second.
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.555");
+    const delayMs = 1000;
+    const base = stubMirror(
+      withValidProfile({
+        createdTopics: [
+          ...BOTH_TOPICS,
+          { id: "0.0.13", memo: "town hall topic, not HCS-10" },
+        ],
+        registryMessages: [
+          {
+            message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
+            consensus_timestamp: "123.456",
+            sequence_number: "7",
+          },
+        ],
+      }),
+    );
+    vi.mocked(fetch).mockImplementation(async (url: any) => {
+      await new Promise((r) => setTimeout(r, delayMs));
+      return base(url);
+    });
+    const start = Date.now();
+    const r = await verifyAgentRegistration({
+      accountId: ACCT,
+      network: "mainnet",
+      origin: "https://example.com",
+    });
+    const elapsed = Date.now() - start;
+    expect(r.verified).toBe(true);
+    // ~4 s parallel vs ~7 s sequential; 5.5 s splits the two with room
+    // for timer slop. If this ever takes ~7 s, the fan-out regressed
+    // to sequential.
+    expect(elapsed).toBeLessThan(5500);
+  });
 });

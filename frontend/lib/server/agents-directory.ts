@@ -42,13 +42,19 @@
  * normalization identical to the onboard validation (trim, drop empties,
  * 40 chars per tag, max 20 tags).
  *
- * HCS-10 verification (Phase 1 Step 3, 2026-11-29): each entry carries
- * `hcs10_verified`, populated in `resolveAgent` from a CACHED read of
- * the verify route's result (KV key `agents:verify:mainnet:<acct>:v1`,
- * 10-min TTL; live refresh on miss, raced against a 2 s per-agent
- * sub-timeout). Never a live fan-out per build — the verifier fans out
- * to the mirror node per agent and the build budget is 15 s (already
- * saw one timeout serving stale). A failed or timed-out read yields
+ * HCS-10 verification (Phase 1 Step 3, 2026-11-29; read path fixed
+ * 2026-11-29): each entry carries `hcs10_verified`, populated in
+ * `resolveAgent` from a CACHED read of the verify route's result (KV
+ * key `agents:verify:mainnet:<acct>:v1`, 10-min TTL; live refresh on
+ * miss, raced against a 10 s per-agent sub-timeout). The read path no
+ * longer pays a mirror round-trip on every build to learn the account
+ * id: long-zero owner addresses decode locally, and alias (ECDSA)
+ * owners resolve through a 7-day KV cache (`agents:evm:<evm>:v1` —
+ * an alias never re-points, so the mapping is immutable). The live
+ * refresh is parallelized inside the verifier, so it can actually win
+ * inside the 10 s budget (measured 2026-11-29: ~4 s typical). A
+ * refresh that loses the race still primes the cache in the
+ * background for the next build. A failed or timed-out read yields
  * `false`, never a stale `true` (fail-closed). The HCS-11 profile
  * itself is published on-chain by the agent, not by this file.
  */
@@ -495,8 +501,104 @@ export function verifyCacheKey(accountId: string): string {
 
 /** TTL the verify route writes its results with (10 min). */
 const VERIFY_CACHE_TTL_MS = 10 * 60_000;
-/** Per-agent sub-timeout for a live verification refresh (≤2 s). */
-const VERIFY_READ_TIMEOUT_MS = 2000;
+/**
+ * Per-agent sub-timeout for a live verification refresh (10 s, raised
+ * from 2 s on 2026-11-29). Sized from measured latencies, not a guess:
+ * a live verification takes 9–12.5 s through the route (directory
+ * self-fetch included) and ~7.5 s as a direct sequential fan-out —
+ * the old 2 s race could never win. The verifier's fan-out is now
+ * parallelized (see verify-registration.ts), so a live refresh is
+ * ~4 fetch-latencies on the critical path (~2–4 s typical, per-fetch
+ * 0.5–3.9 s measured) — 10 s covers the typical case ~3x over, and a
+ * refresh that loses the race still primes the cache in the
+ * background (see readHcs10Verified). 10 s also fits the 15 s build
+ * budget: the read is fired before the page fetch in resolveAgent, so
+ * it overlaps the IPFS/reviews/trust work instead of adding to it.
+ */
+const VERIFY_READ_TIMEOUT_MS = 10_000;
+/** Timeout for the one mirror read that resolves an alias owner EVM address to its account id (5 s). */
+const EVM_RESOLVE_TIMEOUT_MS = 5000;
+/**
+ * How long an owner-EVM → account-id mapping is cached (7 days).
+ * The mapping is immutable — a Hedera alias never re-points at a
+ * different account — so a long TTL is safe and keeps the cache-hit
+ * path free of mirror reads in steady state.
+ */
+const EVM_ACCOUNT_CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * Decode a Hedera account id from a long-zero EVM address, with no
+ * network call. Hedera EVM addresses for shard 0 / realm 0 are the
+ * 20-byte big-endian encoding of the account number, so
+ * `0x0000000000000000000000000000000000a71637` is `0.0.10950199`.
+ * Returns null for alias (ECDSA) addresses such as danny's
+ * `0x4FB76eaA…` — those have no arithmetic mapping and need the
+ * mirror lookup in resolveAccountIdForOwner. Pure function, exported
+ * for tests.
+ */
+export function evmAddressToAccountId(ownerEvm: string): string | null {
+  const m = /^0x([0-9a-fA-F]{40})$/.exec(ownerEvm.trim());
+  if (!m) return null;
+  const hex = m[1].toLowerCase();
+  // First 12 bytes (shard 4 + realm 8) must be zero; the last 8 bytes
+  // are the account number.
+  if (hex.slice(0, 24) !== "0".repeat(24)) return null;
+  const num = BigInt(`0x${hex.slice(24)}`);
+  if (num <= 0n) return null;
+  return `0.0.${num.toString()}`;
+}
+
+/** KV key for the cached owner-EVM → account-id mapping. */
+export function evmCacheKey(ownerEvm: string): string {
+  return `agents:evm:${ownerEvm.toLowerCase()}:v1`;
+}
+
+/**
+ * Resolve an owner's EVM address to its Hedera account id, without a
+ * mirror round-trip whenever possible: long-zero addresses decode
+ * locally, alias addresses come from the 7-day KV cache, and only a
+ * cold alias miss hits the mirror (one read, 5 s timeout — measured
+ * single-fetch latency 1.1–3.9 s). Returns null on any failure; the
+ * caller treats null as unverified (fail-closed), never as an error.
+ */
+async function resolveAccountIdForOwner(ownerEvm: string): Promise<string | null> {
+  const decoded = evmAddressToAccountId(ownerEvm);
+  if (decoded) return decoded;
+  const store = getKvStore();
+  try {
+    const cached = await store.get(evmCacheKey(ownerEvm));
+    if (cached) {
+      const parsed = JSON.parse(cached) as { accountId?: unknown };
+      if (typeof parsed?.accountId === "string" && /^0\.0\.\d+$/.test(parsed.accountId)) {
+        return parsed.accountId;
+      }
+    }
+  } catch {
+    /* a broken cache read falls through to the mirror, not a failure */
+  }
+  try {
+    const acctRes = await fetch(
+      `https://mainnet.mirrornode.hedera.com/api/v1/accounts/${ownerEvm}`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(EVM_RESOLVE_TIMEOUT_MS) },
+    );
+    if (!acctRes.ok) return null;
+    const acct = (await acctRes.json()) as { account?: unknown };
+    const accountId = typeof acct?.account === "string" ? acct.account : "";
+    if (!/^0\.0\.\d+$/.test(accountId)) return null;
+    try {
+      await store.set(
+        evmCacheKey(ownerEvm),
+        JSON.stringify({ accountId }),
+        EVM_ACCOUNT_CACHE_TTL_MS,
+      );
+    } catch {
+      /* a missed cache write is not an error */
+    }
+    return accountId;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Read one agent's HCS-10 verification state. Fail-closed by design:
@@ -507,22 +609,29 @@ const VERIFY_READ_TIMEOUT_MS = 2000;
  * Cache windows — read before "fixing" a correct-but-stale read:
  * - this read: verify-route cache, 10-min TTL (a fresh registration
  *   can read stale `verified: false` for up to 10 min);
+ * - the EVM → account mapping: 7-day KV cache (immutable, see above);
  * - the directory itself: KV TTL 15 min, in-process cache 5 min (a
  *   newly-verified agent appears at most one build later).
  * A `false` inside those windows is expected staleness, not a bug.
+ *
+ * Priming (2026-11-29): the flag flips on a real production cadence
+ * because the directory itself primes the verify cache — a live
+ * refresh that wins writes its result, and a refresh that loses the
+ * 10 s race still writes its result in the background when it
+ * eventually succeeds, so the NEXT build reads it from cache. The
+ * blockpage chip also primes it: every visit to an agent's page
+ * calls the live verifier, which writes the same key. No external
+ * primer is needed, and no new endpoint, cron, or database was added.
  */
 async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolean> {
   try {
-    // 1. Owner EVM address -> Hedera account id (one mirror read; the
-    // verify cache is keyed by account id, not by owner address).
-    const acctRes = await fetch(
-      `https://mainnet.mirrornode.hedera.com/api/v1/accounts/${ownerEvm}`,
-      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(VERIFY_READ_TIMEOUT_MS) },
-    );
-    if (!acctRes.ok) return false;
-    const acct = (await acctRes.json()) as { account?: unknown };
-    const accountId = typeof acct?.account === "string" ? acct.account : "";
-    if (!/^0\.0\.\d+$/.test(accountId)) return false;
+    // 1. Owner EVM address -> Hedera account id (local decode, cached
+    // mapping, or one mirror read — the verify cache is keyed by
+    // account id, not by owner address). A failure here is false
+    // before the cache is ever read, but the mapping is cached for
+    // 7 days, so a slow mirror minute costs one build, not every one.
+    const accountId = await resolveAccountIdForOwner(ownerEvm);
+    if (!accountId) return false;
 
     const store = getKvStore();
     // 2. Cached verification first — the route's own result, reused.
@@ -538,6 +647,17 @@ async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolea
 
     // 3. Live refresh on miss, raced against the sub-timeout so one slow
     // verification can never time out the whole directory build.
+    const verifyPromise = verifyAgentRegistration({
+      accountId,
+      origin: `https://${host}`,
+    });
+    const writeCache = async (result: { verified?: unknown }) => {
+      try {
+        await store.set(verifyCacheKey(accountId), JSON.stringify(result), VERIFY_CACHE_TTL_MS);
+      } catch {
+        /* a missed cache write is not an error */
+      }
+    };
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeout = setTimeout(
@@ -546,16 +666,18 @@ async function readHcs10Verified(ownerEvm: string, host: string): Promise<boolea
       );
     });
     try {
-      const result = await Promise.race([
-        verifyAgentRegistration({ accountId, origin: `https://${host}` }),
-        timeoutPromise,
-      ]);
-      try {
-        await store.set(verifyCacheKey(accountId), JSON.stringify(result), VERIFY_CACHE_TTL_MS);
-      } catch {
-        /* a missed cache write is not an error */
-      }
+      const result = await Promise.race([verifyPromise, timeoutPromise]);
+      await writeCache(result);
       return result.verified === true;
+    } catch {
+      // Lost the race (or the live check errored): fail closed for
+      // THIS build, but let a slow-but-eventually-successful
+      // verification prime the cache for the next build — a lost race
+      // must not waste the work. The write only ever stores a
+      // successful verification's own result, so a `true` in the cache
+      // is still a proven `true`, just one build later.
+      void verifyPromise.then(writeCache).catch(() => {});
+      return false;
     } finally {
       if (timeout) clearTimeout(timeout);
     }
@@ -588,6 +710,14 @@ async function resolveAgent(
   // the record (Clearance F2). A zero operator or empty purpose means the
   // entry is listed but unverified.
   const assessed = assessOwnerType(record.ownerType, record.operator, record.purpose);
+
+  // Fire the verification read NOW so it overlaps the page fetch,
+  // reviews, and trust work below instead of adding its latency at
+  // the end (2026-11-29 read-path fix — the live refresh can take
+  // seconds, and the build budget is 15 s). The promise never
+  // rejects (readHcs10Verified is fail-closed by construction); it
+  // is awaited at the return below.
+  const hcs10VerifiedPromise = readHcs10Verified(record.owner, host);
 
   let capabilities: string[] = [];
   let services: DirectoryService[] = [];
@@ -660,10 +790,11 @@ async function resolveAgent(
     owner_type_verified: assessed.owner_type_verified,
     owner_type_note: assessed.owner_type_note,
     hcs10_verification_url: `https://${host}/api/agents/verify-registration?username=${encodeURIComponent(username)}`,
-    // Cached verification read (fail-closed): a verification failure
+    // Cached verification read (fail-closed, fired above so it
+    // overlaps the other per-agent work): a verification failure
     // must never fail the directory build — the row shows false and
     // the build continues. See readHcs10Verified for the cache windows.
-    hcs10_verified: await readHcs10Verified(record.owner, host),
+    hcs10_verified: await hcs10VerifiedPromise,
     operator,
     purpose: record.purpose,
     ipfsHash: record.ipfsHash,

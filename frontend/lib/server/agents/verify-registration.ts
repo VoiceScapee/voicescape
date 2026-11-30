@@ -88,7 +88,14 @@ function mirrorBase(network: VerifyNetwork): string {
 async function fetchJson(url: string): Promise<any> {
   const res = await fetch(url, {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(10000),
+    // 15 s per fetch (raised from 10 s, 2026-11-29 read-path fix):
+    // the verify route's intermittent 502s were this abort firing on
+    // slow mirror reads — the 502 body was {"error":"verification
+    // failed"} (the route's generic catch), never a mirror 5xx, so the
+    // aborts, not mirror errors, were the cause. Measured single-fetch
+    // latency on mainnet.mirrornode.hedera.com runs 0.5–3.9 s, so 15 s
+    // is ~4x the worst observed fetch, not a guess.
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {
     throw new VerifierError(502, `mirror node unavailable (${res.status})`);
@@ -188,18 +195,29 @@ async function findAgentTopics(
       topicIds.push(eid);
     }
   }
-  const rows: Array<{ topic_id: string; memo: string | null }> = [];
-  for (const id of topicIds) {
-    try {
-      const info = await fetchJson(`${mirrorBase(network)}/api/v1/topics/${id}`);
-      rows.push({
-        topic_id: id,
-        memo: typeof info?.memo === "string" ? info.memo : null,
-      });
-    } catch {
-      /* an unreadable topic simply doesn't match */
-    }
-  }
+  // Topic-info reads run in parallel (2026-11-29 read-path fix): the
+  // old sequential loop made the fan-out ~7 s for danny (6 topics x
+  // ~0.5–0.8 s each, measured 2026-11-29) and every extra sequential
+  // fetch was another chance for the 10 s abort to fire. One round of
+  // parallel reads is ~1 fetch-latency instead. An unreadable topic
+  // still just doesn't match — same fail-closed shape as before.
+  const rows = (
+    await Promise.all(
+      topicIds.map(async (id) => {
+        try {
+          const info = await fetchJson(`${mirrorBase(network)}/api/v1/topics/${id}`);
+          return {
+            topic_id: id,
+            memo: typeof info?.memo === "string" ? info.memo : null,
+          };
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter(
+    (r): r is { topic_id: string; memo: string | null } => r !== null,
+  );
   return matchAgentTopics(rows, accountId);
 }
 
@@ -522,17 +540,26 @@ export async function verifyAgentRegistration(args: {
   const { inbound, outbound } = await findAgentTopics(accountId, network);
   const inboundCheck = topicCheck(inbound, "inbound", accountId);
   const outboundCheck = topicCheck(outbound, "outbound", accountId);
-  const registryCheck = await checkRegistryRegistration({
-    inboundTopicId: inbound?.topicId ?? null,
-    accountId,
-    network,
-  });
-  const profileCheck = await checkProfile({
-    accountId,
-    inboundTopicId: inbound?.topicId ?? null,
-    outboundTopicId: outbound?.topicId ?? null,
-    network,
-  });
+  // Registry + profile are independent once the topics are known, so
+  // they run in parallel (2026-11-29 read-path fix): sequentially they
+  // cost registry (~0.8 s) + profile account + profile messages
+  // (~1.5 s); in parallel they cost the slower of the two. With the
+  // parallel topic reads above, a full live verification is now ~4
+  // fetch-latencies on the critical path (~2–4 s typical, measured
+  // 2026-11-29) instead of ~7.5 s sequential.
+  const [registryCheck, profileCheck] = await Promise.all([
+    checkRegistryRegistration({
+      inboundTopicId: inbound?.topicId ?? null,
+      accountId,
+      network,
+    }),
+    checkProfile({
+      accountId,
+      inboundTopicId: inbound?.topicId ?? null,
+      outboundTopicId: outbound?.topicId ?? null,
+      network,
+    }),
+  ]);
 
   // Verdict — branches on whether a registry topic is configured:
   // - configured: ALL FOUR checks must pass (topics + profile + a
