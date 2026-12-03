@@ -80,8 +80,8 @@ function tipLog(timestamp: string, index: number, senderEvm = EVM_PAID) {
 const EVM_PAID = "0x1111111111111111111111111111111111111111";
 const EVM_UNPAID = "0x2222222222222222222222222222222222222222";
 
-beforeEach(() => {
-  resetBuildCreditRateLimit();
+beforeEach(async () => {
+  await resetBuildCreditRateLimit();
   vi.stubEnv("SESSION_SECRET", "credit-test-secret");
 });
 

@@ -206,11 +206,15 @@ export async function verifyUserHcsTx(
   // awaited and logged when it fails — a swallowed release failure used
   // to strand the reservation for its full 5-minute TTL, so a retry
   // inside that window answered "already used" for a write that never
-  // landed (Clearance second pass, finding F).
-  const fail = (result: HandlerResult): HandlerResult => {
-    releaseHcsTxId(txId).catch((e) => {
+  // landed (Clearance second pass, finding F; audit L7, 2026-12-03:
+  // the old fire-and-forget releaseHcsTxId().catch() returned before
+  // the delete landed).
+  const fail = async (result: HandlerResult): Promise<HandlerResult> => {
+    try {
+      await releaseHcsTxId(txId);
+    } catch (e) {
       console.error(`[townhall] failed to release HCS tx reservation ${txId}: ${e instanceof Error ? e.message : String(e)}`);
-    });
+    }
     return result;
   };
   try {
@@ -235,17 +239,17 @@ async function verifyReservedTx(
   txId: string,
   topic: string,
   expectedContent: Record<string, unknown> | undefined,
-  fail: (result: HandlerResult) => HandlerResult,
+  fail: (result: HandlerResult) => Promise<HandlerResult>,
 ): Promise<HandlerResult | null> {
   // Resolve the session address to a 0.0.x account ID for payer comparison.
   // Handles long-zero (0x0000...0eff) vs public-key alias (0x30C6...) forms.
   const payerId = await deps.mirror.resolveAccountId(session.address);
   if (!payerId) {
-    return fail(err(400, "could not resolve your wallet to a Hedera account"));
+    return await fail(err(400, "could not resolve your wallet to a Hedera account"));
   }
   const verified = await deps.hcs.verifyTx(txId, topic, payerId);
   if (!verified) {
-    return fail(
+    return await fail(
       err(
         400,
         "HCS transaction verification failed: ensure you submitted to the correct topic from your connected wallet",
@@ -261,7 +265,7 @@ async function verifyReservedTx(
     try {
       onChain = JSON.parse(verified.message) as Record<string, unknown>;
     } catch {
-      return fail(err(400, "HCS message content is not valid JSON"));
+      return await fail(err(400, "HCS message content is not valid JSON"));
     }
     for (const [key, expectedValue] of Object.entries(expectedContent)) {
       const actualValue = onChain[key];
@@ -270,7 +274,7 @@ async function verifyReservedTx(
       const expectedJson = JSON.stringify(expectedValue);
       const actualJson = JSON.stringify(actualValue);
       if (expectedJson !== actualJson) {
-        return fail(
+        return await fail(
           err(
             400,
             `HCS message content mismatch for field "${key}": the on-chain message does not match your request`,
@@ -280,12 +284,16 @@ async function verifyReservedTx(
     }
   }
   // Success: permanently consume the txId so it can never authorize
-  // another write. A consume failure is logged but not fatal — the
-  // reservation TTL bounds the replay window.
+  // another write. A consume failure FAILS the write (audit L7,
+  // 2026-12-03): the write has not landed yet at this point, so
+  // failing closed is safe — fail() releases the reservation and the
+  // tx stays retryable. The old log-and-continue left a ≤5-min window
+  // in which the same tx id could be re-presented and verified twice.
   try {
     await consumeHcsTxId(txId);
   } catch (e) {
     console.error(`[townhall] failed to consume HCS tx id: ${e instanceof Error ? e.message : String(e)}`);
+    return await fail(err(503, "temporarily unavailable — please retry in a moment"));
   }
   // Authorship attestation (audit fix #1): bind the exact on-chain message
   // bytes to (payer, author) so the read path can reject impersonation.

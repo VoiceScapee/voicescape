@@ -11,23 +11,19 @@ const nextConfig = {
       { source: "/treasury/", destination: "/fundraiser", permanent: true },
     ];
   },
+  // Security headers (CSP, X-Frame-Options, Permissions-Policy) live in
+  // vercel.json ONLY — it is the single source of truth. A headers()
+  // entry here used to set `frame-ancestors *` for /embed/*, but live
+  // probes (Dec 3, 2026 audit) showed Vercel serves vercel.json's CSP
+  // instead and this file's CSP never reaches the browser, so the entry
+  // was dead config that misled readers about what /embed/* allows.
+  // Do not re-add CSP here: two CSP headers are enforced together by
+  // browsers (intersection), so a duplicate would silently tighten the
+  // policy. /embed/* framing is allowed via vercel.json's /embed/:path*
+  // entry (frame-ancestors *); every other path gets frame-ancestors
+  // 'self' plus X-Frame-Options: SAMEORIGIN from the global entry.
   async headers() {
-    return [
-      // The embeddable tip widget (/embed/*) is MEANT to be framed by
-      // third-party sites (Carrd, blogs, link-in-bio pages) — explicitly
-      // allow it here, and only here. The visitor's Voicescape session and
-      // wallet state live on our origin; a cross-origin embedder cannot read
-      // anything inside the frame.
-      {
-        source: "/embed/:path*",
-        headers: [
-          {
-            key: "Content-Security-Policy",
-            value: "frame-ancestors *",
-          },
-        ],
-      },
-    ];
+    return [];
   },
   webpack: (config, { isServer }) => {
     if (isServer) {

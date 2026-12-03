@@ -936,6 +936,13 @@ export async function POST(req: NextRequest) {
         }
       : plan.pageDraft ?? {};
 
+    // The demo page's only embed is the same-origin godseye frame
+    // (GODSEYE_EMBED_URL), rendered in an unsandboxed iframe. The
+    // planner is model output, so a prompt-injected model could set
+    // embedUrl to an arbitrary URL — never trust it. Strip anything
+    // that is not exactly the godseye path (audit §8, 2026-12-03).
+    if (pageDraft.embedUrl !== GODSEYE_EMBED_URL) delete pageDraft.embedUrl;
+
     const toolCount = toolResults.length;
     const speakBase = plan.speak ?? "Draft ready.";
     // The agent calls out its real tool count — no vapor, it's the actual

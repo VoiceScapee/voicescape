@@ -19,6 +19,9 @@ import { createMemoryQuotaStore } from "./quota";
 
 const MARKET_TOPIC = "0.0.987654";
 const FORUM_TOPIC = "0.0.987653";
+// Ban fixtures below seed mod-authored enforcement records (audit H4):
+// brandon must be a mod for the attestation gate to count them.
+process.env.TOWNHALL_MODS = "brandon";
 const AGENT_OWNER_EVM = "0xabc1230000000000000000000000000000000001";
 const AGENT_ACCOUNT = "0.0.777";
 
@@ -142,8 +145,12 @@ describe("createListingTool — prepare step", () => {
     const deps = fakeDeps({
       queryAll: async () => [
         {
+          // Genuine mod-authored ban (audit H4): enforcement reads only
+          // count attested records from a moderator.
+          attestation: { payer: "0.0.0", author: "brandon" },
           contents: {
             kind: "ban",
+            author: "brandon",
             wallet: AGENT_OWNER_EVM,
             reason: "test ban",
             ts: "2026-10-07T00:00:00Z",
@@ -431,8 +438,12 @@ describe("uploadDigitalGoodTool", () => {
     const deps = fakeDeps({
       queryAll: async () => [
         {
+          // Genuine mod-authored ban (audit H4): enforcement reads only
+          // count attested records from a moderator.
+          attestation: { payer: "0.0.0", author: "brandon" },
           contents: {
             kind: "ban",
+            author: "brandon",
             wallet: AGENT_OWNER_EVM,
             reason: "test ban",
             ts: "2026-10-07T00:00:00Z",

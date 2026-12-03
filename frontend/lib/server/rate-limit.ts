@@ -51,7 +51,12 @@ function sanitizeIp(ip: string): string {
  *    appending the real client IP). The FIRST entry is attacker-controlled
  *    and must not be trusted: spoofing it used to give every IP flood gate
  *    a fresh bucket.
- * 3. `x-real-ip` (for a self-hosted operator's own proxy).
+ *
+ * There is NO `x-real-ip` fallback: a bare `x-real-ip` with neither Vercel
+ * nor `x-forwarded-for` header present is fully attacker-controlled
+ * (direct-to-origin), so it reads as `unknown` and shares the conservative
+ * unknown bucket. A self-hosted operator's own proxy should put its client
+ * IP in `x-forwarded-for` (last entry) instead.
  */
 export function clientIpFromHeaders(headers: Headers): string {
   const vercel = headers.get("x-vercel-forwarded-for");
@@ -68,8 +73,9 @@ export function clientIpFromHeaders(headers: Headers): string {
     const last = entries[entries.length - 1];
     if (last) return sanitizeIp(last);
   }
-  const real = headers.get("x-real-ip");
-  if (real) return sanitizeIp(real);
+  // No trusted proxy header: a bare x-real-ip is attacker-controlled
+  // direct-to-origin, so it is ignored (unknown bucket) rather than
+  // trusted as the client IP.
   return "unknown";
 }
 

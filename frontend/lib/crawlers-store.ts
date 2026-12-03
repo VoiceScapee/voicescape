@@ -14,6 +14,27 @@
  * every function here becomes a silent no-op — the tracker fails open
  * and the visitor's response is never affected.
  *
+ * AUDIT H5 (2026-12-03) — write-amplifier guards in recordCrawlerHit:
+ *   (a) per-IP daily gate: at most CRAWLER_GATE_LIMIT_PER_IP_PER_DAY
+ *       recorded hits per IP per UTC day (keyed by SHA-256 of the IP,
+ *       never the raw IP); further hits are dropped before any counter
+ *       write. A gate-check failure fails open (the later writes fail
+ *       the same way when the store is down).
+ *   (c) path-key bound: a path-day counter is only created for a path
+ *       admitted to the global path index (capped at
+ *       CRAWLER_PATHS_INDEX_CAP distinct paths). Once the index is full,
+ *       no new path-day keys are minted — at most 1000 distinct paths,
+ *       so at most 1000 new path-day keys per day and at most
+ *       1000 x 30 days live at once given the 30-day TTL. The bot
+ *       counter and first/last-seen are still recorded for capped paths.
+ *
+ * KNOWN REMAINING GAP (H5 routing half): these writes still go direct
+ * Upstash REST, NOT through getKvStore()/Valkey. getKvStore() is not
+ * safely callable from middleware/Edge: lib/server/store.ts imports
+ * ioredis at top level, which cannot run in the Edge runtime. Routing
+ * through the shared store needs an edge-safe (fetch-only) KvStore
+ * backend or moving the tracker out of middleware — not done here.
+ *
  * KNOWN LIMIT: if production ever sets VALKEY_URL *without* Upstash
  * vars, middleware writes stop (no REST endpoint to write to) while the
  * stats route falls back to the Valkey-backed store and reads empty.
@@ -25,12 +46,15 @@
 
 import {
   CRAWLER_COUNTER_TTL_MS,
+  CRAWLER_GATE_LIMIT_PER_IP_PER_DAY,
+  CRAWLER_GATE_TTL_MS,
   CRAWLER_META_TTL_MS,
   CRAWLER_PATHS_INDEX_CAP,
   CRAWLER_PATHS_INDEX_KEY,
   botDayKey,
   botFirstKey,
   botLastKey,
+  crawlerGateKey,
   pathDayKey,
   sanitizePath,
   type CrawlerSignal,
@@ -108,35 +132,77 @@ export async function upstashGetMany(
 }
 
 /**
+ * SHA-256 of a client IP for the per-IP gate key. The raw IP is never
+ * stored — only this hash, in a key that expires after one day. Uses
+ * Web Crypto (available in the Edge runtime and Node 18+); falls back
+ * to a non-cryptographic FNV-1a hash only when subtle crypto is
+ * unavailable, so the gate still functions (a fallback hash is still
+ * not the raw IP).
+ */
+export async function hashClientIp(ip: string): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const digest = await subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(ip),
+    );
+    return [...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  let h = 0x811c9dc5;
+  for (const ch of ip) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `fnv1a-${(h >>> 0).toString(16)}`;
+}
+
+/**
  * Record one AI-system signal. Fail-open: any error (missing env, store
  * down, malformed data) is swallowed by the caller — and also here, so
  * a rejected promise can never surface into a visitor's response.
  *
- * Writes per signal: bot counter, path counter (PEXPIRE only on first
- * sighting, mirroring UpstashKvStore.incr), first-seen (set-if-absent),
- * last-seen (overwrite), and the global path index (best-effort: two
- * concurrent first-sights of one path may race, counters stay correct).
+ * Writes per admitted signal: per-IP gate counter (1 INCR, + PEXPIRE on
+ * first sighting that day), bot counter, path counter (PEXPIRE only on
+ * first sighting, mirroring UpstashKvStore.incr), first-seen
+ * (set-if-absent), last-seen (overwrite), and the global path index
+ * (best-effort: two concurrent first-sights of one path may race,
+ * counters stay correct).
+ *
+ * @param clientIp — best-effort client IP from the request headers
+ * (middleware only). When supplied, the per-IP daily gate applies and
+ * the hit is dropped once the IP exceeds
+ * CRAWLER_GATE_LIMIT_PER_IP_PER_DAY recorded hits that day. When
+ * omitted, the gate is skipped (e.g. non-middleware callers).
  */
 export async function recordCrawlerHit(
   signal: CrawlerSignal,
   day: string,
+  clientIp?: string,
 ): Promise<void> {
   const env = upstashEnv();
   if (!env) return;
   const path = sanitizePath(signal.path);
   try {
-    const botKey = botDayKey(day, signal.bot);
-    const botCount = await upstashCmd<number>(env, "INCR", botKey);
-    if (botCount === 1) {
-      await upstashCmd(env, "PEXPIRE", botKey, CRAWLER_COUNTER_TTL_MS);
+    // (a) Per-IP daily gate — one Upstash INCR before any counter write.
+    // A gate failure fails open: the store is down, so the counter writes
+    // below fail the same way and the hit is lost either way.
+    if (clientIp) {
+      try {
+        const gateKey = crawlerGateKey(day, await hashClientIp(clientIp));
+        const gateCount = await upstashCmd<number>(env, "INCR", gateKey);
+        if (gateCount === 1) {
+          await upstashCmd(env, "PEXPIRE", gateKey, CRAWLER_GATE_TTL_MS);
+        }
+        if (gateCount > CRAWLER_GATE_LIMIT_PER_IP_PER_DAY) return;
+      } catch {
+        // Fail open — fall through to the counter writes.
+      }
     }
-    const pKey = pathDayKey(day, path);
-    const pathCount = await upstashCmd<number>(env, "INCR", pKey);
-    if (pathCount === 1) {
-      await upstashCmd(env, "PEXPIRE", pKey, CRAWLER_COUNTER_TTL_MS);
-    }
-    await upstashCmd(env, "SET", botFirstKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS, "NX");
-    await upstashCmd(env, "SET", botLastKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS);
+    // (c) Read the path index FIRST: a path-day counter is only created
+    // for a path admitted to the (capped) index, which bounds distinct
+    // path-day keys. Paths already in the index are always admitted.
     const raw = await upstashGet(env, CRAWLER_PATHS_INDEX_KEY);
     let paths: string[] = [];
     try {
@@ -147,7 +213,23 @@ export async function recordCrawlerHit(
     } catch {
       paths = [];
     }
-    if (!paths.includes(path)) {
+    const pathKnown = paths.includes(path);
+    const pathAdmitted = pathKnown || paths.length < CRAWLER_PATHS_INDEX_CAP;
+    const botKey = botDayKey(day, signal.bot);
+    const botCount = await upstashCmd<number>(env, "INCR", botKey);
+    if (botCount === 1) {
+      await upstashCmd(env, "PEXPIRE", botKey, CRAWLER_COUNTER_TTL_MS);
+    }
+    if (pathAdmitted) {
+      const pKey = pathDayKey(day, path);
+      const pathCount = await upstashCmd<number>(env, "INCR", pKey);
+      if (pathCount === 1) {
+        await upstashCmd(env, "PEXPIRE", pKey, CRAWLER_COUNTER_TTL_MS);
+      }
+    }
+    await upstashCmd(env, "SET", botFirstKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS, "NX");
+    await upstashCmd(env, "SET", botLastKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS);
+    if (!pathKnown && pathAdmitted) {
       paths.push(path);
       if (paths.length > CRAWLER_PATHS_INDEX_CAP) {
         paths = paths.slice(-CRAWLER_PATHS_INDEX_CAP);

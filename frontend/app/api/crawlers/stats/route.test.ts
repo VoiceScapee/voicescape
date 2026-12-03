@@ -137,4 +137,16 @@ describe("GET /api/crawlers/stats", () => {
     const body2 = (await res2.json()) as { days: number };
     expect(body2.days).toBe(7);
   });
+
+  it("rate-limits one IP after 60 stats reads/hour (audit M9)", async () => {
+    const gatedReq = () =>
+      new Request("http://localhost/api/crawlers/stats", {
+        headers: { "x-forwarded-for": "203.0.113.99" },
+      });
+    for (let i = 0; i < 60; i++) {
+      expect((await GET(gatedReq())).status).toBe(200);
+    }
+    const limited = await GET(gatedReq());
+    expect(limited.status).toBe(429);
+  });
 });

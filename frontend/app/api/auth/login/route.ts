@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { defaultAuthPort, getSessionVersion, issueSessionToken } from "@/lib/server/townhall/auth";
+import {
+  consumeNonceClaim,
+  defaultAuthPort,
+  getSessionVersion,
+  issueSessionToken,
+  loginChallengeFingerprint,
+  readIdempotentLogin,
+  storeIdempotentLogin,
+} from "@/lib/server/townhall/auth";
 import { ipGate } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
@@ -53,6 +61,19 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+  // Idempotent retry (H8): a lost response means the client re-POSTs the
+  // same credential. Within 60s of the first mint, return the SAME token
+  // instead of minting — after sign-out that token is invalid by the
+  // generation bump, which is the correct outcome. This check runs before
+  // verification because the challenge is single-use: a re-presentation
+  // that reaches verifySession is rejected as nonce reuse.
+  const fingerprint = loginChallengeFingerprint(credential);
+  if (fingerprint) {
+    const replay = await readIdempotentLogin(fingerprint);
+    if (replay) {
+      return NextResponse.json({ ok: true, token: replay.token, session: replay.session });
+    }
+  }
   let result;
   try {
     result = await defaultAuthPort().verifySession(credential);
@@ -79,6 +100,23 @@ export async function POST(req: NextRequest) {
     console.error(`[auth] token issuance failed: ${message}`);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
+  // The login minted: record it for idempotent retries, then consume the
+  // challenge so it can never mint again. Both are best-effort — the token
+  // is already issued and valid; if either write fails, the nonce claim
+  // itself still blocks a replay (and the user re-signs for a retry).
+  const issuedSession = {
+    address: result.session.address,
+    chainId: result.session.chainId,
+    expiresAtMs: result.session.expiresAtMs,
+  };
+  if (fingerprint) {
+    await storeIdempotentLogin(fingerprint, { token, session: issuedSession }).catch((e) => {
+      console.error(`[auth] idempotency record failed: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  }
+  await consumeNonceClaim(result.session.nonce).catch((e) => {
+    console.error(`[auth] nonce consume failed: ${e instanceof Error ? e.message : String(e)}`);
+  });
   return NextResponse.json({
     ok: true,
     token,

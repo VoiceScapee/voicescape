@@ -13,6 +13,8 @@ import {
   botDayKey,
   botFirstKey,
   botLastKey,
+  clientIpFromHeaders,
+  crawlerGateKey,
   dayKey,
   isMachineReadablePath,
   isStaticAssetPath,
@@ -189,5 +191,39 @@ describe("key building", () => {
     expect(sanitizePath("/ok/path")).toBe("/ok/path");
     expect(sanitizePath("/a\nb\tc")).toBe("/a_b_c");
     expect(sanitizePath("/" + "x".repeat(500))).toHaveLength(200);
+  });
+
+  it("builds the per-IP gate key from the day and an IP hash", () => {
+    expect(crawlerGateKey("2026-10-21", "abc123")).toBe(
+      "crawler:v1:gate:2026-10-21:abc123",
+    );
+    expect(crawlerGateKey("2026-10-21", "abc123")).not.toBe(
+      crawlerGateKey("2026-10-22", "abc123"),
+    );
+  });
+});
+
+describe("clientIpFromHeaders (edge-safe mirror of the main limiter)", () => {
+  it("takes the LAST x-forwarded-for entry (first is attacker-controlled)", () => {
+    const h = new Headers({ "x-forwarded-for": "203.0.113.7, 70.41.3.18" });
+    expect(clientIpFromHeaders(h)).toBe("70.41.3.18");
+  });
+
+  it("prefers x-vercel-forwarded-for over x-forwarded-for", () => {
+    const h = new Headers({
+      "x-forwarded-for": "203.0.113.7, 70.41.3.18",
+      "x-vercel-forwarded-for": "198.51.100.42",
+    });
+    expect(clientIpFromHeaders(h)).toBe("198.51.100.42");
+  });
+
+  it("falls back to x-real-ip, then unknown", () => {
+    expect(clientIpFromHeaders(new Headers({ "x-real-ip": "2001:db8::1" }))).toBe(
+      "2001:db8::1",
+    );
+    expect(clientIpFromHeaders(new Headers())).toBe("unknown");
+    expect(
+      clientIpFromHeaders(new Headers({ "x-forwarded-for": "not an ip!!" })),
+    ).toBe("unknown");
   });
 });

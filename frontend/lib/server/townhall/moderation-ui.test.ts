@@ -27,6 +27,7 @@ import {
 import { getActiveWarnings } from "./bans";
 import { getModWalletAddresses, isMod } from "./mods";
 import { MemoryHcsClient } from "./hcs";
+import { hashMessageContent } from "./attestations";
 import type { MirrorPort } from "./mirror";
 import { clearConsumedDustFees } from "./mirror";
 import type { RegistryPort } from "./registry-check";
@@ -106,7 +107,18 @@ const MARKET = "0.0.7005";
 
 /** Seed a message to a topic (simulates the user's wallet submit). */
 function seedMsg(deps: TownhallDeps, topic: string, contents: object): number {
-  return (deps.hcs as MemoryHcsClient).seed(topic, contents);
+  const hcs = deps.hcs as MemoryHcsClient;
+  const seq = hcs.seed(topic, contents);
+  // Simulate the write path's attestation (audit H4): enforcement reads
+  // only count attested records, so the seeded message carries the
+  // attestation a genuine write would record.
+  hcs.__attest(hashMessageContent(JSON.stringify(contents)), {
+    payer: "0.0.0",
+    author: (contents as { author?: string }).author ?? "brandon",
+    topic,
+    txId: "0.0.0@1.1",
+  });
+  return seq;
 }
 
 let tsCounter = 0;

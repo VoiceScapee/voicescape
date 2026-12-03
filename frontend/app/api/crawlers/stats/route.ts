@@ -34,6 +34,7 @@ import {
   upstashGetMany,
 } from "@/lib/crawlers-store";
 import { getKvStore } from "@/lib/server/store";
+import { ipGate } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -111,6 +112,19 @@ async function readIndex(): Promise<string[]> {
 }
 
 export async function GET(req: Request): Promise<NextResponse> {
+  // Per-IP gate (audit M9): 60/hr, mirroring the agents-directory read
+  // gate — the stats read fans out to hundreds of store keys per call.
+  // Note: like every ipGate, a store outage answers 503 here instead of
+  // the degraded empty aggregates below; the degraded path still covers
+  // read failures once the gate passes.
+  const gated = await ipGate(
+    req,
+    "crawlers-stats",
+    "IP_RATE_LIMIT_CRAWLERS_STATS",
+    60,
+    "too many crawler-stats requests from this network — try again later",
+  );
+  if (gated) return gated;
   const url = new URL(req.url);
   const days = parseDays(url.searchParams.get("days"));
   const dates = lastNDays(days);

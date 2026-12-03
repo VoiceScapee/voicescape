@@ -8,7 +8,11 @@
  * no fetch calls at all, and a store error never rejects.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { recordCrawlerHit, upstashEnv } from "./crawlers-store";
+import {
+  CRAWLER_GATE_LIMIT_PER_IP_PER_DAY,
+  CRAWLER_PATHS_INDEX_CAP,
+} from "./crawlers";
+import { hashClientIp, recordCrawlerHit, upstashEnv } from "./crawlers-store";
 import { CRAWLER_PATHS_INDEX_KEY } from "./crawlers";
 
 type Call = { url: string; body: unknown };
@@ -133,5 +137,111 @@ describe("recordCrawlerHit", () => {
     await expect(
       recordCrawlerHit({ bot: "GPTBot", path: "/" }, "2026-10-21"),
     ).resolves.toBeUndefined();
+  });
+
+  it("hashes the client IP (never the raw IP) for the gate key", async () => {
+    const hash = await hashClientIp("203.0.113.7");
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hash).not.toContain("203.0.113.7");
+    expect(await hashClientIp("203.0.113.7")).toBe(hash);
+    expect(await hashClientIp("198.51.100.42")).not.toBe(hash);
+  });
+
+  it("gates one IP at N recorded hits/day and drops the rest", async () => {
+    const counts = new Map<string, number>();
+    const calls = installFetch((args) => {
+      if (args[0] === "INCR") {
+        const key = String(args[1]);
+        const next = (counts.get(key) ?? 0) + 1;
+        counts.set(key, next);
+        return next;
+      }
+      if (args[0] === "GET") return null;
+      return "OK";
+    });
+
+    for (let i = 0; i < CRAWLER_GATE_LIMIT_PER_IP_PER_DAY + 1; i++) {
+      await recordCrawlerHit(
+        { bot: "GPTBot", path: "/llms.txt" },
+        "2026-10-21",
+        "203.0.113.7",
+      );
+    }
+
+    const bodies = calls.map((c) => c.body as unknown[]);
+    // Exactly N bot-counter writes: the (N+1)th hit is dropped at the gate.
+    expect(
+      bodies.filter(
+        (b) => b[0] === "INCR" && b[1] === "crawler:v1:day:2026-10-21:bot:GPTBot",
+      ),
+    ).toHaveLength(CRAWLER_GATE_LIMIT_PER_IP_PER_DAY);
+    // A different IP gets its own fresh gate budget.
+    await recordCrawlerHit(
+      { bot: "GPTBot", path: "/llms.txt" },
+      "2026-10-21",
+      "198.51.100.42",
+    );
+    const bodies2 = calls.map((c) => c.body as unknown[]);
+    expect(
+      bodies2.filter(
+        (b) => b[0] === "INCR" && b[1] === "crawler:v1:day:2026-10-21:bot:GPTBot",
+      ),
+    ).toHaveLength(CRAWLER_GATE_LIMIT_PER_IP_PER_DAY + 1);
+  });
+
+  it("fails open past the gate when the gate check itself errors", async () => {
+    const calls = installFetch((args) => {
+      if (args[0] === "INCR" && String(args[1]).includes(":gate:")) {
+        throw new Error("gate down");
+      }
+      if (args[0] === "INCR") return 1;
+      if (args[0] === "GET") return null;
+      return "OK";
+    });
+
+    await recordCrawlerHit(
+      { bot: "GPTBot", path: "/llms.txt" },
+      "2026-10-21",
+      "203.0.113.7",
+    );
+
+    const bodies = calls.map((c) => c.body as unknown[]);
+    expect(bodies).toContainEqual([
+      "INCR",
+      "crawler:v1:day:2026-10-21:bot:GPTBot",
+    ]);
+  });
+
+  it("does not mint a path-day counter once the path index is full", async () => {
+    const fullIndex = JSON.stringify(
+      Array.from({ length: CRAWLER_PATHS_INDEX_CAP }, (_, i) => `/page-${i}`),
+    );
+    const calls = installFetch((args) => {
+      if (args[0] === "INCR") return 1;
+      if (args[0] === "GET") return fullIndex;
+      return "OK";
+    });
+
+    await recordCrawlerHit(
+      { bot: "GPTBot", path: "/brand-new-path" },
+      "2026-10-21",
+    );
+
+    const bodies = calls.map((c) => c.body as unknown[]);
+    // Bot counter + first/last-seen still recorded; no new path key.
+    expect(bodies).toContainEqual([
+      "INCR",
+      "crawler:v1:day:2026-10-21:bot:GPTBot",
+    ]);
+    expect(
+      bodies.filter(
+        (b) =>
+          b[0] === "INCR" &&
+          String(b[1]).includes(":path:%2Fbrand-new-path"),
+      ),
+    ).toEqual([]);
+    expect(
+      bodies.filter((b) => b[0] === "SET" && b[1] === CRAWLER_PATHS_INDEX_KEY),
+    ).toEqual([]);
   });
 });

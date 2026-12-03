@@ -7,13 +7,20 @@
  */
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
+  AccountId,
+  Client,
+  Hbar,
+  Long,
   PrivateKey,
+  TokenId,
   Transaction,
+  TransactionId,
   TransferTransaction,
 } from "@hiero-ledger/sdk";
 import {
   prepareX402PaymentTool,
   completeX402PaymentTool,
+  verifySignedX402Transfers,
 } from "./mcp-tools-x402";
 
 const ENDPOINT = "https://agent.example.com/meme";
@@ -237,5 +244,177 @@ describe("completeX402PaymentTool", () => {
       expected_fee_payer: FEE_PAYER,
     });
     expect((res as any).error).toMatch(/decodable|TransferTransaction/);
+  });
+
+  /**
+   * Build signed TransferTransaction bytes by hand (not via prepare), so
+   * the test can tamper with one rail term at a time. txId payer is the
+   * prepared feePayer unless overridden — the transfer check must fail
+   * on the tampered term, not on the payer.
+   */
+  async function signedTx(
+    build: (tx: TransferTransaction) => void,
+    txPayer: string = FEE_PAYER,
+  ): Promise<string> {
+    const tx = new TransferTransaction();
+    build(tx);
+    tx.setTransactionId(TransactionId.generate(AccountId.fromString(txPayer)));
+    const client = Client.forMainnet();
+    try {
+      tx.freezeWith(client);
+    } finally {
+      client.close();
+    }
+    const key = PrivateKey.generateED25519();
+    const signed = await tx.sign(key);
+    return Buffer.from(signed.toBytes()).toString("base64");
+  }
+
+  function hbarRail(from: string, to: string, amount: string) {
+    return (tx: TransferTransaction) => {
+      tx.addHbarTransfer(AccountId.fromString(from), Hbar.fromTinybars(`-${amount}`));
+      tx.addHbarTransfer(AccountId.fromString(to), Hbar.fromTinybars(amount));
+    };
+  }
+
+  function completeArgs(overrides: Record<string, unknown> = {}) {
+    return {
+      endpoint_url: ENDPOINT,
+      buyer_account_id: BUYER,
+      expected_network: "hedera:mainnet",
+      expected_asset: "0.0.0",
+      expected_amount: "3000000",
+      expected_pay_to: PAY_TO,
+      expected_fee_payer: FEE_PAYER,
+      signed_tx_base64: "",
+      ...overrides,
+    };
+  }
+
+  it("aborts when the signed bytes pay a different payTo (audit L5)", async () => {
+    // Fetch must never be reached: the transfer check aborts before the
+    // re-probe. A probe attempt would surface as "could not re-read".
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network should not be reached");
+      }),
+    );
+    const tampered = await signedTx(hbarRail(BUYER, "0.0.777099", "3000000"));
+    const res = await completeX402PaymentTool(
+      completeArgs({ signed_tx_base64: tampered }),
+    );
+    expect((res as any).error).toMatch(/do not match the prepared rail/);
+    expect((res as any).error).toMatch(/aborting, nothing was paid/);
+    expect((res as any).error).not.toMatch(/facilitator/);
+  });
+
+  it("aborts when the signed bytes pay a different amount (audit L5)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network should not be reached");
+      }),
+    );
+    const tampered = await signedTx(hbarRail(BUYER, PAY_TO, "1000000"));
+    const res = await completeX402PaymentTool(
+      completeArgs({ signed_tx_base64: tampered }),
+    );
+    expect((res as any).error).toMatch(/do not match the prepared rail/);
+    expect((res as any).error).toMatch(/aborting, nothing was paid/);
+  });
+
+  it("aborts when the sender is not the buyer (audit L5)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network should not be reached");
+      }),
+    );
+    const tampered = await signedTx(hbarRail("0.0.777099", PAY_TO, "3000000"));
+    const res = await completeX402PaymentTool(
+      completeArgs({ signed_tx_base64: tampered }),
+    );
+    expect((res as any).error).toMatch(/do not match the prepared rail/);
+  });
+
+  it("aborts when the transaction payer is not the prepared feePayer (audit L5)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network should not be reached");
+      }),
+    );
+    const tampered = await signedTx(hbarRail(BUYER, PAY_TO, "3000000"), "0.0.777099");
+    const res = await completeX402PaymentTool(
+      completeArgs({ signed_tx_base64: tampered }),
+    );
+    expect((res as any).error).toMatch(/do not match the prepared rail/);
+  });
+
+  it("completes a token-rail payment (token branch of the transfer check)", async () => {
+    const doc = requirementsDoc();
+    (doc.accepts as any[]).unshift({
+      scheme: "exact",
+      network: "hedera:mainnet",
+      amount: "50000",
+      asset: "0.0.456858", // USDC
+      payTo: PAY_TO,
+      extra: { feePayer: FEE_PAYER },
+    });
+    vi.stubGlobal("fetch", mock402(doc));
+    const prepared = (await prepareX402PaymentTool({
+      endpoint_url: ENDPOINT,
+      buyer_account_id: BUYER,
+      asset: "0.0.456858",
+    })) as any;
+    expect(prepared.error).toBeUndefined();
+    expect(prepared.rail.kind).not.toBe("HBAR");
+    const tx = Transaction.fromBytes(Buffer.from(prepared.unsigned_tx_base64, "base64"));
+    const key = PrivateKey.generateED25519();
+    const signed = await tx.sign(key);
+    const signedB64 = Buffer.from(signed.toBytes()).toString("base64");
+    vi.stubGlobal("fetch", mock402(doc));
+    const res = (await completeX402PaymentTool({
+      endpoint_url: ENDPOINT,
+      signed_tx_base64: signedB64,
+      buyer_account_id: BUYER,
+      expected_network: prepared.rail.network,
+      expected_asset: prepared.rail.asset,
+      expected_amount: prepared.rail.amount,
+      expected_pay_to: prepared.rail.pay_to,
+      expected_fee_payer: prepared.rail.fee_payer,
+    })) as any;
+    expect(res.error).toBeUndefined();
+    expect(res.http_status).toBe(200);
+    expect(res.settle_tx_id).toBe("0.0.777003@1700000000.000000000");
+  });
+
+  it("verifySignedX402Transfers rejects a token tx on an HBAR rail", async () => {
+    const tx = new TransferTransaction();
+    tx.addTokenTransfer(
+      TokenId.fromString("0.0.456858"),
+      AccountId.fromString(BUYER),
+      Long.fromString("-50000"),
+    );
+    tx.addTokenTransfer(
+      TokenId.fromString("0.0.456858"),
+      AccountId.fromString(PAY_TO),
+      Long.fromString("50000"),
+    );
+    tx.setTransactionId(TransactionId.generate(AccountId.fromString(FEE_PAYER)));
+    const client = Client.forMainnet();
+    try {
+      tx.freezeWith(client);
+    } finally {
+      client.close();
+    }
+    const err = verifySignedX402Transfers(tx, BUYER, {
+      asset: "0.0.0",
+      amount: "3000000",
+      payTo: PAY_TO,
+      feePayer: FEE_PAYER,
+    });
+    expect(err).toMatch(/do not match the prepared rail/);
   });
 });

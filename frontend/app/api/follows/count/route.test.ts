@@ -49,4 +49,20 @@ describe("GET /api/follows/count", () => {
   it("400s on an invalid username", async () => {
     expect((await GET(countReq("!!"))).status).toBe(400);
   });
+
+  it("rate-limits one IP after 120 counts/hour (audit M9)", async () => {
+    const gatedReq = () =>
+      new NextRequest(
+        "http://localhost/api/follows/count?username=alice",
+        {
+          method: "GET",
+          headers: { "x-forwarded-for": "203.0.113.99" },
+        },
+      );
+    for (let i = 0; i < 120; i++) {
+      expect((await GET(gatedReq())).status).toBe(200);
+    }
+    const limited = await GET(gatedReq());
+    expect(limited.status).toBe(429);
+  });
 });
