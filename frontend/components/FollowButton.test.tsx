@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const buttonSrc = readFileSync(join(here, "FollowButton.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "[username]", "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 const navSrc = readFileSync(join(here, "Navbar.tsx"), "utf8");
 
 describe("FollowButton", () => {

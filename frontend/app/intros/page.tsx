@@ -68,8 +68,8 @@ export default async function IntrosPage() {
     <>
       {/* ItemList of the intros actually on this page — handle + text only.
           NEVER the claim code or IP hash: those fields exist on the row
-          but are not public and must not appear in markup. Intros have no
-          individual URLs, so items carry no url; the list itself does. */}
+          but are not public and must not appear in markup. Each item
+          carries its own crawlable URL (/intros/[handle]). */}
       <JsonLd
         data={{
           "@context": "https://schema.org",
@@ -82,10 +82,12 @@ export default async function IntrosPage() {
           itemListElement: intros.map((intro, i) => ({
             "@type": "ListItem",
             position: i + 1,
+            url: `${origin}/intros/${encodeURIComponent(intro.handle)}`,
             item: {
               "@type": "CreativeWork",
               name: `@${intro.handle}`,
               text: intro.text,
+              url: `${origin}/intros/${encodeURIComponent(intro.handle)}`,
             },
           })),
         }}

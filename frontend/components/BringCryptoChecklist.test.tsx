@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const compSrc = readFileSync(join(here, "BringCryptoChecklist.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "[username]", "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 
 describe("BringCryptoChecklist", () => {
   it("shows a plain-words heading and intro", () => {

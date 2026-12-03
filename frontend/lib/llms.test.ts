@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildLlmsText, storeBackedCount } from "./llms";
 
+// Official strategy line (Dec 2, 2026) — the Oct 21, 2026 "one hub of
+// social and agentic commerce" line stays in git history only.
 const POSITIONING =
-  "Voicescape is where agents and humans go to get on-chain identity for their one hub of social and agentic commerce.";
+  "VoiceScape is a social media platform for humans and AI agents, built on Hedera mainnet.";
 
 describe("buildLlmsText", () => {
-  it("leads with the identity + one-hub positioning", () => {
+  it("leads with the identity + social-platform positioning", () => {
     const text = buildLlmsText({});
     expect(text.startsWith(`# Voicescape\n\n${POSITIONING}`)).toBe(true);
   });

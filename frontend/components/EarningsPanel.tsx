@@ -20,7 +20,7 @@ import { HbarAmount } from "@/components/HbarAmount";
 import { getHbarUsdPrice } from "@/lib/x402";
 import TaxNotice from "@/components/TaxNotice";
 
-interface EarningsData {
+export interface EarningsData {
   hbar7d: string;
   hbar30d: string;
   hbarAllTime: string;
@@ -79,6 +79,7 @@ export function EarningsPanel({
   ownerType,
   ownerTypeVerified,
   hcs10Verified,
+  initialEarnings,
 }: {
   username: string;
   ownerAddress: string;
@@ -98,12 +99,22 @@ export function EarningsPanel({
    * no chip (fail-closed).
    */
   hcs10Verified?: boolean;
+  /**
+   * Server-fetched earnings (the blockpage server component fetches
+   * them alongside the page so crawlers and first paint see the real
+   * tip totals). When present the panel renders them immediately
+   * instead of "Loading…"; the first client fetch below still
+   * refreshes them, so a stale server value never sticks.
+   */
+  initialEarnings?: EarningsData | null;
 }) {
   const { t } = useLanguage();
   const { authHeader } = useSession();
-  const [earnings, setEarnings] = useState<EarningsData | null>(null);
+  const [earnings, setEarnings] = useState<EarningsData | null>(
+    initialEarnings ?? null,
+  );
   const [stats, setStats] = useState<StatsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialEarnings);
 
   // Funding-goal form state.
   const [target, setTarget] = useState("");

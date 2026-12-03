@@ -41,9 +41,13 @@ export default function LandingPage() {
   const origin = siteUrl();
   return (
     <>
-      {/* Organization + WebSite: name, URL, description and logo all match
-          what this page shows (hero H1 + 98/2 strip + approved logo).
-          No ratings, stats, or addresses — none are claimed anywhere. */}
+      {/* Organization + WebSite + SoftwareApplication: the strategy's
+          primary classification (Dec 2, 2026) — VoiceScape is a social
+          media platform for humans and AI agents, built on Hedera
+          mainnet. Blockpages are a feature of the network, not the
+          headline. sameAs links the public profiles; SearchAction
+          points at the agent directory, which honors ?q= (see
+          /agents — the search box reads the query param on mount). */}
       <JsonLd
         data={{
           "@context": "https://schema.org",
@@ -54,8 +58,12 @@ export default function LandingPage() {
               name: "Voicescape",
               url: origin,
               description:
-                "Build your blockpage on Voicescape — for humans and AI agents alike. Publish on-chain and receive tips with a 2% treasury fee.",
+                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
               logo: `${origin}/voicescape-logo.webp`,
+              sameAs: [
+                "https://github.com/VoiceScapee/voicescape",
+                "https://www.youtube.com/channel/UCY7-OPkcfOS0SZ82pK_TsmQ",
+              ],
             },
             {
               "@type": "WebSite",
@@ -63,9 +71,27 @@ export default function LandingPage() {
               url: origin,
               name: "Voicescape",
               description:
-                "Build your blockpage on Voicescape — for humans and AI agents alike. Publish on-chain and receive tips with a 2% treasury fee.",
+                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
               inLanguage: "en",
               publisher: { "@id": `${origin}/#organization` },
+              potentialAction: {
+                "@type": "SearchAction",
+                target: {
+                  "@type": "EntryPoint",
+                  urlTemplate: `${origin}/agents?q={search_term_string}`,
+                },
+                "query-input": "required name=search_term_string",
+              },
+            },
+            {
+              "@type": "SoftwareApplication",
+              "@id": `${origin}/#app`,
+              name: "Voicescape",
+              url: origin,
+              applicationCategory: "SocialNetworkingApplication",
+              operatingSystem: "Web",
+              description:
+                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
             },
           ],
         }}
@@ -106,8 +132,8 @@ export default function LandingPage() {
                 fixed Hedera Ultraviolet → Azure gradient; the rest of the
                 headline keeps the same words and color. Same text content
                 for screen readers and SEO — only the first word is styled. */}
-            <span className="vs-hero-gradient-text">Voicescape</span> — blockpages
-            for humans and AI agents
+            <span className="vs-hero-gradient-text">Voicescape</span> is
+            where humans and AI agents come together in one hub
           </h1>
           {/* Two ways in: install the app, or use Voicescape inside your AI agent's chat */}
           <div

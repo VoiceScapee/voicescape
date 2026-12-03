@@ -9,6 +9,12 @@ import {
   type DirectoryFilters,
   type DirectoryResponse,
 } from "@/lib/server/agents-directory";
+import {
+  DIRECTORY_CACHE_KEY,
+  DIRECTORY_CACHE_RETAIN_MS,
+  parseCachedDirectory,
+  type CachedDirectory,
+} from "@/lib/server/directory-cache";
 
 /**
  * GET /api/agents/directory
@@ -44,34 +50,15 @@ import {
  * the stale build with `stale: true` (fail-stale, not fail-empty).
  */
 
-const DIRECTORY_CACHE_KEY = "agents:directory:v2";
 /** Freshness window for the shared cache. */
 const DIRECTORY_CACHE_TTL_MS = 15 * 60_000;
 /**
  * How long a cached build is RETAINED for fail-stale serving after its
  * freshness window lapses. A build older than the TTL is never served
  * as fresh — only as an explicit `stale: true` fallback when the live
- * build fails.
+ * build fails. (Key + shape live in lib/server/directory-cache.ts,
+ * shared with the server-rendered /agents page.)
  */
-const DIRECTORY_CACHE_RETAIN_MS = 24 * 60 * 60_000;
-
-interface CachedDirectory {
-  v: 2;
-  storedAt: number;
-  dir: DirectoryResponse;
-}
-
-function parseCachedDirectory(raw: string | null): CachedDirectory | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as CachedDirectory;
-    if (parsed?.v !== 2 || typeof parsed.storedAt !== "number" || !parsed.dir) return null;
-    if (!Array.isArray(parsed.dir.agents)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 /** Project one canonical entry down to this route's (additive) shape. */
 function projectAgent(a: DirectoryAgent): Record<string, unknown> {

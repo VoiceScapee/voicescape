@@ -148,14 +148,17 @@ describe("sitemap()", () => {
     expect(alice?.lastModified).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
     // No timestamp on file → no lastmod, never a made-up one.
     expect(bob?.lastModified).toBeUndefined();
-    // Static routes carry no shared build timestamp either.
+    // Static routes carry the sitemap generation time as lastmod (Dec 2,
+    // 2026 identity/indexing work) — one shared timestamp by design,
+    // meaning "last verified present", not "content changed then".
+    // Blockpage lastmods stay per-page: no two blockpages share one.
     const home = entries.find((e) => e.url.endsWith("/"));
-    expect(home?.lastModified).toBeUndefined();
-    // ...and no two entries share one identical lastmod anymore.
-    const mods = entries
+    expect(home?.lastModified).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    const pageMods = entries
+      .filter((e) => e.url.endsWith("/alice") || e.url.endsWith("/bob"))
       .map((e) => e.lastModified)
       .filter((m): m is string => typeof m === "string");
-    expect(new Set(mods).size).toBe(mods.length);
+    expect(new Set(pageMods).size).toBe(pageMods.length);
   });
 
   it("sitemapUsernameRows keeps the registration timestamp (as ISO)", async () => {
