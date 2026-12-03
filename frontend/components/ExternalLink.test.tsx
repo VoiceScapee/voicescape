@@ -22,7 +22,7 @@ const pulseSrc = readFileSync(
   "utf8",
 );
 const walletSrc = readFileSync(join(here, "WalletConnect.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "[username]", "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 
 describe("ExternalLink", () => {
   it("renders a new-tab anchor with safe rel by default", () => {

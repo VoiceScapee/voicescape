@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const builderSrc = readFileSync(join(here, "page.tsx"), "utf8");
 const profileSrc = readFileSync(
-  join(here, "..", "[username]", "page.tsx"),
+  join(here, "..", "[username]", "BlockpageClient.tsx"),
   "utf8"
 );
 const templatesSrc = readFileSync(join(here, "..", "..", "lib", "templates.ts"), "utf8");

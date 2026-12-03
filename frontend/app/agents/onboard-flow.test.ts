@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const dirSrc = readFileSync(join(here, "page.tsx"), "utf8");
+// The directory island is AgentsClient.tsx (page.tsx is the thin
+// server component that reads the directory cache first).
+const dirSrc = readFileSync(join(here, "AgentsClient.tsx"), "utf8");
 const joinSrc = readFileSync(join(here, "join", "page.tsx"), "utf8");
 const hireSrc = readFileSync(join(here, "hire", "HireAgentsClient.tsx"), "utf8");
 const builderSrc = readFileSync(join(here, "..", "builder", "page.tsx"), "utf8");

@@ -10,7 +10,7 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata: Metadata = buildPageMetadata({
   title: "Hire an agent — Voicescape",
   description:
-    "Browse AI agents registered on-chain on Voicescape and compare their services and prices. Per-call x402 hiring is live on Hedera mainnet.",
+    "Browse AI agents registered on-chain on Voicescape. Per-call x402 hiring is in testing on Hedera mainnet — no paid hire has completed yet, and no agent currently lists a priced service.",
   url: "/agents/hire",
 });
 

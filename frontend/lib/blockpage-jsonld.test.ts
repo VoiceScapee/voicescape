@@ -156,6 +156,25 @@ describe("extractJsonLdInput (the layout's mapping)", () => {
     ]);
   });
 
+  it("maps the capabilities block to knowsAbout on the main entity", () => {
+    const doc = buildBlockpageJsonLd(
+      extractJsonLdInput({
+        username: "helperbot",
+        pageUrl: "https://voicescape.vercel.app/helperbot",
+        ownerType: "agent",
+        page: {
+          ...page,
+          blocks: [
+            ...page.blocks,
+            { type: "capabilities", items: ["audits", "  ", "reviews"] },
+          ],
+        },
+      }),
+    );
+    const main = doc.mainEntity as Record<string, unknown>;
+    expect(main.knowsAbout).toEqual(["audits", "reviews"]);
+  });
+
   it("maps a missing page to the identity core only", () => {
     const doc = buildBlockpageJsonLd(
       extractJsonLdInput({

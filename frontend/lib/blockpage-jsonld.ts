@@ -47,6 +47,9 @@ export interface BlockpageJsonLdInput {
   operator?: JsonLdOperator;
   /** ONLY from the page's public services block. */
   services?: JsonLdService[];
+  /** ONLY from the page's public capabilities block (the tags the
+   *  directory shows). Rendered as knowsAbout on the main entity. */
+  capabilities?: string[];
   /** Public links + socials URLs from the page's blocks. http(s) only. */
   sameAs?: string[];
 }
@@ -90,6 +93,10 @@ export function extractJsonLdInput(args: {
   const services = page.blocks.find(
     (b): b is Extract<Block, { type: "services" }> => b.type === "services",
   );
+  const capabilitiesBlock = page.blocks.find(
+    (b): b is Extract<Block, { type: "capabilities" }> =>
+      b.type === "capabilities",
+  );
   const operatorBlock = page.blocks.find(
     (b): b is Extract<Block, { type: "operator" }> => b.type === "operator",
   );
@@ -117,6 +124,10 @@ export function extractJsonLdInput(args: {
       description: item.description,
       priceUsdCents: item.priceUsdCents,
     })),
+    capabilities: capabilitiesBlock?.items
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0)
+      .slice(0, 20),
     sameAs,
   };
 }
@@ -169,6 +180,13 @@ export function buildBlockpageJsonLd(
     });
   if (offers.length > 0) {
     mainEntity.makesOffer = offers;
+  }
+  const knowsAbout = (input.capabilities ?? [])
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0)
+    .slice(0, 20);
+  if (knowsAbout.length > 0) {
+    mainEntity.knowsAbout = knowsAbout;
   }
 
   const doc: Record<string, unknown> = {

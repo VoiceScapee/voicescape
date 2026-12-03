@@ -1,14 +1,11 @@
 import type { Metadata } from "next";
-import { cache } from "react";
-import { getActiveChain } from "@/lib/chains";
-import { getRegistryAddress, resolvePage, type ResolveResult } from "@/lib/contracts";
-import { fetchPageJson } from "@/lib/ipfs";
-import { isValidPage, type Block, type VoicescapePage } from "@/lib/schema";
+import type { Block } from "@/lib/schema";
 import { buildPageMetadata, siteUrl, truncate } from "@/lib/seo";
 import {
   buildBlockpageJsonLd,
   extractJsonLdInput,
 } from "@/lib/blockpage-jsonld";
+import { loadBlockpage } from "@/lib/server/blockpage-load";
 
 /**
  * Rich link previews + machine-readable identity for block pages.
@@ -22,20 +19,14 @@ import {
  * identity and one hub — profile, links, music, gallery, booking,
  * services, reviews, tips, marketplace sales, hiring.
  *
- * One resolve per request: the loader is React-cached, so generateMetadata
- * and the layout share a single on-chain resolve + IPFS fetch.
- *
- * Tiered, under one 5s total budget (the previous combined cap, kept so
- * slow networks can never push the render past it):
- *  - resolve succeeds + page JSON arrives in budget → full JSON-LD
- *    (hero, bio, services, operator block, links) and rich metadata.
- *  - resolve succeeds but the page JSON is slow or bad → CORE-ONLY
- *    JSON-LD (username, page URL, human/agent marking — all from the
- *    on-chain record itself, which the page's badge already shows) and
- *    fallback metadata. An identity that resolves must never render
- *    nothing machine-readable just because its IPFS fetch was slow.
- *  - resolve fails → no JSON-LD, fallback metadata. Scrapers never see
- *    a wrong identity claim or a hang.
+ * One resolve per request: the loader (lib/server/blockpage-load.ts,
+ * React-cached) is shared by generateMetadata, this layout, and the
+ * page itself, so one request does a single on-chain resolve + IPFS
+ * fetch. Tiering lives with the loader: full page JSON in budget →
+ * rich metadata + full JSON-LD; slow/bad page JSON → CORE-ONLY JSON-LD
+ * (username, page URL, human/agent marking) and fallback metadata;
+ * resolve failure → no JSON-LD, fallback metadata. Scrapers never see
+ * a wrong identity claim or a hang.
  *
  * Real 404s: the loader is tri-state — "resolved" / "not-registered" /
  * "unavailable" — so the layout can tell a definitive Registry revert
@@ -53,66 +44,6 @@ import {
  */
 
 import { notFound } from "next/navigation";
-
-const FETCH_TIMEOUT_MS = 5000;
-
-type BlockpageLoad =
-  | {
-      status: "resolved";
-      resolved: ResolveResult;
-      /** Null when the page JSON was slow, unreachable, or invalid — the
-       *  caller still gets the on-chain identity core from `resolved`. */
-      page: VoicescapePage | null;
-    }
-  | { status: "not-registered" }
-  | { status: "unavailable" };
-
-const loadBlockpage = cache(
-  async (username: string): Promise<BlockpageLoad> => {
-    const started = Date.now();
-    // No registry configured: cannot tell registered from unregistered —
-    // fail open instead of 404ing every blockpage.
-    if (!getRegistryAddress()) return { status: "unavailable" };
-    // A timed-out or failed resolve is "couldn't ask", never "not
-    // registered": only a definitive contract revert 404s. The timeout
-    // races against a sentinel so it cannot be confused with a revert
-    // (resolvePage returns null on revert).
-    const TIMEOUT = Symbol("resolve-timeout");
-    let resolved: ResolveResult | null;
-    try {
-      const raced = await Promise.race([
-        resolvePage(username, getActiveChain()),
-        new Promise<typeof TIMEOUT>((resolve) =>
-          setTimeout(() => resolve(TIMEOUT), FETCH_TIMEOUT_MS),
-        ),
-      ]);
-      if (raced === TIMEOUT) return { status: "unavailable" };
-      resolved = raced;
-    } catch {
-      return { status: "unavailable" };
-    }
-    // resolvePage returns null exactly when the Registry reverts
-    // (UsernameInvalid) — the name is not registered.
-    if (!resolved?.ipfsHash) return { status: "not-registered" };
-    const remaining = FETCH_TIMEOUT_MS - (Date.now() - started);
-    if (remaining <= 0) return { status: "resolved", resolved, page: null };
-    const page = await Promise.race([
-      (async (): Promise<VoicescapePage | null> => {
-        try {
-          const raw = await fetchPageJson(resolved.ipfsHash);
-          const parsed: unknown = JSON.parse(raw);
-          return isValidPage(parsed) ? parsed : null;
-        } catch {
-          return null;
-        }
-      })(),
-      new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), remaining),
-      ),
-    ]);
-    return { status: "resolved", resolved, page };
-  },
-);
 
 function fallbackMetadata(username: string): Metadata {
   // No image override: buildPageMetadata falls back to DEFAULT_OG_IMAGE

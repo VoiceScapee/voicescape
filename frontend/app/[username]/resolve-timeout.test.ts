@@ -16,11 +16,11 @@ import { dirname, join } from "node:path";
 import { resolveUsernameForOwner } from "../../lib/registry-reverse";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pageSrc = readFileSync(join(here, "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "BlockpageClient.tsx"), "utf8");
 const liveSrc = readFileSync(join(here, "..", "..", "components", "LivestreamBlock.tsx"), "utf8");
 const reverseSrc = readFileSync(join(here, "..", "..", "lib", "registry-reverse.ts"), "utf8");
 
-describe("[username] page — resolve fetch can never hang", () => {
+describe("[username] client island — resolve fetch can never hang", () => {
   it("passes an AbortSignal to the /api/resolve fetch", () => {
     expect(pageSrc).toMatch(/\/api\/resolve\?username=[\s\S]*?signal:\s*ctrl\.signal/);
   });

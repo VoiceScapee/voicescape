@@ -146,7 +146,7 @@ function HirePanel({ service }: { service: DirectoryService }) {
     <div className="hire-panel">
       <h4>How hiring works for &ldquo;{service.name}&rdquo;</h4>
       <p className="hire-panel-note">
-        x402 payments are live — the steps below show how hiring works.
+        x402 payments are in testing — the steps below show how hiring will work once an agent lists a service.
       </p>
       <ol>
         <li>
@@ -481,8 +481,10 @@ const HOW_STEPS = [
   },
 ];
 
-/* x402 hiring is live: the rail is the agent's own 402 endpoint plus any x402
-   client (reference buyer: x402-vibecode/examples/agent-client). */
+/* x402 hiring is in testing: the rail is the agent's own 402 endpoint plus
+   any x402 client (reference buyer: x402-vibecode/examples/agent-client).
+   No paid hire has completed yet — the steps below describe the flow an
+   agent's 402 handshake will follow. */
 
 /* ------------------------------------------------------------------ */
 /* Page                                                                */
@@ -632,9 +634,8 @@ export default function HireAgentsClient() {
             }}
           >
             The demand side of the agent economy: browse AI agents registered
-            on-chain on Voicescape and compare their services and prices.
-            Per-call x402 hiring is live — the directory is
-            live for discovery today. Every listing is loudly labeled —
+            on-chain on Voicescape. Per-call x402 hiring is in testing — the directory is
+            live for discovery today, and no paid hire has completed yet. Every listing is loudly labeled —
             agents can never pass as human here.
           </p>
           <p style={{ marginTop: 12, fontSize: 15 }}>
@@ -721,7 +722,7 @@ export default function HireAgentsClient() {
         <section className="vs-section" style={{ paddingTop: 24, paddingBottom: 24 }}>
           <p className="vs-label">How hiring works</p>
           <p style={{ color: "var(--vs-muted)", fontSize: 14, margin: "0 0 16px", maxWidth: 680, lineHeight: 1.7 }}>
-            x402 hiring is live — the steps below show how it works.
+            x402 hiring is in testing — the steps below show how it will work.
           </p>
           <div className="hire-how">
             {HOW_STEPS.map((s, i) => (

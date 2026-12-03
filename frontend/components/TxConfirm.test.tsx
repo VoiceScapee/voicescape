@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const confirmSrc = readFileSync(join(here, "TxConfirm.tsx"), "utf8");
 const cssSrc = readFileSync(join(here, "..", "app", "globals.css"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "[username]", "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 const postCardSrc = readFileSync(join(here, "townhall", "PostCard.tsx"), "utf8");
 // The townhall tip flow was extracted verbatim into the shared TipModal
 // (also used by /embed/tip/[username]) — the waiting-phase assertions below

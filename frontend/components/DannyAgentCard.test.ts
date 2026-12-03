@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cardSrc = readFileSync(join(here, "DannyAgentCard.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "[username]", "page.tsx"), "utf8");
+const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 
 describe("DannyAgentCard", () => {
   it("fetches the live machine-readable card as its single source of truth", () => {

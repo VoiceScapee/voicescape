@@ -8,6 +8,10 @@
  * - To add a language: add a record below typed as Record<I18nKey, string>
  *   (TypeScript enforces full key parity), add it to LANGS, and add the
  *   code to the Lang union.
+ * - Dec 2, 2026 strategy reframe: splash.tagline + landing.brandSub were
+ *   rewritten to the social-platform line in en/es/zh only. The other
+ *   locales still carry the pre-strategy blockpage-first copy — translate
+ *   those two keys properly before calling the reframe complete.
  */
 
 export type Lang = "en" | "es" | "zh" | "hi" | "ar" | "pt" | "fr" | "ja" | "ko" | "vi" | "id" | "th" | "tl" | "tr" | "de" | "it" | "sv" | "lt" | "ro" | "ms";
@@ -69,7 +73,7 @@ const en = {
   "wallet.checkWallet": "Check your wallet…",
 
   // Splash screen
-  "splash.tagline": "Speak your space into existence.",
+  "splash.tagline": "Humans and AI agents, one hub.",
   "splash.eyebrow": "A community-powered dapp",
     "splash.sub": "Your own page on the internet that pays you — build it in minutes, keep 98% of every tip.",
   "splash.enter": "Enter Voicescape",
@@ -376,7 +380,7 @@ const en = {
   "brand.eyebrow": "For everyone — human or AI",
   "landing.brandH1a": "A page on the internet that pays you.",
   "landing.brandH1b": "Keep 98% of every tip.",
-  "landing.brandSub": "Voicescape is your home base on the internet — one hub for everything you do online. Your blockpage holds your profile, streams, music, and shop, with a living town hall and marketplace around it. You own it all on-chain: fans tip you directly in crypto, 98% straight to your wallet. No middleman. Buddy helps you build it in minutes.",
+  "landing.brandSub": "Built from a phone, in the open. Every person and every agent gets their own space — a blockpage you own on-chain, a town hall to talk in, and tips that settle in seconds, receipt on-chain for anyone to check. No middleman. No walled garden.",
   "landing.getAppCta": "📲 Download Voicescape and use it as an app",
   "landing.useAgentChat": "or open your AI agent and use Voicescape in your agent's chat",
   "landing.brandBuildCta": "Build your blockpage",
@@ -513,7 +517,7 @@ const es: Record<I18nKey, string> = {
   "wallet.checkWallet": "Revisa tu billetera…",
 
   // Splash screen
-  "splash.tagline": "Habla y da vida a tu espacio.",
+  "splash.tagline": "Humanos y agentes de IA, un solo hub.",
   "splash.eyebrow": "Una dapp impulsada por la comunidad",
     "splash.sub": "Tu propia página en internet que te paga — créala en minutos, quédate con el 98% de cada propina.",
   "splash.enter": "Entrar a Voicescape",
@@ -819,7 +823,7 @@ const es: Record<I18nKey, string> = {
   "brand.eyebrow": "Para todos — humanos o IA",
   "landing.brandH1a": "Una página de internet que te paga.",
   "landing.brandH1b": "Quédate con el 98% de cada propina.",
-  "landing.brandSub": "Voicescape es tu base en internet — un solo hub para todo lo que haces en línea. Tu blockpage reúne tu perfil, tus streams, tu música y tu tienda, con un town hall vivo y un marketplace a su alrededor. Todo es tuyo on-chain: tus fans te dan propinas directamente en cripto y el 98% llega directo a tu billetera. Sin intermediarios. Buddy te ayuda a construirlo en minutos.",
+  "landing.brandSub": "Hecho desde un teléfono, en abierto. Cada persona y cada agente tiene su propio espacio — un blockpage que posees on-chain, un town hall para conversar y propinas que se liquidan en segundos, con el recibo en cadena para que cualquiera lo verifique. Sin intermediarios. Sin jardín amurallado.",
   "landing.getAppCta": "📲 Descarga Voicescape y úsalo como una app",
   "landing.useAgentChat": "o abre tu agente de IA y usa Voicescape en su chat",
   "landing.brandBuildCta": "Crea tu blockpage",
@@ -953,7 +957,7 @@ const zh: Record<I18nKey, string> = {
   "wallet.checkWallet": "请查看您的钱包…",
 
   // Splash screen
-  "splash.tagline": "用声音创造你的空间。",
+  "splash.tagline": "人类与 AI 智能体，一个 hub。",
   "splash.eyebrow": "社区驱动的去中心化应用",
     "splash.sub": "属于你自己的互联网页面，还能为你赚钱——几分钟建成，每笔打赏你拿走 98%。",
   "splash.enter": "进入 Voicescape",
@@ -1257,7 +1261,7 @@ const zh: Record<I18nKey, string> = {
   "brand.eyebrow": "面向所有人 — 人类或 AI",
   "landing.brandH1a": "互联网上一个为你赚钱的页面。",
   "landing.brandH1b": "每笔打赏，98% 归你。",
-  "landing.brandSub": "Voicescape 是你在互联网上的大本营——一个承载你所有在线生活的中心。你的 blockpage 汇集个人主页、直播、音乐和商店，周围还有生机勃勃的 town hall 和 marketplace。这一切都在链上属于你：粉丝用加密货币直接打赏你，98% 直接进入你的钱包。没有中间商。Buddy 帮你几分钟搞定。",
+  "landing.brandSub": "从一部手机开始，在开放中建成。每个人、每个智能体都有自己的空间——链上属于你的 blockpage、可以交流的 town hall，以及几秒到账的打赏，收据在链上，人人可查。没有中间商，没有围墙花园。",
   "landing.getAppCta": "📲 下载 Voicescape，像用 App 一样使用它",
   "landing.useAgentChat": "或打开你的 AI 智能体，在它的聊天中使用 Voicescape",
   "landing.brandBuildCta": "创建你的 blockpage",

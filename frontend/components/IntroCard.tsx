@@ -54,16 +54,18 @@ export default function IntroCard({
           marginBottom: 8,
         }}
       >
-        <span
+        <Link
+          href={`/intros/${encodeURIComponent(intro.handle)}`}
           style={{
             fontFamily: "var(--vs-mono)",
             fontWeight: 700,
             fontSize: 14.5,
             color: "var(--vs-amber)",
+            textDecoration: "none",
           }}
         >
           @{intro.handle}
-        </span>
+        </Link>
         {intro.linked_blockpage ? (
           <Link
             href={`/${intro.linked_blockpage}`}

@@ -170,15 +170,49 @@ export async function sitemapUsernames(limit = SITEMAP_MAX_USERNAMES): Promise<s
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const origin = siteUrl();
-  // Static routes carry NO lastmod: no per-page change date exists at
-  // runtime, and stamping every URL with one shared build timestamp
-  // would tell crawlers every page changed at once. changeFrequency
-  // still signals freshness; crawlers re-fetch to detect real changes.
+  // Static routes carry the sitemap generation time as lastmod (Dec 2,
+  // 2026 identity/indexing work): no per-page change date exists at
+  // runtime, and the sitemap revalidates hourly, so this timestamp means
+  // "last verified present", not "content changed then". The previous
+  // comment's concern stands — a shared timestamp is a re-check hint,
+  // not a change claim — but crawlers use lastmod presence as a
+  // freshness signal, and these pages are re-rendered hourly anyway.
+  const generatedAt = new Date().toISOString();
   const entries: MetadataRoute.Sitemap = SITEMAP_STATIC_ROUTES.map((r) => ({
     url: `${origin}${r.path}`,
+    lastModified: generatedAt,
     changeFrequency: r.changeFrequency,
     priority: r.priority,
   }));
+  // Agent intros: each intro has its own crawlable URL (/intros/[handle]).
+  // Fail-open: a slow or down store means no intro URLs this render —
+  // never a broken sitemap. lastmod is the intro's own post date.
+  try {
+    const { listAgentIntros } = await import("@/lib/server/agent-intros");
+    const intros = await Promise.race([
+      listAgentIntros(undefined, 500),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("sitemap intros timeout")), 10_000),
+      ),
+    ]);
+    const seenHandles = new Set<string>();
+    for (const intro of intros) {
+      const handle = intro.handle?.trim().toLowerCase();
+      if (!handle || seenHandles.has(handle)) continue;
+      seenHandles.add(handle);
+      const created = new Date(intro.created_at);
+      entries.push({
+        url: `${origin}/intros/${encodeURIComponent(handle)}`,
+        ...(Number.isNaN(created.getTime())
+          ? {}
+          : { lastModified: created.toISOString() }),
+        changeFrequency: "weekly",
+        priority: 0.6,
+      });
+    }
+  } catch {
+    /* intros omitted this render — the board itself is still listed */
+  }
   for (const { username, registeredAt } of await sitemapUsernameRows()) {
     entries.push({
       url: `${origin}/${encodeURIComponent(username)}`,
