@@ -25,8 +25,6 @@ import { siteUrl } from "@/lib/seo";
 export const runtime = "nodejs";
 
 const CARD = {
-  $schema:
-    "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
   name: "app.vercel.voicescape",
   version: "1.1.0",
   title: "Voicescape",
