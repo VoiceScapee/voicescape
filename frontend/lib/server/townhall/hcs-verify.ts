@@ -21,6 +21,8 @@ interface MirrorTransaction {
   transaction_id: string;
   name: string;
   result: string;
+  /** 0 for the transaction itself; >0 for child/internal records. */
+  nonce?: number;
   entity_id?: string; // Topic ID for CONSENSUSSUBMITMESSAGE
   payer_account_id?: string;
   consensus_timestamp?: string;
@@ -109,11 +111,17 @@ export async function verifyHcsTransaction(
     if (!res.ok) return null;
 
     const data = (await res.json()) as MirrorTransactionResponse;
-    const tx = data.transactions?.[0];
+    // The mirror returns the transaction AND its child/internal records
+    // for one tx id, so never read `transactions[0]` alone: select the
+    // top-level (nonce 0) CONSENSUSSUBMITMESSAGE record. No such record
+    // → fail closed. (A missing `nonce` reads as 0 — the field is present
+    // on real records.)
+    const tx = (data.transactions ?? []).find(
+      (r) => r.name === "CONSENSUSSUBMITMESSAGE" && (r.nonce ?? 0) === 0,
+    );
     if (!tx) return null;
 
     // Must be a successful HCS message submit
-    if (tx.name !== "CONSENSUSSUBMITMESSAGE") return null;
     if (tx.result !== "SUCCESS") return null;
 
     // Must be to the expected topic

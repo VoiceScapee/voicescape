@@ -561,28 +561,56 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * Clear the session and disconnect the wallet. Also tells the server to
-   * bump the wallet's session generation (POST /api/auth/logout) so the
-   * token dies everywhere, not just on this device — best-effort: local
-   * state clears regardless, so a failed call just means signing in and
-   * out once more to retry the server-side kill.
+   * Clear the session and disconnect the wallet — only after the server
+   * confirms the kill. POST /api/auth/logout bumps the wallet's session
+   * generation so the token dies everywhere, not just on this device.
+   * The local state is NOT cleared until that call succeeds (10s
+   * timeout): if it fails (offline/flaky) the session is kept and the
+   * failure is surfaced via `error`, so the user can retry instead of
+   * believing they signed out while the token is still valid elsewhere.
+   * A 401 also clears locally: the server is telling us the token is
+   * already dead (revoked/expired), so there is nothing left to kill.
    */
   const signOut = useCallback(async () => {
     const t = session?.token;
-    setSessionBoth(null);
-    writeStored(null);
-    setError(null);
-    void wallet.disconnect();
-    setStatus("anonymous");
-    if (t) {
+    if (!t) {
+      // No token to revoke server-side — just clear local state.
+      setSessionBoth(null);
+      writeStored(null);
+      setError(null);
+      void wallet.disconnect();
+      setStatus("anonymous");
+      return;
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
+      let res: Response;
       try {
-        await fetch("/api/auth/logout", {
+        res = await fetch("/api/auth/logout", {
           method: "POST",
           headers: { [SESSION_HEADER]: t },
+          signal: ctrl.signal,
         });
-      } catch {
-        /* local state already cleared — see docstring */
+      } finally {
+        clearTimeout(timer);
       }
+      if (!res.ok && res.status !== 401) {
+        throw new Error(`sign-out failed (HTTP ${res.status})`);
+      }
+      // Server confirmed the generation bump (or the token was already
+      // dead) — now clear local state and disconnect.
+      setSessionBoth(null);
+      writeStored(null);
+      setError(null);
+      void wallet.disconnect();
+      setStatus("anonymous");
+    } catch {
+      // Keep the session: the token is still valid server-side. Surface
+      // the failure so the user can retry from the same sign-out button.
+      setError(
+        "Couldn't sign out — your session is still active. Check your connection and try signing out again.",
+      );
     }
   }, [wallet, session]);
 

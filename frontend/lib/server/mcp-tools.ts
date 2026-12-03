@@ -1633,11 +1633,13 @@ export interface RequestCapabilityTokenArgs {
   label: string;
   /**
    * Requested scopes, subset of page:update:propose, page:read, media:pin,
-   * availability:write, draft:stage, purchase:propose,
+   * message:send, availability:write, draft:stage, purchase:propose,
    * review:propose. Defaults to the original three
-   * (page:update:propose, page:read, media:pin) when omitted — purchase:propose
-   * and review:propose are never granted by default (purchase authorizes
-   * spending the human's money).
+   * (page:update:propose, page:read, media:pin) when omitted — the
+   * execution scopes (message:send, availability:write, draft:stage) and
+   * purchase:propose / review:propose are never granted by default
+   * (purchase authorizes spending the human's money; execution scopes act
+   * without a per-action tap), so they must be explicitly requested.
    */
   scopes?: string[];
   /**

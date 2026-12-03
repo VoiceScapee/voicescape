@@ -226,6 +226,19 @@ describe("capability-tokens v2 — execution scopes", () => {
     expect(await validateCapabilityTokenLive("garbage", store)).toBeNull();
   });
 
+  it("v2 tokens issued without explicit scopes get only the three default propose scopes (M5)", async () => {
+    const store = fakeStore();
+    const { token, record } = await issueCapabilityToken(OWNER, { label: "v2-default", version: 2 }, store);
+    expect(record.scopes).toEqual(["page:update:propose", "page:read", "media:pin"]);
+    // The default grants nothing that acts or spends without a tap.
+    expect(await validateCapabilityToken(token, "page:read", store)).not.toBeNull();
+    expect(await validateCapabilityToken(token, "purchase:propose", store)).toBeNull();
+    expect(await validateCapabilityToken(token, "review:propose", store)).toBeNull();
+    expect(await validateCapabilityToken(token, "message:send", store)).toBeNull();
+    expect(await validateCapabilityToken(token, "availability:write", store)).toBeNull();
+    expect(await validateCapabilityToken(token, "draft:stage", store)).toBeNull();
+  });
+
   it("an explicit expiresAt is still honored when deliberately passed", async () => {
     const store = fakeStore();
     const future = Date.now() + 3_600_000;

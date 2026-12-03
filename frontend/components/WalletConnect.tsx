@@ -254,7 +254,8 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
     // claimed a vanity name lands on a 404 for its derived username.
     const myUsername = getVanityName(account) ?? deriveUsername(account);
     return (
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-end" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <NotificationBell address={account} />
         {myUsername && (
           <Link
@@ -286,6 +287,15 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
         >
           {t("wallet.signOut")}
         </button>
+        </div>
+        {signInError && (
+          <div
+            role="alert"
+            style={{ color: "#f87171", fontSize: 12, maxWidth: 300, textAlign: "right" }}
+          >
+            {signInError}
+          </div>
+        )}
       </div>
     );
   }
@@ -294,7 +304,8 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
   // still authenticates API calls. Offer sign-out, not a second sign-in.
   if (isAuthenticated && session?.session) {
     return (
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-end" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <span
           className="vs-mono"
           title={session.session.address}
@@ -316,6 +327,15 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
         >
           {t("wallet.signOut")}
         </button>
+        </div>
+        {signInError && (
+          <div
+            role="alert"
+            style={{ color: "#f87171", fontSize: 12, maxWidth: 300, textAlign: "right" }}
+          >
+            {signInError}
+          </div>
+        )}
       </div>
     );
   }

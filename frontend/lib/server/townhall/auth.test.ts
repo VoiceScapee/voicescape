@@ -15,6 +15,7 @@ import {
   generateNonce,
 } from "../../session-message";
 import {
+  bumpSessionVersion,
   clearNonceRegistry,
   hederaSignedMessageBytes,
   issueSessionToken,
@@ -106,13 +107,17 @@ describe("EVM sessions", () => {
   });
 });
 
-describe("nonce registry (single-use-ish)", () => {
-  it("allows the same session twice, rejects nonce reuse with a new signature", async () => {
+describe("nonce registry (single-use)", () => {
+  it("rejects any second presentation of a nonce — identical or different signature", async () => {
     const p = port();
     const cred = await evmCred();
     expect((await p.verifySession(cred)).ok).toBe(true);
-    // Same bearer session re-presented: fine.
-    expect((await p.verifySession(cred)).ok).toBe(true);
+    // The same credential re-presented: rejected (H8) — a leaked login
+    // message must not mint a fresh session after sign-out. A lost-response
+    // retry is answered by the login route's idempotency record, not here.
+    const replay = await p.verifySession(cred);
+    expect(replay.ok).toBe(false);
+    if (!replay.ok) expect(replay.error).toMatch(/nonce/i);
 
     // Same nonce, different message/signature: rejected.
     const wallet = ethers.Wallet.createRandom();
@@ -121,6 +126,32 @@ describe("nonce registry (single-use-ish)", () => {
     const r = await p.verifySession({ message: message2, signature: await wallet.signMessage(message2) });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/nonce/i);
+  });
+
+  it("rejects a replay after sign-out inside the challenge window (H8)", async () => {
+    // The minted token is valid before sign-out and dead after it; the
+    // same credential re-presented inside the window must NOT mint a
+    // fresh valid session.
+    const SECRET = "test-secret-0123456789abcdef";
+    process.env.SESSION_SECRET = SECRET;
+    try {
+      const p = port();
+      const cred = await evmCred();
+      const login = await p.verifySession(cred);
+      expect(login.ok).toBe(true);
+      if (!login.ok) return;
+      const token = issueSessionToken(login.session, NOW);
+      expect((await p.verifySession(token)).ok).toBe(true);
+      await bumpSessionVersion(login.session.address);
+      const dead = await p.verifySession(token);
+      expect(dead.ok).toBe(false);
+      if (!dead.ok) expect(dead.error).toMatch(/revoked/);
+      const replay = await p.verifySession(cred);
+      expect(replay.ok).toBe(false);
+      if (!replay.ok) expect(replay.error).toMatch(/nonce reuse/);
+    } finally {
+      delete process.env.SESSION_SECRET;
+    }
   });
 
   it("frees nonces after expiry (no unbounded growth, no false reuse)", async () => {
@@ -474,23 +505,34 @@ describe("Hedera transaction login (VSLOGIN memo)", () => {
     return `VSLOGIN ${p.account} ${p.commit} ${p.expiresAt} ${p.origin}`;
   }
   /** Stub the mirror-node transaction lookup. memo=null → 404 (not indexed yet). */
-  function mockMirror(memo: string | null, result = "SUCCESS", consensusTimestamp?: string): () => void {
+  function mockMirror(
+    memo: string | null,
+    result = "SUCCESS",
+    consensusTimestamp?: string,
+    records?: Array<Record<string, unknown>>,
+  ): () => void {
     const realFetch = global.fetch;
     global.fetch = (async () => {
       if (memo === null) return { ok: false, status: 404 } as unknown as Response;
+      // Real mirror shape: the login's own record is a top-level (nonce 0)
+      // CRYPTOTRANSFER, and `transfers` is netted per account — the payer
+      // shows only the net fee, never the ±1 legs (verified live).
+      const loginRecord = {
+        result,
+        name: "CRYPTOTRANSFER",
+        nonce: 0,
+        memo_base64: Buffer.from(memo, "utf8").toString("base64"),
+        // Mirror timestamps look like "1789348646.319665177".
+        consensus_timestamp:
+          consensusTimestamp ?? `${Math.floor(NOW / 1000)}.000000000`,
+        transfers: [
+          { account: "0.0.802", amount: 100000, is_approval: false },
+          { account: ACCOUNT, amount: -100000, is_approval: false },
+        ],
+      };
       return {
         ok: true,
-        json: async () => ({
-          transactions: [
-            {
-              result,
-              memo_base64: Buffer.from(memo, "utf8").toString("base64"),
-              // Mirror timestamps look like "1789348646.319665177".
-              consensus_timestamp:
-                consensusTimestamp ?? `${Math.floor(NOW / 1000)}.000000000`,
-            },
-          ],
-        }),
+        json: async () => ({ transactions: records ?? [loginRecord] }),
       } as unknown as Response;
     }) as typeof fetch;
     return () => {
@@ -568,6 +610,97 @@ describe("Hedera transaction login (VSLOGIN memo)", () => {
       const r = await port().verifySession({ loginTxId: TXID, secret: SECRET });
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.error).toMatch(/too old/);
+    } finally {
+      restore();
+    }
+  });
+
+  it("rejects a replay after sign-out inside the challenge window (H8)", async () => {
+    // Same credential, still inside the 15-minute window, presented after
+    // the wallet signed out: the nonce is spent, so no fresh session.
+    const restore = mockMirror(memoFor());
+    try {
+      const p = port();
+      const first = await p.verifySession({ loginTxId: TXID, secret: SECRET });
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+      await bumpSessionVersion(first.session.address);
+      const replay = await p.verifySession({ loginTxId: TXID, secret: SECRET });
+      expect(replay.ok).toBe(false);
+      if (!replay.ok) expect(replay.error).toMatch(/nonce reuse/);
+    } finally {
+      restore();
+    }
+  });
+
+  it("selects the CRYPTOTRANSFER record when a child record sorts first (M3)", async () => {
+    // The mirror returns the transaction AND its child records for one tx
+    // id: a nonce-1 CRYPTOUPDATEACCOUNT first must not stand in for the
+    // login's own nonce-0 CRYPTOTRANSFER.
+    const ts = `${Math.floor(NOW / 1000)}.000000000`;
+    const child = {
+      result: "SUCCESS",
+      name: "CRYPTOUPDATEACCOUNT",
+      nonce: 1,
+      memo_base64: Buffer.from("not a login", "utf8").toString("base64"),
+      consensus_timestamp: ts,
+      transfers: [],
+    };
+    const login = {
+      result: "SUCCESS",
+      name: "CRYPTOTRANSFER",
+      nonce: 0,
+      memo_base64: Buffer.from(memoFor(), "utf8").toString("base64"),
+      consensus_timestamp: ts,
+      transfers: [
+        { account: "0.0.802", amount: 100000, is_approval: false },
+        { account: ACCOUNT, amount: -100000, is_approval: false },
+      ],
+    };
+    const restore = mockMirror(memoFor(), "SUCCESS", undefined, [child, login]);
+    try {
+      const r = await port().verifySession({ loginTxId: TXID, secret: SECRET });
+      expect(r.ok).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("fails closed when no CRYPTOTRANSFER record exists (M3)", async () => {
+    const ts = `${Math.floor(NOW / 1000)}.000000000`;
+    const child = {
+      result: "SUCCESS",
+      name: "CRYPTOUPDATEACCOUNT",
+      nonce: 1,
+      memo_base64: Buffer.from(memoFor(), "utf8").toString("base64"),
+      consensus_timestamp: ts,
+      transfers: [],
+    };
+    const restore = mockMirror(memoFor(), "SUCCESS", undefined, [child]);
+    try {
+      const r = await port().verifySession({ loginTxId: TXID, secret: SECRET });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(/not found/);
+    } finally {
+      restore();
+    }
+  }, 20000);
+
+  it("fails closed when the CRYPTOTRANSFER shows no paid transfer by the payer (M3)", async () => {
+    const ts = `${Math.floor(NOW / 1000)}.000000000`;
+    const unpaid = {
+      result: "SUCCESS",
+      name: "CRYPTOTRANSFER",
+      nonce: 0,
+      memo_base64: Buffer.from(memoFor(), "utf8").toString("base64"),
+      consensus_timestamp: ts,
+      transfers: [],
+    };
+    const restore = mockMirror(memoFor(), "SUCCESS", undefined, [unpaid]);
+    try {
+      const r = await port().verifySession({ loginTxId: TXID, secret: SECRET });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(/paid crypto transfer/);
     } finally {
       restore();
     }

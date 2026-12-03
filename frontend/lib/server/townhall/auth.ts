@@ -43,12 +43,17 @@
  * POST /api/auth/logout bumps the wallet's generation in the shared
  * store (`sessver:<address>`), and every outstanding token with an older
  * generation stops verifying on all instances immediately.
- * The login challenge itself is short-lived (15 minutes): a leaked
- * sign-in message or login transaction cannot be replayed into a fresh
- * session after the victim signed out — only a NEW wallet signature
- * mints a new session. The nonce claim below only rejects a *different*
- * signature presented on a reused nonce — it does NOT prevent replay of
- * the token itself; the generation check is what does that.
+ * The login challenge itself is short-lived (15 minutes) AND single-use
+ * for minting: a leaked sign-in message or login transaction cannot be
+ * replayed into a fresh session after the victim signed out — only a NEW
+ * wallet signature mints a new session. The nonce claim below rejects ANY
+ * second presentation of a challenge (identical or different signature).
+ * A lost-response retry within 60s does not re-mint: POST /api/auth/login
+ * answers it from its idempotency record with the SAME already-issued
+ * token — and after sign-out that token is invalid anyway (the generation
+ * bump), which is the correct outcome. The generation check is what kills
+ * issued tokens; single-use is what stops fresh ones being minted from a
+ * spent challenge.
  * The real backstop remains: high-value actions (e.g. a marketplace
  * purchase) are signed by the wallet on-chain, not by the session.
  *  - nonces are claimed in the shared store with the session's expiry as
@@ -624,12 +629,23 @@ export async function verifyAgentToken(
 /* ------------------------------------------------------------------ */
 
 /**
- * Claim a sign-in nonce: the first presentation wins; the identical
- * (address, signature) presented again is fine (login retries / the same
- * wallet signing in twice); a DIFFERENT signature on the same nonce is
- * rejected — that is the phishing-replay signal. Claims live in the
- * shared store with the session's expiry as TTL, so every instance
- * enforces the binding.
+ * Claim a sign-in nonce: genuinely single-use for minting. The first
+ * presentation wins; ANY second presentation of the same nonce — the
+ * identical (address, signature) or a different signature — is rejected
+ * as nonce reuse. A replayed login credential therefore cannot mint a
+ * fresh session after the wallet's owner signed out, even inside the
+ * 15-minute challenge window (H8). The claim lives in the shared store
+ * with the session's expiry as TTL, so every instance enforces it.
+ *
+ * A lost-response retry does NOT come through here: POST /api/auth/login
+ * answers a re-presentation within 60s from its idempotency record with
+ * the SAME already-issued token (see storeIdempotentLogin) before
+ * verifySession runs — after sign-out that token is invalid by the
+ * generation bump, which is the correct outcome.
+ *
+ * Once a login mints, consumeNonceClaim() deletes this claim and plants a
+ * short-lived consumed marker (vs:nonce-used:), so the spent challenge
+ * stays unusable for the rest of the challenge window.
  */
 async function checkNonceClaim(
   address: string,
@@ -643,6 +659,17 @@ async function checkNonceClaim(
   const key = `vs:nonce:${nonce}`;
   const value = `${address}:${sigFingerprint(signature)}`;
   const store = getKvStore();
+  // A consumed challenge stays spent for the rest of the challenge window,
+  // even after its claim key was deleted at mint time (see
+  // consumeNonceClaim). Best-effort read: if the store hiccups here, the
+  // atomic claim below still enforces single-use.
+  let used: string | null = null;
+  try {
+    used = await store.get(nonceUsedKey(nonce));
+  } catch {
+    used = null;
+  }
+  if (used) return "sign-in nonce reuse detected";
   let claimed: boolean;
   try {
     claimed = await store.setNx(key, value, ttlMs);
@@ -651,10 +678,119 @@ async function checkNonceClaim(
       `sign-in nonce store unreachable: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
+  // Single-use: the first presentation wins. Previously an identical
+  // re-presentation was allowed, which let a leaked credential mint a fresh
+  // session after sign-out inside the 15-minute window (H8).
   if (claimed) return null;
-  const existing = await store.get(key).catch(() => null);
-  if (existing === value) return null; // identical session re-presented
   return "sign-in nonce reuse detected";
+}
+
+/** How long a minted login's idempotency record survives (lost-response retry window). */
+export const LOGIN_IDEMPOTENCY_TTL_MS = 60_000;
+
+/** KV key marking a nonce as consumed (spent at mint time). */
+export function nonceUsedKey(nonce: string): string {
+  return `vs:nonce-used:${nonce}`;
+}
+
+/**
+ * Consume a nonce claim after a login has minted: delete the claim key
+ * (`vs:nonce:${nonce}`) and plant a consumed marker that lives for the
+ * rest of the challenge window. The marker must outlive every replay that
+ * could still pass the recency checks: a message issued up to CLOCK_SKEW_MS
+ * in the future stays verifiable for LOGIN_CHALLENGE_WINDOW_MS +
+ * CLOCK_SKEW_MS after that, so the marker lives WINDOW + 2 * SKEW.
+ * Marker first, claim delete second: if the marker write throws, the
+ * claim key is untouched and still blocks replays; if the delete fails,
+ * the marker blocks them anyway.
+ */
+export async function consumeNonceClaim(nonce: string): Promise<void> {
+  const store = getKvStore();
+  await store.set(
+    nonceUsedKey(nonce),
+    "1",
+    LOGIN_CHALLENGE_WINDOW_MS + 2 * CLOCK_SKEW_MS,
+  );
+  await store.del(`vs:nonce:${nonce}`);
+}
+
+/** The login response a lost-response retry replays (same token, no re-mint). */
+export interface IdempotentLogin {
+  token: string;
+  session: { address: string; chainId: number; expiresAtMs: number };
+}
+
+/** KV key for a minted login's idempotency record. */
+export function loginIdempotencyKey(fingerprint: string): string {
+  return `vs:login-issued:${fingerprint}`;
+}
+
+/**
+ * Stable fingerprint of a presented login credential — the challenge
+ * identity shared by both login paths (message nonce / tx secret).
+ * Returns null for anything that is not a login credential.
+ */
+export function loginChallengeFingerprint(credential: unknown): string | null {
+  if (!credential || typeof credential !== "object") return null;
+  const c = credential as {
+    message?: unknown;
+    signature?: unknown;
+    loginTxId?: unknown;
+    secret?: unknown;
+  };
+  let raw: string | null = null;
+  if (typeof c.message === "string" && typeof c.signature === "string") {
+    raw = `msg\n${c.message}\n${c.signature}`;
+  } else if (typeof c.loginTxId === "string" && typeof c.secret === "string") {
+    raw = `tx\n${c.loginTxId}\n${c.secret}`;
+  }
+  if (!raw) return null;
+  return createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+/**
+ * Read a minted login's idempotency record. Null when absent, corrupt, or
+ * the store is unreachable (the caller then falls through to normal
+ * verification, which fails closed on its own checks).
+ */
+export async function readIdempotentLogin(
+  fingerprint: string,
+): Promise<IdempotentLogin | null> {
+  let raw: string | null;
+  try {
+    raw = await getKvStore().get(loginIdempotencyKey(fingerprint));
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as IdempotentLogin;
+    if (typeof parsed?.token !== "string" || !parsed.token) return null;
+    const s = parsed.session;
+    if (
+      !s ||
+      typeof s.address !== "string" ||
+      !Number.isInteger(s.chainId) ||
+      !Number.isSafeInteger(s.expiresAtMs)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Store a minted login's idempotency record (60s TTL). */
+export async function storeIdempotentLogin(
+  fingerprint: string,
+  payload: IdempotentLogin,
+): Promise<void> {
+  await getKvStore().set(
+    loginIdempotencyKey(fingerprint),
+    JSON.stringify(payload),
+    LOGIN_IDEMPOTENCY_TTL_MS,
+  );
 }
 
 function sigFingerprint(signature: string): string {
@@ -663,7 +799,10 @@ function sigFingerprint(signature: string): string {
 
 /** Test helper: clear nonce claims (shared-store prefix). */
 export async function clearNonceRegistry(): Promise<void> {
-  await getKvStore().clearPrefix("vs:nonce:");
+  const store = getKvStore();
+  await store.clearPrefix("vs:nonce:");
+  await store.clearPrefix("vs:nonce-used:");
+  await store.clearPrefix("vs:login-issued:");
 }
 
 /* ------------------------------------------------------------------ */
@@ -809,6 +948,32 @@ function verifyHederaEcdsaSignature(
   );
 }
 
+/** One mirror-node record for a transaction-id lookup. */
+interface MirrorLoginTxRecord {
+  result?: string;
+  name?: string;
+  /** 0 for the transaction itself; >0 for child/internal records. */
+  nonce?: number;
+  memo_base64?: string;
+  consensus_timestamp?: string;
+  transfers?: Array<{ account?: string; amount?: number }>;
+}
+
+/**
+ * Select the login's own record from a mirror transaction lookup. The
+ * mirror returns the transaction AND its child/internal records for one
+ * tx id (e.g. a nonce-1 CRYPTOUPDATEACCOUNT can sort before the login's
+ * own record), so never read `transactions[0]` alone: take the top-level
+ * (nonce 0) CRYPTOTRANSFER, or null when no such record exists (fail
+ * closed). A missing `nonce` reads as 0 — the field is present on real
+ * records; the leniency only keeps older mocks working.
+ */
+function selectLoginTxRecord(records: MirrorLoginTxRecord[]): MirrorLoginTxRecord | null {
+  return (
+    records.find((r) => r.name === "CRYPTOTRANSFER" && (r.nonce ?? 0) === 0) ?? null
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* The port                                                            */
 /* ------------------------------------------------------------------ */
@@ -926,9 +1091,11 @@ export class RealAuthPort implements AuthPort {
       }
     }
 
-    // Nonce single-use-ish: the same nonce with a *different* signature is
-    // rejected; the identical session re-presented is fine (bearer reuse).
-    // The claim lives in the shared store so every instance enforces it.
+    // Nonce single-use: ANY second presentation of the same nonce is
+    // rejected (H8) — a replayed credential cannot mint a fresh session
+    // after sign-out. The claim lives in the shared store so every
+    // instance enforces it. A lost-response retry is answered by the
+    // login route's idempotency record, not here.
     const expiresAtMs = Date.parse(fields.expiresAt);
     let nonceError: string | null;
     try {
@@ -962,13 +1129,25 @@ export class RealAuthPort implements AuthPort {
    *
    * Checks, in order:
    *  1. The transaction exists on the mirror node with result SUCCESS
-   *     (polled briefly — the mirror lags consensus by seconds).
-   *  2. sha256(secret) matches the memo commitment.
-   *  3. The memo names the transaction's payer account.
-   *  4. The challenge hasn't expired and names this app's origin.
-   *  5. The transaction is recent (short challenge window) — a stale
+   *     (polled briefly — the mirror lags consensus by seconds). The
+   *     mirror returns the transaction AND its child/internal records for
+   *     one tx id, so the login's own record is selected from the whole
+   *     array — the top-level (nonce 0) CRYPTOTRANSFER — never
+   *     `transactions[0]` alone (a nonce-1 child record sorts first).
+   *     No matching record → fail closed.
+   *  2. The record's transfers show the payer paid for a real crypto
+   *     transfer (a negative payer entry — the tx fee). NOTE: the mirror
+   *     nets `transfers` per account, so the ±1-tinybar legs of the
+   *     self-transfer cancel out and are NOT visible there (verified live
+   *     on a real login tx: only the net fee shows). The legs therefore
+   *     cannot be asserted from this record; the memo commitment below is
+   *     what binds the credential to the wallet's signature.
+   *  3. sha256(secret) matches the memo commitment.
+   *  4. The memo names the transaction's payer account.
+   *  5. The challenge hasn't expired and names this app's origin.
+   *  6. The transaction is recent (short challenge window) — a stale
    *     login can't mint fresh sessions after the owner signed out.
-   *  6. The secret (as nonce) is claimed — replay protection.
+   *  7. The secret (as nonce) is claimed — replay protection.
    */
   private async verifyLoginTransaction(cred: unknown, nowMs: number): Promise<VerifyResult> {
     const { loginTxId, secret } = cred as { loginTxId?: unknown; secret?: unknown };
@@ -986,7 +1165,7 @@ export class RealAuthPort implements AuthPort {
     const expectedOrigin = this.originFn();
 
     // Poll the mirror briefly — it lags consensus by a few seconds.
-    let tx: { result?: string; memo_base64?: string; consensus_timestamp?: string } | null = null;
+    let tx: MirrorLoginTxRecord | null = null;
     for (let i = 0; i < 5; i++) {
       try {
         const res = await fetch(
@@ -994,9 +1173,9 @@ export class RealAuthPort implements AuthPort {
         );
         if (res.ok) {
           const json = (await res.json()) as {
-            transactions?: Array<{ result?: string; memo_base64?: string; consensus_timestamp?: string }>;
+            transactions?: MirrorLoginTxRecord[];
           };
-          tx = json.transactions?.[0] ?? null;
+          tx = selectLoginTxRecord(json.transactions ?? []);
           if (tx) break;
         }
       } catch {
@@ -1009,6 +1188,20 @@ export class RealAuthPort implements AuthPort {
     }
     if (tx.result !== "SUCCESS") {
       return { ok: false, error: "login transaction did not succeed" };
+    }
+    // Payer is the dash-form prefix (0.0.X-seconds-nanos).
+    const payer = dashTxId.split("-").slice(0, -2).join("-");
+    // The record must be a crypto transfer the payer actually paid for:
+    // the mirror nets transfers per account, so the check is a negative
+    // payer entry (the tx fee) — not the ±1 legs, which net to zero and
+    // are invisible in this record (see the doc comment above).
+    const transfers = Array.isArray(tx.transfers) ? tx.transfers : [];
+    if (
+      !transfers.some(
+        (t) => t.account === payer && typeof t.amount === "number" && t.amount < 0,
+      )
+    ) {
+      return { ok: false, error: "login transaction is not a paid crypto transfer — sign in again" };
     }
     // The login challenge is short-lived: the transaction must be recent.
     // Otherwise a leaked { loginTxId, secret } could mint fresh sessions
@@ -1040,8 +1233,6 @@ export class RealAuthPort implements AuthPort {
     if (!/^[0-9a-f]{16}$/.test(commit) || commit !== expectedCommit) {
       return { ok: false, error: "login challenge does not match" };
     }
-    // Payer is the dash-form prefix (0.0.X-seconds-nanos).
-    const payer = dashTxId.split("-").slice(0, -2).join("-");
     if (!isHederaAccountId(memoAccount) || memoAccount !== payer) {
       return { ok: false, error: "login challenge does not match this wallet" };
     }
