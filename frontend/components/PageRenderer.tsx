@@ -1225,7 +1225,7 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
         <a className="pv-brand" href="/" aria-label="Voicescape home">
           <Logo size={24} />
           <span className="pv-brand-text">
-            voicescape <span className="pv-username vs-mono">/{page.username}</span>
+            voicescape <span className="pv-username vs-mono">/{canonicalUsername ?? page.username}</span>
           </span>
         </a>
         {/* Global network pulse: the dapp breathing with Hedera mainnet. */}

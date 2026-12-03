@@ -119,7 +119,7 @@ export default function EmbedPage() {
                   width="320"
                   height="480"
                   style={{ border: 0, borderRadius: 16, maxWidth: "100%" }}
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                   title={`Preview: tip @${name} on Voicescape`}
                 />
               </div>

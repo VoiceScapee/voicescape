@@ -83,6 +83,16 @@ describe("buildEmbedTipSnippet", () => {
   it("carries the amount param into the iframe src", () => {
     expect(buildEmbedTipSnippet("bacon-the-dino", { amount: 25 })).toContain("?amount=25");
   });
+  it("sandboxes without allow-modals, keeps allow-popups for wallet pairing", () => {
+    const s = buildEmbedTipSnippet("bacon-the-dino");
+    const m = s.match(/sandbox="([^"]*)"/);
+    expect(m).not.toBeNull();
+    const tokens = m![1].split(" ");
+    expect(tokens).not.toContain("allow-modals");
+    expect(tokens).toContain("allow-popups");
+    expect(tokens).toContain("allow-scripts");
+    expect(tokens).toContain("allow-same-origin");
+  });
   it("keeps every attribute value safely quoted", () => {
     const s = buildEmbedTipSnippet("user-10424063");
     // Every attribute value is wrapped in balanced double quotes with no

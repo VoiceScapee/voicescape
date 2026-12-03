@@ -63,6 +63,7 @@
 import { ethers } from "ethers";
 import { getActiveChain } from "../chains";
 import { assessOwnerType } from "../owner-type";
+import { isValidPage } from "../schema";
 import { computeTrustScore, warmTrustFeedCache, type TrustScore } from "./trust-score";
 import { REGISTRY_ABI, ZERO_ADDRESS, createReadOnlySender } from "../tx";
 import { defaultHcsPort } from "./townhall/hcs";
@@ -816,6 +817,15 @@ async function resolveAgent(
         IPFS_TOTAL_TIMEOUT_MS,
         `IPFS page fetch timed out after ${IPFS_TOTAL_TIMEOUT_MS}ms for ${username}`,
       );
+      // Schema parity with the render path (blockpage-load.ts): a page
+      // whose JSON fails isValidPage is treated as a failed fetch, not
+      // mined for capabilities/services. The entry is kept and flagged
+      // (page_fetch_failed) — the same per-entry degradation as a fetch
+      // failure — so malformed JSON can never inject directory data
+      // (audit L9, 2026-12-03).
+      if (!isValidPage(data)) {
+        return { ok: false as const, reason: "page JSON failed isValidPage schema validation" };
+      }
       return { ok: true as const, data, gateway };
     } catch (e) {
       return { ok: false as const, reason: e instanceof Error ? e.message : String(e) };

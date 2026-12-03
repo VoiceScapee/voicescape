@@ -57,9 +57,11 @@ export const CAPABILITY_SCOPES = [
 export type CapabilityScope = (typeof CAPABILITY_SCOPES)[number];
 /**
  * Default grant when no scopes are requested: the original three. The two
- * newer scopes (purchase:propose, review:propose) are never granted by
- * default — purchase in particular authorizes spending the human's money,
- * so it must always be explicitly requested.
+ * newer propose scopes (purchase:propose, review:propose) are never granted
+ * by default — purchase in particular authorizes spending the human's money,
+ * so it must always be explicitly requested — and neither are the v2
+ * execution scopes (message:send, availability:write, draft:stage), which
+ * let a token act without a per-action tap.
  */
 export const DEFAULT_CAPABILITY_SCOPES: CapabilityScope[] = [
   "page:update:propose",
@@ -69,7 +71,9 @@ export const DEFAULT_CAPABILITY_SCOPES: CapabilityScope[] = [
 
 /** Legacy v1 token lifetime (30 days). No longer the default — kept for explicit use. */
 export const TOKEN_TTL_MS = 30 * 24 * 3_600_000;
-/** KV TTL for non-expiring records (finite — KV requires it). */
+/** KV TTL for non-expiring records (finite — KV requires it). A token with
+ * no expiresAt lapses after this long IDLE — each use refreshes it via
+ * touchUsage, so "never expires" means "never expires while in use". */
 export const NO_EXPIRY_TTL_MS = 366 * 24 * 3_600_000;
 /** Raw token prefix — identifiable, never secret by itself. */
 const TOKEN_PREFIX = "vs_cap_";
@@ -162,8 +166,9 @@ async function writeOwnerIndex(owner: string, ids: string[], store: KvStore, ttl
  * Returns the raw token ONCE — it is never retrievable afterwards.
  *
  * v2 (execution scopes): pass version: 2 and optional agentAccountId.
- * Tokens never expire unless an explicit expiresAt is passed —
- * revocation is the off switch (Brandon, 2026-10-09).
+ * Tokens never expire while in use unless an explicit expiresAt is
+ * passed — each use renews the 366-day idle TTL, and revocation is the
+ * off switch (Brandon, 2026-10-09). An idle token lapses after ~366 days.
  */
 export async function issueCapabilityToken(
   ownerAccountId: string,
@@ -186,7 +191,7 @@ export async function issueCapabilityToken(
   // purchase:propose/review:propose are propose-only (the human still signs),
   // so they belong to v1 alongside the original three.
   const V1_SCOPES = ["page:update:propose", "page:read", "media:pin", "purchase:propose", "review:propose"] as const;
-  const scopes = opts.scopes ?? (version === 2 ? [...CAPABILITY_SCOPES] : [...V1_SCOPES]);
+  const scopes = opts.scopes ?? (version === 2 ? [...DEFAULT_CAPABILITY_SCOPES] : [...V1_SCOPES]);
   if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every(isScope)) {
     throw new Error("capability-tokens: scopes must be a non-empty subset of the known scopes");
   }

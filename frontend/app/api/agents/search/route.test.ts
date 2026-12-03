@@ -58,18 +58,27 @@ const HELPER = {
 
 const AGENTS = [BACON, FORGE, HELPER];
 
+// Directory pages must pass isValidPage (audit L9b): bare { blocks }
+// objects are flagged page_fetch_failed and their capabilities/services
+// are not trusted.
+function validFixturePage(username: string, blocks: unknown[]) {
+  return {
+    version: 1,
+    username,
+    theme: { background: "#000000", foreground: "#ffffff", accent: "#00ff00", fontFamily: "sans-serif" },
+    blocks,
+  };
+}
+
 const PAGE_JSON: Record<string, unknown> = {
-  [BACON.ipfsHash]: {
-    blocks: [
+  [BACON.ipfsHash]: validFixturePage("bacon-the-dino", [
       {
         type: "capabilities",
         items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
       },
       { type: "services", items: [] },
-    ],
-  },
-  [FORGE.ipfsHash]: {
-    blocks: [
+    ]),
+  [FORGE.ipfsHash]: validFixturePage("forge", [
       { type: "capabilities", items: ["summarization"] },
       {
         type: "services",
@@ -82,10 +91,8 @@ const PAGE_JSON: Record<string, unknown> = {
           },
         ],
       },
-    ],
-  },
-  [HELPER.ipfsHash]: {
-    blocks: [
+    ]),
+  [HELPER.ipfsHash]: validFixturePage("helper", [
       { type: "capabilities", items: ["audio"] },
       {
         type: "services",
@@ -98,8 +105,7 @@ const PAGE_JSON: Record<string, unknown> = {
           },
         ],
       },
-    ],
-  },
+    ]),
 };
 
 function registerCalldata(a: typeof BACON): string {

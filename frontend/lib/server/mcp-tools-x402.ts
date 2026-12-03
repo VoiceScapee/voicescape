@@ -262,6 +262,115 @@ export interface X402Completed {
 }
 
 /**
+ * Verify the signed bytes actually pay the prepared rail — before relaying.
+ *
+ * The complete step used to check only that the bytes decode to *a*
+ * TransferTransaction. A caller holding someone else's signed bytes could
+ * relay a tx paying a different payTo/amount (audit L5, 2026-12-03).
+ * The bytes' payer must match the signer, so the checks are:
+ * - exactly two transfers on the expected asset, and no transfers of any
+ *   other asset (HBAR or token) and no NFT transfers;
+ * - the sender (negative transfer) is the buyer, the recipient (positive
+ *   transfer) is the expected payTo, and the amount equals the prepared
+ *   amount exactly;
+ * - when the caller supplied the prepared feePayer, the transaction id's
+ *   payer account is that feePayer (the prepared bytes set it so; the
+ *   facilitator co-signs and submits as fee payer).
+ * A mismatch is an abort ("aborting, nothing was paid"), never a
+ * facilitator error — nothing has been relayed yet at this point.
+ * Returns an error string on mismatch, null when the transfers match.
+ */
+export function verifySignedX402Transfers(
+  tx: TransferTransaction,
+  buyerAccountId: string,
+  expected: { asset: string; amount: string; payTo: string; feePayer: string },
+): string | null {
+  const mismatch = (detail: string): string =>
+    `signed_tx_base64 transfers do not match the prepared rail (${detail}) — ` +
+    "aborting, nothing was paid. Re-run prepare and sign the fresh bytes without changing amounts or recipients.";
+  let expectedAmount: bigint;
+  try {
+    expectedAmount = BigInt(expected.amount);
+  } catch {
+    return mismatch(`prepared amount "${expected.amount}" is not a number`);
+  }
+  if (expectedAmount <= 0n) return mismatch("prepared amount is not positive");
+  const buyer = buyerAccountId.trim();
+  const payTo = expected.payTo.trim();
+  if (!ACCOUNT_RE.test(buyer) || !ACCOUNT_RE.test(payTo)) {
+    return mismatch("buyer/payTo are not 0.0.x account ids");
+  }
+  // No NFT transfers ever ride an x402 rail.
+  if (tx.nftTransfers.size !== 0) return mismatch("unexpected NFT transfers");
+  if (isHbarAsset(expected.asset)) {
+    if (tx.tokenTransfers.size !== 0) return mismatch("unexpected token transfers on an HBAR rail");
+    const entries: Array<[string, bigint]> = [];
+    for (const [accountId, amount] of tx.hbarTransfers) {
+      let tinybars: bigint;
+      try {
+        tinybars = BigInt(amount.toTinybars().toString());
+      } catch {
+        return mismatch("unreadable HBAR transfer amount");
+      }
+      entries.push([accountId.toString(), tinybars]);
+    }
+    if (entries.length !== 2) {
+      return mismatch(`expected exactly buyer→payTo HBAR transfers, found ${entries.length}`);
+    }
+    const byAccount = new Map(entries);
+    if (byAccount.get(buyer) !== -expectedAmount) {
+      return mismatch(`buyer ${buyer} does not send ${expected.amount} tinybars`);
+    }
+    if (byAccount.get(payTo) !== expectedAmount) {
+      return mismatch(`payTo ${payTo} does not receive ${expected.amount} tinybars`);
+    }
+  } else {
+    if (tx.hbarTransfers.size !== 0) return mismatch("unexpected HBAR transfers on a token rail");
+    if (tx.tokenTransfers.size !== 1) {
+      return mismatch(`expected transfers for exactly one token, found ${tx.tokenTransfers.size}`);
+    }
+    let matched = false;
+    for (const [tokenId, transfers] of tx.tokenTransfers) {
+      if (tokenId.toString() !== expected.asset) {
+        return mismatch(`token ${tokenId.toString()} is not the prepared asset ${expected.asset}`);
+      }
+      const entries: Array<[string, bigint]> = [];
+      for (const [accountId, amount] of transfers) {
+        let units: bigint;
+        try {
+          units = BigInt(amount.toString());
+        } catch {
+          return mismatch("unreadable token transfer amount");
+        }
+        entries.push([accountId.toString(), units]);
+      }
+      if (entries.length !== 2) {
+        return mismatch(`expected exactly buyer→payTo token transfers, found ${entries.length}`);
+      }
+      const byAccount = new Map(entries);
+      if (byAccount.get(buyer) !== -expectedAmount) {
+        return mismatch(`buyer ${buyer} does not send ${expected.amount} token units`);
+      }
+      if (byAccount.get(payTo) !== expectedAmount) {
+        return mismatch(`payTo ${payTo} does not receive ${expected.amount} token units`);
+      }
+      matched = true;
+    }
+    if (!matched) return mismatch(`no transfers for the prepared asset ${expected.asset}`);
+  }
+  // Transaction-id payer must be the prepared feePayer (the prepared
+  // bytes set it so). Skipped when the caller did not supply one.
+  const feePayer = (expected.feePayer ?? "").trim();
+  if (feePayer) {
+    const txPayer = tx.transactionId?.accountId?.toString() ?? "";
+    if (txPayer !== feePayer) {
+      return mismatch(`transaction payer is ${txPayer || "(none)"}, expected feePayer ${feePayer}`);
+    }
+  }
+  return null;
+}
+
+/**
  * Step 2: finish the 402 handshake with the agent's signed bytes, using the
  * PRODUCTION payX402 code path. The pre-signed signer just hands back the
  * agent's bytes after verifying the live requirements still match what
@@ -281,18 +390,6 @@ export async function completeX402PaymentTool(
   const signedB64 = (args.signed_tx_base64 ?? "").toString().trim();
   if (!signedB64) return { error: "signed_tx_base64 is required" };
 
-  // Sanity: the bytes must parse as a TransferTransaction. We do NOT
-  // verify the signature here — the facilitator does that when it
-  // co-signs and submits; an unsigned or tampered tx simply fails there.
-  try {
-    const tx = Transaction.fromBytes(Buffer.from(signedB64, "base64"));
-    if (!(tx instanceof TransferTransaction)) {
-      return { error: "signed_tx_base64 does not decode to a TransferTransaction" };
-    }
-  } catch {
-    return { error: "signed_tx_base64 is not decodable transaction bytes" };
-  }
-
   const expected = {
     network: (args.expected_network ?? "").toString(),
     asset: (args.expected_asset ?? "").toString(),
@@ -303,6 +400,25 @@ export async function completeX402PaymentTool(
   if (!expected.network || !expected.asset || !expected.amount || !expected.payTo) {
     return { error: "expected_network/asset/amount/pay_to from the prepare step are required" };
   }
+
+  // Sanity: the bytes must parse as a TransferTransaction. We do NOT
+  // verify the signature here — the facilitator does that when it
+  // co-signs and submits; an unsigned or tampered tx simply fails there.
+  // But we DO verify the transfers against the prepared rail before
+  // relaying (audit L5, 2026-12-03): a mismatch aborts here, never as
+  // a facilitator error — nothing has been relayed yet.
+  let tx: TransferTransaction;
+  try {
+    const decoded = Transaction.fromBytes(Buffer.from(signedB64, "base64"));
+    if (!(decoded instanceof TransferTransaction)) {
+      return { error: "signed_tx_base64 does not decode to a TransferTransaction" };
+    }
+    tx = decoded;
+  } catch {
+    return { error: "signed_tx_base64 is not decodable transaction bytes" };
+  }
+  const transferError = verifySignedX402Transfers(tx, buyerAccountId, expected);
+  if (transferError) return { error: transferError };
 
   // Re-probe: the live terms must still match what was prepared.
   let probe;

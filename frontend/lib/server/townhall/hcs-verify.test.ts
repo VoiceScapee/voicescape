@@ -115,4 +115,69 @@ describe("verifyHcsTransaction production regression: wallet txId form + payer",
     const res = await verifyHcsTransaction(TX_ID, TOPIC, "0.0.999999");
     expect(res).toBeNull();
   });
+
+  it("selects the CONSENSUSSUBMITMESSAGE record when a child record sorts first", async () => {
+    // The mirror returns the transaction AND its child records for one tx
+    // id: a nonce-1 CRYPTOUPDATEACCOUNT first must not stand in for the
+    // HCS submit's own nonce-0 record.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = String(url);
+        if (u.includes("/transactions/")) {
+          return {
+            ok: true,
+            json: async () => ({
+              transactions: [
+                {
+                  transaction_id: TX_ID,
+                  name: "CRYPTOUPDATEACCOUNT",
+                  nonce: 1,
+                  result: "SUCCESS",
+                  entity_id: TOPIC,
+                  payer_account_id: PAYER,
+                  consensus_timestamp: "1234567890.123456789",
+                },
+                { ...txRecord().transactions[0], nonce: 0 },
+              ],
+            }),
+          } as Response;
+        }
+        return { ok: true, json: async () => messageRecord(b64("{}")) } as Response;
+      }),
+    );
+    const res = await verifyHcsTransaction(TX_ID, TOPIC, PAYER);
+    expect(res).not.toBeNull();
+    expect(res!.payer).toBe(PAYER);
+  });
+
+  it("fails closed when no CONSENSUSSUBMITMESSAGE record exists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = String(url);
+        if (u.includes("/transactions/")) {
+          return {
+            ok: true,
+            json: async () => ({
+              transactions: [
+                {
+                  transaction_id: TX_ID,
+                  name: "CRYPTOUPDATEACCOUNT",
+                  nonce: 1,
+                  result: "SUCCESS",
+                  entity_id: TOPIC,
+                  payer_account_id: PAYER,
+                  consensus_timestamp: "1234567890.123456789",
+                },
+              ],
+            }),
+          } as Response;
+        }
+        return { ok: true, json: async () => messageRecord(b64("{}")) } as Response;
+      }),
+    );
+    const res = await verifyHcsTransaction(TX_ID, TOPIC, PAYER);
+    expect(res).toBeNull();
+  });
 });

@@ -297,6 +297,13 @@ async function checkRegistryRegistration(args: {
     scanned += messages.length;
     for (const m of messages) {
       if (typeof m?.message !== "string") continue;
+      // Payer check (audit M2/H4, 2026-12-03): the registry topic is
+      // permissionless, so anyone can submit a `register` op claiming
+      // any account_id. Only a register op PAID FOR by the claimed
+      // account counts — the mirror's topic-messages response carries
+      // payer_account_id for every message. A payload match without a
+      // payer match is a forgery, not a registration.
+      if (m?.payer_account_id !== args.accountId) continue;
       const payload = decodeMessagePayload(m.message);
       if (isRegisterMessageFor(payload, args.inboundTopicId, args.accountId)) {
         return {
@@ -527,7 +534,28 @@ async function checkProfile(args: {
         detail: `profile topic ${profileTopicId} has no messages`,
       };
     }
-    const profile = parseProfileMessages(messages);
+    // Payer pin (audit M2/H4, 2026-12-03): the profile topic is
+    // permissionless, so anyone can append a competing profile JSON.
+    // Trust ONLY the account owner's own messages — the earliest one
+    // (seq 1 in practice: the owner creates the topic and posts the
+    // profile first). A forged message from another payer is skipped
+    // even when it parses, and the chunked fallback below only ever
+    // concatenates owner-paid bytes. If the owner never posted, the
+    // check fails instead of trusting a stranger's profile.
+    const ownMessages = messages
+      .filter((msg: { payer_account_id?: string }) => msg?.payer_account_id === args.accountId)
+      .sort(
+        (a: { sequence_number?: string | number }, b: { sequence_number?: string | number }) =>
+          Number(a?.sequence_number ?? 0) - Number(b?.sequence_number ?? 0),
+      );
+    if (ownMessages.length === 0) {
+      return {
+        ok: false,
+        profileTopicId,
+        detail: `profile topic ${profileTopicId} has no messages paid for by ${args.accountId} — only the owner's own profile is trusted`,
+      };
+    }
+    const profile = parseProfileMessages(ownMessages);
     if (profile === null) {
       return {
         ok: false,

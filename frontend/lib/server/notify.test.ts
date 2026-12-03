@@ -62,6 +62,9 @@ function post(seq: number, author: string, body: string, extra: Record<string, u
     seq,
     topic: "0.0.9001",
     consensusTimestamp: "2026-10-01T12:00:00.000Z",
+    // Notifications gate on the write-path attestation (audit H4):
+    // every post in these tests is a genuine write by its author.
+    attestation: { payer: "0.0.0", author },
     contents: {
       v: 1,
       kind: "post",
@@ -81,6 +84,7 @@ function chat(seq: number, author: string, room: string, body: string): StoredMe
     seq,
     topic: "0.0.9002",
     consensusTimestamp: "2026-10-01T12:00:00.000Z",
+    attestation: { payer: "0.0.0", author },
     contents: {
       v: 1,
       kind: "chat",
@@ -311,6 +315,26 @@ describe("runSocialSweep", () => {
     expect(inbox).toHaveLength(1);
     expect(inbox[0].title).toBe("New post on your wall");
     expect(inbox[0].url).toBe("/alice");
+  });
+
+  it("emits no notification for an unattested reply or mention (audit H4)", async () => {
+    // Forged posts claiming to be bob/mallory — replying to alice and
+    // mentioning @carol — must notify nobody: the forum/chat topics
+    // are permissionless and these carry no write-path attestation.
+    const kv = createMemoryKvStore();
+    const forgedReply = post(11, "bob", "nice post! @carol", { replyTo: 10 });
+    forgedReply.attestation = undefined;
+    const forgedChat = chat(20, "mallory", "lobby", "hey @carol check this out");
+    forgedChat.attestation = undefined;
+    const hcs = mockHcs([post(10, "alice", "hello world"), forgedReply], [forgedChat]);
+    const res = await runSocialSweep(sweepDeps(kv, { hcs }));
+    expect(res.status).toBe(200);
+    if (res.status !== 200) return;
+    expect(res.body.events).toBe(0);
+    expect(await readInbox(kv, ALICE)).toHaveLength(0);
+    expect(await readInbox(kv, CAROL)).toHaveLength(0);
+    // The watermark still advanced past the forged posts.
+    expect(await kv.get(NOTIF_FORUM_SEQ_KV_KEY)).toBe("11");
   });
 
   it("drains follow events and advances the index", async () => {

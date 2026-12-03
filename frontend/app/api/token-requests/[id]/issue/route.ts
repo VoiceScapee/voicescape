@@ -78,7 +78,7 @@ export async function POST(
       note:
         "This pass is shown once — put it in your agent's secure credential storage now. Never paste it into chat. " +
         "Execution scopes act immediately inside daily limits and are audit-logged; page:update:propose still needs your tap on each proposal. " +
-        "The pass does not expire; revoke it instantly from your token card.",
+        "The pass does not expire while in use — each use renews it — but it lapses after 366 days idle; revoke it instantly from your token card.",
     });
   } catch (e) {
     return NextResponse.json(

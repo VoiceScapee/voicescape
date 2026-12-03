@@ -133,5 +133,11 @@ export function isAttestedVote(
  */
 export function isAuthorVerified(msg: Pick<StoredMessage, "attestation" | "contents">): boolean {
   const att = msg.attestation;
-  return !!att && att.author.toLowerCase() === msg.contents.author.toLowerCase();
+  // Defensive: a malformed payload without an author string is never
+  // "verified" — and must not throw on .toLowerCase() of undefined.
+  return (
+    !!att &&
+    typeof msg.contents.author === "string" &&
+    att.author.toLowerCase() === msg.contents.author.toLowerCase()
+  );
 }

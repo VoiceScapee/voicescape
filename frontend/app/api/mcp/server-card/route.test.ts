@@ -41,4 +41,12 @@ describe("MCP Server Card (/api/mcp/server-card)", () => {
     const card = src.slice(start, src.indexOf("};", start));
     expect(card).not.toMatch(/\btools\b/);
   });
+
+  it("states the keyless, uniform tool set — no per-user variance claim", () => {
+    // /api/mcp has no auth and tools/list is identical for every caller:
+    // the old "tools can differ per signed-in user" copy was an overclaim.
+    expect(src).not.toContain("differ per signed-in user");
+    expect(src).toContain("identical");
+    expect(src).toContain("for every caller");
+  });
 });

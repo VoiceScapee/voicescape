@@ -29,6 +29,7 @@ import {
   type EnforcementEvent,
 } from "./bans";
 import { MemoryHcsClient } from "./hcs";
+import { hashMessageContent } from "./attestations";
 import type { MirrorPort } from "./mirror";
 import { clearConsumedDustFees } from "./mirror";
 import type { RegistryPort } from "./registry-check";
@@ -113,7 +114,17 @@ const FORUM = "0.0.7001";
 
 /** Seed an enforcement message to the forum topic (simulates the mod's wallet submit). */
 function seedEnforcement(deps: TownhallDeps, contents: object): void {
-  (deps.hcs as MemoryHcsClient).seed(FORUM, contents);
+  const hcs = deps.hcs as MemoryHcsClient;
+  hcs.seed(FORUM, contents);
+  // Simulate the mod/appellant write path's attestation (audit H4):
+  // enforcement reads only count attested records, so the seeded
+  // message carries the attestation a genuine write would record.
+  hcs.__attest(hashMessageContent(JSON.stringify(contents)), {
+    payer: "0.0.0",
+    author: (contents as { author?: string }).author ?? "brandon",
+    topic: FORUM,
+    txId: "0.0.0@1.1",
+  });
 }
 
 beforeEach(async () => {
@@ -144,7 +155,17 @@ function ban(wallet: string, reason = "abuse", expiresAt: number | null = null):
   return { v: 1, kind: "ban", ts: ts(), author: "brandon", wallet, username: null, reason, bannedBy: "brandon", expiresAt };
 }
 function ev(e: TownhallMessage): StoredMessage {
-  return { seq: 1, topic: "0.0.7001", consensusTimestamp: ts(), contents: e };
+  // Enforcement/appeal reads gate on the write-path attestation (audit
+  // H4): every event in these tests is a genuine mod/appellant write,
+  // so attach the matching attestation. TOWNHALL_MODS="brandon" is set
+  // for this file, so brandon-authored records pass the mod check.
+  return {
+    seq: 1,
+    topic: "0.0.7001",
+    consensusTimestamp: ts(),
+    contents: e,
+    attestation: { payer: "0.0.0", author: (e as { author?: string }).author ?? "brandon" },
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -207,6 +228,16 @@ describe("getEnforcementState", () => {
   it("ignores other wallets", () => {
     const events = collectEnforcementEvents([ev(ban(OWNERS.bob))]);
     expect(getEnforcementState(alice, events).status).toBe("clean");
+  });
+  it("ignores an unattested or non-moderator ban (audit H4)", () => {
+    // A forged `ban` naming alice — no attestation, or attested for a
+    // non-mod author — must never restrict her. The forum topic is
+    // permissionless; only a mod's attested write counts.
+    const noAtt = ev(ban(alice));
+    noAtt.attestation = undefined;
+    expect(getEnforcementState(alice, collectEnforcementEvents([noAtt])).status).toBe("clean");
+    const nonMod = ev({ ...ban(alice), author: "mallory" });
+    expect(getEnforcementState(alice, collectEnforcementEvents([nonMod])).status).toBe("clean");
   });
 });
 

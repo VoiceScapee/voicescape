@@ -31,6 +31,7 @@
 import type { HcsPort } from "./townhall/hcs";
 import type { RegistryPort } from "./townhall/registry-check";
 import { getTopicId } from "./townhall/topics";
+import { isAuthorVerified } from "./townhall/attestations";
 import type { ChatMessage, PostMessage, StoredMessage } from "./townhall/types";
 import type { KvStore } from "./store";
 import type { DigestItem, SocialNotif, SocialNotifType } from "@/lib/notify-types";
@@ -459,16 +460,23 @@ async function parentAuthorOf(
   parentSeq: number,
 ): Promise<string | null> {
   const cached = await ctx.kv.get(`${NOTIF_AUTHOR_PREFIX}${parentSeq}`);
-  if (cached) return cached;
+  // Cache values are versioned ("v1:<author>") — bare author strings
+  // written before the H4 attestation gate are treated as a miss, so
+  // the parent is re-verified below instead of trusted.
+  if (cached && cached.startsWith("v1:")) return cached.slice(3);
   // Targeted single-message query: ascending order, so the first message
   // with seq > parentSeq-1 is the parent itself when it exists.
   try {
     const msgs = await ctx.hcs.query(forumTopic, { afterSeq: parentSeq - 1, limit: 1 });
     const parent = msgs.find((m) => m.seq === parentSeq);
     if (parent && parent.contents.kind === "post") {
+      // The parent must be attested too (audit H4, 2026-12-03): a
+      // forged post naming a victim must not make the victim the
+      // notification recipient for replies to it.
+      if (!isAuthorVerified(parent)) return null;
       const author = (parent.contents as PostMessage).author;
       if (typeof author === "string" && author) {
-        await ctx.kv.set(`${NOTIF_AUTHOR_PREFIX}${parentSeq}`, author, NOTIF_AUTHOR_TTL_MS);
+        await ctx.kv.set(`${NOTIF_AUTHOR_PREFIX}${parentSeq}`, `v1:${author}`, NOTIF_AUTHOR_TTL_MS);
         return author;
       }
     }
@@ -497,12 +505,17 @@ async function sweepForum(ctx: SweepCtx): Promise<void> {
     for (const m of msgs) {
       if (m.seq > maxSeq) maxSeq = m.seq;
       if (m.contents.kind !== "post") continue;
+      // Anti-impersonation (audit H4, 2026-12-03): the forum topic is
+      // permissionless, so an unattested post must not notify anyone —
+      // no reply/wall/mention events, and its author is not cached
+      // as a parent author for later replies.
+      if (!isAuthorVerified(m)) continue;
       const p = m.contents as PostMessage;
       const author = typeof p.author === "string" ? p.author.toLowerCase() : "";
       if (!author) continue;
       ctx.counts.checked += 1;
       try {
-        await ctx.kv.set(`${NOTIF_AUTHOR_PREFIX}${m.seq}`, author, NOTIF_AUTHOR_TTL_MS);
+        await ctx.kv.set(`${NOTIF_AUTHOR_PREFIX}${m.seq}`, `v1:${author}`, NOTIF_AUTHOR_TTL_MS);
       } catch {
         /* cache write is best-effort */
       }
@@ -589,6 +602,9 @@ async function sweepChat(ctx: SweepCtx): Promise<void> {
     for (const m of msgs) {
       if (m.seq > maxSeq) maxSeq = m.seq;
       if (m.contents.kind !== "chat") continue;
+      // Anti-impersonation (audit H4, 2026-12-03): an unattested chat
+      // message must not notify anyone about a mention.
+      if (!isAuthorVerified(m)) continue;
       const c = m.contents as ChatMessage;
       const author = typeof c.author === "string" ? c.author.toLowerCase() : "";
       if (!author) continue;

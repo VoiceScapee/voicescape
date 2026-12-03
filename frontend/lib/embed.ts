@@ -77,7 +77,7 @@ export function buildEmbedTipSnippet(username: string, opts: EmbedTipOptions = {
     `<iframe src="${escapeAttr(url)}" ` +
     `width="${EMBED_WIDTH}" height="${EMBED_HEIGHT}" ` +
     `style="border:0;border-radius:16px;max-width:100%;" ` +
-    `sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" ` +
+    `sandbox="allow-scripts allow-same-origin allow-forms allow-popups" ` +
     `title="Tip @${escapeAttr(name)} on Voicescape"></iframe>`
   );
 }

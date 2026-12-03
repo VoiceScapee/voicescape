@@ -25,6 +25,8 @@ import { canonicalAddress } from "../../session-message";
 import { getTopicId } from "./topics";
 import type { HcsPort } from "./hcs";
 import { isCopyrightSuspended } from "../dmca/strikes";
+import { isAuthorVerified } from "./attestations";
+import { isMod, isModWallet } from "./mod";
 import type {
   AppealMessage,
   AppealResolveMessage,
@@ -62,24 +64,54 @@ export type ViolationSeverity = "low" | "medium" | "high" | "critical";
 export const MAX_TIMEOUT_MINUTES = 30 * 24 * 60;
 
 /**
+ * Anti-impersonation (audit H4, 2026-12-03): enforcement records live on
+ * the permissionless forum topic. A record counts only when its on-chain
+ * bytes carry a write-path attestation for the claimed author AND the
+ * attested issuer is a moderator — by username (TOWNHALL_MODS) or by
+ * wallet (TOWNHALL_MOD_WALLETS, matched against the attestation's
+ * payer). Without this, anyone could forge a `ban` naming any wallet
+ * and lock that wallet out of the dapp, or forge an `unban` /
+ * `appeal-resolve` to lift a real restriction. Genuine mod writes go
+ * through verifyUserHcsTx, which records exactly this attestation.
+ */
+export function isVerifiedEnforcementMessage(m: StoredMessage): boolean {
+  if (!isAuthorVerified(m)) return false;
+  const att = m.attestation;
+  if (!att) return false;
+  const author = (m.contents as { author?: unknown }).author;
+  if (typeof author === "string" && isMod(author)) return true;
+  return isModWallet(att.payer);
+}
+
+/**
  * Pull enforcement + appeal records out of a message list. Pure.
+ * Unattested or non-moderator records are skipped (see
+ * isVerifiedEnforcementMessage) — a forgery never enters the record.
  */
 export function collectEnforcementEvents(messages: StoredMessage[]): EnforcementEvent[] {
   const out: EnforcementEvent[] = [];
   for (const m of messages) {
     const k = m.contents.kind;
     if (k === "warn" || k === "timeout" || k === "ban" || k === "unban" || k === "appeal-resolve") {
+      if (!isVerifiedEnforcementMessage(m)) continue;
       out.push(m.contents as EnforcementEvent);
     }
   }
   return out;
 }
 
-/** Pull appeal records out of a message list. Pure. */
+/**
+ * Pull appeal records out of a message list. Pure. Appeals are filed by
+ * the restricted user, not a mod, so they need only the authorship
+ * attestation (isAuthorVerified) — a forged appeal from another payer
+ * never reaches the mod queue.
+ */
 export function collectAppealEvents(messages: StoredMessage[]): AppealMessage[] {
   const out: AppealMessage[] = [];
   for (const m of messages) {
-    if (m.contents.kind === "appeal") out.push(m.contents as AppealMessage);
+    if (m.contents.kind !== "appeal") continue;
+    if (!isAuthorVerified(m)) continue;
+    out.push(m.contents as AppealMessage);
   }
   return out;
 }

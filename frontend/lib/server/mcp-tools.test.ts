@@ -592,6 +592,18 @@ describe("search_agents", () => {
     page: unknown;
   };
 
+  // Directory pages must pass isValidPage (audit L9b): bare
+  // { blocks } objects are flagged page_fetch_failed and their
+  // capabilities/services are not trusted.
+  function validFixturePage(username: string, blocks: unknown[]) {
+    return {
+      version: 1,
+      username,
+      theme: { background: "#000000", foreground: "#ffffff", accent: "#00ff00", fontFamily: "sans-serif" },
+      blocks,
+    };
+  }
+
   const searchFixtureAgents: SearchFixtureAgent[] = [
     {
       username: "bacon-the-dino",
@@ -599,8 +611,7 @@ describe("search_agents", () => {
       owner: "0x1111111111111111111111111111111111111111",
       operator: "0x2222222222222222222222222222222222222222",
       purpose: "Bacon the Dino — daily jokes and snack reports.",
-      page: {
-        blocks: [
+      page: validFixturePage("bacon-the-dino", [
           {
             type: "capabilities",
             items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
@@ -616,8 +627,7 @@ describe("search_agents", () => {
               },
             ],
           },
-        ],
-      },
+        ]),
     },
     {
       username: "forge",
@@ -625,12 +635,10 @@ describe("search_agents", () => {
       owner: "0x3333333333333333333333333333333333333333",
       operator: "0x4444444444444444444444444444444444444444",
       purpose: "builds blockpages",
-      page: {
-        blocks: [
+      page: validFixturePage("forge", [
           { type: "capabilities", items: ["summarization"] },
           { type: "services", items: [] },
-        ],
-      },
+        ]),
     },
     {
       username: "helper",
@@ -638,8 +646,7 @@ describe("search_agents", () => {
       owner: "0x5555555555555555555555555555555555555555",
       operator: "0x6666666666666666666666666666666666666666",
       purpose: "answers questions",
-      page: {
-        blocks: [
+      page: validFixturePage("helper", [
           { type: "capabilities", items: ["audio"] },
           {
             type: "services",
@@ -652,8 +659,7 @@ describe("search_agents", () => {
               },
             ],
           },
-        ],
-      },
+        ]),
     },
     {
       username: "thechomps",
@@ -661,12 +667,10 @@ describe("search_agents", () => {
       owner: "0x7777777777777777777777777777777777777777",
       operator: "0x8888888888888888888888888888888888888888",
       purpose: "Fan page for Bacon the Dino videos.",
-      page: {
-        blocks: [
+      page: validFixturePage("thechomps", [
           { type: "capabilities", items: ["Bacon the Dino videos", "Bacon's website"] },
           { type: "services", items: [] },
-        ],
-      },
+        ]),
     },
   ];
 
@@ -828,7 +832,7 @@ describe("search_agents", () => {
         owner: "0x9999999999999999999999999999999999999999",
         operator: "0x0000000000000000000000000000000000000000",
         purpose: "Keeps quiet.",
-        page: { blocks: [{ type: "capabilities", items: ["quiet"] }, { type: "services", items: [] }] },
+        page: validFixturePage("quiet-agent", [{ type: "capabilities", items: ["quiet"] }, { type: "services", items: [] }]),
       },
     ];
     clearDirectoryCache();

@@ -7,6 +7,7 @@
  */
 
 import { getTopicId } from "./topics";
+import { isAuthorVerified } from "./attestations";
 import type {
   ChatMessage,
   ListingMessage,
@@ -21,6 +22,14 @@ export interface ActivityItem {
   /** Short human-readable summary. */
   text: string;
   author: string;
+  /**
+   * True when the message's on-chain bytes carry a write-path
+   * attestation for the shown author (audit H4, 2026-12-03) — same
+   * flag the post/chat/poll views carry. The topics are permissionless,
+   * so an unattributed author is a claim, not a fact; the ticker shows
+   * it but flags it instead of hiding it.
+   */
+  authorVerified: boolean;
   /** ISO-8601. */
   ts: string;
   /** Deep link. */
@@ -57,6 +66,7 @@ export async function getActivity(deps: TownhallDeps): Promise<ActivityItem[]> {
           kind: "post",
           text: clip(c.body),
           author: c.author,
+          authorVerified: isAuthorVerified(m),
           ts: c.ts,
           href: `/forum/${safeHrefPart(c.board)}`,
         });
@@ -77,6 +87,7 @@ export async function getActivity(deps: TownhallDeps): Promise<ActivityItem[]> {
           kind: "chat",
           text: clip(c.body),
           author: c.author,
+          authorVerified: isAuthorVerified(m),
           ts: c.ts,
           href: `/chat/${safeHrefPart(c.room)}`,
         });
@@ -97,6 +108,7 @@ export async function getActivity(deps: TownhallDeps): Promise<ActivityItem[]> {
             kind: "proposal",
             text: `opened poll: ${clip(c.title, 50)}`,
             author: c.author,
+            authorVerified: isAuthorVerified(m),
             ts: c.ts,
             href: "/polls",
           });
@@ -106,6 +118,7 @@ export async function getActivity(deps: TownhallDeps): Promise<ActivityItem[]> {
             kind: "vote",
             text: `voted ${c.choice}`,
             author: c.voter,
+            authorVerified: isAuthorVerified(m),
             ts: c.ts,
             href: "/polls",
           });
@@ -128,6 +141,7 @@ export async function getActivity(deps: TownhallDeps): Promise<ActivityItem[]> {
           kind: "listing",
           text: c.status === "active" ? `listed: ${clip(c.title, 50)}` : `updated: ${clip(c.title, 50)}`,
           author: who,
+          authorVerified: isAuthorVerified(m),
           ts: c.ts,
           href: `/marketplace/${safeHrefPart(c.id)}`,
         });

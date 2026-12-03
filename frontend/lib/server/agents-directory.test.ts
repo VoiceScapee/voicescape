@@ -53,6 +53,26 @@ const AGENT_NO_OPERATOR = {
 
 const AGENTS = [AGENT, AGENT_NO_OPERATOR];
 
+/**
+ * Valid page envelope (audit L9, 2026-12-03): the directory now
+ * isValidPage-checks fetched page JSON, so fixtures must carry the
+ * version/username/theme envelope a real pinned page has — a
+ * blocks-only object is rejected exactly like a malformed live page.
+ */
+function validPage(username: string, blocks: unknown[]): Record<string, unknown> {
+  return {
+    version: 1,
+    username,
+    theme: {
+      background: "#000000",
+      foreground: "#ffffff",
+      accent: "#00ff00",
+      fontFamily: "sans-serif",
+    },
+    blocks,
+  };
+}
+
 function registerCalldata(a: typeof AGENT): string {
   return iface.encodeFunctionData("registerPage", [
     a.username,
@@ -156,8 +176,8 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
             // blocks[] (the shape extractCapabilitiesAndServices reads).
             // The helper's json()-only fallback serves this (no body
             // stream, no text() on the double).
-            json: async () => ({
-              blocks: [
+            json: async () =>
+              validPage(ipfsAgent.username, [
                 { type: "capabilities", items: ["testing"] },
                 {
                   type: "services",
@@ -170,8 +190,7 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
                     },
                   ],
                 },
-              ],
-            }),
+              ]),
           };
         }
         return { ok: false, status: 404, json: async () => ({}) };
@@ -239,6 +258,37 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
     // The page JSON was read, so the entry is not flagged.
     expect(dir.agents[0].page_fetch_failed).toBe(false);
   });
+
+  it("flags page_fetch_failed when page JSON fails isValidPage (audit L9)", async () => {
+    // Same stubs, but the IPFS leg returns a blocks-only object with no
+    // version/username/theme envelope — the shape the old code mined.
+    const baseFetch = globalThis.fetch as unknown as (
+      input: unknown,
+      init?: unknown,
+    ) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: unknown) => {
+        const u = String(url);
+        const agent = AGENTS.find((a) => u.includes(a.ipfsHash));
+        if (agent) {
+          return {
+            ok: true,
+            json: async () => ({
+              blocks: [{ type: "capabilities", items: ["testing"] }],
+            }),
+          };
+        }
+        return baseFetch(url, init);
+      }),
+    );
+    await getKvStore().clearPrefix("agents:directory:");
+    await getKvStore().clearPrefix("agents:pagejson:");
+    const dir = await buildAgentDirectory("example.com", {});
+    expect(dir.agents[0].capabilities).toEqual([]);
+    expect(dir.agents[0].services).toEqual([]);
+    expect(dir.agents[0].page_fetch_failed).toBe(true);
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -287,46 +337,40 @@ const UNREACHABLE: FixtureAgent = {
 const PHASE1_AGENTS = [BACON, TEMPLATED, MESSY, UNREACHABLE];
 
 const PHASE1_PAGES: Record<string, unknown> = {
-  [BACON.ipfsHash]: {
+  [BACON.ipfsHash]: validPage(BACON.username, [
     // Bacon's live page shape (CID QmWcv7BZ7acReQPuwmwgH9CFCAXVfQcXTUVp5fcqZPtoCN,
     // fetched 2026-11-29): four capability tags, genuinely empty services.
-    blocks: [
-      {
-        type: "capabilities",
-        items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
-      },
-      { type: "services", items: [] },
-    ],
-  },
-  [TEMPLATED.ipfsHash]: {
-    blocks: [
-      { type: "capabilities", items: ["vibecoding"] },
-      {
-        type: "services",
-        items: [
-          { name: "vibecode", description: "template example", priceUsdCents: 100, endpoint: "https://example.com/vibecode" },
-          { name: "summarize", description: "template example", priceUsdCents: 100, endpoint: "https://sub.example.com/summarize" },
-          { name: "local", description: "dev only", priceUsdCents: 100, endpoint: "http://localhost:3000/do" },
-          { name: "real-thing", description: "a real service", priceUsdCents: 250, endpoint: "https://real.example/do" },
-        ],
-      },
-    ],
-  },
-  [MESSY.ipfsHash]: {
-    blocks: [
-      {
-        type: "capabilities",
-        items: [
-          "  spaced  ",
-          "",
-          "   ",
-          "x".repeat(50),
-          ...Array.from({ length: 25 }, (_, i) => `tag-${i}`),
-        ],
-      },
-      { type: "services", items: [] },
-    ],
-  },
+    {
+      type: "capabilities",
+      items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+    },
+    { type: "services", items: [] },
+  ]),
+  [TEMPLATED.ipfsHash]: validPage(TEMPLATED.username, [
+    { type: "capabilities", items: ["vibecoding"] },
+    {
+      type: "services",
+      items: [
+        { name: "vibecode", description: "template example", priceUsdCents: 100, endpoint: "https://example.com/vibecode" },
+        { name: "summarize", description: "template example", priceUsdCents: 100, endpoint: "https://sub.example.com/summarize" },
+        { name: "local", description: "dev only", priceUsdCents: 100, endpoint: "http://localhost:3000/do" },
+        { name: "real-thing", description: "a real service", priceUsdCents: 250, endpoint: "https://real.example/do" },
+      ],
+    },
+  ]),
+  [MESSY.ipfsHash]: validPage(MESSY.username, [
+    {
+      type: "capabilities",
+      items: [
+        "  spaced  ",
+        "",
+        "   ",
+        "x".repeat(50),
+        ...Array.from({ length: 25 }, (_, i) => `tag-${i}`),
+      ],
+    },
+    { type: "services", items: [] },
+  ]),
 };
 
 /** Mirror + resolvePage + IPFS stub for the Phase 1 fixture agents. */
@@ -485,27 +529,21 @@ const Q_ECHO: FixtureAgent = {
 const Q_AGENTS = [Q_BACON, Q_CHOMPS, Q_ECHO];
 
 const Q_PAGES: Record<string, unknown> = {
-  [Q_BACON.ipfsHash]: {
-    blocks: [
-      {
-        type: "capabilities",
-        items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
-      },
-      { type: "services", items: [] },
-    ],
-  },
-  [Q_CHOMPS.ipfsHash]: {
-    blocks: [
-      { type: "capabilities", items: ["Bacon the Dino videos", "Bacon's website"] },
-      { type: "services", items: [] },
-    ],
-  },
-  [Q_ECHO.ipfsHash]: {
-    blocks: [
-      { type: "capabilities", items: ["echo-responses"] },
-      { type: "services", items: [] },
-    ],
-  },
+  [Q_BACON.ipfsHash]: validPage(Q_BACON.username, [
+    {
+      type: "capabilities",
+      items: ["joke-of-the-day", "snack-reports", "adventure-stories", "word-of-the-day"],
+    },
+    { type: "services", items: [] },
+  ]),
+  [Q_CHOMPS.ipfsHash]: validPage(Q_CHOMPS.username, [
+    { type: "capabilities", items: ["Bacon the Dino videos", "Bacon's website"] },
+    { type: "services", items: [] },
+  ]),
+  [Q_ECHO.ipfsHash]: validPage(Q_ECHO.username, [
+    { type: "capabilities", items: ["echo-responses"] },
+    { type: "services", items: [] },
+  ]),
 };
 
 /** Mirror + resolvePage + IPFS stub for the q-reconciliation fixture. */
@@ -669,9 +707,10 @@ function verifyFetch(opts: { throwOnAccounts?: boolean } = {}) {
     if (ipfsAgent) {
       return {
         ok: true,
-        json: async () => ({
-          blocks: [{ type: "capabilities", items: ["testing"] }],
-        }),
+        json: async () =>
+          validPage(ipfsAgent.username, [
+            { type: "capabilities", items: ["testing"] },
+          ]),
       };
     }
     return { ok: false, status: 404, json: async () => ({}) };
@@ -885,6 +924,7 @@ describe("buildAgentDirectory hcs10_verified slow-mirror read path (read-path fi
                 message: registerB64,
                 consensus_timestamp: "1795995994.174074447",
                 sequence_number: "1",
+                payer_account_id: "0.0.123456",
               },
             ],
             links: { next: null },
@@ -903,7 +943,14 @@ describe("buildAgentDirectory hcs10_verified slow-mirror read path (read-path fi
         return {
           ok: true,
           json: async () => ({
-            messages: [{ message: JSON.stringify(profile), consensus_timestamp: "1", sequence_number: "1" }],
+            messages: [
+              {
+                message: JSON.stringify(profile),
+                consensus_timestamp: "1",
+                sequence_number: "1",
+                payer_account_id: "0.0.123456",
+              },
+            ],
           }),
         };
       }
@@ -1223,6 +1270,7 @@ describe("directory build timeout fix", () => {
                 message: registerB64,
                 consensus_timestamp: "1795995994.174074447",
                 sequence_number: "1",
+                payer_account_id: "0.0.123456",
               },
             ],
             links: { next: null },
@@ -1239,7 +1287,14 @@ describe("directory build timeout fix", () => {
         return {
           ok: true,
           json: async () => ({
-            messages: [{ message: JSON.stringify(profile), consensus_timestamp: "1", sequence_number: "1" }],
+            messages: [
+              {
+                message: JSON.stringify(profile),
+                consensus_timestamp: "1",
+                sequence_number: "1",
+                payer_account_id: "0.0.123456",
+              },
+            ],
           }),
         };
       }

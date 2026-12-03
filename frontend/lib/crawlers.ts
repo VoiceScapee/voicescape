@@ -141,6 +141,55 @@ export const CRAWLER_PATHS_INDEX_KEY = "crawler:v1:paths";
 export const CRAWLER_PATHS_INDEX_CAP = 1000;
 
 /**
+ * Per-IP daily gate for the middleware write amplifier (audit H5).
+ * At most this many recorded bot-hits per IP per UTC day are written to
+ * the store; further hits from that IP are dropped. 100/day is generous
+ * for a legitimate crawler (a real bot fetching dozens of pages a day
+ * never comes close) and caps one spoofed-bot IP at ~100 x ~6 store
+ * commands/day instead of unbounded.
+ */
+export const CRAWLER_GATE_LIMIT_PER_IP_PER_DAY = 100;
+/** Gate counters live one UTC day (the window is the day in the key). */
+export const CRAWLER_GATE_TTL_MS = 24 * 3600 * 1000;
+
+/** Per-IP daily gate counter. The IP is stored only as its SHA-256 hash
+ * (see hashClientIp in crawlers-store.ts) — never the raw IP. */
+export function crawlerGateKey(day: string, ipHash: string): string {
+  return `crawler:v1:gate:${day}:${ipHash}`;
+}
+
+/**
+ * Best-effort client IP from headers — EDGE-SAFE copy of the trust order
+ * in lib/server/rate-limit.ts (which cannot be imported from middleware:
+ * it pulls in lib/server/store.ts, whose top-level ioredis import cannot
+ * run in the Edge runtime). Keep the two in sync: (1) first entry of
+ * x-vercel-forwarded-for (set by the Vercel edge), (2) LAST x-forwarded-
+ * for entry (the first is attacker-controlled), (3) x-real-ip.
+ * Only used to key the hashed per-IP gate — never recorded raw.
+ */
+export function clientIpFromHeaders(headers: Headers): string {
+  const sanitize = (ip: string): string => {
+    const clean = ip.trim().toLowerCase().slice(0, 64);
+    if (!clean) return "unknown";
+    return /^[0-9a-f.:]+$/.test(clean) ? clean : "unknown";
+  };
+  const vercel = headers.get("x-vercel-forwarded-for");
+  if (vercel) {
+    const first = vercel.split(",")[0]?.trim();
+    if (first) return sanitize(first);
+  }
+  const xff = headers.get("x-forwarded-for");
+  if (xff) {
+    const entries = xff.split(",").map((e) => e.trim()).filter(Boolean);
+    const last = entries[entries.length - 1];
+    if (last) return sanitize(last);
+  }
+  const real = headers.get("x-real-ip");
+  if (real) return sanitize(real);
+  return "unknown";
+}
+
+/**
  * Paths are capped and control-stripped before keying. Written as a
  * char-code loop (not a regex) so no control bytes ever land in source.
  */

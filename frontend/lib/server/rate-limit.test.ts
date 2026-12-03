@@ -32,9 +32,16 @@ describe("clientIpFromHeaders", () => {
     const h = new Headers({ "x-forwarded-for": "10.0.0.1, 70.41.3.18" });
     expect(clientIpFromHeaders(h)).toBe("70.41.3.18");
   });
-  it("falls back to x-real-ip", () => {
+  it("treats a bare x-real-ip as unknown (fully attacker-controlled direct-to-origin)", () => {
     const h = new Headers({ "x-real-ip": "2001:db8::1" });
-    expect(clientIpFromHeaders(h)).toBe("2001:db8::1");
+    expect(clientIpFromHeaders(h)).toBe("unknown");
+  });
+  it("ignores x-real-ip when a trusted proxy header is present", () => {
+    const h = new Headers({
+      "x-forwarded-for": "203.0.113.7, 70.41.3.18",
+      "x-real-ip": "2001:db8::1",
+    });
+    expect(clientIpFromHeaders(h)).toBe("70.41.3.18");
   });
   it("collapses junk to the unknown bucket", () => {
     const h = new Headers();

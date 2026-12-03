@@ -12,10 +12,14 @@ import { siteUrl } from "@/lib/seo";
  * reserves (our MCP URL is /api/mcp).
  *
  * The card deliberately leaves OUT the tool list (SEP-2127 safety
- * property): tools can differ per signed-in user, and clients must get
- * them from tools/list after connecting. Clients check the card's
- * claims against the live server (server/discover) and prefer the live
- * values when they disagree.
+ * property): the card is a static pre-connection document, and the live
+ * tool set is the authority — clients must get tools from tools/list
+ * after connecting. /api/mcp has no auth and tools/list is identical
+ * for every caller (a keyless, uniform tool set), so the list is
+ * omitted to keep the card static and secret-free, not because it
+ * varies per user. Clients check the card's claims against the live
+ * server (server/discover) and prefer the live values when they
+ * disagree.
  *
  * Identity values here must match the live server: version 1.1.0 and
  * protocol 2025-03-26 are what POST /api/mcp initialize returns, and

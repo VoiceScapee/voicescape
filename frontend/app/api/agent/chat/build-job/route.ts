@@ -26,8 +26,17 @@ import { startBuildJob, stepBuildJob } from "./job";
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
-  if (agentChatRateLimited(agentChatClientIp(req))) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  // Shared-KV limiter (audit M6): fails closed — a store outage answers
+  // 503 rather than serving unlimited builds.
+  try {
+    if (await agentChatRateLimited(agentChatClientIp(req))) {
+      return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    }
+  } catch {
+    return NextResponse.json(
+      { error: "temporarily_unavailable" },
+      { status: 503 },
+    );
   }
 
   let body: any;
