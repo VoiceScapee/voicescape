@@ -240,7 +240,7 @@ export default function TokenIssuancePage() {
               </div>
             )}
             <div style={{ marginTop: 8, fontSize: 13, opacity: 0.7 }}>
-              This pass does not expire — you can revoke it instantly from your token card.
+              This pass does not expire while in use — each use renews it — but it lapses after 366 days idle. You can revoke it instantly from your token card.
               This request link expires unused after 24h.
             </div>
           </div>

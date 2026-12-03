@@ -71,7 +71,9 @@ export const DEFAULT_CAPABILITY_SCOPES: CapabilityScope[] = [
 
 /** Legacy v1 token lifetime (30 days). No longer the default — kept for explicit use. */
 export const TOKEN_TTL_MS = 30 * 24 * 3_600_000;
-/** KV TTL for non-expiring records (finite — KV requires it). */
+/** KV TTL for non-expiring records (finite — KV requires it). A token with
+ * no expiresAt lapses after this long IDLE — each use refreshes it via
+ * touchUsage, so "never expires" means "never expires while in use". */
 export const NO_EXPIRY_TTL_MS = 366 * 24 * 3_600_000;
 /** Raw token prefix — identifiable, never secret by itself. */
 const TOKEN_PREFIX = "vs_cap_";
@@ -164,8 +166,9 @@ async function writeOwnerIndex(owner: string, ids: string[], store: KvStore, ttl
  * Returns the raw token ONCE — it is never retrievable afterwards.
  *
  * v2 (execution scopes): pass version: 2 and optional agentAccountId.
- * Tokens never expire unless an explicit expiresAt is passed —
- * revocation is the off switch (Brandon, 2026-10-09).
+ * Tokens never expire while in use unless an explicit expiresAt is
+ * passed — each use renews the 366-day idle TTL, and revocation is the
+ * off switch (Brandon, 2026-10-09). An idle token lapses after ~366 days.
  */
 export async function issueCapabilityToken(
   ownerAccountId: string,
