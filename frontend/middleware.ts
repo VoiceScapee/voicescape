@@ -13,12 +13,14 @@
  *
  * Privacy: only the canonical bot name + path + UTC day are recorded.
  * Never IPs, never raw User-Agent strings, never cookies, never human
- * page views (see lib/crawlers.ts for the exact record/skip rules).
+ * page views (see lib/crawlers.ts for the exact record/skip rules). The
+ * per-IP daily gate (audit H5) keys off a SHA-256 hash of the IP in a
+ * 24-hour counter — the raw IP is never stored.
  */
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { after } from "next/server";
-import { dayKey, shouldRecord } from "./lib/crawlers";
+import { clientIpFromHeaders, dayKey, shouldRecord } from "./lib/crawlers";
 import { recordCrawlerHit } from "./lib/crawlers-store";
 
 export const config = {
@@ -34,9 +36,13 @@ export function middleware(req: NextRequest): NextResponse {
     );
     if (!signal) return res;
     const day = dayKey();
+    // Audit H5: the per-IP daily gate caps one spoofed-bot IP at
+    // CRAWLER_GATE_LIMIT_PER_IP_PER_DAY recorded hits/day. The IP is
+    // hashed inside recordCrawlerHit and never stored raw.
+    const clientIp = clientIpFromHeaders(req.headers);
     const run = async (): Promise<void> => {
       try {
-        await recordCrawlerHit(signal, day);
+        await recordCrawlerHit(signal, day, clientIp);
       } catch {
         // Fail-open: a lost hit is acceptable; a broken response is not.
       }

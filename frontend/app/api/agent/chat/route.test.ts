@@ -165,8 +165,8 @@ async function driveBuildJobToDone(
   return step2.draft;
 }
 
-beforeEach(() => {
-  resetAgentChatRateLimit();
+beforeEach(async () => {
+  await resetAgentChatRateLimit();
   vi.stubEnv("GROQ_API_KEY", "test-key");
 });
 

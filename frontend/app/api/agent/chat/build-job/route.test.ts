@@ -44,10 +44,10 @@ async function json(res: Response) {
   return (await res.json().catch(() => null)) as Record<string, any> | null;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv("SESSION_SECRET", SECRET);
   vi.stubEnv("BUDDY_OPERATOR", "1"); // payment gate bypass for start
-  resetAgentChatRateLimit();
+  await resetAgentChatRateLimit();
 });
 
 afterEach(() => {

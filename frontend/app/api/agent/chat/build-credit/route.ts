@@ -21,8 +21,14 @@ import { verifySessionToken } from "@/lib/server/townhall/auth";
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
-  if (buildCreditRateLimited(agentChatClientIp(req))) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  // Shared-KV limiter (audit M6): fails closed — a store outage answers
+  // 503 (credit_unavailable) rather than serving unlimited checks.
+  try {
+    if (await buildCreditRateLimited(agentChatClientIp(req))) {
+      return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    }
+  } catch {
+    return NextResponse.json({ error: "credit_unavailable" }, { status: 503 });
   }
   const cred = sessionCredentialFrom(req);
   const verified = typeof cred === "string" ? await verifySessionToken(cred) : null;

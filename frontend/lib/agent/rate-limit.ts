@@ -1,21 +1,36 @@
 /**
- * In-memory per-IP rate limit for the agent chat endpoint (20/hour).
+ * Per-IP rate limit for the agent chat endpoint (20/hour), backed by the
+ * shared KV store — NOT in-memory.
  *
- * NOTE: this resets on server restart and is per-instance only. When the
- * Upstash REST pair lands, move this to the shared quota store so limits
- * hold across instances and deploys.
+ * Previously an in-memory Map (per-instance, reset on restart), which let
+ * an attacker multiply the 20/hr budget across serverless instances and
+ * restarts while burning the platform's Groq key (audit M6, 2026-12-03).
+ * Now the same fixed-window check as the main limiter
+ * (lib/server/rate-limit.ts checkIpRateLimit): the window epoch is part
+ * of the key, limits hold across instances and deploys, and a store
+ * outage FAILS CLOSED — checkIpRateLimit throws and the route answers
+ * 503 instead of serving unlimited chat. The chat and build-job routes
+ * share one "agent-chat" bucket (as before: both drew from the same
+ * in-memory Map); build-credit keeps its own roomier bucket.
+ *
+ * Semantics note: the old Map was a sliding 1-hour window (timestamps
+ * pruned per call); the shared store is a fixed hourly window, matching
+ * every other IP gate in the codebase. Limits are unchanged: 20/hr chat,
+ * 60/hr build-credit.
  */
 import type { NextRequest } from "next/server";
-import { clientIpFromHeaders } from "../server/rate-limit";
+import {
+  checkIpRateLimit,
+  clientIpFromHeaders,
+} from "../server/rate-limit";
+import { getKvStore } from "../server/store";
 
 export const AGENT_CHAT_RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 
-const hits = new Map<string, number[]>();
-
-/** Test hook: clear the in-memory rate-limit buckets. */
-export function resetAgentChatRateLimit(): void {
-  hits.clear();
+/** Test hook: clear the shared agent-chat rate-limit buckets. */
+export async function resetAgentChatRateLimit(): Promise<void> {
+  await getKvStore().clearPrefix("vs:iprl:agent-chat:");
 }
 
 export function agentChatClientIp(req: NextRequest): string {
@@ -26,17 +41,19 @@ export function agentChatClientIp(req: NextRequest): string {
   return clientIpFromHeaders(req.headers);
 }
 
-/** Returns true when the IP has exceeded its hourly budget. */
-export function agentChatRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const bucket = (hits.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (bucket.length >= AGENT_CHAT_RATE_LIMIT) {
-    hits.set(ip, bucket);
-    return true;
-  }
-  bucket.push(now);
-  hits.set(ip, bucket);
-  return false;
+/**
+ * Returns true when the IP has exceeded its hourly budget.
+ * Throws when the store is unreachable — the caller must fail closed
+ * (503), never treat a store outage as unlimited.
+ */
+export async function agentChatRateLimited(ip: string): Promise<boolean> {
+  const res = await checkIpRateLimit(
+    ip,
+    "agent-chat",
+    AGENT_CHAT_RATE_LIMIT,
+    RATE_WINDOW_MS,
+  );
+  return !res.allowed;
 }
 
 // ---------------------------------------------------------------------------
@@ -49,24 +66,23 @@ export function agentChatRateLimited(ip: string): boolean {
  * chat message budget.
  */
 export const BUILD_CREDIT_RATE_LIMIT = 60;
-const creditHits = new Map<string, number[]>();
 
-/** Test hook: clear the build-credit rate-limit buckets. */
-export function resetBuildCreditRateLimit(): void {
-  creditHits.clear();
+/** Test hook: clear the shared build-credit rate-limit buckets. */
+export async function resetBuildCreditRateLimit(): Promise<void> {
+  await getKvStore().clearPrefix("vs:iprl:agent-build-credit:");
 }
 
-/** Returns true when the IP has exceeded its hourly build-credit budget. */
-export function buildCreditRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const bucket = (creditHits.get(ip) ?? []).filter(
-    (t) => now - t < RATE_WINDOW_MS
+/**
+ * Returns true when the IP has exceeded its hourly build-credit budget.
+ * Throws when the store is unreachable — the caller must fail closed
+ * (503), never treat a store outage as unlimited.
+ */
+export async function buildCreditRateLimited(ip: string): Promise<boolean> {
+  const res = await checkIpRateLimit(
+    ip,
+    "agent-build-credit",
+    BUILD_CREDIT_RATE_LIMIT,
+    RATE_WINDOW_MS,
   );
-  if (bucket.length >= BUILD_CREDIT_RATE_LIMIT) {
-    creditHits.set(ip, bucket);
-    return true;
-  }
-  bucket.push(now);
-  creditHits.set(ip, bucket);
-  return false;
+  return !res.allowed;
 }
