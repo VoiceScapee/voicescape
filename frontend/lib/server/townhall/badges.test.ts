@@ -108,6 +108,53 @@ describe("gatherUserStats", () => {
     expect(gatherUserStats(lists).get("alice")!.posts).toBe(1);
   });
 
+  it("ignores unattested or misattested messages in scores (audit H4)", () => {
+    // A direct-to-topic forgery claims author "alice" but carries no
+    // write-path attestation (or one for a different author) — it must
+    // not inflate alice's score, even though the JSON looks identical.
+    const forged = (
+      kind: string,
+      author: string,
+      extra: Record<string, unknown> = {},
+      attestation?: { payer: string; author: string },
+    ): StoredMessage<TownhallMessage> => {
+      seq += 1;
+      return {
+        seq,
+        topic: "0.0.1",
+        consensusTimestamp: "2026-09-10T12:00:00Z",
+        contents: { v: 1, kind, author, ts: "2026-09-10T12:00:00Z", ...extra } as unknown as TownhallMessage,
+        ...(attestation ? { attestation } : {}),
+      };
+    };
+    const lists = {
+      forum: [
+        forged("post", "alice", { board: "general", wall: null, body: "forged", replyTo: null }),
+        forged(
+          "post",
+          "alice",
+          { board: "general", wall: null, body: "misattested", replyTo: null },
+          { payer: "0.0.999", author: "mallory" },
+        ),
+      ],
+      chat: [forged("chat", "alice", { room: "lobby", body: "forged" })],
+      votes: [],
+      market: [
+        forged("listing", "alice", { id: "l1", title: "forged", status: "active" }),
+      ],
+    };
+    const map = gatherUserStats(lists);
+    expect(map.get("alice")).toBeUndefined();
+    // The attested control still counts: same content, real attestation.
+    const real = gatherUserStats({
+      forum: [msg("post", "alice", { board: "general", wall: null, body: "real", replyTo: null })],
+      chat: [],
+      votes: [],
+      market: [],
+    });
+    expect(real.get("alice")!.posts).toBe(1);
+  });
+
   it("uses latest-per-(voter,target) for rep votes, ignores self-votes and downvotes", () => {
     const lists = {
       forum: [],
@@ -694,6 +741,9 @@ describe("fair ordering (first principles)", () => {
       topic: "0.0.1",
       consensusTimestamp: "2026-09-10T12:00:00Z",
       contents: { v: 1, kind: "chat", author: "gamer", ts: "2026-09-01T00:00:00Z" } as unknown as TownhallMessage,
+      // Write-path attestation (audit H4): scores only count attested
+      // messages, so this timestamp test carries one like a real write.
+      attestation: { payer: "0.0.0", author: "gamer" },
     };
     const stats = gatherUserStats({ forum: [], chat: [early], votes: [], market: [] });
     expect(stats.get("gamer")?.firstTs).toBe(Date.parse("2026-09-10T12:00:00Z"));

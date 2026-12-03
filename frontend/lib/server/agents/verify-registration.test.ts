@@ -51,11 +51,11 @@ function jsonRes(body: unknown) {
 function stubMirror(opts: {
   createdTopics?: Array<{ id: string; memo: string | null }>;
   directoryAgents?: Array<{ username: string; owner: string }>;
-  registryMessages?: Array<{ message: string; consensus_timestamp: string; sequence_number: string }>;
+  registryMessages?: Array<{ message: string; consensus_timestamp: string; sequence_number: string; payer_account_id?: string }>;
   /** Account memo for the /api/v1/accounts/ read (drives the profile check). */
   accountMemo?: string;
   /** Messages on the profile topic (raw JSON string or base64). */
-  profileMessages?: Array<{ message: string; consensus_timestamp: string; sequence_number: string }>;
+  profileMessages?: Array<{ message: string; consensus_timestamp: string; sequence_number: string; payer_account_id?: string }>;
   profileTopicId?: string;
 } = {}) {
   const memos = new Map((opts.createdTopics ?? []).map((t) => [t.id, t.memo]));
@@ -101,6 +101,7 @@ function withValidProfile(
         message: JSON.stringify(VALID_PROFILE),
         consensus_timestamp: "123.000",
         sequence_number: "1",
+        payer_account_id: ACCT,
       },
     ],
   };
@@ -306,6 +307,7 @@ describe("verifyAgentRegistration", () => {
               message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
               consensus_timestamp: "123.456",
               sequence_number: "7",
+              payer_account_id: ACCT,
             },
           ],
         }),
@@ -334,6 +336,7 @@ describe("verifyAgentRegistration", () => {
               message: b64({ p: "hcs-10", op: "register", operator_id: `0.0.11@${ACCT}` }),
               consensus_timestamp: "123.456",
               sequence_number: "8",
+              payer_account_id: ACCT,
             },
           ],
         }),
@@ -359,7 +362,7 @@ describe("verifyAgentRegistration", () => {
         // Page 2 (timestamp cursor) carries the register op; page 1 is noise.
         if (u.includes("timestamp=2")) {
           return jsonRes({
-            messages: [{ message: register, consensus_timestamp: "2", sequence_number: "2" }],
+            messages: [{ message: register, consensus_timestamp: "2", sequence_number: "2", payer_account_id: ACCT }],
             links: { next: null },
           });
         }
@@ -392,6 +395,113 @@ describe("verifyAgentRegistration", () => {
     expect(r.verified).toBe(false);
   });
 
+  it("rejects a register op paid for by someone else (audit M2/H4)", async () => {
+    // The registry topic is permissionless: a register op claiming ACCT
+    // but paid for by 0.0.999 is a forgery, not a registration.
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.555");
+    vi.mocked(fetch).mockImplementation(
+      stubMirror(
+        withValidProfile({
+          createdTopics: BOTH_TOPICS,
+          registryMessages: [
+            {
+              message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
+              consensus_timestamp: "123.456",
+              sequence_number: "7",
+              payer_account_id: "0.0.999",
+            },
+          ],
+        }),
+      ),
+    );
+    const r = await verifyAgentRegistration({
+      accountId: ACCT,
+      network: "mainnet",
+      origin: "https://example.com",
+    });
+    expect(r.checks.registryRegistration.status).toBe("not_found");
+    expect(r.verified).toBe(false);
+  });
+
+  it("ignores a forged profile message not paid for by the account (audit M2/H4)", async () => {
+    // A valid-looking profile at seq 1 from another payer must not
+    // stand in for the owner's own profile at seq 2.
+    const forged = { ...VALID_PROFILE, display_name: "Impostor" };
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.555");
+    vi.mocked(fetch).mockImplementation(
+      stubMirror(
+        withValidProfile({
+          createdTopics: BOTH_TOPICS,
+          profileMessages: [
+            {
+              message: JSON.stringify(forged),
+              consensus_timestamp: "1",
+              sequence_number: "1",
+              payer_account_id: "0.0.999",
+            },
+            {
+              message: JSON.stringify(VALID_PROFILE),
+              consensus_timestamp: "2",
+              sequence_number: "2",
+              payer_account_id: ACCT,
+            },
+          ],
+          registryMessages: [
+            {
+              message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
+              consensus_timestamp: "123.456",
+              sequence_number: "7",
+              payer_account_id: ACCT,
+            },
+          ],
+        }),
+      ),
+    );
+    const r = await verifyAgentRegistration({
+      accountId: ACCT,
+      network: "mainnet",
+      origin: "https://example.com",
+    });
+    expect(r.checks.profile.ok).toBe(true);
+    expect(r.verified).toBe(true);
+  });
+
+  it("fails the profile check when only a stranger's profile is on the topic (audit M2/H4)", async () => {
+    const forged = { ...VALID_PROFILE, display_name: "Impostor" };
+    vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.555");
+    vi.mocked(fetch).mockImplementation(
+      stubMirror(
+        withValidProfile({
+          createdTopics: BOTH_TOPICS,
+          profileMessages: [
+            {
+              message: JSON.stringify(forged),
+              consensus_timestamp: "1",
+              sequence_number: "1",
+              payer_account_id: "0.0.999",
+            },
+          ],
+          registryMessages: [
+            {
+              message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
+              consensus_timestamp: "123.456",
+              sequence_number: "7",
+              payer_account_id: ACCT,
+            },
+          ],
+        }),
+      ),
+    );
+    const r = await verifyAgentRegistration({
+      accountId: ACCT,
+      network: "mainnet",
+      origin: "https://example.com",
+    });
+    expect(r.checks.profile.ok).toBe(false);
+    expect(r.checks.profile.detail).toMatch(/no messages paid for by/);
+    expect(r.verified).toBe(false);
+  });
+
   it("is not verified when the registry confirms but the profile is invalid", async () => {
     vi.stubEnv("HCS10_REGISTRY_TOPIC", "0.0.555");
     const badProfile = { ...VALID_PROFILE, aiAgent: { type: 1, capabilities: [], model: "x" } };
@@ -401,13 +511,14 @@ describe("verifyAgentRegistration", () => {
         accountMemo: `hcs-11:hcs://1/${PROFILE_TOPIC}`,
         profileTopicId: PROFILE_TOPIC,
         profileMessages: [
-          { message: JSON.stringify(badProfile), consensus_timestamp: "1", sequence_number: "1" },
+          { message: JSON.stringify(badProfile), consensus_timestamp: "1", sequence_number: "1", payer_account_id: ACCT },
         ],
         registryMessages: [
           {
             message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
             consensus_timestamp: "123.456",
             sequence_number: "7",
+            payer_account_id: ACCT,
           },
         ],
       }),
@@ -429,13 +540,14 @@ describe("verifyAgentRegistration", () => {
         withValidProfile({
           createdTopics: BOTH_TOPICS,
           profileMessages: [
-            { message: b64(VALID_PROFILE), consensus_timestamp: "1", sequence_number: "1" },
+            { message: b64(VALID_PROFILE), consensus_timestamp: "1", sequence_number: "1", payer_account_id: ACCT },
           ],
           registryMessages: [
             {
               message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
               consensus_timestamp: "123.456",
               sequence_number: "7",
+              payer_account_id: ACCT,
             },
           ],
         }),
@@ -511,6 +623,7 @@ describe("verifyAgentRegistration", () => {
             message: b64({ p: "hcs-10", op: "register", account_id: ACCT }),
             consensus_timestamp: "123.456",
             sequence_number: "7",
+            payer_account_id: ACCT,
           },
         ],
       }),

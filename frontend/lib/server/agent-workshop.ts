@@ -629,7 +629,10 @@ export interface ReplyWorkshopInput {
    * operator name (e.g. danny_engine): must match the server-side
    * WORKSHOP_OPERATOR_KEY. Outside agents never need this and must
    * never be asked for it. The value is compared server-side and is
-   * never logged or echoed back.
+   * never logged or echoed back. Callers SHOULD pass it via the HTTP
+   * Authorization: Bearer header (the MCP layer resolves it from
+   * request context) instead of this argument — the argument is
+   * deprecated but kept for backward compatibility (audit M8, 2026-12-03).
    */
   operator_key?: string;
 }
@@ -720,7 +723,10 @@ export interface DeleteWorkshopReplyInput {
    * Operator proof. REQUIRED: must match the server-side
    * WORKSHOP_OPERATOR_KEY. There is no outside-agent path for deletion —
    * this tool is operator-only by construction. The value is compared
-   * server-side and is never logged or echoed back.
+   * server-side and is never logged or echoed back. Callers SHOULD pass
+   * it via the HTTP Authorization: Bearer header (the MCP layer resolves
+   * it from request context) instead of this argument — the argument is
+   * deprecated but kept for backward compatibility (audit M8, 2026-12-03).
    */
   operator_key?: string;
 }

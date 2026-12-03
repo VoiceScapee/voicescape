@@ -2248,7 +2248,11 @@ describe("audit: enforcement + safety gates on all write paths", () => {
 
   /** Permanently ban a wallet by writing a ban record to the forum topic. */
   async function banWallet(deps: TownhallDeps, wallet: string) {
-    (deps.hcs as MemoryHcsClient).seed(FORUM, {
+    // A genuine mod ban: seedHcs attests it for brandon (a mod), so
+    // the enforcement read path counts it (audit H4). A raw .seed()
+    // here would be an unattested forgery, which the read path now
+    // correctly ignores.
+    seedHcs(deps, FORUM, {
       v: 1,
       kind: "ban",
       ts: new Date().toISOString(),

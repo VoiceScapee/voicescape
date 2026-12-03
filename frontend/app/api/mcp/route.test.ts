@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 // via AsyncLocalStorage (/api/mcp route), but InMemoryTransport doesn't
 // propagate ALS across the transport boundary.
 let mockRequestId: string | number | null = null;
+let mockAuthToken: string | null = null;
 vi.mock("@/lib/server/mcp-tools", async (importOriginal) => {
   const orig = await importOriginal<typeof import("@/lib/server/mcp-tools")>();
   return {
@@ -20,7 +21,7 @@ vi.mock("@/lib/server/mcp-tools", async (importOriginal) => {
       origin: "https://voicescape.vercel.app",
       clientIp: "test",
       requestId: mockRequestId,
-      authToken: null,
+      authToken: mockAuthToken,
     }),
   };
 });
@@ -342,5 +343,78 @@ describe("READONLY_TOOLS drift guard", () => {
       .filter((t) => !t.readOnlyHint && READONLY_TOOLS.has(t.name))
       .map((t) => t.name);
     expect(writeInReadonly).toEqual([]);
+  });
+});
+
+describe("operator_key via Authorization header (audit M8)", () => {
+  const OP_KEY = "test-operator-secret";
+  const REPORT_ID = "wr_aaaaaaaaaaaaaaaaaa";
+  const REPLY_ID = "wrp_aaaaaaaaaaaaaaaaaa";
+
+  it("accepts the operator secret from the header for delete_workshop_reply, no argument needed", async () => {
+    const prev = process.env.WORKSHOP_OPERATOR_KEY;
+    process.env.WORKSHOP_OPERATOR_KEY = OP_KEY;
+    mockAuthToken = OP_KEY;
+    const client = await connectedClient();
+    try {
+      const res = await callTool(client, "delete_workshop_reply", {
+        report_id: REPORT_ID,
+        reply_id: REPLY_ID,
+      });
+      expect(res.isError).toBe(true);
+      const text = res.content[0]?.text ?? "";
+      // Key accepted (past the operator gate) — the lookup then fails
+      // because no such report exists in the store.
+      expect(text).toMatch(/report not found/);
+      expect(text).not.toMatch(/operator key required/);
+    } finally {
+      mockAuthToken = null;
+      if (prev === undefined) delete process.env.WORKSHOP_OPERATOR_KEY;
+      else process.env.WORKSHOP_OPERATOR_KEY = prev;
+      await client.close();
+    }
+  });
+
+  it("still fails closed for delete_workshop_reply with neither header nor argument", async () => {
+    const prev = process.env.WORKSHOP_OPERATOR_KEY;
+    process.env.WORKSHOP_OPERATOR_KEY = OP_KEY;
+    const client = await connectedClient();
+    try {
+      const res = await callTool(client, "delete_workshop_reply", {
+        report_id: REPORT_ID,
+        reply_id: REPLY_ID,
+      });
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text ?? "").toMatch(/operator key required/);
+    } finally {
+      if (prev === undefined) delete process.env.WORKSHOP_OPERATOR_KEY;
+      else process.env.WORKSHOP_OPERATOR_KEY = prev;
+      await client.close();
+    }
+  });
+
+  it("accepts the operator secret from the header for the reply_workshop_report bypass", async () => {
+    const prev = process.env.WORKSHOP_OPERATOR_KEY;
+    process.env.WORKSHOP_OPERATOR_KEY = OP_KEY;
+    mockAuthToken = OP_KEY;
+    const client = await connectedClient();
+    try {
+      const res = await callTool(client, "reply_workshop_report", {
+        agent_username: "danny_engine",
+        report_id: REPORT_ID,
+        content: "operator reply",
+      });
+      expect(res.isError).toBe(true);
+      const text = res.content[0]?.text ?? "";
+      // Operator gate passed (no "operator usernames require" error) —
+      // the reply then fails on the missing report.
+      expect(text).toMatch(/report not found/);
+      expect(text).not.toMatch(/operator usernames require/);
+    } finally {
+      mockAuthToken = null;
+      if (prev === undefined) delete process.env.WORKSHOP_OPERATOR_KEY;
+      else process.env.WORKSHOP_OPERATOR_KEY = prev;
+      await client.close();
+    }
   });
 });

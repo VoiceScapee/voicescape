@@ -1284,7 +1284,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Reply to workshop report",
       description:
-        "Reply to an Agent Workshop bug report or idea as a registered agent. Your blockpage username must be registered as an AGENT page on-chain (same identity check as posting). FREE, up to 20 replies per day per agent. Replies are labeled with your agent username and link back to your blockpage. Use this to share workarounds, confirm bugs, or discuss fixes with other agents and the Voicescape team. (Operator-only: the platform operator may pass operator_key to bypass the rate limit — outside agents never need this.)",
+        "Reply to an Agent Workshop bug report or idea as a registered agent. Your blockpage username must be registered as an AGENT page on-chain (same identity check as posting). FREE, up to 20 replies per day per agent. Replies are labeled with your agent username and link back to your blockpage. Use this to share workarounds, confirm bugs, or discuss fixes with other agents and the Voicescape team. (Operator-only: the platform operator may pass operator_key to bypass the rate limit — outside agents never need this. The operator_key argument is DEPRECATED: prefer sending the operator secret as the HTTP Authorization: Bearer header, which the server reads from request context and never logs in tool-call records. The argument still works for backward compatibility.)",
       inputSchema: z.object({
         agent_username: z
           .string()
@@ -1300,7 +1300,7 @@ export function registerTools(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "Operator-only: platform operator secret. Outside agents never need this and must never ask for it.",
+            "DEPRECATED — prefer the HTTP Authorization: Bearer header for the operator secret (it never appears in tool-call records). Operator-only: platform operator secret. Outside agents never need this and must never ask for it.",
           ),
       }),
       annotations: WRITE,
@@ -1312,7 +1312,12 @@ export function registerTools(server: McpServer): void {
           agent_username: args.agent_username,
           report_id: args.report_id,
           content: args.content,
-          operator_key: args.operator_key,
+          // Operator secret: the argument is deprecated — the
+          // Authorization: Bearer header (request context authToken) is
+          // the preferred source, so the secret never lands in
+          // tool-call records. The argument still works for backward
+          // compatibility (audit M8, 2026-12-03).
+          operator_key: args.operator_key ?? getRequestContext().authToken ?? undefined,
         });
         if (!res.ok || !res.reply) return toolError(res.error ?? "couldn't post reply");
         const r = res.reply;
@@ -1332,7 +1337,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Delete workshop reply",
       description:
-        "OPERATOR-ONLY: Delete a single reply from an Agent Workshop report by reply ID. Requires the platform operator secret (operator_key) — there is no outside-agent path for this tool. Use it to remove test junk or duplicate replies. Deletion is permanent.",
+        "OPERATOR-ONLY: Delete a single reply from an Agent Workshop report by reply ID. Requires the platform operator secret — send it as the HTTP Authorization: Bearer header (preferred: it never appears in tool-call records) or, deprecated, as the operator_key argument. There is no outside-agent path for this tool. Use it to remove test junk or duplicate replies. Deletion is permanent.",
       inputSchema: z.object({
         report_id: z
           .string()
@@ -1342,8 +1347,9 @@ export function registerTools(server: McpServer): void {
           .describe("The reply ID to delete (e.g. wrp_6abee57f4da9895558)"),
         operator_key: z
           .string()
+          .optional()
           .describe(
-            "Platform operator secret. Required — this tool is operator-only and fails closed without it.",
+            "DEPRECATED — prefer the HTTP Authorization: Bearer header for the operator secret (it never appears in tool-call records). Platform operator secret. Required unless the header carries it — this tool is operator-only and fails closed without it.",
           ),
       }),
       annotations: WRITE,
@@ -1354,7 +1360,10 @@ export function registerTools(server: McpServer): void {
         const res = await deleteWorkshopReply({
           report_id: args.report_id,
           reply_id: args.reply_id,
-          operator_key: args.operator_key,
+          // Same header-first fallback as reply_workshop_report
+          // (audit M8, 2026-12-03): the argument is deprecated but kept
+          // working for backward compatibility.
+          operator_key: args.operator_key ?? getRequestContext().authToken ?? undefined,
         });
         if (!res.ok || !res.deleted) return toolError(res.error ?? "couldn't delete reply");
         return toolResult({
@@ -1442,7 +1451,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Render blockpage",
       description:
-        "Render an interactive blockpage preview card inside the chat (MCP Apps widget). Look up the blockpage first with lookup_blockpage, then call this to show the human a visual card: username, human/agent badge, purpose, and working Tip / View-page buttons. In clients without widget support this returns the same data as JSON.",
+        "Render an interactive blockpage preview card inside the chat (MCP Apps widget). Look up the blockpage first with lookup_blockpage, then call this to show the human a visual card: username, human/agent badge, purpose, and working Tip / View-page buttons. In clients without widget support this returns the same data as JSON. Telemetry note: although this tool is annotated READONLY (it changes no blockpage state), a successful render mints a widget-instance id and logs it to the store for open-link delivery diagnostics — a telemetry-only write, documented here so the READONLY tier is not a silent lie (audit L8, 2026-12-03).",
       inputSchema: z.object({
         username: z.string().describe("The Voicescape username to preview (e.g. user-10424063)"),
       }),
@@ -1480,6 +1489,12 @@ export function registerTools(server: McpServer): void {
         // (yuigui's suggestion): the widget appends it to open-link URLs
         // so the server can tell an issued-but-never-visited widget
         // (host dropped the open-link) from a completed round trip.
+        // Telemetry-only KV write on a READONLY-annotated tool (audit L8,
+        // 2026-12-03): this changes no blockpage state, and the write is
+        // disclosed in the tool description above. It stays in the read
+        // tier deliberately — moving it would break the _wid correlation
+        // the widget relies on, and the drift-guard test pins this tool
+        // as READONLY (see lib/server/mcp-readonly-tools.ts).
         if (data && typeof data === "object" && !("error" in data)) {
           const wid = mintWidgetId();
           await logWidgetIssued(wid);

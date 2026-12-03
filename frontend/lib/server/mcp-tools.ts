@@ -3663,6 +3663,14 @@ export interface AgentInboxMessage {
   message_text: string;
   /** HCS-10 op when the message parses as one (e.g. "message"), else null. */
   hcs10_op: string | null;
+  /**
+   * The Hedera account that paid for this message (mirror
+   * `payer_account_id`). Surfaced so readers can tell who actually
+   * submitted a message on this (possibly open) topic instead of
+   * trusting any author claim inside the payload (audit H4, 2026-12-03).
+   * Null when the mirror row carries no payer.
+   */
+  payer_account_id: string | null;
 }
 
 export interface AgentInbox {
@@ -3785,6 +3793,10 @@ export async function readAgentMessages(
         typeof m?.sequence_number === "number" ? m.sequence_number : 0,
       message_text: text,
       hcs10_op: hcs10Op,
+      payer_account_id:
+        typeof m?.payer_account_id === "string" && m.payer_account_id
+          ? m.payer_account_id
+          : null,
     });
   }
 
@@ -3894,7 +3906,20 @@ export async function readAgentConnectionRequests(
     const operatorId = typeof parsed.operator_id === "string" ? parsed.operator_id : "";
     const opMatch = /^([^@]+)@([^@]+)$/.exec(operatorId);
     const data = typeof parsed.data === "string" ? parsed.data : "";
-    const senderAccount = opMatch ? opMatch[2] : null;
+    // Payer check (audit H4, 2026-12-03): the inbound topic is
+    // permissionless by design — anyone can submit a
+    // connection_request claiming ANY operator_id. The claimed sender
+    // is trusted only when the operator_id's account matches the
+    // message's payer_account_id (the mirror reports it per message).
+    // Otherwise the real sender is the payer: surface the payer as
+    // sender_account and drop the untrusted operator_id claim, so a
+    // forgery can never impersonate another agent in the inbox.
+    const payer =
+      typeof m?.payer_account_id === "string" && m.payer_account_id
+        ? m.payer_account_id
+        : null;
+    const operatorVerified = !!opMatch && !!payer && opMatch[2] === payer;
+    const senderAccount = payer;
     let senderUsername: string | null = null;
     if (senderAccount) {
       try {
@@ -3909,8 +3934,8 @@ export async function readAgentConnectionRequests(
         typeof m?.consensus_timestamp === "string" ? m.consensus_timestamp : "",
       sequence_number:
         typeof m?.sequence_number === "number" ? m.sequence_number : 0,
-      sender_operator_id: operatorId || null,
-      sender_inbound_topic: opMatch ? opMatch[1] : null,
+      sender_operator_id: operatorVerified ? operatorId : null,
+      sender_inbound_topic: operatorVerified && opMatch ? opMatch[1] : null,
       sender_account: senderAccount,
       sender_username: senderUsername,
       message_text: data.length > 500 ? data.slice(0, 500) + "…[truncated]" : data,

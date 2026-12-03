@@ -22,7 +22,7 @@ import { canonicalAddress, longZeroToAccountId } from "../../session-message";
 import { isFounderWallet } from "../client-errors";
 import { getKvStore } from "../store";
 import { defaultHcsPort, type HcsPort } from "./hcs";
-import { isAttestedVote } from "./attestations";
+import { isAttestedVote, isAuthorVerified } from "./attestations";
 import type { StoredMessage } from "./types";
 import { getTopicId, mirrorBaseUrl } from "./topics";
 
@@ -115,7 +115,6 @@ export const SCORE_WEIGHTS = {
   room: 5,
   listing: 3,
   positiveVote: 2,
-  paymentReceived: 10,
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -180,6 +179,10 @@ function latestListings(messages: StoredMessage[]): StoredMessage[] {
   for (const m of messages) {
     const c = m.contents as { kind?: string; id?: string };
     if (c.kind !== "listing" || typeof c.id !== "string") continue;
+    // Anti-impersonation (audit H4): a forged status update for someone
+    // else's listing id must not displace the real listing — only
+    // attested messages compete for latest-per-id.
+    if (!isAuthorVerified(m)) continue;
     const prev = byId.get(c.id);
     if (!prev || m.seq > prev.seq) byId.set(c.id, m);
   }
@@ -208,9 +211,17 @@ export function gatherUserStats(lists: {
     return s;
   };
 
+  // Anti-impersonation (audit H4, 2026-12-03): the topics are
+  // permissionless, so a direct-to-topic message can claim any author.
+  // Only messages whose on-chain bytes carry a write-path attestation
+  // for the claimed author count toward scores — exactly like votes
+  // below. Forged/unattested messages are skipped. Tradeoff (same as
+  // votes): activity submitted before attestations existed stops
+  // counting. Correctness beats continuity.
   for (const m of lists.chat) {
     const c = m.contents as { kind?: string; author?: string };
     if (!c.author) continue;
+    if (!isAuthorVerified(m)) continue;
     const ts = msgTs(m);
     if (c.kind === "chat") {
       const s = get(c.author);
@@ -229,6 +240,7 @@ export function gatherUserStats(lists: {
   for (const m of lists.forum) {
     const c = m.contents as { kind?: string; author?: string };
     if (!c.author) continue;
+    if (!isAuthorVerified(m)) continue;
     if (c.kind === "post") {
       const s = get(c.author);
       s.posts += 1;
@@ -271,6 +283,7 @@ export function gatherUserStats(lists: {
   for (const m of latestListings(lists.market)) {
     const c = m.contents as { kind?: string; author?: string; status?: string };
     if (c.kind !== "listing" || !c.author) continue;
+    if (!isAuthorVerified(m)) continue;
     if (c.status && c.status !== "active") continue; // sold/cancelled don't count as activity
     const s = get(c.author);
     s.listings += 1;
@@ -1138,7 +1151,10 @@ export async function agentPioneerRank(username: string): Promise<number | null>
 
 /**
  * Count warn/timeout/ban records against a wallet on the forum topic
- * (enforcement lives there). Used for the Clean Record badge.
+ * (enforcement lives there). Used for the Clean Record badge. Only
+ * attested, moderator-issued records count (audit H4, 2026-12-03 —
+ * isVerifiedEnforcementMessage): a forged `ban` naming a wallet must
+ * not stain that wallet's record.
  */
 export async function countViolations(hcs: HcsPort, wallet: string): Promise<number> {
   const topic = getTopicId("forum");
@@ -1146,11 +1162,15 @@ export async function countViolations(hcs: HcsPort, wallet: string): Promise<num
   const canon = canonicalAddress(wallet);
   if (!canon) return 0;
   try {
+    const { isVerifiedEnforcementMessage } = await import("./bans");
     const messages = await hcs.queryAll(topic); // served from the 30s HCS cache
     let n = 0;
     for (const m of messages) {
       const c = m.contents as { kind?: string; wallet?: string };
-      if ((c.kind === "warn" || c.kind === "timeout" || c.kind === "ban") && c.wallet === canon) n += 1;
+      if ((c.kind === "warn" || c.kind === "timeout" || c.kind === "ban") && c.wallet === canon) {
+        if (!isVerifiedEnforcementMessage(m)) continue;
+        n += 1;
+      }
     }
     return n;
   } catch {
