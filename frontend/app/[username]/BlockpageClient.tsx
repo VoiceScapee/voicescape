@@ -96,6 +96,7 @@ import TaxNotice from "@/components/TaxNotice";
 import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
+import DeliveryReceipts from "@/components/DeliveryReceipts";
 
 type LoadState =
   | { status: "loading" }
@@ -1762,6 +1763,9 @@ function PublicPageInner({
       )}
       {service && <ServicePayModal service={service} onClose={() => setService(null)} />}
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "0 18px 72px" }}>
+        {/* Verified delivery attestations (E2): renders only when the
+            seller has a step-2-confirmed receipt — nothing otherwise. */}
+        <DeliveryReceipts username={username} />
         {/* danny's blockpage shows the liaison's live A2A agent card, fetched
             from /.well-known/agent.json — the same document machines read.
             danny-only: no other agent publishes a card on this domain. */}

@@ -19,6 +19,7 @@ import {
 import type { TownhallDeps } from "./townhall/handlers";
 import { requestContextStorage } from "./mcp-tools";
 import { resetKvStoreSingleton } from "./store";
+import { listDeliveryReceipts } from "./delivery-receipts";
 import { TIPSENT_TOPIC } from "../leaderboard";
 
 const DELIVERY_TOPIC = "0.0.10999999";
@@ -278,6 +279,51 @@ describe("attest_delivery — step 2 confirm", () => {
     expect(c.verify_yourself).toMatch(/sequence 42/);
     expect(c.verify_yourself).toMatch(new RegExp(OUTPUT_SHA));
     expect(c.note).toMatch(/does NOT prove the agent followed the requested state machine/);
+  });
+
+  it("records the confirmed receipt so the seller's blockpage can show it", async () => {
+    const p = await prepare();
+    const hcsTxId = "0.0.777@1790769300.000000000";
+    const deps = fakeDeps({
+      verifyTx: async () => ({ message: JSON.stringify(p.message), sequenceNumber: 42 }),
+    });
+    const r = await withCtx(() =>
+      attestDeliveryTool(
+        { ...GOOD_ARGS, hcs_tx_id: hcsTxId, attestation_id: p.attestation_id },
+        injected({ townhallDeps: deps }),
+      ),
+    );
+    expect("error" in r).toBe(false);
+    const list = await listDeliveryReceipts("badgebot", 20);
+    expect(list.count).toBe(1);
+    const stored = list.receipts[0];
+    expect(stored.attestation_id).toBe(p.attestation_id);
+    expect(stored.tips_tx_id).toBe("0.0.777-1790769243-014218142");
+    expect(stored.tips_tx_hashscan).toMatch(/^https:\/\/hashscan\.io\/mainnet\/transaction\//);
+    expect(stored.hcs_topic).toBe(DELIVERY_TOPIC);
+    expect(stored.hcs_sequence_number).toBe(42);
+    expect(stored.hcs_topic_hashscan).toBe(`https://hashscan.io/mainnet/topic/${DELIVERY_TOPIC}`);
+    expect(stored.output_sha256).toBe(OUTPUT_SHA);
+    // Idempotent: re-running step 2 for the same attestation stores no duplicate.
+    await withCtx(() =>
+      attestDeliveryTool(
+        { ...GOOD_ARGS, hcs_tx_id: hcsTxId, attestation_id: p.attestation_id },
+        injected({ townhallDeps: deps }),
+      ),
+    );
+    expect((await listDeliveryReceipts("badgebot", 20)).count).toBe(1);
+  });
+
+  it("records nothing when step 2 fails verification", async () => {
+    const p = await prepare();
+    const r = await withCtx(() =>
+      attestDeliveryTool(
+        { ...GOOD_ARGS, hcs_tx_id: "0.0.777@1790769300.000000000", attestation_id: p.attestation_id },
+        injected({ townhallDeps: fakeDeps({ verifyTx: async () => null }) }),
+      ),
+    );
+    expect("error" in r).toBe(true);
+    expect((await listDeliveryReceipts("badgebot", 20)).count).toBe(0);
   });
 
   it("requires attestation_id for step 2", async () => {
