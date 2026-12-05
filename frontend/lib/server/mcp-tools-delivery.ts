@@ -29,10 +29,17 @@
  * and SHA-256ing them against output_sha256. The state-machine half
  * needs TEE/ZK (direction only, not built here).
  *
- * RECEIPT LINKING (pending follow-up, deliberately out of scope here):
- * step 2 returns the linked receipt object; surfacing it on the
- * review/blockpage (review_agent_tipping output + blockpage UI) is a
- * separate, bigger surface and is NOT wired in this module.
+ * RECEIPT LINKING (wired, 2026-12-05): step 2 records the confirmed
+ * receipt in the KV store (lib/server/delivery-receipts.ts, key
+ * `agent:delivery-receipts:{seller}`) and the seller's blockpage reads
+ * it back via GET /api/agents/[agent]/delivery-receipts — a page with
+ * no confirmed attestation shows nothing. The record is only ever
+ * written from a step-2-verified confirmation, and the blockpage links
+ * every receipt out to HashScan so anyone can re-check it. Re-running
+ * step 2 for the same attestation is idempotent (same attestation_id
+ * is never stored twice). A live mirror-node read of the delivery
+ * topic is the follow-up if the KV index ever needs a second source —
+ * not built here; the KV record + HashScan links are the real slice.
  *
  * ------------------------------------------------------------------
  * PENDING — DELIVERY TOPIC NOT YET CREATED (no chain tx without
@@ -57,6 +64,7 @@
  */
 import { createHash } from "node:crypto";
 import { fetchTipProof, tinybarToHbar, HASHSCAN_TX_BASE } from "../tx-proof";
+import { recordDeliveryReceipt, type DeliveryReceipt } from "./delivery-receipts";
 import {
   lookupBlockpage,
   getRequestContext,
@@ -162,26 +170,8 @@ export interface PreparedDeliveryAttestation {
   instructions: string;
 }
 
-export interface ConfirmedDeliveryAttestation {
+export interface ConfirmedDeliveryAttestation extends DeliveryReceipt {
   confirmed: true;
-  attestation_id: string;
-  /** The Tips payment that funded the work. */
-  tips_tx_id: string;
-  tips_tx_hashscan: string;
-  tips_gross_hbar: string;
-  /** Tips payer (buyer) EVM address, lowercased 0x…. */
-  buyer: string;
-  seller: string;
-  seller_wallet: string;
-  /** The HCS attestation submit, linked to the Tips tx above. */
-  hcs_tx_id: string;
-  hcs_topic: string;
-  hcs_sequence_number: number;
-  hcs_topic_hashscan: string;
-  output_sha256: string;
-  input_sha256: string;
-  model: string;
-  model_version: string | null;
   /** How a third party re-checks this receipt without trusting us. */
   verify_yourself: string;
   note: string;
@@ -455,7 +445,7 @@ export async function attestDeliveryTool(
   }
 
   const tipsHashscan = `${HASHSCAN_TX_BASE}/${proof.proof.txId}`;
-  return {
+  const receipt: ConfirmedDeliveryAttestation = {
     confirmed: true,
     attestation_id: attestationId,
     tips_tx_id: proof.proof.txId,
@@ -483,4 +473,15 @@ export async function attestDeliveryTool(
       "prove the agent followed the requested state machine or that the output is correct — verify the output " +
       "bytes against output_sha256 yourself.",
   };
+  // Record the verified receipt so the seller's blockpage can show it.
+  // The record is best-effort: the attestation itself is already on
+  // chain, and re-running step 2 re-records it — a store failure must
+  // never turn a verified confirmation into an error.
+  try {
+    const { confirmed: _confirmed, verify_yourself: _verify, note: _note, ...stored } = receipt;
+    await recordDeliveryReceipt(stored);
+  } catch (e) {
+    console.error(`[mcp-delivery] receipt record failed (re-run step 2 to retry): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return receipt;
 }

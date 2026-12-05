@@ -433,6 +433,15 @@
   line-height: 1.55;
 }
 
+/* ---------- verified deliveries (E2 receipt linking) ---------- */
+
+.pv-delivery-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  opacity: 0.75;
+}
+
 /* ---------- video block ---------- */
 /* Template pass: the player leads (bordered 16:9 frame), then the
    episode meta in the preview's type treatment — monospace kicker,
