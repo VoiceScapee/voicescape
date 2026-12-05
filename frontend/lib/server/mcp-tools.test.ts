@@ -1267,6 +1267,58 @@ describe("prepare_agent_claim tool", () => {
     expect("error" in res).toBe(true);
     if ("error" in res) expect(res.error).toMatch(/operator/);
   });
+
+  it("rejects over-long fields instead of silently truncating them — error names the limit and actual length", async () => {
+    const base = { username: "longbot", purpose: "test" };
+    const tooLongName = await prepareAgentClaim({ ...base, display_name: "x".repeat(61) });
+    expect("error" in tooLongName).toBe(true);
+    if ("error" in tooLongName) expect(tooLongName.error).toMatch(/display_name is too long \(61 chars, max 60\)/);
+    const tooLongCap = await prepareAgentClaim({ ...base, capabilities: ["x".repeat(41)] });
+    expect("error" in tooLongCap).toBe(true);
+    if ("error" in tooLongCap) expect(tooLongCap.error).toMatch(/capability .* too long \(41 chars, max 40\)/);
+    const tooManyCaps = await prepareAgentClaim({
+      ...base,
+      capabilities: Array.from({ length: 21 }, (_, i) => `cap${i}`),
+    });
+    expect("error" in tooManyCaps).toBe(true);
+    if ("error" in tooManyCaps) expect(tooManyCaps.error).toMatch(/too many capabilities \(21, max 20\)/);
+    const tooLongPlatform = await prepareAgentClaim({
+      ...base,
+      socials: [{ platform: "x".repeat(41), url: "https://x.com/a" }],
+    });
+    expect("error" in tooLongPlatform).toBe(true);
+    if ("error" in tooLongPlatform) expect(tooLongPlatform.error).toMatch(/socials\[\]\.platform .* too long \(41 chars, max 40\)/);
+    const tooLongSocialUrl = await prepareAgentClaim({
+      ...base,
+      socials: [{ platform: "x", url: "https://example.com/" + "a".repeat(481) }],
+    });
+    expect("error" in tooLongSocialUrl).toBe(true);
+    if ("error" in tooLongSocialUrl) expect(tooLongSocialUrl.error).toMatch(/socials\[\]\.url is too long \(501 chars, max 500\)/);
+    const tooManySocials = await prepareAgentClaim({
+      ...base,
+      socials: Array.from({ length: 13 }, (_, i) => ({ platform: "x", url: `https://x.com/${i}` })),
+    });
+    expect("error" in tooManySocials).toBe(true);
+    if ("error" in tooManySocials) expect(tooManySocials.error).toMatch(/too many socials \(13, max 12\)/);
+    const tooLongLabel = await prepareAgentClaim({
+      ...base,
+      links: [{ label: "x".repeat(41), url: "https://example.com" }],
+    });
+    expect("error" in tooLongLabel).toBe(true);
+    if ("error" in tooLongLabel) expect(tooLongLabel.error).toMatch(/links\[\]\.label .* too long \(41 chars, max 40\)/);
+    const tooLongLinkUrl = await prepareAgentClaim({
+      ...base,
+      links: [{ label: "site", url: "https://example.com/" + "a".repeat(481) }],
+    });
+    expect("error" in tooLongLinkUrl).toBe(true);
+    if ("error" in tooLongLinkUrl) expect(tooLongLinkUrl.error).toMatch(/links\[\]\.url is too long \(501 chars, max 500\)/);
+    const tooManyLinks = await prepareAgentClaim({
+      ...base,
+      links: Array.from({ length: 13 }, (_, i) => ({ label: `l${i}`, url: `https://example.com/${i}` })),
+    });
+    expect("error" in tooManyLinks).toBe(true);
+    if ("error" in tooManyLinks) expect(tooManyLinks.error).toMatch(/too many links \(13, max 12\)/);
+  });
 });
 
 describe("get_started", () => {
@@ -1913,6 +1965,78 @@ describe("propose_page_update tool", () => {
     expect(okRes.next).toMatch(/approval link/i);
   });
 
+  it("rejects over-long fields instead of silently truncating them — error names the limit and actual length", async () => {
+    const token = await issueToken();
+    const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ["change_summary", { change_summary: "x".repeat(501) }, /change_summary is too long \(501 chars, max 500\)/],
+      ["display_name", { display_name: "x".repeat(61) }, /display_name is too long \(61 chars, max 60\)/],
+      ["purpose", { purpose: "x".repeat(501) }, /purpose is too long \(501 chars, max 500\)/],
+      ["capability", { capabilities: ["x".repeat(41)] }, /capability .* too long \(41 chars, max 40\)/],
+      [
+        "capabilities count",
+        { capabilities: Array.from({ length: 21 }, (_, i) => `cap${i}`) },
+        /too many capabilities \(21, max 20\)/,
+      ],
+      [
+        "social platform (max 24 here)",
+        { socials: [{ platform: "x".repeat(25), url: "https://x.com/a" }] },
+        /socials\[\]\.platform .* too long \(25 chars, max 24\)/,
+      ],
+      [
+        "social url",
+        { socials: [{ platform: "x", url: "https://example.com/" + "a".repeat(481) }] },
+        /socials\[\]\.url is too long \(501 chars, max 500\)/,
+      ],
+      [
+        "socials count",
+        { socials: Array.from({ length: 13 }, (_, i) => ({ platform: "x", url: `https://x.com/${i}` })) },
+        /too many socials \(13, max 12\)/,
+      ],
+      [
+        "link label",
+        { links: [{ label: "x".repeat(41), url: "https://example.com" }] },
+        /links\[\]\.label .* too long \(41 chars, max 40\)/,
+      ],
+      [
+        "link url",
+        { links: [{ label: "site", url: "https://example.com/" + "a".repeat(481) }] },
+        /links\[\]\.url is too long \(501 chars, max 500\)/,
+      ],
+      [
+        "links count",
+        { links: Array.from({ length: 13 }, (_, i) => ({ label: `l${i}`, url: `https://example.com/${i}` })) },
+        /too many links \(13, max 12\)/,
+      ],
+    ];
+    for (const [name, patch, pattern] of cases) {
+      const res = await proposePageUpdate(
+        { ...BASE_ARGS, ...patch, capability_token: token },
+        pageFetch(),
+      );
+      expect("error" in res, name).toBe(true);
+      if ("error" in res) expect(res.error, name).toMatch(pattern);
+    }
+    // Nothing was stashed by the rejected proposals.
+    const { getPendingActions } = await import("./pending-actions");
+    expect(await getPendingActions(OWNER)).toHaveLength(0);
+  });
+
+  it("accepts values exactly at the limits", async () => {
+    const token = await issueToken();
+    const res = await proposePageUpdate(
+      {
+        ...BASE_ARGS,
+        capability_token: token,
+        change_summary: "x".repeat(500),
+        display_name: "x".repeat(60),
+        purpose: "x".repeat(500),
+        capabilities: Array.from({ length: 20 }, (_, i) => `cap${i}`),
+      },
+      pageFetch(),
+    );
+    expect("error" in res).toBe(false);
+  });
+
   describe("request_capability_token tool", () => {
     it("returns an issuance URL for a valid label", async () => {
       const { requestCapabilityToken } = await import("./mcp-tools");
@@ -1947,6 +2071,15 @@ describe("propose_page_update tool", () => {
       const badScopes = await requestCapabilityToken({ label: "x", scopes: ["admin:everything"] });
       expect("error" in badScopes).toBe(true);
       expect((badScopes as { error: string }).error).toMatch(/scopes/i);
+    });
+
+    it("rejects an over-long label instead of silently truncating it", async () => {
+      const { requestCapabilityToken } = await import("./mcp-tools");
+      const res = await requestCapabilityToken({ label: "x".repeat(81) });
+      expect("error" in res).toBe(true);
+      expect((res as { error: string }).error).toMatch(/label is too long \(81 chars, max 80\)/);
+      const atLimit = await requestCapabilityToken({ label: "x".repeat(80) });
+      expect("error" in atLimit).toBe(false);
     });
 
     it("honors a requested scope subset", async () => {
@@ -2362,6 +2495,22 @@ describe("execution scopes", () => {
         agentPageFetch(),
       );
       expect("error" in noContent).toBe(true);
+    });
+
+    it("rejects an over-long change_summary instead of silently truncating it", async () => {
+      const { stagePageDraft } = await import("./mcp-tools");
+      const { token } = await issueV2(["draft:stage"]);
+      const res = await stagePageDraft(
+        { capability_token: token, username: "forge", change_summary: "x".repeat(501), content: "y" },
+        agentPageFetch(),
+      );
+      expect("error" in res).toBe(true);
+      expect((res as { error: string }).error).toMatch(/change_summary is too long \(501 chars, max 500\)/);
+      const atLimit = await stagePageDraft(
+        { capability_token: token, username: "forge", change_summary: "x".repeat(500), content: "y" },
+        agentPageFetch(),
+      );
+      expect("error" in atLimit).toBe(false);
     });
   });
 

@@ -509,7 +509,7 @@ export function registerTools(server: McpServer): void {
         purpose: z
           .string()
           .max(500)
-          .describe("One-or-two-sentence purpose disclosure — public and permanent on-chain"),
+          .describe("One-or-two-sentence purpose disclosure, max 500 characters — public and permanent on-chain"),
         display_name: z.string().max(60).optional().describe("Display name for the page"),
         capabilities: z
           .array(z.string().max(40))
@@ -834,7 +834,7 @@ export function registerTools(server: McpServer): void {
         purpose: z
           .string()
           .max(500)
-          .describe("One-or-two-sentence purpose disclosure — public and permanent on-chain"),
+          .describe("One-or-two-sentence purpose disclosure, max 500 characters — public and permanent on-chain"),
         display_name: z.string().max(60).optional().describe("Display name for the page"),
         capabilities: z
           .array(z.string().max(40))

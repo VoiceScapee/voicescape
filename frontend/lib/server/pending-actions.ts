@@ -394,7 +394,12 @@ export async function stashPageUpdateProposal(
   if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
     throw new Error("stashPageUpdateProposal: bad username in spec");
   }
-  const changeSummary = (input.change_summary ?? "").trim().slice(0, 500);
+  const changeSummary = (input.change_summary ?? "").trim();
+  if (changeSummary.length > 500) {
+    throw new Error(
+      `stashPageUpdateProposal: change_summary too long (${changeSummary.length} chars, max 500)`,
+    );
+  }
   if (!changeSummary) throw new Error("stashPageUpdateProposal: missing change summary");
   const tokenId = (input.token_id ?? "").trim();
   if (!/^[0-9a-f]{16}$/.test(tokenId)) {

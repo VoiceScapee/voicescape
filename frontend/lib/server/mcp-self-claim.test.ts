@@ -123,6 +123,39 @@ describe("prepare_agent_self_claim", () => {
     if ("error" in res) expect(res.error).toMatch(/operator/);
   });
 
+  it("rejects over-long fields instead of silently truncating them — error names the limit and actual length", async () => {
+    const base = { username: "longbot", agent_account_id: AGENT, purpose: "test" };
+    // display_name / capabilities are checked before any mirror call.
+    const tooLongName = await prepareAgentSelfClaim({ ...base, display_name: "x".repeat(61) });
+    expect("error" in tooLongName).toBe(true);
+    if ("error" in tooLongName) expect(tooLongName.error).toMatch(/display_name is too long \(61 chars, max 60\)/);
+    const tooLongCap = await prepareAgentSelfClaim({ ...base, capabilities: ["x".repeat(41)] });
+    expect("error" in tooLongCap).toBe(true);
+    if ("error" in tooLongCap) expect(tooLongCap.error).toMatch(/capability .* too long \(41 chars, max 40\)/);
+    const tooManyCaps = await prepareAgentSelfClaim({
+      ...base,
+      capabilities: Array.from({ length: 21 }, (_, i) => `cap${i}`),
+    });
+    expect("error" in tooManyCaps).toBe(true);
+    if ("error" in tooManyCaps) expect(tooManyCaps.error).toMatch(/too many capabilities \(21, max 20\)/);
+    // Socials/links are checked after the funded-account check.
+    const tooLongPlatform = await prepareAgentSelfClaim(
+      { ...base, socials: [{ platform: "x".repeat(41), url: "https://x.com/a" }] },
+      freeNameFetch(),
+    );
+    expect("error" in tooLongPlatform).toBe(true);
+    if ("error" in tooLongPlatform) expect(tooLongPlatform.error).toMatch(/socials\[\]\.platform .* too long \(41 chars, max 40\)/);
+    const tooManyLinks = await prepareAgentSelfClaim(
+      {
+        ...base,
+        links: Array.from({ length: 13 }, (_, i) => ({ label: `l${i}`, url: `https://example.com/${i}` })),
+      },
+      freeNameFetch(),
+    );
+    expect("error" in tooManyLinks).toBe(true);
+    if ("error" in tooManyLinks) expect(tooManyLinks.error).toMatch(/too many links \(13, max 12\)/);
+  });
+
   it("happy path: stashes a self-mode package, pins nothing, returns agent-chat copy", async () => {
     const res = await prepareAgentSelfClaim(
       {
@@ -259,6 +292,27 @@ describe("prepare_agent_self_claim hollow-account path (ecdsa_public_key)", () =
     );
     expect("error" in res).toBe(true);
     if ("error" in res) expect(res.error).toMatch(/ecdsa_public_key if you have no account yet/);
+  });
+
+  it("rejects an over-long nonce instead of silently truncating it", async () => {
+    const res = await prepareAgentSelfClaim(
+      { username: "hollowbot", ecdsa_public_key: ECDSA_PUB, purpose: "x", nonce: "n".repeat(129) },
+      freeNameFetch(),
+    );
+    expect("error" in res).toBe(true);
+    if ("error" in res) expect(res.error).toMatch(/nonce is too long \(129 chars, max 128\)/);
+  });
+
+  it("accepts a nonce exactly at the 128-char limit", async () => {
+    const res = await prepareAgentSelfClaim(
+      { username: "hollowbot", ecdsa_public_key: ECDSA_PUB, purpose: "x", nonce: "n".repeat(128) },
+      freeNameFetch(),
+    );
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    if (!("hollow" in res)) return;
+    expect(res.fund_address).toBe(ECDSA_ADDR);
+    expect(res.reservation?.nonce).toBe("n".repeat(128));
   });
 });
 

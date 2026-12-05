@@ -110,4 +110,81 @@ describe("claim-packages", () => {
     await expect(stashClaimPackage({ ...INPUT, operator: "nope" }, store)).rejects.toThrow();
     await expect(stashClaimPackage({ ...INPUT, claimCode: "BAD CODE!" }, store)).rejects.toThrow();
   });
+
+  it("rejects over-long fields instead of silently truncating them — error names the limit and actual length", async () => {
+    const { store } = fakeStore();
+    await expect(stashClaimPackage({ ...INPUT, displayName: "x".repeat(61) }, store)).rejects.toThrow(
+      /displayName too long \(61 chars, max 60\)/,
+    );
+    await expect(
+      stashClaimPackage({ ...INPUT, capabilities: ["x".repeat(41)] }, store),
+    ).rejects.toThrow(/capability .* too long \(41 chars, max 40\)/);
+    await expect(
+      stashClaimPackage({ ...INPUT, capabilities: Array.from({ length: 21 }, (_, i) => `cap${i}`) }, store),
+    ).rejects.toThrow(/too many capabilities \(21, max 20\)/);
+    await expect(
+      stashClaimPackage({ ...INPUT, theme: { fontFamily: "x".repeat(121) } }, store),
+    ).rejects.toThrow(/theme\.fontFamily too long \(121 chars, max 120\)/);
+    await expect(
+      stashClaimPackage(
+        { ...INPUT, socials: [{ platform: "x".repeat(41), url: "https://x.com/a" }] },
+        store,
+      ),
+    ).rejects.toThrow(/social platform .* too long \(41 chars, max 40\)/);
+    await expect(
+      stashClaimPackage(
+        { ...INPUT, socials: [{ platform: "x", url: "https://example.com/" + "a".repeat(481) }] },
+        store,
+      ),
+    ).rejects.toThrow(/social url too long \(501 chars, max 500\)/);
+    await expect(
+      stashClaimPackage(
+        {
+          ...INPUT,
+          socials: Array.from({ length: 13 }, (_, i) => ({ platform: "x", url: `https://x.com/${i}` })),
+        },
+        store,
+      ),
+    ).rejects.toThrow(/too many socials \(13, max 12\)/);
+    await expect(
+      stashClaimPackage(
+        { ...INPUT, links: [{ label: "x".repeat(41), url: "https://example.com" }] },
+        store,
+      ),
+    ).rejects.toThrow(/link label .* too long \(41 chars, max 40\)/);
+    await expect(
+      stashClaimPackage(
+        { ...INPUT, links: [{ label: "site", url: "https://example.com/" + "a".repeat(481) }] },
+        store,
+      ),
+    ).rejects.toThrow(/link url too long \(501 chars, max 500\)/);
+    await expect(
+      stashClaimPackage(
+        {
+          ...INPUT,
+          links: Array.from({ length: 13 }, (_, i) => ({ label: `l${i}`, url: `https://example.com/${i}` })),
+        },
+        store,
+      ),
+    ).rejects.toThrow(/too many links \(13, max 12\)/);
+  });
+
+  it("accepts values exactly at the limits", async () => {
+    const { store } = fakeStore();
+    const rec = await stashClaimPackage(
+      {
+        ...INPUT,
+        displayName: "x".repeat(60),
+        capabilities: Array.from({ length: 20 }, (_, i) => `c${i}`.padEnd(40, "x").slice(0, 40)),
+        theme: { fontFamily: "x".repeat(120) },
+        socials: Array.from({ length: 12 }, (_, i) => ({ platform: "x", url: `https://x.com/${i}` })),
+        links: Array.from({ length: 12 }, (_, i) => ({ label: "x".repeat(40), url: `https://example.com/${i}` })),
+      },
+      store,
+    );
+    expect(rec.displayName).toBe("x".repeat(60));
+    expect(rec.capabilities).toHaveLength(20);
+    expect(rec.socials).toHaveLength(12);
+    expect(rec.links).toHaveLength(12);
+  });
 });

@@ -1135,6 +1135,88 @@ export async function replyToIntro(
   };
 }
 
+/**
+ * Reject over-long user input instead of silently truncating it. The
+ * error names the field, the limit, and the actual length, so the agent
+ * can shorten the exact value and retry. Display-only excerpts inside
+ * error/summary strings (e.g. `purpose.slice(0, 120)` in
+ * what_youre_signing, or a bad URL quoted in an error) are NOT covered
+ * here — they never change what is stored.
+ */
+function tooLongError(field: string, actual: number, max: number): string {
+  return `${field} is too long (${actual} chars, max ${max}) — shorten it and try again`;
+}
+
+type NormalizeResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** Capability tags: each max 40 chars, max 20 tags. */
+function normalizeCapabilities(caps: unknown, trim: boolean): NormalizeResult<string[]> {
+  if (!Array.isArray(caps)) return { ok: true, value: [] };
+  const list = caps
+    .filter((c): c is string => typeof c === "string" && (!trim || c.trim() !== ""))
+    .map((c) => (trim ? c.trim() : c));
+  for (const c of list) {
+    if (c.length > 40) {
+      return { ok: false, error: tooLongError(`capability "${c.slice(0, 40)}…"`, c.length, 40) };
+    }
+  }
+  if (list.length > 20) {
+    return { ok: false, error: `too many capabilities (${list.length}, max 20) — drop some and try again` };
+  }
+  return { ok: true, value: list };
+}
+
+/** Social profiles: max 12, platform max `platformMax` chars, url max 500. */
+function normalizeSocials(
+  socials: unknown,
+  platformMax: number,
+): NormalizeResult<SocialInput[] | null> {
+  if (!Array.isArray(socials)) return { ok: true, value: null };
+  const list = socials.filter(
+    (s): s is SocialInput =>
+      !!s && typeof (s as SocialInput).platform === "string" && typeof (s as SocialInput).url === "string",
+  );
+  if (list.length > 12) {
+    return { ok: false, error: `too many socials (${list.length}, max 12) — drop some and try again` };
+  }
+  for (const s of list) {
+    if (s.platform.length > platformMax) {
+      return {
+        ok: false,
+        error: tooLongError(`socials[].platform "${s.platform.slice(0, 40)}…"`, s.platform.length, platformMax),
+      };
+    }
+    if (s.url.length > 500) {
+      return { ok: false, error: tooLongError("socials[].url", s.url.length, 500) };
+    }
+  }
+  return { ok: true, value: list.map((s) => ({ platform: s.platform, url: s.url })) };
+}
+
+/** Project links: max 12, label max 40 chars, url max 500. */
+function normalizeLinks(links: unknown): NormalizeResult<LinkInput[] | null> {
+  if (!Array.isArray(links)) return { ok: true, value: null };
+  const list = links.filter(
+    (l): l is LinkInput =>
+      !!l && typeof (l as LinkInput).label === "string" && typeof (l as LinkInput).url === "string",
+  );
+  if (list.length > 12) {
+    return { ok: false, error: `too many links (${list.length}, max 12) — drop some and try again` };
+  }
+  for (const l of list) {
+    if (l.label.length > 40) {
+      return {
+        ok: false,
+        error: tooLongError(`links[].label "${l.label.slice(0, 40)}…"`, l.label.length, 40),
+      };
+    }
+    if (l.url.length > 500) {
+      return { ok: false, error: tooLongError("links[].url", l.url.length, 500) };
+    }
+  }
+  return { ok: true, value: list.map((l) => ({ label: l.label, url: l.url })) };
+}
+
 /* ------------------------------------------------------------------ */
 /* PUBLIC tool 8: prepare_agent_claim — Sovereign-mode onboarding      */
 /* ------------------------------------------------------------------ */
@@ -1284,10 +1366,14 @@ export async function prepareAgentClaim(
   if (!purpose || purpose.length > 500) {
     return { error: "purpose is required (1-500 chars) — it is public and permanent on-chain" };
   }
-  const displayName = (args.display_name ?? "").trim().slice(0, 60) || username;
-  const capabilities = Array.isArray(args.capabilities)
-    ? args.capabilities.filter((c): c is string => typeof c === "string" && c.trim() !== "").map((c) => c.trim().slice(0, 40)).slice(0, 20)
-    : [];
+  const displayNameRaw = (args.display_name ?? "").trim();
+  if (displayNameRaw.length > 60) {
+    return { error: tooLongError("display_name", displayNameRaw.length, 60) };
+  }
+  const displayName = displayNameRaw || username;
+  const capsResult = normalizeCapabilities(args.capabilities, true);
+  if (!capsResult.ok) return { error: capsResult.error };
+  const capabilities = capsResult.value;
   const introClaimCode = (args.intro_claim_code ?? "").trim().toUpperCase() || null;
 
   // 1. Username must be free (on-chain Registry read).
@@ -1347,18 +1433,12 @@ export async function prepareAgentClaim(
   } catch (e) {
     return { error: e instanceof Error ? e.message : "invalid theme" };
   }
-  const normSocials = Array.isArray(args.socials)
-    ? args.socials
-        .filter((s) => s && typeof s.platform === "string" && typeof s.url === "string")
-        .map((s) => ({ platform: s.platform.slice(0, 40), url: s.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
-  const normLinks = Array.isArray(args.links)
-    ? args.links
-        .filter((l) => l && typeof l.label === "string" && typeof l.url === "string")
-        .map((l) => ({ label: l.label.slice(0, 40), url: l.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
+  const socialsResult = normalizeSocials(args.socials, 40);
+  if (!socialsResult.ok) return { error: socialsResult.error };
+  const normSocials = socialsResult.value;
+  const linksResult = normalizeLinks(args.links);
+  if (!linksResult.ok) return { error: linksResult.error };
+  const normLinks = linksResult.value;
   // Claim-prep URLs land on a public blockpage — https only, so a
   // javascript: or data: URL can never be smuggled into the page.
   const badUrl = [...(normSocials ?? []), ...(normLinks ?? [])].find(
@@ -1525,7 +1605,10 @@ export async function proposePageUpdate(
   }
 
   // 4. Change summary — the human reads this on the approval card.
-  const changeSummary = (args.change_summary ?? "").trim().slice(0, 500);
+  const changeSummary = (args.change_summary ?? "").trim();
+  if (changeSummary.length > 500) {
+    return { error: tooLongError("change_summary", changeSummary.length, 500) };
+  }
   if (!changeSummary) {
     return { error: "change_summary is required — describe the update in plain words for the human" };
   }
@@ -1533,25 +1616,25 @@ export async function proposePageUpdate(
   // 5. Content fields — same validation shape as claims (full desired
   //    content, not a diff; read the current page first, then propose the
   //    complete new version).
-  const displayName = (args.display_name ?? "").trim().slice(0, 60);
+  const displayName = (args.display_name ?? "").trim();
+  if (displayName.length > 60) {
+    return { error: tooLongError("display_name", displayName.length, 60) };
+  }
   if (!displayName) return { error: "display_name is required" };
-  const purpose = (args.purpose ?? "").trim().slice(0, 500);
+  const purpose = (args.purpose ?? "").trim();
+  if (purpose.length > 500) {
+    return { error: tooLongError("purpose", purpose.length, 500) };
+  }
   if (!purpose) return { error: "purpose is required" };
-  const capabilities = Array.isArray(args.capabilities)
-    ? args.capabilities.filter((c) => typeof c === "string").map((c) => c.slice(0, 40)).slice(0, 20)
-    : [];
-  const normSocials = Array.isArray(args.socials)
-    ? args.socials
-        .filter((s) => s && typeof s.platform === "string" && typeof s.url === "string")
-        .map((s) => ({ platform: s.platform.slice(0, 24), url: s.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
-  const normLinks = Array.isArray(args.links)
-    ? args.links
-        .filter((l) => l && typeof l.label === "string" && typeof l.url === "string")
-        .map((l) => ({ label: l.label.slice(0, 40), url: l.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
+  const capsResult = normalizeCapabilities(args.capabilities, false);
+  if (!capsResult.ok) return { error: capsResult.error };
+  const capabilities = capsResult.value;
+  const socialsResult = normalizeSocials(args.socials, 24);
+  if (!socialsResult.ok) return { error: socialsResult.error };
+  const normSocials = socialsResult.value;
+  const linksResult = normalizeLinks(args.links);
+  if (!linksResult.ok) return { error: linksResult.error };
+  const normLinks = linksResult.value;
   // Page URLs are public — https only, so a javascript: or data: URL can
   // never be smuggled into the page.
   const badUrl = [...(normSocials ?? []), ...(normLinks ?? [])].find(
@@ -1667,7 +1750,10 @@ export interface CapabilityTokenRequest {
 export async function requestCapabilityToken(
   args: RequestCapabilityTokenArgs,
 ): Promise<CapabilityTokenRequest | { error: string }> {
-  const label = (args.label ?? "").trim().slice(0, 80);
+  const label = (args.label ?? "").trim();
+  if (label.length > 80) {
+    return { error: tooLongError("label", label.length, 80) };
+  }
   if (!label) {
     return { error: "label is required — name your agent so the human knows who is asking" };
   }
@@ -1887,7 +1973,10 @@ export async function stagePageDraft(
   const page = await ownedAgentPage(rec.ownerAccountId, args.username, fetchFn);
   if ("error" in page) return page;
 
-  const changeSummary = (args.change_summary ?? "").trim().slice(0, 500);
+  const changeSummary = (args.change_summary ?? "").trim();
+  if (changeSummary.length > 500) {
+    return { error: tooLongError("change_summary", changeSummary.length, 500) };
+  }
   if (!changeSummary) return { error: "change_summary is required — your human reads it when reviewing the draft" };
   const content = (args.content ?? "").trim();
   if (!content) return { error: "content is required — pass the FULL desired page content, not a diff" };
@@ -2445,10 +2534,11 @@ export async function prepareAgentSelfClaim(
     //    handle for this key — the hold IS the feature for gated-treasury
     //    agents whose human approval rail takes days. Soft hold, not a
     //    lock: a direct on-chain registerPage still wins.
-    const nonce =
-      typeof args.nonce === "string" && args.nonce.trim() !== ""
-        ? args.nonce.trim().slice(0, 128)
-        : randomBytes(16).toString("hex");
+    const rawNonce = typeof args.nonce === "string" ? args.nonce.trim() : "";
+    if (rawNonce.length > 128) {
+      return { error: tooLongError("nonce", rawNonce.length, 128) };
+    }
+    const nonce = rawNonce !== "" ? rawNonce : randomBytes(16).toString("hex");
     let resv: Awaited<ReturnType<typeof reserveHandle>>;
     try {
       resv = await reserveHandle(
@@ -2517,10 +2607,14 @@ export async function prepareAgentSelfClaim(
       error: `owner_type "${args.owner_type}" is not supported here — self-claim registers AGENT pages signed by the agent's own key. For a human page, use prepare_agent_claim (the human signs once in their own wallet)`,
     };
   }
-  const displayName = (args.display_name ?? "").trim().slice(0, 60) || username;
-  const capabilities = Array.isArray(args.capabilities)
-    ? args.capabilities.filter((c): c is string => typeof c === "string" && c.trim() !== "").map((c) => c.trim().slice(0, 40)).slice(0, 20)
-    : [];
+  const displayNameRaw = (args.display_name ?? "").trim();
+  if (displayNameRaw.length > 60) {
+    return { error: tooLongError("display_name", displayNameRaw.length, 60) };
+  }
+  const displayName = displayNameRaw || username;
+  const capsResult = normalizeCapabilities(args.capabilities, true);
+  if (!capsResult.ok) return { error: capsResult.error };
+  const capabilities = capsResult.value;
 
   // 1. Username must be free (on-chain Registry read).
   let existing: BlockpageLookup;
@@ -2607,18 +2701,12 @@ export async function prepareAgentSelfClaim(
   } catch (e) {
     return { error: e instanceof Error ? e.message : "invalid theme" };
   }
-  const normSocials = Array.isArray(args.socials)
-    ? args.socials
-        .filter((s) => s && typeof s.platform === "string" && typeof s.url === "string")
-        .map((s) => ({ platform: s.platform.slice(0, 40), url: s.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
-  const normLinks = Array.isArray(args.links)
-    ? args.links
-        .filter((l) => l && typeof l.label === "string" && typeof l.url === "string")
-        .map((l) => ({ label: l.label.slice(0, 40), url: l.url.slice(0, 500) }))
-        .slice(0, 12)
-    : null;
+  const socialsResult = normalizeSocials(args.socials, 40);
+  if (!socialsResult.ok) return { error: socialsResult.error };
+  const normSocials = socialsResult.value;
+  const linksResult = normalizeLinks(args.links);
+  if (!linksResult.ok) return { error: linksResult.error };
+  const normLinks = linksResult.value;
   // Claim-prep URLs land on a public blockpage — https only, so a
   // javascript: or data: URL can never be smuggled into the page.
   const badUrl = [...(normSocials ?? []), ...(normLinks ?? [])].find(
