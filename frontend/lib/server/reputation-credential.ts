@@ -203,7 +203,14 @@ export interface IssuerKeyConfig {
   publicKeyHex: string | null;
 }
 
-function readIssuerKeyConfig(env: NodeJS.ProcessEnv = process.env): IssuerKeyConfig {
+/** Minimal env shape the issuer-key loader reads (keeps tests type-clean). */
+export interface IssuerKeyEnv {
+  [key: string]: string | undefined;
+  REPUTATION_ISSUER_PRIVATE_KEY?: string;
+  REPUTATION_ISSUER_PUBLIC_KEY?: string;
+}
+
+function readIssuerKeyConfig(env: IssuerKeyEnv = process.env): IssuerKeyConfig {
   const priv = (env.REPUTATION_ISSUER_PRIVATE_KEY ?? "").trim() || null;
   const pub = (env.REPUTATION_ISSUER_PUBLIC_KEY ?? "").trim() || null;
   if (priv !== null && !HEX_64_RE.test(priv)) {
@@ -221,7 +228,7 @@ function readIssuerKeyConfig(env: NodeJS.ProcessEnv = process.env): IssuerKeyCon
  * (callers surface the setup step, they never fall back to a generated
  * key). Throws on a malformed env value.
  */
-export function loadIssuerKeyPairFromEnv(env: NodeJS.ProcessEnv = process.env): IssuerKeyPair | null {
+export function loadIssuerKeyPairFromEnv(env: IssuerKeyEnv = process.env): IssuerKeyPair | null {
   const cfg = readIssuerKeyConfig(env);
   if (cfg.privateKeyHex === null) return null;
   const kp = keyPairFromSeedHex(cfg.privateKeyHex);
@@ -238,14 +245,14 @@ export function loadIssuerKeyPairFromEnv(env: NodeJS.ProcessEnv = process.env): 
  * else from REPUTATION_ISSUER_PUBLIC_KEY), or null when unconfigured.
  * Verify-only deployments set only the public key.
  */
-export function loadIssuerPublicKeyHexFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+export function loadIssuerPublicKeyHexFromEnv(env: IssuerKeyEnv = process.env): string | null {
   const cfg = readIssuerKeyConfig(env);
   if (cfg.privateKeyHex !== null) return keyPairFromSeedHex(cfg.privateKeyHex).publicKeyHex;
   return cfg.publicKeyHex;
 }
 
 /** Issuer DID for the configured key, or null when unconfigured. */
-export function issuerDidFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+export function issuerDidFromEnv(env: IssuerKeyEnv = process.env): string | null {
   const pub = loadIssuerPublicKeyHexFromEnv(env);
   return pub === null ? null : didHederaFromEd25519PubkeyHex(pub);
 }

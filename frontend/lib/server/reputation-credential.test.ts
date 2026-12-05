@@ -16,8 +16,8 @@ import {
   pubkeyHexFromDidHedera,
   verifyReputationCredential,
   type ReputationWashFlag,
-  type TrustScore,
 } from "./reputation-credential";
+import type { TrustScore } from "./trust-score";
 
 const NOW_MS = Date.parse("2026-12-05T12:00:00.000Z");
 
