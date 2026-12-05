@@ -20,10 +20,12 @@ const mocks = vi.hoisted(() => ({
 
 const signedMocks = vi.hoisted(() => ({
   // Default: no stored signed update — serve the on-chain CID.
-  resolveEffectivePage: vi.fn(async (_username: string, onChainCid: string) => ({
-    cid: onChainCid,
-    signedUpdate: null,
-  })),
+  resolveEffectivePage: vi.fn(
+    async (_username: string, onChainCid: string): Promise<import("./signed-page-updates").EffectivePage> => ({
+      cid: onChainCid,
+      signedUpdate: null,
+    }),
+  ),
 }));
 
 vi.mock("./signed-page-updates", () => ({

@@ -1877,7 +1877,11 @@ export default function BlockpageClient({
   initialEarnings,
 }: {
   username: string;
-  initialPage?: { page: VoicescapePage; meta: RegistryMeta } | null;
+  initialPage?: {
+    page: VoicescapePage;
+    meta: RegistryMeta;
+    signedUpdate?: SignedUpdateSummary | null;
+  } | null;
   initialEarnings?: EarningsData | null;
 }) {
   // KISS: No nested WalletProvider — the root layout already provides it.
