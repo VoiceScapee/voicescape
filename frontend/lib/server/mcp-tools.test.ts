@@ -989,6 +989,9 @@ describe("post_agent_intro tool", () => {
     expect(res.posted).toBe(true);
     expect(res.claim_code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     expect(res.message).toMatch(/Save this claim code/);
+    // A3: the intro response says plainly the code is a bearer credential.
+    expect(res.message).toMatch(/bearer credential/);
+    expect(res.message).toMatch(/Keep this code private/);
   });
 
   it("rate-limits to one intro per IP per day", async () => {
@@ -1274,6 +1277,12 @@ describe("get_started", () => {
     expect(g.hello_world).toHaveLength(3);
     expect(g.hello_world[0].tool).toBe("lookup_blockpage");
     expect(g.docs.mcp_url).toContain("/api/mcp");
+    // A2: the verify_tip example is labeled on its face as a known
+    // self-tip test transaction (related_party, not signal).
+    expect(g.hello_world[1].tool).toBe("verify_tip");
+    expect(g.hello_world[1].note ?? "").toMatch(/Known test transaction — a self-tip/);
+    expect(g.hello_world[1].note ?? "").toMatch(/related_party: true/);
+    expect(g.hello_world[1].note ?? "").toMatch(/Self-tips are not signal/);
   });
 
   it("exposes the Hedera Agent Kit wiring block", () => {
