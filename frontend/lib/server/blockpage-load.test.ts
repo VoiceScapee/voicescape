@@ -18,6 +18,20 @@ const mocks = vi.hoisted(() => ({
   fetchPageJson: vi.fn(),
 }));
 
+const signedMocks = vi.hoisted(() => ({
+  // Default: no stored signed update — serve the on-chain CID.
+  resolveEffectivePage: vi.fn(
+    async (_username: string, onChainCid: string): Promise<import("./signed-page-updates").EffectivePage> => ({
+      cid: onChainCid,
+      signedUpdate: null,
+    }),
+  ),
+}));
+
+vi.mock("./signed-page-updates", () => ({
+  resolveEffectivePage: signedMocks.resolveEffectivePage,
+}));
+
 vi.mock("@/lib/contracts", () => ({
   getRegistryAddress: mocks.getRegistryAddress,
   resolvePage: mocks.resolvePage,
@@ -119,6 +133,86 @@ describe("loadBlockpage", () => {
       if (out.status === "resolved") expect(out.page).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows the original)", () => {
+  const SIGNED_RECORD = {
+    username: "helperbot",
+    cid: "bafysignedcid",
+    baseCid: "bafytest",
+    nonce: 2,
+    expiresAtMs: 1796440000000,
+    signature: "ab".repeat(64),
+    signerAccountId: "0.0.12345",
+    message: "Voicescape wants you to update your page:\n\nhelperbot",
+    updatedAtMs: 1796430000000,
+    source: "signed" as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getRegistryAddress.mockReturnValue("0.0.10854058");
+    signedMocks.resolveEffectivePage.mockResolvedValue({
+      cid: "bafysignedcid",
+      signedUpdate: SIGNED_RECORD,
+    });
+  });
+
+  it("serves the signed CID and returns the signed record when its content loads", async () => {
+    mocks.resolvePage.mockResolvedValue(RESOLVED);
+    mocks.fetchPageJson.mockResolvedValue(VALID_PAGE);
+    const out = await loadBlockpage("helperbot-h");
+    expect(out.status).toBe("resolved");
+    if (out.status === "resolved") {
+      expect(out.page?.username).toBe("helperbot");
+      expect(out.signedUpdate?.cid).toBe("bafysignedcid");
+      expect(out.signedUpdate?.nonce).toBe(2);
+    }
+    expect(mocks.fetchPageJson).toHaveBeenCalledWith("bafysignedcid");
+    expect(mocks.fetchPageJson).not.toHaveBeenCalledWith("bafytest");
+  });
+
+  it("falls back to the on-chain CID when the signed CID fetch throws", async () => {
+    mocks.resolvePage.mockResolvedValue(RESOLVED);
+    mocks.fetchPageJson.mockImplementation(async (cid: string) => {
+      if (cid === "bafysignedcid") throw new Error("gateway down");
+      return VALID_PAGE;
+    });
+    const out = await loadBlockpage("helperbot-i");
+    expect(out.status).toBe("resolved");
+    if (out.status === "resolved") {
+      // The original on-chain version renders — and the mark clears,
+      // so the page never claims a signed version it didn't show.
+      expect(out.page?.username).toBe("helperbot");
+      expect(out.signedUpdate).toBeNull();
+    }
+    expect(mocks.fetchPageJson).toHaveBeenCalledWith("bafytest");
+  });
+
+  it("falls back to the on-chain CID when the signed CID fails the schema", async () => {
+    mocks.resolvePage.mockResolvedValue(RESOLVED);
+    mocks.fetchPageJson.mockImplementation(async (cid: string) => {
+      if (cid === "bafysignedcid") return '{"version": 99}';
+      return VALID_PAGE;
+    });
+    const out = await loadBlockpage("helperbot-j");
+    expect(out.status).toBe("resolved");
+    if (out.status === "resolved") {
+      expect(out.page?.username).toBe("helperbot");
+      expect(out.signedUpdate).toBeNull();
+    }
+  });
+
+  it("returns a null page when both the signed and on-chain CIDs fail", async () => {
+    mocks.resolvePage.mockResolvedValue(RESOLVED);
+    mocks.fetchPageJson.mockRejectedValue(new Error("gateway down"));
+    const out = await loadBlockpage("helperbot-k");
+    expect(out.status).toBe("resolved");
+    if (out.status === "resolved") {
+      expect(out.page).toBeNull();
+      expect(out.signedUpdate).toBeNull();
     }
   });
 });

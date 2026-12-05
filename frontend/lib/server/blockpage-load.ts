@@ -29,6 +29,10 @@ import {
 } from "@/lib/contracts";
 import { fetchPageJson } from "@/lib/ipfs";
 import { isValidPage, type VoicescapePage } from "@/lib/schema";
+import {
+  resolveEffectivePage,
+  type SignedPageUpdateRecord,
+} from "./signed-page-updates";
 
 const FETCH_TIMEOUT_MS = 5000;
 
@@ -39,6 +43,14 @@ export type BlockpageLoad =
       /** Null when the page JSON was slow, unreachable, or invalid — the
        *  caller still gets the on-chain identity core from `resolved`. */
       page: VoicescapePage | null;
+      /**
+       * The signed off-chain update the served page came from, or null
+       * when the on-chain version was served. Set only when the signed
+       * CID's content actually rendered — a fallback to the on-chain
+       * CID clears it, so the mark never claims a signed version the
+       * visitor didn't see.
+       */
+      signedUpdate: SignedPageUpdateRecord | null;
     }
   | { status: "not-registered" }
   | { status: "unavailable" };
@@ -71,21 +83,46 @@ export const loadBlockpage = cache(
     // (UsernameInvalid) — the name is not registered.
     if (!resolved?.ipfsHash) return { status: "not-registered" };
     const remaining = FETCH_TIMEOUT_MS - (Date.now() - started);
-    if (remaining <= 0) return { status: "resolved", resolved, page: null };
-    const page = await Promise.race([
-      (async (): Promise<VoicescapePage | null> => {
-        try {
-          const raw = await fetchPageJson(resolved.ipfsHash);
-          const parsed: unknown = JSON.parse(raw);
-          return isValidPage(parsed) ? parsed : null;
-        } catch {
-          return null;
+    if (remaining <= 0)
+      return { status: "resolved", resolved, page: null, signedUpdate: null };
+    const loaded = await Promise.race([
+      (async (): Promise<{
+        page: VoicescapePage | null;
+        signedUpdate: SignedPageUpdateRecord | null;
+      }> => {
+        // Signed off-chain update: serve the signed CID when one is
+        // stored AND its base CID still equals the on-chain pointer.
+        // FALLBACK (Decision 1): if the signed CID's content is
+        // unavailable — fetch throws, JSON unparseable, schema invalid
+        // — serve the version first published on-chain instead. An
+        // unavailable off-chain copy never leaves the visitor with
+        // nothing while the original is still there. A store failure
+        // reads as no signed update, so this never blocks the render.
+        const { cid: effectiveCid, signedUpdate } = await resolveEffectivePage(
+          username,
+          resolved.ipfsHash,
+        );
+        const fetchOne = async (cid: string): Promise<VoicescapePage | null> => {
+          try {
+            const raw = await fetchPageJson(cid);
+            const parsed: unknown = JSON.parse(raw);
+            return isValidPage(parsed) ? parsed : null;
+          } catch {
+            return null;
+          }
+        };
+        const signed = await fetchOne(effectiveCid);
+        if (signed) return { page: signed, signedUpdate };
+        if (effectiveCid !== resolved.ipfsHash) {
+          const onChain = await fetchOne(resolved.ipfsHash);
+          if (onChain) return { page: onChain, signedUpdate: null };
         }
+        return { page: null, signedUpdate: null };
       })(),
-      new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), remaining),
+      new Promise<{ page: null; signedUpdate: null }>((resolve) =>
+        setTimeout(() => resolve({ page: null, signedUpdate: null }), remaining),
       ),
     ]);
-    return { status: "resolved", resolved, page };
+    return { status: "resolved", resolved, page: loaded.page, signedUpdate: loaded.signedUpdate };
   },
 );
