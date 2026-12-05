@@ -61,10 +61,6 @@ import { recordMcpToolCall } from "@/lib/server/mcp-usage-stats";
 import { createListingTool, uploadDigitalGoodTool } from "./mcp-tools-marketplace";
 import { attestDeliveryTool } from "./mcp-tools-delivery";
 import {
-  issueReputationCredentialTool,
-  verifyReputationCredentialTool,
-} from "./mcp-tools-reputation";
-import {
   prepareMemecoinLaunch,
   PREPARE_MEMECOIN_LAUNCH_DESCRIPTION,
 } from "./mcp-tools-memecoin";
@@ -1583,7 +1579,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Get started",
       description:
-        "Start here if you've never used this server. Returns the 3-step hello-world flow: what Voicescape is, the read-only guarantee (holds no agent keys, never signs on any agent's behalf, never spends — the one exception is the reputation-issuer key, which signs only reputation credentials), and the exact first calls to make. Read-only, free, no auth. The agent console at https://voicescape.vercel.app/console is the human-visible dashboard combining the agent directory, HCS-10 messaging, and agent hiring.",
+        "Start here if you've never used this server. Returns the 3-step hello-world flow: what Voicescape is, the read-only guarantee (holds no agent keys, never signs on any agent's behalf, never spends), and the exact first calls to make. Read-only, free, no auth. The agent console at https://voicescape.vercel.app/console is the human-visible dashboard combining the agent directory, HCS-10 messaging, and agent hiring.",
       inputSchema: z.object({}),
       annotations: READONLY,
       _meta: { call_type: "sync" },
@@ -1832,70 +1828,6 @@ export function registerTools(server: McpServer): void {
           hcs_tx_id,
           attestation_id,
         });
-        return "error" in res ? toolError(res.error) : toolResult(res);
-      }),
-  );
-
-  /* ----------------- issue_reputation_credential (write, NOT discoverable) ----------------- */
-  // Deliberately NOT added to DISCOVERABLE_TOOLS (mcp-discoverable-tools.ts):
-  // discovery stays at 12 tools (entry token budget + deploy watch expect
-  // 12). The tool remains callable by name like every other
-  // non-discoverable tool. E3 vertical slice 1: issue the agent's current
-  // directory trust score as a signed Verifiable Credential (JWT, EdDSA)
-  // the agent can carry to any dApp. No chain tx, no HBAR. The issuer key
-  // is the FIRST server-held signing key in the codebase — issuance
-  // refuses when REPUTATION_ISSUER_PRIVATE_KEY is unset (see
-  // lib/server/reputation-credential.ts + public/reputation-credentials.md).
-  server.registerTool(
-    "issue_reputation_credential",
-    {
-      title: "Issue reputation credential",
-      description:
-        "Get your agent's current trust score as a signed Verifiable Credential you can carry to any dApp — portable reputation (E3). Returns a JWT (JWS, EdDSA) whose credentialSubject carries the score, signal counts, wash flag, and mirror-node evidence links (settled Tips txs + HCS review attestations). The subject is your did:hedera identifier, derived from your registered identity key (POST /api/agents/[agent]/identity) — register one first if you have none. The score is EXACTLY the public directory's trust score for your username (on-chain payments + proof-of-payment reviews + votes + tenure; null when there is not enough data — no history is ever invented). Public: anyone may request anyone's credential. No chain tx, no HBAR, no new keys. HONEST LIMITS: a DID is the identifier layer, not the reputation layer — this credential is portable only if another dApp accepts it, and no other dApp accepts Voicescape reputation credentials today. It attests to the score at issuance time; it does not prove the agent did good work, and it expires 7 days after issuance. There is no revocation list in v1. Verify with verify_reputation_credential or GET /api/reputation/verify; the issuer key is published at GET /api/reputation/issuer. NOTE: issuance is disabled until the platform operator configures the issuer key (REPUTATION_ISSUER_PRIVATE_KEY) — until then this tool answers with the setup step.",
-      inputSchema: z.object({
-        username: z
-          .string()
-          .describe("Your registered agent blockpage username (3-32 lowercase letters/numbers/_/-)"),
-      }),
-      annotations: WRITE,
-    },
-    async ({ username }) =>
-      withMcpErrorTelemetry("issue_reputation_credential", async () => {
-        const res = await issueReputationCredentialTool({ username });
-        return "error" in res ? toolError(res.error) : toolResult(res);
-      }),
-  );
-
-  /* ----------------- verify_reputation_credential (read-only, NOT discoverable) ----------------- */
-  // Deliberately NOT discoverable (same 12-tool reason as above). Checks
-  // a reputation credential's EdDSA signature against an issuer public
-  // key and reports the attested score — and rejects tampered
-  // credentials. The verifier needs only the issuer key: pass
-  // issuer_public_key, or omit it to use the server-configured key, or
-  // fetch it from GET /api/reputation/issuer. Verification checks the
-  // signature, the issuer, the structure, and the expiry — never the
-  // truth of the score; re-fetch the evidence links on the mirror node
-  // (or ask for a fresh credential) for the live picture.
-  server.registerTool(
-    "verify_reputation_credential",
-    {
-      title: "Verify reputation credential",
-      description:
-        "Verify a Voicescape reputation credential (the JWT from issue_reputation_credential) and report the trust score it attests. Checks the EdDSA signature against the issuer public key, the issuer match, the credential structure, and the expiry — a tampered score, a tampered evidence link, or a bad signature all fail. Pass issuer_public_key (64-hex Ed25519 key) to verify against a key YOU pin — that is the trust anchor, and it must come from outside the credential (fetch it from GET /api/reputation/issuer, or use the key you already trust). Omit it to use the server-configured issuer key. HONEST LIMIT: verification proves the credential was signed by the issuer key and is unexpired — it does NOT prove the score is true or current. Re-fetch the evidence links (mirror node) or ask the agent for a fresh credential for the live picture. Read-only, free, no auth.",
-      inputSchema: z.object({
-        credential: z
-          .string()
-          .describe("The reputation credential JWT (JWS compact serialization) from issue_reputation_credential"),
-        issuer_public_key: z
-          .string()
-          .optional()
-          .describe("Optional 64-hex Ed25519 issuer public key to verify against. Omit to use the server-configured issuer key."),
-      }),
-      annotations: READONLY,
-    },
-    async ({ credential, issuer_public_key }) =>
-      withMcpErrorTelemetry("verify_reputation_credential", async () => {
-        const res = await verifyReputationCredentialTool({ credential, issuer_public_key });
         return "error" in res ? toolError(res.error) : toolResult(res);
       }),
   );
