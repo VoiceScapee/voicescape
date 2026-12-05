@@ -948,6 +948,56 @@ function verifyHederaEcdsaSignature(
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Shared Hedera message verification (signed page updates)            */
+/* ------------------------------------------------------------------ */
+/**
+ * Verify a wallet's signature over an arbitrary message against the
+ * account key the mirror node reports for that account. Same crypto as
+ * the sign-in path above (Ed25519, or ECDSA secp256k1 over keccak256 —
+ * the Hedera wallet signMessage convention); the dapp never holds a
+ * private key, it only ever verifies. Returns false on any malformed
+ * input — never throws for verification outcomes.
+ *
+ * Used by signed off-chain page updates: the owner signs the update
+ * message with their own key, and the server checks it here before the
+ * new content is served.
+ */
+export function verifyHederaMessageSignature(args: {
+  message: string;
+  /** Hex signature (no 0x prefix required). */
+  signatureHex: string;
+  /** Raw public key hex from the mirror node. */
+  keyHex: string;
+  /** Mirror-node key `_type`, e.g. "ED25519" or "ECDSA_SECP256K1". */
+  keyType: string;
+}): boolean {
+  const keyType = (args.keyType ?? "").toUpperCase();
+  const isEd25519 = keyType === "ED25519";
+  const isEcdsa = keyType === "ECDSA_SECP256K1" || keyType === "ECDSA";
+  if (!isEd25519 && !isEcdsa) return false;
+  let sigBytes: Uint8Array;
+  let keyBytes: Uint8Array;
+  try {
+    sigBytes = hexToBytes(args.signatureHex);
+    keyBytes = hexToBytes(args.keyHex);
+  } catch {
+    return false;
+  }
+  return isEd25519
+    ? verifyHederaSignature(args.message, sigBytes, keyBytes)
+    : verifyHederaEcdsaSignature(args.message, sigBytes, keyBytes);
+}
+
+/**
+ * Fetch a Hedera account's public key from the mirror node (same
+ * lookup the sign-in path uses). Returns null when the account or its
+ * key cannot be read — callers fail closed on null.
+ */
+export async function fetchHederaAccountKey(accountId: string): Promise<AccountKey | null> {
+  return defaultFetchAccountKey(accountId);
+}
+
 /** One mirror-node record for a transaction-id lookup. */
 interface MirrorLoginTxRecord {
   result?: string;

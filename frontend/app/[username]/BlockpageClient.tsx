@@ -27,6 +27,7 @@ import { isValidPage, type RegistryMeta, type VoicescapePage } from "@/lib/schem
 import { getActiveChain } from "@/lib/chains";
 import { approveTokenSpender, resolvePage, swapTokenForHbar, tipPage } from "@/lib/contracts";
 import { fetchPageJson } from "@/lib/ipfs";
+import { getEffectivePageCid } from "@/lib/signed-page-updates";
 import { friendlyWalletError, getHederaPairing, isStaleConnectionError, isWalletSessionAlive, repairStaleConnection, STALE_CONNECTION_COPY, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useConfirmedTransaction } from "@/hooks/useConfirmedTransaction";
 import { useFundingGoal, TIP_CONFIRMED_EVENT } from "@/hooks/useFundingGoal";
@@ -1594,7 +1595,12 @@ function PublicPageInner({
           return;
         }
         const resolved = await res.json();
-        const json = await fetchPageJson(resolved.ipfsHash);
+        // Signed off-chain update: serve the signed CID when one is
+        // stored AND its base CID still equals the on-chain pointer;
+        // otherwise the on-chain CID. Any failure falls open to the
+        // on-chain CID — a signed update never blocks the page load.
+        const effectiveCid = await getEffectivePageCid(username, resolved.ipfsHash);
+        const json = await fetchPageJson(effectiveCid);
         const parsed: unknown = JSON.parse(json);
         if (!isValidPage(parsed)) throw new Error("Page JSON does not match the schema.");
         const meta: RegistryMeta = {

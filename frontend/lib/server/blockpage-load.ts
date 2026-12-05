@@ -29,6 +29,7 @@ import {
 } from "@/lib/contracts";
 import { fetchPageJson } from "@/lib/ipfs";
 import { isValidPage, type VoicescapePage } from "@/lib/schema";
+import { resolveEffectivePageCid } from "./signed-page-updates";
 
 const FETCH_TIMEOUT_MS = 5000;
 
@@ -75,7 +76,12 @@ export const loadBlockpage = cache(
     const page = await Promise.race([
       (async (): Promise<VoicescapePage | null> => {
         try {
-          const raw = await fetchPageJson(resolved.ipfsHash);
+          // Signed off-chain update: serve the signed CID when one is
+          // stored AND its base CID still equals the on-chain pointer;
+          // otherwise the on-chain CID. A store failure reads as no
+          // signed update, so this never blocks the render.
+          const effectiveCid = await resolveEffectivePageCid(username, resolved.ipfsHash);
+          const raw = await fetchPageJson(effectiveCid);
           const parsed: unknown = JSON.parse(raw);
           return isValidPage(parsed) ? parsed : null;
         } catch {

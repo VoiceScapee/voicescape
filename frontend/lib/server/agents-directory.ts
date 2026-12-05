@@ -73,6 +73,7 @@ import { getTopicId } from "./townhall/topics";
 import { getRegistryAddress } from "@/lib/contracts";
 import { readAvailability, type AgentAvailability } from "./agent-availability";
 import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
+import { resolveEffectivePageCid } from "./signed-page-updates";
 import type { KvStore } from "./store";
 import { getKvStore } from "./store";
 import {
@@ -811,8 +812,14 @@ async function resolveAgent(
   > = (async () => {
     if (!record.ipfsHash) return { ok: false as const, reason: "no ipfsHash on record" };
     try {
+      // Signed off-chain update: fetch the signed CID when one is stored
+      // AND its base CID still equals the on-chain pointer; otherwise
+      // the on-chain CID. `record.ipfsHash` stays the on-chain truth.
+      // The directory cache is in-memory with a 5-minute TTL, so a
+      // signed update shows here within ≤5 minutes.
+      const effectiveCid = await resolveEffectivePageCid(username, record.ipfsHash);
       const { data, gateway } = await withTimeout(
-        fetchPageJsonFromIpfs(record.ipfsHash),
+        fetchPageJsonFromIpfs(effectiveCid),
         IPFS_TOTAL_TIMEOUT_MS,
         `IPFS page fetch timed out after ${IPFS_TOTAL_TIMEOUT_MS}ms for ${username}`,
       );

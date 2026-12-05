@@ -88,6 +88,14 @@ import {
   setVanityName,
 } from "@/lib/identity";
 import { fetchPageJson, pinPageJson } from "@/lib/ipfs";
+import {
+  fetchSignedPageUpdate,
+  signPageUpdateMessage,
+  submitSignedPageUpdate,
+  SignedUpdateSignTimeoutError,
+  SignedUpdateSignUnavailableError,
+} from "@/lib/signed-page-updates";
+import { PAGE_UPDATE_WINDOW_MS } from "@/lib/signed-page-update-message";
 import { postJson } from "@/lib/townhall";
 import {
   createWalletHederaSigner,
@@ -2653,7 +2661,7 @@ function PublishPanel({
   };
   // Builder-simplify (2026-09-28): staged publish progress for the overlay
   // (#4) — pinning -> wallet signature -> on-chain confirmation.
-  const [publishStage, setPublishStage] = useState<"pinning" | "wallet" | "confirming" | null>(null);
+  const [publishStage, setPublishStage] = useState<"pinning" | "signing" | "wallet" | "confirming" | null>(null);
   // Funnel telemetry guard: "publish_started" fires once per mount, consumed
   // inside publish() below. Declared here (before publish) so TS resolves it.
   const publishStartedFired = useRef(false);
@@ -2802,9 +2810,76 @@ function PublishPanel({
       const ipfsHash = await pinPageJson(JSON.stringify(stamped));
       // 2. Register or update on-chain with the connected wallet — one tx
       // registers (or updates) the single chosen name; no second entry.
+      // An UPDATE, though, tries the signed off-chain path first: the
+      // owner signs a message with their own wallet key (free, no gas,
+      // no transaction) and the server verifies it. Only when the wallet
+      // cannot sign messages (notably HashPack's dapp browser, where the
+      // prompt never appears) does it fall back to the on-chain
+      // updatePage, which costs gas. A first-time register always goes
+      // on-chain — a signed update can only point at an existing name.
       const sender = await getTxSender();
       const ownerFlag = ownerType === "agent" ? 1 : 0;
-      const publishName = async (name: string): Promise<string> => {
+      type PublishNameResult =
+        | { kind: "tx"; hash: string }
+        | { kind: "signed"; cid: string; nonce: number };
+      const trySignedPageUpdate = async (
+        name: string,
+        newCid: string,
+        baseCid: string,
+      ): Promise<PublishNameResult | null> => {
+        const pairing = getHederaPairing();
+        if (!pairing || !account) return null;
+        try {
+          setPublishStage("signing");
+          setStatus({
+            kind: "info",
+            text: "Signing the update — free, no gas. Approve the signature in your wallet…",
+          });
+          const summary = await fetchSignedPageUpdate(name);
+          const now = new Date();
+          const fields = {
+            username: name,
+            cid: newCid,
+            baseCid,
+            nonce: summary.nextNonce,
+            issuedAt: now.toISOString(),
+            expiresAt: new Date(now.getTime() + PAGE_UPDATE_WINDOW_MS).toISOString(),
+            uri: window.location.origin,
+          };
+          const { message, signatureHex } = await signPageUpdateMessage({
+            connector: pairing.hc,
+            signerAccountId: account,
+            fields,
+          });
+          const submitted = await submitSignedPageUpdate({
+            ...fields,
+            message,
+            signature: signatureHex,
+          });
+          if (!submitted.ok) {
+            // A server rejection is a real answer (bad signature, stale
+            // base, unverifiable content) — surface it, never silently
+            // charge gas after a confusing failure.
+            throw new Error(submitted.error ?? "The signed update was rejected.");
+          }
+          return { kind: "signed", cid: newCid, nonce: submitted.nonce ?? fields.nonce };
+        } catch (e) {
+          if (
+            e instanceof SignedUpdateSignTimeoutError ||
+            e instanceof SignedUpdateSignUnavailableError
+          ) {
+            // The wallet cannot sign messages — fall back to the on-chain
+            // update, which costs gas.
+            setStatus({
+              kind: "info",
+              text: "Your wallet couldn't sign the free update — updating on-chain instead (costs a little gas)…",
+            });
+            return null;
+          }
+          throw e;
+        }
+      };
+      const publishName = async (name: string): Promise<PublishNameResult> => {
         // Resolve the name on-chain before any wallet signature: the
         // contract reverts a doomed register/update, but the user still
         // pays gas for the revert — so never sign a transaction that
@@ -2828,23 +2903,38 @@ function PublishPanel({
         if (res.status === 404) {
           setStatus({ kind: "info", text: `Registering /${name} on-chain…` });
           walletStepStarted = true;
-          return registerPage(name, ipfsHash, ownerFlag, operator, purposeText, sender);
+          const hash = await registerPage(name, ipfsHash, ownerFlag, operator, purposeText, sender);
+          return { kind: "tx", hash };
         }
         if (!res.ok) {
           throw new Error("Couldn't check the name on-chain — Hedera didn't answer. Try again in a moment.");
         }
         let owner: string | undefined;
+        let baseCid = "";
         try {
-          owner = ((await res.json()) as { owner?: string }).owner;
+          const resolvedData = (await res.json()) as { owner?: string; ipfsHash?: string };
+          owner = resolvedData.owner;
+          baseCid = resolvedData.ipfsHash ?? "";
         } catch {
           throw new Error("Couldn't check the name on-chain — try again in a moment.");
         }
         if (owner) {
           const alias = await fetchAccountEvmAddress(account ?? "").catch(() => null);
           if (account && isSameOnchainOwner(owner, account, alias)) {
+            // Free first: a signed off-chain update when the content
+            // actually changed and the on-chain pointer is known.
+            if (baseCid && baseCid !== ipfsHash) {
+              const signed = await trySignedPageUpdate(name, ipfsHash, baseCid);
+              if (signed) return signed;
+              // Wallet couldn't sign — fall through to the on-chain
+              // update below (the stage flips back to "wallet" so the
+              // overlay copy matches the transaction prompt).
+              setPublishStage("wallet");
+            }
             setStatus({ kind: "info", text: `Updating /${name} on-chain…` });
             walletStepStarted = true;
-            return updatePage(name, ipfsHash, sender);
+            const hash = await updatePage(name, ipfsHash, sender);
+            return { kind: "tx", hash };
           }
         }
         throw new Error(`/${name} is already registered to another wallet — pick another name.`);
@@ -2864,33 +2954,52 @@ function PublishPanel({
             : "Still working — please keep this page open.",
         });
       }, 15000);
-      let hash: string;
+      let result: PublishNameResult;
       try {
         // Wallet step starts here: the prompt fires inside publishName.
         setPublishStage("wallet");
-        hash = await publishName(target);
+        result = await publishName(target);
       } finally {
         clearTimeout(waitingNote);
       }
-      setTxHash(hash);
+      const signed = result.kind === "signed";
+      // A signed update has no transaction hash — the explorer link stays
+      // hidden (it is conditional on txHash) and the liaison confirm
+      // below is skipped (it verifies a mirror-node tx, and there is
+      // none).
+      setTxHash(result.kind === "tx" ? result.hash : null);
       setVanityName(account, target);
-      // KISS: verify the name actually resolves on-chain before redirecting.
+      // KISS: verify the name actually resolves before redirecting.
       // A wallet "success" + blind redirect is what produced the 404s.
+      // Signed updates confirm against the signed-update endpoint
+      // instead of the on-chain resolve — the on-chain pointer does not
+      // move for a signed update.
       setPublishStage("confirming");
-      setStatus({ kind: "info", text: "Confirming on-chain… (waiting for the network)" });
+      setStatus({
+        kind: "info",
+        text: signed ? "Confirming the signed update…" : "Confirming on-chain… (waiting for the network)",
+      });
       let confirmed = false;
       for (let i = 0; i < 10; i++) {
         try {
-          const res = await fetchWithTimeout(
-            `/api/resolve?username=${encodeURIComponent(target)}`,
-            10_000,
-            { cache: "no-store" },
-          );
-          if (res.ok) {
-            const data = (await res.json()) as { ipfsHash?: string };
-            if (data.ipfsHash === ipfsHash) {
+          if (signed) {
+            const summary = await fetchSignedPageUpdate(target);
+            if (summary.found && summary.cid === ipfsHash) {
               confirmed = true;
               break;
+            }
+          } else {
+            const res = await fetchWithTimeout(
+              `/api/resolve?username=${encodeURIComponent(target)}`,
+              10_000,
+              { cache: "no-store" },
+            );
+            if (res.ok) {
+              const data = (await res.json()) as { ipfsHash?: string };
+              if (data.ipfsHash === ipfsHash) {
+                confirmed = true;
+                break;
+              }
             }
           }
         } catch {
@@ -2898,7 +3007,7 @@ function PublishPanel({
         }
         await new Promise((r) => setTimeout(r, 3000));
       }
-      setStatus({ kind: "ok", text: "Published!" });
+      setStatus({ kind: "ok", text: signed ? "Published — updated free, no gas." : "Published!" });
       // Funnel telemetry: a blockpage was published. Aggregate counter
       // only — recordConversionEvent never throws and never affects publish.
       recordConversionEvent("page_published");
@@ -2908,15 +3017,18 @@ function PublishPanel({
       // the publish with the server so the draft is deleted (the liaison
       // keeps no copy) and the completion is recorded. Best-effort — the
       // page is already live; a missed confirm just leaves the draft to
-      // expire via TTL.
-      if (liaisonAssisted) {
+      // expire via TTL. SKIPPED for signed updates: the confirm handler
+      // verifies a mirror-node tx, and a signed update has none (known
+      // gap — a signed publish leaves the liaison draft to expire via
+      // TTL instead of being deleted at once).
+      if (liaisonAssisted && !signed) {
         try {
           const t = token();
           if (t) {
             const cr = await fetchWithTimeout("/api/liaison/publish-confirm", 10_000, {
               method: "POST",
               headers: { "content-type": "application/json", "x-vs-session": t },
-              body: JSON.stringify({ username: target, txHash: hash }),
+              body: JSON.stringify({ username: target, txHash: result.kind === "tx" ? result.hash : "" }),
             });
             // Durable congratulations (browser lane): the server's
             // celebration flag can be lost before the user returns (the
@@ -2991,7 +3103,9 @@ function PublishPanel({
         setPendingPage(target);
         setStatus({
           kind: "ok",
-          text: `Transaction sent (${hash.slice(0, 10)}…).`,
+          text: signed
+            ? "Update signed — the page may take a moment to show the new content."
+            : `Transaction sent (${result.kind === "tx" ? result.hash.slice(0, 10) : ""}…).`,
         });
       }
     } catch (e) {
@@ -3021,16 +3135,20 @@ function PublishPanel({
             <div className="vb-publish-overlay-title">
               {publishStage === "pinning"
                 ? "Saving your page…"
-                : publishStage === "wallet"
-                  ? "Approve in your wallet…"
-                  : "Confirming on-chain…"}
+                : publishStage === "signing"
+                  ? "Signing the update…"
+                  : publishStage === "wallet"
+                    ? "Approve in your wallet…"
+                    : "Confirming on-chain…"}
             </div>
             <p className="vb-publish-overlay-sub">
               {publishStage === "pinning"
                 ? "Storing your blockpage on IPFS — keep this tab open."
-                : publishStage === "wallet"
-                  ? "Check your wallet app and approve the transaction."
-                  : "Waiting for Hedera to confirm — usually under a minute."}
+                : publishStage === "signing"
+                  ? "Approve the signature in your wallet — it's free, no gas, no transaction."
+                  : publishStage === "wallet"
+                    ? "Check your wallet app and approve the transaction."
+                    : "Waiting for Hedera to confirm — usually under a minute."}
             </p>
           </div>
         </div>
