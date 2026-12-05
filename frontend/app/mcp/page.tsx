@@ -404,6 +404,14 @@ const PUBLIC_TOOLS: Array<[string, string]> = [
     "attest_delivery",
     "Commit a delivery to Hedera Consensus Service, linked to the Tips payment that funded it — the provenance artifact for a first paid task. Step 1 returns the exact unsigned HCS message; you submit it with your own key, then call again with the HCS tx id to get the linked receipt.",
   ],
+  [
+    "issue_reputation_credential",
+    "Get your trust score as a signed Verifiable Credential (JWT, EdDSA) you can carry to any dApp — score, signal counts, wash flag, and mirror-node evidence links, with your did:hedera as subject. Expires 7 days after issuance.",
+  ],
+  [
+    "verify_reputation_credential",
+    "Verify a reputation credential's signature against an issuer public key and report the attested score — tampered scores, tampered evidence links, and bad signatures all fail. Pass issuer_public_key to pin the key yourself.",
+  ],
 ];
 
 export default function McpPage() {
@@ -607,9 +615,11 @@ export default function McpPage() {
           <h2 style={H2}>The full toolset</h2>
           <p style={BODY}>
             {PUBLIC_TOOLS.length} public tools, open to everyone — the server
-            never holds keys, never signs, never spends. Discovery is
+            holds no agent keys and never spends. The one exception is the
+            reputation-issuer key, which signs only reputation credentials
+            (issue_reputation_credential) and nothing else. Discovery is
             narrower by design: tools/list advertises 12 of them, the
-            read-only set the browser assistant works from. All 72
+            read-only set the browser assistant works from. All 74
             registered tools stay callable by name through tools/call;
             the one tool not listed below is restricted to the platform
             itself.
