@@ -7,7 +7,7 @@
  * The 11 read-only tools are the entry's declared MCP set
  * (frontend/public/agent-mcp.json, mirrored in the hocon's front-agent
  * tools list): the nsdeploy runtime hands every listed tool's schema to
- * the LLM, and the full 70-tool list is 24,071 tokens — 3x Groq's free
+ * the LLM, and the full tool list is 24,071+ tokens — 3x Groq's free
  * tier 8,000 TPM cap, which every free Groq chat model shares (2026-11-21).
  * Listing only these keeps the first LLM call ~5k tokens.
  *
@@ -21,7 +21,7 @@
  * 12 tools (the entry token budget + the deploy watch expect 12); the
  * tool remains callable by name like every other non-discoverable tool.
  *
- * tools/call is NOT filtered — all 71 tools remain callable by name, so
+ * tools/call is NOT filtered — all 72 tools remain callable by name, so
  * the funnel's by-name calls and existing clients keep working. Only
  * discovery shrinks.
  */
