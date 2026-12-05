@@ -44,12 +44,24 @@ describe("GET /api/pages/:username/signed-update", () => {
       baseCid: "bafyonchaincid1",
       nonce: 3,
       updatedAtMs: 1796440000000,
+      expiresAtMs: 1796440900000,
+      signerAccountId: "0.0.12345",
+      signature: "ab".repeat(64),
+      message: "Voicescape wants you to update your page:\n\ndanny",
       source: "signed",
     });
     const res = await GET(req("http://localhost/api/pages/danny/signed-update"), ctx);
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toMatchObject({ found: true, cid: "bafynewcid123", nonce: 3, nextNonce: 4 });
+    // Verification fields: a visitor can check the signature
+    // themselves against the owner's public key — the mark's point.
+    expect(body).toMatchObject({
+      signerAccountId: "0.0.12345",
+      signature: "ab".repeat(64),
+      message: "Voicescape wants you to update your page:\n\ndanny",
+      expiresAtMs: 1796440900000,
+    });
   });
 
   it("returns 404 for a bad username", async () => {

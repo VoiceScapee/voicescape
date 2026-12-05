@@ -55,6 +55,14 @@ export async function GET(
     updatedAtMs: record.updatedAtMs,
     nextNonce: record.nonce + 1,
     source: "signed" as const,
+    // Verification fields — public data, and the point of the mark: a
+    // visitor can take the message + signature + the owner's public key
+    // (mirror node) and confirm the owner signed this content
+    // themselves, without trusting the dapp's word for it.
+    signerAccountId: record.signerAccountId,
+    signature: record.signature,
+    message: record.message,
+    expiresAtMs: record.expiresAtMs,
   });
 }
 

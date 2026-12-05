@@ -817,21 +817,44 @@ async function resolveAgent(
       // the on-chain CID. `record.ipfsHash` stays the on-chain truth.
       // The directory cache is in-memory with a 5-minute TTL, so a
       // signed update shows here within ≤5 minutes.
+      // FALLBACK (Decision 1): if the signed CID's content is
+      // unavailable — fetch throws or the JSON fails the schema — fetch
+      // the version first published on-chain instead. An unavailable
+      // off-chain copy never drops a live agent from the directory
+      // while the original is still there. Both attempts share one
+      // timeout so the per-entry budget never doubles. Schema parity
+      // with the render path (blockpage-load.ts): a page whose JSON
+      // fails isValidPage is treated as a failed fetch, not mined for
+      // capabilities/services — the entry is kept and flagged
+      // (page_fetch_failed) so malformed JSON can never inject
+      // directory data (audit L9, 2026-12-03).
       const effectiveCid = await resolveEffectivePageCid(username, record.ipfsHash);
+      const fetchValid = async (cid: string) => {
+        try {
+          const fetched = await fetchPageJsonFromIpfs(cid);
+          if (!isValidPage(fetched.data)) {
+            return { ok: false as const, reason: "page JSON failed isValidPage schema validation" };
+          }
+          return { ok: true as const, fetched };
+        } catch (e) {
+          return { ok: false as const, reason: e instanceof Error ? e.message : String(e) };
+        }
+      };
+      const combined = (async () => {
+        const signed = await fetchValid(effectiveCid);
+        if (signed.ok) return signed.fetched;
+        if (effectiveCid !== record.ipfsHash) {
+          const onChain = await fetchValid(record.ipfsHash);
+          if (onChain.ok) return onChain.fetched;
+          throw new Error(onChain.reason);
+        }
+        throw new Error(signed.reason);
+      })();
       const { data, gateway } = await withTimeout(
-        fetchPageJsonFromIpfs(effectiveCid),
+        combined,
         IPFS_TOTAL_TIMEOUT_MS,
         `IPFS page fetch timed out after ${IPFS_TOTAL_TIMEOUT_MS}ms for ${username}`,
       );
-      // Schema parity with the render path (blockpage-load.ts): a page
-      // whose JSON fails isValidPage is treated as a failed fetch, not
-      // mined for capabilities/services. The entry is kept and flagged
-      // (page_fetch_failed) — the same per-entry degradation as a fetch
-      // failure — so malformed JSON can never inject directory data
-      // (audit L9, 2026-12-03).
-      if (!isValidPage(data)) {
-        return { ok: false as const, reason: "page JSON failed isValidPage schema validation" };
-      }
       return { ok: true as const, data, gateway };
     } catch (e) {
       return { ok: false as const, reason: e instanceof Error ? e.message : String(e) };

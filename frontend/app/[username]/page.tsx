@@ -80,7 +80,30 @@ export default async function BlockpagePage({
   return (
     <BlockpageClient
       username={username}
-      initialPage={{ page: data.page, meta }}
+      initialPage={{
+        page: data.page,
+        meta,
+        // The signed off-chain update the served page came from, or
+        // null when the on-chain version was served — drives the
+        // visitor-facing mark. The record is already public
+        // verification data (message + signature), never a key.
+        signedUpdate: data.signedUpdate
+          ? {
+              found: true as const,
+              username: data.signedUpdate.username,
+              cid: data.signedUpdate.cid,
+              baseCid: data.signedUpdate.baseCid,
+              nonce: data.signedUpdate.nonce,
+              updatedAtMs: data.signedUpdate.updatedAtMs,
+              nextNonce: data.signedUpdate.nonce + 1,
+              source: "signed" as const,
+              signerAccountId: data.signedUpdate.signerAccountId,
+              signature: data.signedUpdate.signature,
+              message: data.signedUpdate.message,
+              expiresAtMs: data.signedUpdate.expiresAtMs,
+            }
+          : null,
+      }}
       initialEarnings={initialEarnings}
     />
   );

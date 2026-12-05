@@ -222,6 +222,35 @@ export async function getNextPageUpdateNonce(
   return (record?.nonce ?? 0) + 1;
 }
 
+export interface EffectivePage {
+  /** The CID readers should serve. */
+  cid: string;
+  /**
+   * The signed update the served CID came from, or null when the
+   * on-chain CID is served. Set only while the record's base CID still
+   * equals the on-chain CID — a stale record never counts as signed.
+   */
+  signedUpdate: SignedPageUpdateRecord | null;
+}
+
+/**
+ * The CID readers should serve for a username, plus the signed record
+ * it came from (for the visitor-facing mark): the signed CID when a
+ * stored signed update exists AND its base CID still equals the
+ * on-chain CID, otherwise the on-chain CID with no record. The
+ * base-CID check is what retires a signed update after a later
+ * on-chain updatePage — no timestamps, no race.
+ */
+export async function resolveEffectivePage(
+  username: string,
+  onChainCid: string,
+  deps: SignedPageUpdateDeps = {},
+): Promise<EffectivePage> {
+  const record = await getSignedPageUpdate(username, deps);
+  if (record && record.baseCid === onChainCid) return { cid: record.cid, signedUpdate: record };
+  return { cid: onChainCid, signedUpdate: null };
+}
+
 /**
  * The CID readers should serve for a username: the signed CID when a
  * stored signed update exists AND its base CID still equals the on-chain
@@ -234,9 +263,8 @@ export async function resolveEffectivePageCid(
   onChainCid: string,
   deps: SignedPageUpdateDeps = {},
 ): Promise<string> {
-  const record = await getSignedPageUpdate(username, deps);
-  if (record && record.baseCid === onChainCid) return record.cid;
-  return onChainCid;
+  const { cid } = await resolveEffectivePage(username, onChainCid, deps);
+  return cid;
 }
 
 export interface SubmitSignedPageUpdateInput {

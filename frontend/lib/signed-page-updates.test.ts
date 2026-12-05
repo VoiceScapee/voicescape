@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   bytesToHex,
   decodeSignatureMap,
+  getEffectivePage,
   SignedUpdateSignTimeoutError,
   SignedUpdateSignUnavailableError,
   signPageUpdateMessage,
@@ -120,5 +121,63 @@ describe("signPageUpdateMessage", () => {
     await expect(
       signPageUpdateMessage({ connector: connector as never, signerAccountId: "0.0.12345", fields }),
     ).rejects.toThrow("user rejected");
+  });
+});
+
+describe("getEffectivePage", () => {
+  const SUMMARY = {
+    found: true,
+    username: "danny",
+    cid: "bafynewcid123",
+    baseCid: "bafyonchaincid1",
+    nonce: 3,
+    updatedAtMs: 1796440000000,
+    nextNonce: 4,
+    source: "signed" as const,
+    signerAccountId: "0.0.12345",
+    signature: "ab".repeat(64),
+    message: "Voicescape wants you to update your page:\n\ndanny",
+  };
+
+  function stubFetch(body: unknown, ok = true) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok, json: async () => body }) as never),
+    );
+  }
+
+  it("returns the signed CID and the summary when the base CID matches", async () => {
+    stubFetch(SUMMARY);
+    const out = await getEffectivePage("danny", "bafyonchaincid1");
+    expect(out.cid).toBe("bafynewcid123");
+    expect(out.signedUpdate?.nonce).toBe(3);
+    expect(out.signedUpdate?.signerAccountId).toBe("0.0.12345");
+    vi.unstubAllGlobals();
+  });
+
+  it("returns the on-chain CID with no record when the base CID moved", async () => {
+    stubFetch(SUMMARY);
+    const out = await getEffectivePage("danny", "bafyonchaincid2");
+    expect(out.cid).toBe("bafyonchaincid2");
+    expect(out.signedUpdate).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("falls open to the on-chain CID when the record fetch throws", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("network down");
+    }));
+    const out = await getEffectivePage("danny", "bafyonchaincid1");
+    expect(out.cid).toBe("bafyonchaincid1");
+    expect(out.signedUpdate).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("returns the on-chain CID with no record when no update exists", async () => {
+    stubFetch({ found: false, nextNonce: 1 }, false);
+    const out = await getEffectivePage("danny", "bafyonchaincid1");
+    expect(out.cid).toBe("bafyonchaincid1");
+    expect(out.signedUpdate).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

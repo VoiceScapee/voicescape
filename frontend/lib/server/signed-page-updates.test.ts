@@ -8,6 +8,7 @@ import {
 import {
   getNextPageUpdateNonce,
   getSignedPageUpdate,
+  resolveEffectivePage,
   resolveEffectivePageCid,
   submitSignedPageUpdate,
   type SignedPageUpdateDeps,
@@ -266,5 +267,25 @@ describe("read path", () => {
     await f.deps.store!.set("signed-page-update:danny", "not json", 60_000);
     expect(await getSignedPageUpdate("danny", f.deps)).toBeNull();
     expect(await resolveEffectivePageCid("danny", ON_CHAIN_CID, f.deps)).toBe(ON_CHAIN_CID);
+  });
+
+  it("resolveEffectivePage returns the record while the base CID matches", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(true);
+    const eff = await resolveEffectivePage("danny", ON_CHAIN_CID, f.deps);
+    expect(eff.cid).toBe(NEW_CID);
+    expect(eff.signedUpdate?.cid).toBe(NEW_CID);
+    expect(eff.signedUpdate?.nonce).toBe(1);
+    expect(eff.signedUpdate?.signerAccountId).toBe(f.ownerAccount);
+  });
+
+  it("resolveEffectivePage returns no record once the base CID moved on-chain", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(true);
+    const eff = await resolveEffectivePage("danny", "bafyonchaincid2", f.deps);
+    expect(eff.cid).toBe("bafyonchaincid2");
+    expect(eff.signedUpdate).toBeNull();
   });
 });

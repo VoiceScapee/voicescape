@@ -219,6 +219,13 @@ export interface SignedUpdateSummary {
   updatedAtMs?: number;
   nextNonce: number;
   source?: "signed";
+  /** Owner account id (0.0.x) whose key verified the signature. */
+  signerAccountId?: string;
+  /** Lowercase hex signature, no 0x prefix. */
+  signature?: string;
+  /** Exact message text that was signed. */
+  message?: string;
+  expiresAtMs?: number;
 }
 
 export async function fetchSignedPageUpdate(username: string): Promise<SignedUpdateSummary> {
@@ -280,6 +287,29 @@ export async function submitSignedPageUpdate(
 }
 
 /**
+ * The CID readers should serve, plus the signed update it came from
+ * (for the visitor-facing mark): the signed CID when a stored signed
+ * update exists AND its base CID still equals the on-chain CID,
+ * otherwise the on-chain CID with no record. Any fetch failure falls
+ * OPEN to the on-chain CID — a signed update is an optimisation,
+ * never a load blocker.
+ */
+export async function getEffectivePage(
+  username: string,
+  onChainCid: string,
+): Promise<{ cid: string; signedUpdate: SignedUpdateSummary | null }> {
+  try {
+    const summary = await fetchSignedPageUpdate(username);
+    if (summary.found && summary.cid && summary.baseCid === onChainCid) {
+      return { cid: summary.cid, signedUpdate: summary };
+    }
+  } catch {
+    // Fall through to the on-chain CID.
+  }
+  return { cid: onChainCid, signedUpdate: null };
+}
+
+/**
  * The CID readers should serve: the signed CID when a stored signed
  * update exists AND its base CID still equals the on-chain CID,
  * otherwise the on-chain CID. Any fetch failure falls OPEN to the
@@ -290,11 +320,6 @@ export async function getEffectivePageCid(
   username: string,
   onChainCid: string,
 ): Promise<string> {
-  try {
-    const summary = await fetchSignedPageUpdate(username);
-    if (summary.found && summary.cid && summary.baseCid === onChainCid) return summary.cid;
-  } catch {
-    // Fall through to the on-chain CID.
-  }
-  return onChainCid;
+  const { cid } = await getEffectivePage(username, onChainCid);
+  return cid;
 }

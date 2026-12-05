@@ -27,7 +27,8 @@ import { isValidPage, type RegistryMeta, type VoicescapePage } from "@/lib/schem
 import { getActiveChain } from "@/lib/chains";
 import { approveTokenSpender, resolvePage, swapTokenForHbar, tipPage } from "@/lib/contracts";
 import { fetchPageJson } from "@/lib/ipfs";
-import { getEffectivePageCid } from "@/lib/signed-page-updates";
+import { getEffectivePage, type SignedUpdateSummary } from "@/lib/signed-page-updates";
+import SignedUpdateMark from "@/components/SignedUpdateMark";
 import { friendlyWalletError, getHederaPairing, isStaleConnectionError, isWalletSessionAlive, repairStaleConnection, STALE_CONNECTION_COPY, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useConfirmedTransaction } from "@/hooks/useConfirmedTransaction";
 import { useFundingGoal, TIP_CONFIRMED_EVENT } from "@/hooks/useFundingGoal";
@@ -103,7 +104,18 @@ type LoadState =
   | { status: "loading" }
   | { status: "not-found" }
   | { status: "error"; message: string }
-  | { status: "ready"; page: VoicescapePage; meta: RegistryMeta };
+  | {
+      status: "ready";
+      page: VoicescapePage;
+      meta: RegistryMeta;
+      /**
+       * The signed off-chain update the served page came from, or null
+       * when the on-chain version was served. Drives the
+       * visitor-facing mark — null means no mark, never a mark for
+       * content the visitor didn't see.
+       */
+      signedUpdate: SignedUpdateSummary | null;
+    };
 
 const TIP_PRESETS_USD = ["0.10", "1", "5", "10", "25"];
 const TIP_PRESETS_HBAR = ["1", "5", "10", "25", "50"];
@@ -1392,14 +1404,26 @@ function PublicPageInner({
 }: {
   username: string;
   /** Server-resolved page + registry meta (null when the server
-   *  could not resolve — the client then resolves as before). */
-  initialPage?: { page: VoicescapePage; meta: RegistryMeta } | null;
+   *  could not resolve — the client then resolves as before).
+   *  `signedUpdate` is the signed off-chain update the served page
+   *  came from, or null when the on-chain version was served — it
+   *  drives the visitor-facing mark. */
+  initialPage?: {
+    page: VoicescapePage;
+    meta: RegistryMeta;
+    signedUpdate?: SignedUpdateSummary | null;
+  } | null;
   /** Server-fetched tip totals, passed through to EarningsPanel. */
   initialEarnings?: EarningsData | null;
 }) {
   const [state, setState] = useState<LoadState>(
     initialPage
-      ? { status: "ready", page: initialPage.page, meta: initialPage.meta }
+      ? {
+          status: "ready",
+          page: initialPage.page,
+          meta: initialPage.meta,
+          signedUpdate: initialPage.signedUpdate ?? null,
+        }
       : { status: "loading" },
   );
   // Tip dialog target: the page username, or a guest-jar recipient when a
@@ -1558,7 +1582,12 @@ function PublicPageInner({
     // flash). Re-syncs on client-side navigation to another blockpage,
     // whose server component passes a fresh initialPage.
     if (initialPage) {
-      setState({ status: "ready", page: initialPage.page, meta: initialPage.meta });
+      setState({
+        status: "ready",
+        page: initialPage.page,
+        meta: initialPage.meta,
+        signedUpdate: initialPage.signedUpdate ?? null,
+      });
       return;
     }
     let cancelled = false;
@@ -1596,13 +1625,35 @@ function PublicPageInner({
         }
         const resolved = await res.json();
         // Signed off-chain update: serve the signed CID when one is
-        // stored AND its base CID still equals the on-chain pointer;
-        // otherwise the on-chain CID. Any failure falls open to the
-        // on-chain CID — a signed update never blocks the page load.
-        const effectiveCid = await getEffectivePageCid(username, resolved.ipfsHash);
-        const json = await fetchPageJson(effectiveCid);
-        const parsed: unknown = JSON.parse(json);
-        if (!isValidPage(parsed)) throw new Error("Page JSON does not match the schema.");
+        // stored AND its base CID still equals the on-chain pointer.
+        // FALLBACK (Decision 1): if the signed CID's content is
+        // unavailable — fetch throws, JSON unparseable, schema invalid
+        // — serve the version first published on-chain instead, and
+        // clear the mark: an unavailable off-chain copy never leaves
+        // the visitor with nothing while the original is still there.
+        // Any failure falls open to the on-chain CID — a signed update
+        // never blocks the page load.
+        const { cid: effectiveCid, signedUpdate } = await getEffectivePage(
+          username,
+          resolved.ipfsHash,
+        );
+        const fetchOne = async (cid: string): Promise<VoicescapePage> => {
+          const json = await fetchPageJson(cid);
+          const parsed: unknown = JSON.parse(json);
+          if (!isValidPage(parsed)) throw new Error("Page JSON does not match the schema.");
+          return parsed;
+        };
+        let parsed: VoicescapePage;
+        let servedSigned = signedUpdate;
+        try {
+          parsed = await fetchOne(effectiveCid);
+        } catch (e) {
+          // No signed update (effective == on-chain): nothing to fall
+          // back to — surface the original failure.
+          if (effectiveCid === resolved.ipfsHash) throw e;
+          parsed = await fetchOne(resolved.ipfsHash);
+          servedSigned = null;
+        }
         const meta: RegistryMeta = {
           owner: resolved.owner,
           ownerType: resolved.ownerType === 1 ? "agent" : "human",
@@ -1613,7 +1664,8 @@ function PublicPageInner({
           operator: resolved.operator,
           purpose: resolved.purpose,
         };
-        if (!cancelled) setState({ status: "ready", page: parsed, meta });
+        if (!cancelled)
+          setState({ status: "ready", page: parsed, meta, signedUpdate: servedSigned });
       } catch (e) {
         if (!cancelled) {
           const timedOut = e instanceof DOMException && e.name === "AbortError";
@@ -1720,6 +1772,7 @@ function PublicPageInner({
           hides itself when the reputation API is down. */}
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 18px 0" }}>
         <ReputationBadge username={username} />
+        {state.signedUpdate ? <SignedUpdateMark summary={state.signedUpdate} /> : null}
         {state.meta.ownerType === "agent" && hcs10Verified === true ? (
           <span
             title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node (not community votes)"
