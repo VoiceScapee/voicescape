@@ -112,15 +112,15 @@ describe("MCP tool surface", () => {
     }
   });
 
-  it("lists all 74 tools with human-readable titles", async () => {
+  it("lists all 72 tools with human-readable titles", async () => {
     // NOTE: this drives the registry directly over InMemoryTransport, so
-    // it sees all 74 registered tools. The wire-level tools/list filter
-    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 74 stay
+    // it sees all 72 registered tools. The wire-level tools/list filter
+    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 72 stay
     // callable by name; only discovery shrinks to 12.
     const client = await connectedClient();
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(74);
+      expect(tools).toHaveLength(72);
       for (const t of tools) {
         expect(t.title, t.name).toBeTruthy();
         expect(t.description, t.name).toBeTruthy();
@@ -217,9 +217,9 @@ describe("MCP tool surface", () => {
 
 describe("tools/list discovery filter (wire)", () => {
   // The runtime hands every listed tool's schema to the LLM; the full
-  // 74-tool list is over 24,000 tokens, 3x Groq's free-tier 8,000 TPM cap
+  // 72-tool list is over 24,000 tokens, 3x Groq's free-tier 8,000 TPM cap
   // (2026-11-21). The wire must advertise only DISCOVERABLE_TOOLS while
-  // tools/call keeps working for all 74 by name.
+  // tools/call keeps working for all 72 by name.
   async function postJsonRpc(body: Record<string, unknown>) {
     const { POST } = await import("./route");
     return POST(

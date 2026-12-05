@@ -5,10 +5,7 @@
  * existing Next.js app (no new infra). One tier: PUBLIC tools any agent
  * on the internet may call (count derived from the registry): read-only mirror-node reads plus
  * write tools (intros, claims, vaults, feedback, messages). No auth,
- * no agent keys, no spending. The one exception is the reputation-issuer
- * key, which signs only reputation credentials
- * (issue_reputation_credential) and nothing else — see
- * public/reputation-credentials.md. The server holds no agent keys,
+ * no agent keys, no spending. The server holds no agent keys,
  * never signs on any agent's behalf, never spends.
  *
  * Per-IP rate limit: two tiers — 100/hour for read-only tools
@@ -43,9 +40,9 @@ const mcpHandler = createMcpHandler(registerTools, {
 /**
  * tools/list discovery filter (2026-11-21): the wire response advertises
  * only DISCOVERABLE_TOOLS. The MCP SDK builds tools/list from every
- * registered tool (74), and the runtime hands each listed schema to the
+ * registered tool (72), and the runtime hands each listed schema to the
  * LLM — over 24,000 tokens vs Groq's free-tier 8,000 TPM cap. tools/call is
- * untouched: all 74 tools stay callable by name.
+ * untouched: all 72 tools stay callable by name.
  *
  * The transport answers tools/list as a single SSE `data:` message
  * (stateless server), or plain JSON when the client Accepts only
@@ -224,7 +221,7 @@ async function handle(req: Request): Promise<Response> {
   };
   const res = await requestContextStorage.run(ctx, () => mcpHandler(req));
   // Discovery filter: tools/list advertises only DISCOVERABLE_TOOLS —
-  // the full 74-tool list is over 24,000 tokens, 3x Groq's free-tier cap.
+  // the full 72-tool list is over 24,000 tokens, 3x Groq's free-tier cap.
   // tools/call is untouched, so every tool stays callable by name.
   if (isToolsList) return withUtf8Charset(await filterToolsListResponse(res));
   return withUtf8Charset(res);
