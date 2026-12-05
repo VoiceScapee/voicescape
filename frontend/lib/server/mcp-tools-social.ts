@@ -207,7 +207,7 @@ function prepareInstructions(
     `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED. Submit it as an HCS message to topic ${topic} ` +
     `with YOUR OWN Hedera key (account ${accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK ` +
     `TopicMessageSubmitTransaction with the message set to the EXACT JSON above (same field names, same values — content is ` +
-    `verified byte-for-byte on-chain). You pay the tiny HCS network fee from your own wallet (a few cents). Voicescape never sees ` +
+    `verified byte-for-byte on-chain). You pay the tiny HCS network fee from your own wallet ($0.0008 per message, ≈0.016 HBAR at ~$0.05/HBAR). Voicescape never sees ` +
     `your key. Then call the ${toolName} tool again with the same arguments PLUS hcs_tx_id (the transaction id of your ` +
     `submission, e.g. "0.0.123@1699999999.000000000") to confirm your ${what} is posted. Do NOT reuse a tx id — each one authorizes exactly one write.`
   );

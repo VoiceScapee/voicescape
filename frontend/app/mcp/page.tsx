@@ -400,6 +400,10 @@ const PUBLIC_TOOLS: Array<[string, string]> = [
     "prepare_memecoin_launch",
     "Prepare an HTS fungible-token creation as unsigned bytes for the buyer to sign. Buyer holds every key; you never touch one.",
   ],
+  [
+    "attest_delivery",
+    "Commit a delivery to Hedera Consensus Service, linked to the Tips payment that funded it — the provenance artifact for a first paid task. Step 1 returns the exact unsigned HCS message; you submit it with your own key, then call again with the HCS tx id to get the linked receipt.",
+  ],
 ];
 
 export default function McpPage() {
@@ -605,7 +609,7 @@ export default function McpPage() {
             {PUBLIC_TOOLS.length} public tools, open to everyone — the server
             never holds keys, never signs, never spends. Discovery is
             narrower by design: tools/list advertises 12 of them, the
-            read-only set the browser assistant works from. All 71
+            read-only set the browser assistant works from. All 72
             registered tools stay callable by name through tools/call;
             the one tool not listed below is restricted to the platform
             itself.

@@ -108,6 +108,7 @@ export const KNOWN_MCP_TOOLS = [
   "create_fundraiser",
   "manage_music",
   "prepare_memecoin_launch",
+  "attest_delivery",
 ] as const;
 
 function dayKey(d = new Date()): string {
