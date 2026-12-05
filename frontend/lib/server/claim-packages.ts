@@ -113,14 +113,75 @@ export async function stashClaimPackage(
     throw new Error("stashClaimPackage: bad claim code");
   }
   const mode = input.mode === "self" ? "self" : "sovereign";
+  // Over-long user input is REJECTED here, never silently truncated:
+  // the caller must shorten the exact value and retry. Every error names
+  // the limit and the actual length.
+  const displayNameRaw = (input.displayName ?? "").trim();
+  if (displayNameRaw.length > 60) {
+    throw new Error(`stashClaimPackage: displayName too long (${displayNameRaw.length} chars, max 60)`);
+  }
+  const capabilities = (input.capabilities ?? [])
+    .filter((c) => typeof c === "string" && c.trim() !== "")
+    .map((c) => c.trim());
+  for (const c of capabilities) {
+    if (c.length > 40) {
+      throw new Error(
+        `stashClaimPackage: capability "${c.slice(0, 40)}…" too long (${c.length} chars, max 40)`,
+      );
+    }
+  }
+  if (capabilities.length > 20) {
+    throw new Error(`stashClaimPackage: too many capabilities (${capabilities.length}, max 20)`);
+  }
+  if (input.theme && typeof input.theme === "object") {
+    for (const k of ["background", "foreground", "accent", "fontFamily"] as const) {
+      const v = input.theme[k];
+      if (typeof v === "string" && v.length > 120) {
+        throw new Error(`stashClaimPackage: theme.${k} too long (${v.length} chars, max 120)`);
+      }
+    }
+  }
+  const socials = Array.isArray(input.socials)
+    ? input.socials.filter((s) => s && typeof s.platform === "string" && typeof s.url === "string")
+    : null;
+  if (socials && socials.length > 12) {
+    throw new Error(`stashClaimPackage: too many socials (${socials.length}, max 12)`);
+  }
+  if (socials) {
+    for (const s of socials) {
+      if (s.platform.length > 40) {
+        throw new Error(
+          `stashClaimPackage: social platform "${s.platform.slice(0, 40)}…" too long (${s.platform.length} chars, max 40)`,
+        );
+      }
+      if (s.url.length > 500) {
+        throw new Error(`stashClaimPackage: social url too long (${s.url.length} chars, max 500)`);
+      }
+    }
+  }
+  const links = Array.isArray(input.links)
+    ? input.links.filter((l) => l && typeof l.label === "string" && typeof l.url === "string")
+    : null;
+  if (links && links.length > 12) {
+    throw new Error(`stashClaimPackage: too many links (${links.length}, max 12)`);
+  }
+  if (links) {
+    for (const l of links) {
+      if (l.label.length > 40) {
+        throw new Error(
+          `stashClaimPackage: link label "${l.label.slice(0, 40)}…" too long (${l.label.length} chars, max 40)`,
+        );
+      }
+      if (l.url.length > 500) {
+        throw new Error(`stashClaimPackage: link url too long (${l.url.length} chars, max 500)`);
+      }
+    }
+  }
   const record: ClaimPackageRecord = {
     username,
     purpose,
-    displayName: (input.displayName ?? "").trim().slice(0, 60) || username,
-    capabilities: (input.capabilities ?? [])
-      .filter((c) => typeof c === "string" && c.trim() !== "")
-      .map((c) => c.trim().slice(0, 40))
-      .slice(0, 20),
+    displayName: displayNameRaw || username,
+    capabilities,
     operator: operator ? operator.trim().toLowerCase() : null,
     claimCode: claimCode ? claimCode.trim().toUpperCase() : null,
     ownerAccountId: ownerAccountId ? ownerAccountId.trim() : null,
@@ -133,24 +194,14 @@ export async function stashClaimPackage(
     theme:
       input.theme && typeof input.theme === "object"
         ? {
-            background: typeof input.theme.background === "string" ? input.theme.background.slice(0, 120) : undefined,
-            foreground: typeof input.theme.foreground === "string" ? input.theme.foreground.slice(0, 120) : undefined,
-            accent: typeof input.theme.accent === "string" ? input.theme.accent.slice(0, 120) : undefined,
-            fontFamily: typeof input.theme.fontFamily === "string" ? input.theme.fontFamily.slice(0, 120) : undefined,
+            background: typeof input.theme.background === "string" ? input.theme.background : undefined,
+            foreground: typeof input.theme.foreground === "string" ? input.theme.foreground : undefined,
+            accent: typeof input.theme.accent === "string" ? input.theme.accent : undefined,
+            fontFamily: typeof input.theme.fontFamily === "string" ? input.theme.fontFamily : undefined,
           }
         : null,
-    socials: Array.isArray(input.socials)
-      ? input.socials
-          .filter((s) => s && typeof s.platform === "string" && typeof s.url === "string")
-          .map((s) => ({ platform: s.platform.slice(0, 40), url: s.url.slice(0, 500) }))
-          .slice(0, 12)
-      : null,
-    links: Array.isArray(input.links)
-      ? input.links
-          .filter((l) => l && typeof l.label === "string" && typeof l.url === "string")
-          .map((l) => ({ label: l.label.slice(0, 40), url: l.url.slice(0, 500) }))
-          .slice(0, 12)
-      : null,
+    socials: socials ? socials.map((s) => ({ platform: s.platform, url: s.url })) : null,
+    links: links ? links.map((l) => ({ label: l.label, url: l.url })) : null,
     id: randomBytes(16).toString("hex"),
     createdAt: Date.now(),
     mode,

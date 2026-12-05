@@ -167,6 +167,17 @@ describe("pending-actions page-update proposals", () => {
     await expect(stashPageUpdateProposal({ ...UPDATE_INPUT, token_id: "short" }, store)).rejects.toThrow();
   });
 
+  it("rejects an over-long change_summary instead of silently truncating it", async () => {
+    await expect(
+      stashPageUpdateProposal({ ...UPDATE_INPUT, change_summary: "x".repeat(501) }, store),
+    ).rejects.toThrow(/change_summary too long \(501 chars, max 500\)/);
+    const atLimit = await stashPageUpdateProposal(
+      { ...UPDATE_INPUT, change_summary: "x".repeat(500) },
+      store,
+    );
+    expect(atLimit.pageUpdate?.changeSummary).toBe("x".repeat(500));
+  });
+
   it("counts updates toward the inbox cap — never silently overwrites", async () => {
     await stashPageUpdateProposal(UPDATE_INPUT, store);
     await stashPageUpdateProposal({ ...UPDATE_INPUT, change_summary: "second" }, store);
