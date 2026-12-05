@@ -577,8 +577,7 @@ export function evmCacheKey(ownerEvm: string): string {
  * single-fetch latency 1.1–3.9 s). Returns null on any failure; the
  * caller treats null as unverified (fail-closed), never as an error.
  */
-async function resolveAccountIdForOwner(ownerEvm: string): Promise<string | null> {
-  const decoded = evmAddressToAccountId(ownerEvm);
+export async function resolveAccountIdForOwner(ownerEvm: string): Promise<string | null> {  const decoded = evmAddressToAccountId(ownerEvm);
   if (decoded) return decoded;
   const store = getKvStore();
   try {
