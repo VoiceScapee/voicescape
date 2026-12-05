@@ -33,7 +33,13 @@ describe("[username] server component", () => {
   });
 
   it("passes the resolved page and tip totals to the client island", () => {
-    expect(src).toContain("initialPage={{ page: data.page, meta }}");
+    expect(src).toContain("initialPage={{");
+    expect(src).toContain("page: data.page");
+    expect(src).toContain("meta,");
+    // The signed off-chain update the served page came from rides
+    // along so the client island can show the visitor-facing mark —
+    // null when the on-chain version was served.
+    expect(src).toContain("signedUpdate: data.signedUpdate");
     expect(src).toContain("initialEarnings={initialEarnings}");
   });
 
