@@ -10,6 +10,13 @@ import { validateAudioUpload } from "@/lib/server/media-safety";
 import { checkPageJson } from "@/lib/server/townhall/content-filter";
 import { isValidPage } from "@/lib/schema";
 import { getKvStore } from "@/lib/server/store";
+import {
+  claimPinDedupe,
+  lookupPinDedupe,
+  releasePinDedupe,
+  storePinDedupe,
+  waitPinDedupe,
+} from "@/lib/server/pin-dedupe";
 import { recordClientError } from "@/lib/server/client-errors";
 
 /** Best-effort server-error aggregate for JSON-pin failures. Never throws. */
@@ -159,9 +166,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Read the raw bytes: the pin-dedupe key is the SHA-256 of exactly
+  // what the client sent, so a byte-identical retry hashes identically.
+  let rawBody: string;
   let body: unknown;
   try {
-    body = await req.json();
+    rawBody = await req.text();
+    body = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
@@ -181,6 +192,50 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Validation runs BEFORE quota now: a page the server refuses (PII,
+  // invalid schema) never burned allowance in the first place, so it
+  // must not spend a unit — and the dedupe lookup below must only ever
+  // serve content that passed these gates.
+  const piiBlock = checkPageJson(body);
+  if (piiBlock) {
+    await trackPin("content-blocked");
+    return NextResponse.json({ error: piiBlock }, { status: 400 });
+  }
+  // Schema: a JSON pin is always a Voicescape page document. Reject
+  // anything the page renderer would refuse to display — pinning an
+  // invalid page mints a permanent, unloadable IPFS object (this bit
+  // us on /forge, whose hand-written JSON was missing its theme).
+  // User-facing copy: no schema jargon.
+  if (!isValidPage(body)) {
+    await trackPin("invalid-page");
+    return NextResponse.json(
+      { error: "This page can't be published because something's missing. Please rebuild it in the builder and try again." },
+      { status: 400 },
+    );
+  }
+
+  // Dedupe: an unchanged draft re-pinned (retry after a timeout,
+  // double-click on Publish) sends byte-identical JSON, and Pinata
+  // returns the SAME CID for the same bytes — so serve the cached
+  // result with no quota spent and no second Pinata call. The cache
+  // key is per quota bucket, so a wallet can never read another
+  // wallet's (or agent's) pin.
+  const kv = getKvStore();
+  const cached = await lookupPinDedupe(kv, quotaKey, rawBody);
+  if (cached) {
+    return NextResponse.json({ ...cached, deduped: true });
+  }
+  // Exactly one concurrent caller owns the pin (atomic setNx). A loser
+  // waits briefly for the winner's result; on timeout it falls through
+  // to a normal pin (its own quota unit, same as before this change).
+  const claimed = await claimPinDedupe(kv, quotaKey, rawBody);
+  if (!claimed) {
+    const waited = await waitPinDedupe(kv, quotaKey, rawBody);
+    if (waited) {
+      return NextResponse.json({ ...waited, deduped: true });
+    }
+  }
+
   // JSON pins are cheap per call but the Pinata free allowance is finite:
   // per-wallet daily quota before pinning. PIN_DAILY_QUOTA default 20.
   // Agent tokens draw from their own bucket (quotaKey), never the human's.
@@ -191,6 +246,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     // Quota store unreachable: fail CLOSED (503).
     console.error(`[pin] quota store unreachable: ${e instanceof Error ? e.message : String(e)}`);
+    await releasePinDedupe(kv, quotaKey, rawBody);
     await trackPin("quota-store-down");
     return NextResponse.json(
       { error: "temporarily unavailable — please retry in a moment" },
@@ -201,6 +257,7 @@ export async function POST(req: NextRequest) {
     console.warn(
       `[quota] pin:json: wallet ${verified.session.address} hit daily limit ${pinLimit}`,
     );
+    await releasePinDedupe(kv, quotaKey, rawBody);
     await trackPin("quota-exceeded");
     return NextResponse.json(
       quotaExceededBody(pinQ, `daily page pin limit reached (${pinLimit}/day)`),
@@ -209,29 +266,14 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Privacy: the page JSON is immutable on IPFS — reject any PII
-    // (phone/email), illegal, or sexually explicit adult content in bios,
-    // titles, or text blocks before pinning (and before the wallet signs).
-    const piiBlock = checkPageJson(body);
-    if (piiBlock) {
-      await trackPin("content-blocked");
-      return NextResponse.json({ error: piiBlock }, { status: 400 });
-    }
-    // Schema: a JSON pin is always a Voicescape page document. Reject
-    // anything the page renderer would refuse to display — pinning an
-    // invalid page mints a permanent, unloadable IPFS object (this bit
-    // us on /forge, whose hand-written JSON was missing its theme).
-    // User-facing copy: no schema jargon.
-    if (!isValidPage(body)) {
-      await trackPin("invalid-page");
-      return NextResponse.json(
-        { error: "This page can't be published because something's missing. Please rebuild it in the builder and try again." },
-        { status: 400 },
-      );
-    }
+    // Content gates (PII filter + schema) already ran above, before
+    // quota and before the dedupe lookup — only validated content pins.
     const { cid, provider } = await publishPageJson(body);
+    // Best-effort: a cache failure never fails a pin that succeeded.
+    await storePinDedupe(kv, quotaKey, rawBody, { cid, provider });
     return NextResponse.json({ cid, provider });
   } catch (e) {
+    await releasePinDedupe(kv, quotaKey, rawBody);
     const message = e instanceof Error ? e.message : String(e);
     const pinataDown = message.includes("PINATA_UNAVAILABLE");
     if (pinataDown) {

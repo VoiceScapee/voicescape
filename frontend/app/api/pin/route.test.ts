@@ -58,6 +58,7 @@ const PAGE_MISSING_THEME = {
 };
 
 import { POST } from "./route";
+import { clearPinDedupe } from "@/lib/server/pin-dedupe";
 
 function pinReq(opts: { token?: string; json?: unknown }): NextRequest {
   const headers: Record<string, string> = {};
@@ -97,11 +98,19 @@ describe("POST /api/pin quota", () => {
     const old = process.env.PIN_DAILY_QUOTA;
     process.env.PIN_DAILY_QUOTA = "2";
     await globalQuotaStore().clearAll();
+    await clearPinDedupe();
     try {
       const tok = GOOD_TOKEN;
-      expect((await POST(pinReq({ token: tok, json: VALID_PAGE }))).status).toBe(200);
-      expect((await POST(pinReq({ token: tok, json: VALID_PAGE }))).status).toBe(200);
-      const res = await POST(pinReq({ token: tok, json: VALID_PAGE }));
+      // Distinct drafts: identical re-pins are deduped (see below) and
+      // must NOT count toward exhaustion — only new content spends quota.
+      const pageAs = (username: string, text: string) => ({
+        ...VALID_PAGE,
+        username,
+        blocks: [{ type: "bio", text }],
+      });
+      expect((await POST(pinReq({ token: tok, json: pageAs("quota-a", "draft a") }))).status).toBe(200);
+      expect((await POST(pinReq({ token: tok, json: pageAs("quota-b", "draft b") }))).status).toBe(200);
+      const res = await POST(pinReq({ token: tok, json: pageAs("quota-c", "draft c") }));
       expect(res.status).toBe(429);
       const json = (await res.json()) as { error: string; limit: number; resetsAt: string };
       expect(json.error).toBe("daily page pin limit reached (2/day)");
@@ -109,6 +118,7 @@ describe("POST /api/pin quota", () => {
       expect(json.resetsAt).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
     } finally {
       await globalQuotaStore().clearAll();
+      await clearPinDedupe();
       if (old === undefined) delete process.env.PIN_DAILY_QUOTA;
       else process.env.PIN_DAILY_QUOTA = old;
     }
@@ -236,5 +246,99 @@ describe("POST /api/pin content safety gate", () => {
   it("still pins a clean page after the gate", async () => {
     const res = await POST(pinReq({ token: GOOD_TOKEN, json: VALID_PAGE }));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/pin JSON dedupe", () => {
+  // Distinct page per test (and per draft within a test): the dedupe
+  // cache is shared across tests in this file, so reusing VALID_PAGE
+  // here would collide with the auth/validation tests above.
+  const pageAs = (username: string, text: string) => ({
+    ...VALID_PAGE,
+    username,
+    blocks: [{ type: "bio", text }],
+  });
+
+  async function resetQuota(limit: string): Promise<string | undefined> {
+    const old = process.env.PIN_DAILY_QUOTA;
+    process.env.PIN_DAILY_QUOTA = limit;
+    await globalQuotaStore().clearAll();
+    await clearPinDedupe();
+    return old;
+  }
+
+  async function restoreQuota(old: string | undefined): Promise<void> {
+    await globalQuotaStore().clearAll();
+    await clearPinDedupe();
+    if (old === undefined) delete process.env.PIN_DAILY_QUOTA;
+    else process.env.PIN_DAILY_QUOTA = old;
+  }
+
+  it("double-pin of the same draft costs one quota unit and returns the same CID", async () => {
+    const old = await resetQuota("1");
+    try {
+      const draft = pageAs("dedupe-one", "same draft twice");
+      const first = await POST(pinReq({ token: GOOD_TOKEN, json: draft }));
+      expect(first.status).toBe(200);
+      const firstJson = (await first.json()) as { cid: string; deduped?: boolean };
+      expect(firstJson.cid).toBe("bafytest");
+      expect(firstJson.deduped).toBeUndefined();
+      // Identical retry: same CID, flagged deduped, no quota spent —
+      // proven by the next distinct pin hitting the 1/day limit.
+      const second = await POST(pinReq({ token: GOOD_TOKEN, json: draft }));
+      expect(second.status).toBe(200);
+      const secondJson = (await second.json()) as { cid: string; deduped?: boolean };
+      expect(secondJson.cid).toBe("bafytest");
+      expect(secondJson.deduped).toBe(true);
+      const third = await POST(
+        pinReq({ token: GOOD_TOKEN, json: pageAs("dedupe-one-other", "a different draft") }),
+      );
+      expect(third.status).toBe(429);
+    } finally {
+      await restoreQuota(old);
+    }
+  });
+
+  it("distinct drafts each cost one quota unit", async () => {
+    const old = await resetQuota("2");
+    try {
+      expect(
+        (await POST(pinReq({ token: GOOD_TOKEN, json: pageAs("dedupe-a", "draft a") }))).status,
+      ).toBe(200);
+      expect(
+        (await POST(pinReq({ token: GOOD_TOKEN, json: pageAs("dedupe-b", "draft b") }))).status,
+      ).toBe(200);
+      expect(
+        (await POST(pinReq({ token: GOOD_TOKEN, json: pageAs("dedupe-c", "draft c") }))).status,
+      ).toBe(429);
+    } finally {
+      await restoreQuota(old);
+    }
+  });
+
+  it("concurrent double-pin of the same draft costs one quota unit", async () => {
+    const old = await resetQuota("1");
+    try {
+      const draft = pageAs("dedupe-race", "same draft at once");
+      const [a, b] = await Promise.all([
+        POST(pinReq({ token: GOOD_TOKEN, json: draft })),
+        POST(pinReq({ token: GOOD_TOKEN, json: draft })),
+      ]);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(200);
+      const aJson = (await a.json()) as { cid: string; deduped?: boolean };
+      const bJson = (await b.json()) as { cid: string; deduped?: boolean };
+      expect(aJson.cid).toBe("bafytest");
+      expect(bJson.cid).toBe("bafytest");
+      // Exactly one of the two did the real pin; the other was deduped.
+      expect([aJson.deduped === true, bJson.deduped === true].filter(Boolean).length).toBe(1);
+      // And only one quota unit was spent across both.
+      const third = await POST(
+        pinReq({ token: GOOD_TOKEN, json: pageAs("dedupe-race-other", "a different draft") }),
+      );
+      expect(third.status).toBe(429);
+    } finally {
+      await restoreQuota(old);
+    }
   });
 });
