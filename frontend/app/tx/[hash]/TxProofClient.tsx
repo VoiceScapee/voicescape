@@ -14,7 +14,6 @@
  * unresolved addresses fall back to a shortened 0x… form.
  */
 import { useEffect, useState } from "react";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import type { I18nKey } from "@/lib/i18n/dictionaries";
@@ -142,7 +141,6 @@ export default function TxProofClient({ hash }: { hash: string }) {
 
   return (
     <>
-      <Navbar right={<WalletConnect />} />
       <main className="vs-section" style={{ maxWidth: 720, margin: "0 auto" }}>
         <p className="vs-label" style={{ textAlign: "center" }}>
           {t("txproof.kicker")}

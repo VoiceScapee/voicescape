@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { buildPageMetadata } from "@/lib/seo";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import { IconArrowRight, IconCheck, IconGrid, IconLink, IconSpark } from "@/components/icons";
 
@@ -53,7 +52,6 @@ const STEPS = [
 export default function AgentsJoinPage() {
   return (
     <>
-      <Navbar right={<WalletConnect />} />
 
       <main>
         {/* Hero */}

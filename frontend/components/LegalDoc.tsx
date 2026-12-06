@@ -5,7 +5,6 @@
  * typography matching the site's glass aesthetic. The English version is
  * the governing version — legal text is intentionally not translated.
  */
-import Navbar from "@/components/Navbar";
 import Logo from "@/components/Logo";
 import BuiltOnHedera from "@/components/BuiltOnHedera";
 import { WalletConnect } from "@/components/WalletConnect";
@@ -15,7 +14,6 @@ import type { LegalDoc } from "@/lib/legal/legal";
 export default function LegalDocPage({ doc }: { doc: LegalDoc }) {
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
       <div style={{ maxWidth: 820, margin: "0 auto", padding: "48px 18px 72px" }}>
         <div style={{ marginBottom: 36 }}>
           <h1

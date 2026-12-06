@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const navSrc = readFileSync(join(here, "Navbar.tsx"), "utf8");
+// Nav simplification (Dec 5 2026): the logo lives in NavShell now;
+// Navbar.tsx is only a re-export.
+const navSrc = readFileSync(join(here, "NavShell.tsx"), "utf8");
 const logoSrc = readFileSync(join(here, "Logo.tsx"), "utf8");
 
 describe("navbar logo sizing", () => {

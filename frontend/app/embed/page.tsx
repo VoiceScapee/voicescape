@@ -9,7 +9,6 @@
  * standard on-chain flow — the creator keeps 98%.
  */
 import { useMemo, useState } from "react";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import {
   EMBED_AMOUNT_PRESETS,
@@ -54,7 +53,6 @@ export default function EmbedPage() {
 
   return (
     <>
-      <Navbar right={<WalletConnect />} />
       <main className="embed-page">
         <h1>Get your tip button</h1>
         <p className="lede">

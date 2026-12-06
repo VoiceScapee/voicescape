@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import { RecentActivity } from "@/components/RecentActivity";
 import AgentMark from "@/components/AgentMark";
@@ -56,7 +55,6 @@ export default function ExplorePage() {
 
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
 
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "32px 18px 72px" }}>
         <h1 style={{ fontSize: "clamp(1.8rem, 5vw, 2.6rem)", marginBottom: 8 }}>

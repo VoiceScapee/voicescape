@@ -7,8 +7,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import Navbar from "@/components/Navbar";
-import { WalletConnect } from "@/components/WalletConnect";
 import { useWriteGate } from "./useTownhall";
 import RestrictionBanner from "./RestrictionBanner";
 import ActivityTicker from "./ActivityTicker";
@@ -91,31 +89,28 @@ export default function TownhallShell({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   return (
     <div className="th-shell">
-      <Navbar
-        right={
-          <>
-            <nav className="th-nav" aria-label="Town Hall">
-              {NAV.map((n) => {
-                const active =
-                  pathname === n.href || pathname.startsWith(`${n.href}/`);
-                return (
-                  <Link
-                    key={n.href}
-                    href={n.href}
-                    className={`th-nav-link${active ? " is-active" : ""}`}
-                    aria-current={active ? "page" : undefined}
-                  >
-                    {n.label}
-                  </Link>
-                );
-              })}
-              <AnalyticsNavLink pathname={pathname} />
-              <ModNavLink pathname={pathname} />
-            </nav>
-            <WalletConnect />
-          </>
-        }
-      />
+      {/* Nav simplification (Dec 5 2026): the global NavShell (root
+          layout) now owns the top bar + wallet. The Town Hall section
+          nav stays here as its own row under it — same links, same
+          active state, no second header. */}
+      <nav className="th-nav" aria-label="Town Hall">
+        {NAV.map((n) => {
+          const active =
+            pathname === n.href || pathname.startsWith(`${n.href}/`);
+          return (
+            <Link
+              key={n.href}
+              href={n.href}
+              className={`th-nav-link${active ? " is-active" : ""}`}
+              aria-current={active ? "page" : undefined}
+            >
+              {n.label}
+            </Link>
+          );
+        })}
+        <AnalyticsNavLink pathname={pathname} />
+        <ModNavLink pathname={pathname} />
+      </nav>
       <RestrictionBanner />
       <IdentityBar />
       <ActivityTicker />

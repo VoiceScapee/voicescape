@@ -7,7 +7,6 @@
  */
 import type { Metadata } from "next";
 import { buildPageMetadata } from "@/lib/seo";
-import Navbar from "@/components/Navbar";
 import Logo from "@/components/Logo";
 import BuiltOnHedera from "@/components/BuiltOnHedera";
 import { WalletConnect } from "@/components/WalletConnect";
@@ -24,7 +23,6 @@ export const metadata: Metadata = buildPageMetadata({
 export default function MiningDePinPage() {
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
       <div style={{ maxWidth: 1080, margin: "0 auto", padding: "40px 18px 72px" }}>
         {/* Hero */}
         <section className="vs-section" style={{ paddingTop: 0 }}>

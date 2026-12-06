@@ -10,7 +10,6 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useWallet } from "@/lib/wallet";
@@ -128,7 +127,6 @@ export default function FundraiserClient() {
 
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
 
       <div style={{ maxWidth: 960, margin: "0 auto", padding: "32px 18px 72px" }}>
         <h1 style={{ fontSize: "clamp(1.8rem, 5vw, 2.6rem)", marginBottom: 8 }}>

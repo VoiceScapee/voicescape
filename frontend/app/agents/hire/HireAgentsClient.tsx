@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import type {
   DirectoryAgent,
@@ -610,7 +609,6 @@ export default function HireAgentsClient() {
 
   return (
     <div className="hire-page">
-      <Navbar right={<WalletConnect />} />
 
       <main>
         {/* Hero */}

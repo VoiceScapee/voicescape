@@ -8,6 +8,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { siteUrl } from "@/lib/seo";
 import AgentChat from "@/components/AgentChat";
 import DappVoiceMicMount from "@/components/DappVoiceMicMount";
+import NavShell from "@/components/NavShell";
 import SeasonalTheme from "@/components/SeasonalTheme";
 import Toasts from "@/components/Toasts";
 
@@ -105,10 +106,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <SeasonalTheme />
         <RootProviders>
-          {children}
-          {/* Inside RootProviders: the mic needs LanguageProvider (see
-              AgentChat's note — it mounts outside and can't useLanguage). */}
-          <DappVoiceMicMount />
+          {/* Nav simplification (Dec 5 2026): ONE nav component, mounted
+              here — the top bar + mobile bottom bar + desktop rail + More
+              and Create sheets. Pages no longer render their own Navbar;
+              NavShell hides itself on immersive routes (blockpages,
+              builder, embeds, short links) per C1. */}
+          <div className="vs-nav-content">
+            <NavShell />
+            {children}
+            {/* Inside RootProviders: the mic needs LanguageProvider (see
+                AgentChat's note — it mounts outside and can't useLanguage). */}
+            <DappVoiceMicMount />
+          </div>
         </RootProviders>
         <Analytics />
         <AgentChat />

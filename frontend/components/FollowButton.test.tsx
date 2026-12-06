@@ -11,7 +11,9 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const buttonSrc = readFileSync(join(here, "FollowButton.tsx"), "utf8");
 const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
-const navSrc = readFileSync(join(here, "Navbar.tsx"), "utf8");
+// Nav simplification (Dec 5 2026): the nav lives in NavShell now;
+// Navbar.tsx is only a re-export.
+const navSrc = readFileSync(join(here, "NavShell.tsx"), "utf8");
 
 describe("FollowButton", () => {
   it("sends the wallet session with follow/unfollow calls", () => {
@@ -44,36 +46,29 @@ describe("blockpage wiring", () => {
 });
 
 describe("navbar", () => {
-  it("links to /following with a translated label", () => {
-    expect(navSrc).toContain('"/following"');
-    expect(navSrc).toContain('k="nav.following"');
+  // Nav simplification (Dec 5 2026): the Learn/Community/Create
+  // dropdowns are gone. Secondary destinations live in the More sheet;
+  // Explore and Agents are top-level destinations; the builder lives in
+  // the Create sheet; support stays in More.
+  it("links to /following from the More sheet", () => {
+    expect(navSrc).toContain('href: "/following"');
   });
 
-  it("groups learn links under a translated Learn dropdown", () => {
-    expect(navSrc).toContain('k="nav.learn"');
+  it("keeps the Learn pages in the More sheet", () => {
     expect(navSrc).toContain('"/new-to-web3"');
-    expect(navSrc).toContain('k="nav.newToWeb3"');
     expect(navSrc).toContain('"/mining-depin"');
-    expect(navSrc).toContain('k="nav.miningDePIN"');
   });
 
-  it("groups community links under a translated Community dropdown", () => {
-    expect(navSrc).toContain('k="nav.community"');
+  it("keeps Town Hall, fundraiser, and leaderboard in the More sheet", () => {
     expect(navSrc).toContain('"/forum"');
-    expect(navSrc).toContain('k="nav.townHall"');
-    expect(navSrc).toContain('"/explore"');
     expect(navSrc).toContain('"/fundraiser"');
-    expect(navSrc).toContain('k="nav.fundraiser"');
     expect(navSrc).toContain('"/leaderboard"');
-    expect(navSrc).toContain('k="nav.leaderboard"');
   });
 
-  it("groups builder and agents under a translated Create dropdown, support stays top-level", () => {
-    expect(navSrc).toContain('k="nav.create"');
-    expect(navSrc).toContain('href: "/builder"');
-    expect(navSrc).toContain('k="nav.builder"');
-    expect(navSrc).toContain('href: "/agents"');
+  it("keeps Explore and Agents as top-level destinations, the builder in the Create sheet, support in More", () => {
+    expect(navSrc).toContain('k="nav.explore"');
     expect(navSrc).toContain('k="nav.agents"');
+    expect(navSrc).toContain('href: "/builder"');
     expect(navSrc).toContain("discord.gg/2KGzPduUN5");
     expect(navSrc).toContain('k="nav.support"');
   });

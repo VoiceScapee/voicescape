@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import Navbar from "@/components/Navbar";
 import {
   MIRROR_BLOCKS_URL,
   parseLatestBlock,
@@ -1562,7 +1561,6 @@ export function DannysVision({
 
   return (
     <div className="dv-scope" style={{ "--accent": accent } as CSSProperties}>
-      <Navbar />
       <div className="dv-page">
         <header className="dv-head">
           <div>

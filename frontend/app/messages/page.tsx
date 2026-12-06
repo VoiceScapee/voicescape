@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 import { useSession } from "@/lib/session";
 
@@ -164,7 +163,6 @@ export default function DMsPage() {
   if (!isAuthenticated) {
     return (
       <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-        <Navbar right={<WalletConnect />} />
         <div style={{ maxWidth: 600, margin: "0 auto", padding: "64px 18px", textAlign: "center" }}>
           <h1>Messages</h1>
           <p style={{ color: "var(--vs-muted)", marginBottom: 24 }}>
@@ -178,7 +176,6 @@ export default function DMsPage() {
 
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
 
       <div style={{ maxWidth: 900, margin: "0 auto", padding: "32px 18px" }}>
         <h1 style={{ marginBottom: 24 }}>💬 Messages</h1>

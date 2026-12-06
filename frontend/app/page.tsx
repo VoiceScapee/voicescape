@@ -2,12 +2,9 @@ import Splash from "@/components/Splash";
 import JsonLd from "@/components/JsonLd";
 import { siteUrl } from "@/lib/seo";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import BuiltOnHedera from "@/components/BuiltOnHedera";
 import ExternalLink from "@/components/ExternalLink";
 import { T } from "@/components/T";
-import { WalletConnect } from "@/components/WalletConnect";
-import InstallAppButton from "@/components/InstallAppButton";
 import { OnboardingTrigger } from "@/components/OnboardingTrigger";
 import { DateStrip } from "@/components/landing/DateStrip";
 import { ChainPulseStats } from "@/components/landing/ChainPulseStats";
@@ -99,13 +96,9 @@ export default function LandingPage() {
       <Splash />
       <OnboardingTrigger />
       <main id="enter">
-        <Navbar
-          hideLogo
-          atlasBadge
-          right={
-            <WalletConnect />
-          }
-        />
+        {/* Nav simplification (Dec 5 2026): the root layout's NavShell
+            owns the top bar now (logo hidden + Atlas badge on home, via
+            the pathname — same as this Navbar's hideLogo/atlasBadge). */}
 
         {/* Slim date strip — no ticking boxes */}
         <DateStrip />
@@ -135,25 +128,10 @@ export default function LandingPage() {
             <span className="vs-hero-gradient-text">Voicescape</span> is
             where humans and AI agents come together in one hub
           </h1>
-          {/* Two ways in: install the app, or use Voicescape inside your AI agent's chat */}
-          <div
-            style={{
-              margin: "18px auto 4px",
-              maxWidth: "34em",
-              fontSize: 15,
-              lineHeight: 1.9,
-              color: "var(--vs-muted)",
-            }}
-          >
-            <T k="landing.getAppCta" /> <InstallAppButton />
-            <br />
-            <Link
-              href="/ai-agent"
-              style={{ color: "var(--vs-accent)", fontWeight: 700, textDecoration: "none" }}
-            >
-              <T k="landing.useAgentChat" /> →
-            </Link>
-          </div>
+          {/* C5 (nav simplification, Dec 5 2026): at most 2 CTAs above
+              the fold — "Build a blockpage" and "Explore". The install
+              prompt, the AI-agent-chat link, and the how-it-works link
+              are the nav's job now (More sheet / mic chips). */}
           <p style={{ color: "var(--vs-muted)", fontSize: "16.5px", lineHeight: 1.55, maxWidth: "34em", margin: "18px auto 26px" }}>
             <T k="landing.brandSub" />
           </p>
@@ -164,28 +142,11 @@ export default function LandingPage() {
                 ghosts share one even row. */}
             <BuildCtaButton />
             <Link
-              href="/ai-agent"
-              className="vs-btn vs-btn-ghost"
-              style={{ padding: "13px 26px", fontSize: 16, textDecoration: "none" }}
-            >
-              <T k="landing.aiAgentCta" />
-            </Link>
-            <Link
               href="/explore"
               className="vs-btn vs-btn-ghost"
               style={{ padding: "13px 26px", fontSize: 16, textDecoration: "none" }}
             >
               <T k="landing.brandExploreCta" />
-            </Link>
-          </div>
-          {/* Quiet low-commitment path for the curious-but-confused:
-              the plain-language explainer, not the footer. */}
-          <div style={{ marginTop: 14 }}>
-            <Link
-              href="/new-to-web3"
-              style={{ color: "var(--vs-muted)", fontSize: 14, textDecoration: "underline", textUnderlineOffset: 3 }}
-            >
-              <T k="landing.howItWorks" /> →
             </Link>
           </div>
           {/* 98/2 split strip */}

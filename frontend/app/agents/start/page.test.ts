@@ -68,21 +68,21 @@ describe("Agents landing page (/agents/start)", () => {
   });
 });
 
-describe("Navbar — For Agents link", () => {
+describe("NavShell — For Agents link", () => {
   const src = readFileSync(
-    new URL("../../../components/Navbar.tsx", import.meta.url),
+    new URL("../../../components/NavShell.tsx", import.meta.url),
     "utf8",
   );
 
-  it("includes /agents/start in the Community nav items, next to Agent Intros", () => {
-    const community = src.slice(
-      src.indexOf("COMMUNITY_ITEMS"),
-      src.indexOf("SUPPORT_HREF"),
+  it("includes /agents/start in the More sheet, next to Agent Intros", () => {
+    const more = src.slice(
+      src.indexOf("MORE_ROWS"),
+      src.indexOf("function Sheet"),
     );
-    expect(community).toContain('href: "/agents/start"');
-    expect(community).toContain('href: "/intros"');
+    expect(more).toContain('href: "/agents/start"');
+    expect(more).toContain('href: "/intros"');
     expect(
-      community.indexOf('"/agents/start"') > community.indexOf('"/intros"'),
+      more.indexOf('"/agents/start"') > more.indexOf('"/intros"'),
     ).toBe(true);
   });
 });

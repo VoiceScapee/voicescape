@@ -9,7 +9,6 @@
  */
 import { useState } from "react";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { WalletConnect } from "@/components/WalletConnect";
 
 const PROMPT = `Build my page on Voicescape.
@@ -78,7 +77,6 @@ export default function AiAgentLanePage() {
 
   return (
     <main style={{ minHeight: "100dvh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
 
       <div style={{ maxWidth: 720, margin: "0 auto", padding: "40px 18px 72px" }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: "var(--vs-accent)", marginBottom: 10 }}>

@@ -17,7 +17,6 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { DirectoryAgent } from "@/lib/server/agents-directory";
 import Link from "next/link";
-import Navbar from "@/components/Navbar";
 import { T } from "@/components/T";
 import { WalletConnect } from "@/components/WalletConnect";
 import {
@@ -152,7 +151,6 @@ function AgentsDirectory({
 
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
-      <Navbar right={<WalletConnect />} />
 
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "32px 18px 72px" }}>
         <h1 style={{ fontSize: "clamp(1.8rem, 5vw, 2.6rem)", marginBottom: 8 }}>

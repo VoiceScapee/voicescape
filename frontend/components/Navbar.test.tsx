@@ -2,65 +2,69 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * The marketplace route exists at /marketplace (town-hall group) but users
- * could not reach it: it was missing from the navbar. This locks the link
- * into the Community nav group (rendered as a dropdown on desktop and a
- * flat section in the mobile menu).
+ * Nav reachability (nav simplification, Dec 5 2026): the old grouped
+ * Navbar (LEARN / COMMUNITY / CREATE dropdowns, 18 destinations) is
+ * retired. The marketplace, legal links, and secondary destinations
+ * now live in the More sheet of the single NavShell component, and the
+ * 5 destinations live in the bottom bar + desktop rail.
  */
-describe("Navbar — marketplace link", () => {
-  const src = readFileSync(new URL("./Navbar.tsx", import.meta.url), "utf8");
+describe("NavShell — marketplace link", () => {
+  const src = readFileSync(new URL("./NavShell.tsx", import.meta.url), "utf8");
 
-  it("includes /marketplace in the Community nav items", () => {
-    expect(src).toContain('href: "/marketplace"');
+  it("includes /marketplace in the More sheet", () => {
+    const more = src.slice(src.indexOf("MORE_ROWS"), src.indexOf("function Sheet"));
+    expect(more).toContain('href: "/marketplace"');
   });
 
-  it("keeps the marketplace label next to the other community destinations", () => {
-    const community = src.slice(
-      src.indexOf("COMMUNITY_ITEMS"),
-      src.indexOf("SUPPORT_HREF"),
-    );
-    expect(community).toContain("/marketplace");
-    expect(community).toContain("/forum");
-    expect(community).toContain("/explore");
+  it("keeps the marketplace row next to the other Town Hall destinations", () => {
+    const more = src.slice(src.indexOf("MORE_ROWS"), src.indexOf("function Sheet"));
+    expect(more).toContain("/marketplace");
+    expect(more).toContain("/forum");
+    expect(more).toContain("/leaderboard");
   });
 });
 
-describe("Navbar — legal links", () => {
-  const src = readFileSync(new URL("./Navbar.tsx", import.meta.url), "utf8");
+describe("NavShell — legal links", () => {
+  const src = readFileSync(new URL("./NavShell.tsx", import.meta.url), "utf8");
 
-  it("exposes /terms and /privacy in the Learn nav group", () => {
-    const learn = src.slice(
-      src.indexOf("LEARN_ITEMS"),
-      src.indexOf("COMMUNITY_ITEMS"),
-    );
-    expect(learn).toContain('href: "/terms"');
-    expect(learn).toContain('href: "/privacy"');
+  it("exposes /terms and /privacy in the More sheet", () => {
+    const more = src.slice(src.indexOf("MORE_ROWS"), src.indexOf("function Sheet"));
+    expect(more).toContain('href: "/terms"');
+    expect(more).toContain('href: "/privacy"');
   });
 });
 
-describe("Navbar — mobile menu (Brandon 2026-10-01 cleanup)", () => {
-  const src = readFileSync(new URL("./Navbar.tsx", import.meta.url), "utf8");
+describe("NavShell — mobile bar + desktop rail (Dec 5 2026)", () => {
+  const src = readFileSync(new URL("./NavShell.tsx", import.meta.url), "utf8");
 
-  it("renders the three nav groups as accordions, not a flat 17-row list", () => {
-    expect(src).toContain("MobileNavGroup");
-    expect(src).toContain('id="create"');
-    expect(src).toContain('id="learn"');
-    expect(src).toContain('id="community"');
-    // The old flat labelled sections are gone.
-    expect(src).not.toContain("vs-nav-group-label");
+  it("renders five destinations in a bottom bar and a mirroring rail, not accordions", () => {
+    expect(src).toContain("vs-bottombar");
+    expect(src).toContain("vs-rail");
+    expect(src).toContain('destButton("home"');
+    expect(src).toContain('destButton("explore"');
+    expect(src).toContain('destButton("create"');
+    expect(src).toContain('destButton("agents"');
+    expect(src).toContain('destButton("more"');
+    // The old grouped-dropdown accordions are gone.
+    expect(src).not.toContain("MobileNavGroup");
+    expect(src).not.toContain("COMMUNITY_ITEMS");
+    expect(src).not.toContain("LEARN_ITEMS");
   });
 
-  it("gives the header a solid background while the mobile menu is open", () => {
-    expect(src).toContain("vs-nav-menu-open");
+  it("gives the header a scrolled treatment once the page scrolls", () => {
+    expect(src).toContain("vs-nav-scrolled");
   });
 
-  it("keeps support/install/language/wallet on the desktop row", () => {
-    expect(src).toContain("vs-nav-desktop-tools");
+  it("keeps support/install/language/wallet in the More sheet", () => {
+    expect(src).toContain("vs-sheet-tools");
     expect(src).toContain("SUPPORT_HREF");
+    expect(src).toContain("InstallAppButton");
+    expect(src).toContain("LanguageSelector");
+    expect(src).toContain("WalletConnect");
   });
 
-  it("separates wallet controls into a mobile menu footer", () => {
-    expect(src).toContain("vs-nav-mobile-footer");
-    expect(src).toContain("vs-nav-mobile-account");
+  it("keeps wallet controls in the sheet on phones (top-bar wallet hides <768px)", () => {
+    expect(src).toContain("vs-sheet-wallet");
+    expect(src).toContain("vs-topbar-wallet");
   });
 });

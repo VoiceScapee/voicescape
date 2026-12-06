@@ -2056,3 +2056,301 @@ body > dialog button + button { margin-left: 8px; }
 @media (max-width: 760px) {
   .assistant-panels { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Nav simplification — 5 destinations (Dec 5 2026, Brandon's go).     */
+/* Mobile bottom bar + desktop rail, M3 active pill + labels (C2),     */
+/* C1 hide rules live in lib/nav-destinations.ts (route predicate) +   */
+/* NavShell (scroll-down hide). Bar ↔ rail mirror: the same five       */
+/* destinations, same order, same icons.                               */
+/* ------------------------------------------------------------------ */
+
+/* Avatar entry to Your page (C4): a circular initial, gradient like
+   the brand — never a stock photo, never a guessed face. */
+.vs-avatar-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--vs-gradient);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  text-decoration: none;
+  flex: none;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+}
+
+/* One destination button, shared by bar and rail (C2 mirror). */
+.vs-dest {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 8px 2px 6px;
+  background: transparent;
+  border: 0;
+  color: var(--vs-muted);
+  font-family: var(--vs-font);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.vs-dest-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 14px;
+  border-radius: 999px;
+  transition: background 0.15s ease;
+}
+/* M3 active indicator: a pill behind the active icon. */
+.vs-dest.is-active {
+  color: var(--vs-text);
+}
+.vs-dest.is-active .vs-dest-icon {
+  background: var(--vs-accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(130, 89, 239, 0.35);
+}
+/* Center Create action: a raised gradient disc, not a flat icon. */
+.vs-dest.is-center .vs-dest-icon {
+  background: var(--vs-gradient);
+  color: #fff;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  margin-top: -18px;
+  border: 3px solid var(--vs-bg);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+/* Real unread dot (C3) — only ever rendered when unread > 0. */
+.vs-dest-dot {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 2px solid var(--vs-bg);
+}
+
+/* Mobile bottom bar — hidden on desktop, hidden on scroll-down (C1). */
+.vs-bottombar {
+  display: none;
+}
+.vs-rail {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  /* Room for the fixed bar so it never covers footer content. */
+  body.vs-has-bar {
+    padding-bottom: calc(66px + env(safe-area-inset-bottom));
+  }
+  /* The wallet (with its bell) moves into the More sheet on phones. */
+  .vs-topbar-wallet {
+    display: none;
+  }
+  .vs-bottombar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: rgba(9, 11, 18, 0.92);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--vs-border);
+    transition: transform 0.2s ease;
+  }
+  .vs-bottombar.is-hidden {
+    transform: translateY(110%);
+  }
+}
+
+@media (min-width: 768px) {
+  /* Rail offset: page content (incl. the sticky top bar) clears the
+     fixed rail. Only on routes where the rail renders (body class). */
+  body.vs-has-rail .vs-nav-content {
+    padding-left: 84px;
+  }
+  /* The sheet's wallet row is phones-only — desktop has the top bar. */
+  .vs-sheet-wallet {
+    display: none;
+  }
+  .vs-rail {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 76px;
+    z-index: 50;
+    padding: 84px 4px 16px;
+    background: var(--vs-bg);
+    border-right: 1px solid var(--vs-border);
+  }
+  .vs-rail-dests {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 auto;
+  }
+  .vs-rail .vs-dest {
+    flex: 0 0 auto;
+    padding: 10px 2px 8px;
+  }
+  .vs-rail .vs-dest.is-center .vs-dest-icon {
+    margin-top: 0;
+    width: 44px;
+    height: 44px;
+  }
+  .vs-rail-foot {
+    display: flex;
+    justify-content: center;
+    padding-top: 12px;
+    border-top: 1px solid var(--vs-border);
+  }
+}
+
+/* Bottom sheets (More / Create). */
+.vs-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.vs-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 78vh;
+  overflow-y: auto;
+  background: var(--vs-bg);
+  border: 1px solid var(--vs-border);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  padding: 12px 16px calc(20px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+}
+.vs-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 10px;
+}
+.vs-sheet-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+.vs-sheet-close {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--vs-border);
+  background: var(--vs-glass);
+  color: var(--vs-text);
+  font-size: 15px;
+  cursor: pointer;
+}
+.vs-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vs-sheet-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--vs-text);
+  min-height: 44px;
+  justify-content: center;
+}
+.vs-sheet-row:hover {
+  background: var(--vs-glass);
+}
+.vs-sheet-row-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.vs-sheet-row-sub {
+  font-size: 13px;
+  color: var(--vs-muted);
+  line-height: 1.4;
+}
+.vs-sheet-section {
+  border-bottom: 1px solid var(--vs-border);
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+}
+.vs-sheet-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--vs-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.vs-sheet-markread {
+  border: 0;
+  background: transparent;
+  color: var(--vs-accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 8px 4px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.vs-sheet-quiet {
+  font-size: 13px;
+  color: var(--vs-muted);
+  line-height: 1.5;
+  padding: 4px 10px 8px;
+  margin: 0;
+}
+.vs-sheet-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 10px 4px;
+  border-top: 1px solid var(--vs-border);
+  margin-top: 8px;
+}
+.vs-sheet-tools button,
+.vs-sheet-tools select {
+  min-height: 44px;
+}
+.vs-sheet-wallet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vs-border);
+  margin-bottom: 4px;
+}
