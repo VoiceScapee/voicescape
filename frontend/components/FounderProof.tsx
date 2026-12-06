@@ -30,8 +30,26 @@ type TrustResponse = {
 };
 
 type EarningsResponse = {
-  hbarAllTime?: number;
+  // /api/earnings returns amounts as 4-decimal STRINGS ("51.5351") — see
+  // its docstring ("Amounts are strings with 4 decimals"). A number is
+  // tolerated, but the field must never be typed `number` alone: the
+  // raw string used to reach .toFixed() and crash the founder page
+  // (Dec 6 2026 — logged client error on /user-10424063).
+  hbarAllTime?: number | string;
 };
+
+/**
+ * Parse the /api/earnings hbarAllTime value (string per the API
+ * contract, number tolerated). Returns null for anything unparseable —
+ * the proof section degrades to "—" instead of throwing. Exported for
+ * tests.
+ */
+export function parseEarningsHbar(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
 
 const HASHSCAN = "https://hashscan.io/mainnet";
 
@@ -67,7 +85,10 @@ export default function FounderProof({
       if (cancelled) return;
       if (trustRes.status === "fulfilled" && trustRes.value) setTrust(trustRes.value);
       if (earnRes.status === "fulfilled" && earnRes.value?.hbarAllTime != null) {
-        setHbarAllTime(earnRes.value.hbarAllTime);
+        // Coerce at the boundary — the API returns a string, and a raw
+        // string in this state used to crash the page at .toFixed().
+        const n = parseEarningsHbar(earnRes.value.hbarAllTime);
+        if (n !== null) setHbarAllTime(n);
       }
       setLoaded(true);
     })();
@@ -116,7 +137,7 @@ export default function FounderProof({
         </div>
         <div>
           <dt>HBAR received</dt>
-          <dd>{hbarAllTime !== null ? hbarAllTime.toFixed(4) : "—"}</dd>
+          <dd>{hbarAllTime !== null && Number.isFinite(hbarAllTime) ? hbarAllTime.toFixed(4) : "—"}</dd>
         </div>
         <div>
           <dt>On Voicescape since</dt>
