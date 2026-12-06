@@ -25,10 +25,18 @@ type PendingPost = TownhallPost & { pending?: boolean; unconfirmed?: boolean };
 
 export default function CommentWall({
   username,
+  readOnly,
 }: {
   username: string;
   /** Registry owner address of the wall's page (kept for API stability). */
   owner: string;
+  /**
+   * Old-version view (page history): the wall still reads, but nobody
+   * posts — the composer is hidden. A visitor must not comment on a
+   * version that is not the page (and a wall post lands on the LIVE
+   * wall, so an open composer here would be doubly wrong).
+   */
+  readOnly?: boolean;
 }) {
   const { username: me, canWrite, isAuthenticated } = useWriteGate();
   const hcs = useHcsSubmit();
@@ -148,44 +156,50 @@ export default function CommentWall({
     <section className="th-wall" aria-label={`Comments on @${username}`}>
       <h2 className="th-h2">💬 Comment wall</h2>
 
-      <div className="th-composer">
-        <textarea
-          className="vs-input th-textarea"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder={me ? `Say something nice on @${username}'s wall…` : isAuthenticated ? "Set your page username (top of the page) to comment…" : "Sign in with your wallet to comment…"}
-          rows={2}
-          aria-label={`Comment on @${username}'s wall`}
-        />
-        <div className="th-row">
-          <button
-            type="button"
-            className="vs-btn vs-btn-primary th-btn-sm"
-            onClick={submit}
-            disabled={hcs.phase.kind === "submitting" || !body.trim()}
-          >
-            {hcs.phase.kind === "submitting" ? "Sign in wallet…" : "Post comment"}
-          </button>
-          {!canWrite && <span className="th-muted">{isAuthenticated ? "You need a page username to comment." : "Sign in with your wallet to comment."}</span>}
-        </div>
-        {hcs.phase.kind === "error" && (
-          <p className="th-error">Failed to submit: {hcs.phase.message}</p>
-        )}
-        {hcs.phase.kind === "submitting" && hcs.waitingLong && (
-          <p className="th-muted" role="status" style={{ marginTop: 8 }}>
-            Still working — if you already approved in your wallet, the network is confirming.
-            This can take up to ~90 seconds; please keep this page open.
-          </p>
-        )}
-        {postError && (
-          <p className="th-error" role="alert" style={{ marginTop: 8 }}>
-            {postError}{" "}
-            <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setPostError(null)}>
-              Dismiss
+      {readOnly ? (
+        <p className="th-muted">
+          You&apos;re viewing an old version — comments are read-only here.
+        </p>
+      ) : (
+        <div className="th-composer">
+          <textarea
+            className="vs-input th-textarea"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={me ? `Say something nice on @${username}'s wall…` : isAuthenticated ? "Set your page username (top of the page) to comment…" : "Sign in with your wallet to comment…"}
+            rows={2}
+            aria-label={`Comment on @${username}'s wall`}
+          />
+          <div className="th-row">
+            <button
+              type="button"
+              className="vs-btn vs-btn-primary th-btn-sm"
+              onClick={submit}
+              disabled={hcs.phase.kind === "submitting" || !body.trim()}
+            >
+              {hcs.phase.kind === "submitting" ? "Sign in wallet…" : "Post comment"}
             </button>
-          </p>
-        )}
-      </div>
+            {!canWrite && <span className="th-muted">{isAuthenticated ? "You need a page username to comment." : "Sign in with your wallet to comment."}</span>}
+          </div>
+          {hcs.phase.kind === "error" && (
+            <p className="th-error">Failed to submit: {hcs.phase.message}</p>
+          )}
+          {hcs.phase.kind === "submitting" && hcs.waitingLong && (
+            <p className="th-muted" role="status" style={{ marginTop: 8 }}>
+              Still working — if you already approved in your wallet, the network is confirming.
+              This can take up to ~90 seconds; please keep this page open.
+            </p>
+          )}
+          {postError && (
+            <p className="th-error" role="alert" style={{ marginTop: 8 }}>
+              {postError}{" "}
+              <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setPostError(null)}>
+                Dismiss
+              </button>
+            </p>
+          )}
+        </div>
+      )}
 
       {loading && <p className="th-muted">Loading comments…</p>}
       {error && (

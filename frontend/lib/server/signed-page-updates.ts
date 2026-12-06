@@ -46,6 +46,10 @@ import {
   PAGE_UPDATE_WINDOW_MS,
   type PageUpdateMessageFields,
 } from "../signed-page-update-message";
+import {
+  appendSignedHistoryVersion,
+  summarizePageChange,
+} from "./page-history";
 import { longZeroToAccountId } from "../session-message";
 
 /** How long a stored signed update lives (superseded by newer nonces). */
@@ -536,6 +540,37 @@ export async function submitSignedPageUpdate(
       code: "store-unavailable",
       status: 503,
     };
+  }
+
+  // History (best-effort — never fails the update): record this version
+  // in the page's history list. A replay returns early above, so a
+  // replayed submit never appends twice. The base-doc fetch is bounded
+  // (10 s) and a failure falls back to the honest "Page updated".
+  // Finalize-produced updates flow through this same submit, so they
+  // are captured here too — no change to the finalize return shape.
+  try {
+    let baseDoc: unknown = null;
+    try {
+      baseDoc = await withTimeout(d.fetchPageContent(fields.baseCid, username), 10_000);
+    } catch {
+      baseDoc = null;
+    }
+    const summary = summarizePageChange(baseDoc, content);
+    await appendSignedHistoryVersion(d.store, username, {
+      kind: "signed",
+      nonce: fields.nonce,
+      cid: fields.cid,
+      baseCid: fields.baseCid,
+      signerAccountId: ownerAccount,
+      receivedAtMs: nowMs,
+      issuedAt: fields.issuedAt,
+      message: input.message,
+      signature,
+      summary,
+    });
+  } catch {
+    // History is the receipt book, not the contract: a missed row must
+    // never fail the page update it records.
   }
   return { ok: true, record, replayed: false };
 }

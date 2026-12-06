@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PrivateKey } from "@hiero-ledger/sdk";
-import { createMemoryKvStore } from "./store";
+import { createMemoryKvStore, type KvStore } from "./store";
 import {
   buildPageUpdateMessage,
   PAGE_UPDATE_WINDOW_MS,
@@ -13,6 +13,7 @@ import {
   submitSignedPageUpdate,
   type SignedPageUpdateDeps,
 } from "./signed-page-updates";
+import { pageHistoryKey, parseSignedHistory } from "./page-history";
 
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
 const ORIGIN = "https://voicescape.vercel.app";
@@ -287,5 +288,111 @@ describe("read path", () => {
     const eff = await resolveEffectivePage("danny", "bafyonchaincid2", f.deps);
     expect(eff.cid).toBe("bafyonchaincid2");
     expect(eff.signedUpdate).toBeNull();
+  });
+});
+
+describe("submitSignedPageUpdate — page history", () => {
+  const SECOND_CID = "bafysecondcid9";
+  // A fixture whose fetchPageContent returns real docs, so the summary
+  // is computed from the actual change (not the "Page updated" fallback).
+  function makeHistoryFixture() {
+    const f = makeFixture(makeWalletEd25519());
+    const baseDoc = { blocks: [{ type: "hero", title: "Hello" }] };
+    const deps: SignedPageUpdateDeps = {
+      ...f.deps,
+      fetchPageContent: async (cid: string) => {
+        if (cid === ON_CHAIN_CID) return baseDoc;
+        if (cid === NEW_CID) return { blocks: [{ type: "hero", title: "Hi" }] };
+        if (cid === SECOND_CID) return { blocks: [{ type: "hero", title: "Hey" }] };
+        return null;
+      },
+    };
+    return { ...f, deps };
+  }
+
+  async function readHistory(f: ReturnType<typeof makeHistoryFixture>) {
+    return parseSignedHistory(await f.deps.store!.get(pageHistoryKey("danny")), NOW);
+  }
+
+  it("records the version in history with a computed summary", async () => {
+    const f = makeHistoryFixture();
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(true);
+    const history = await readHistory(f);
+    expect(history).toHaveLength(1);
+    const v = history[0];
+    expect(v.kind).toBe("signed");
+    if (v.kind !== "signed") return;
+    expect(v.nonce).toBe(1);
+    expect(v.cid).toBe(NEW_CID);
+    expect(v.baseCid).toBe(ON_CHAIN_CID);
+    expect(v.signerAccountId).toBe(f.ownerAccount);
+    expect(v.receivedAtMs).toBe(NOW);
+    expect(v.summary).toBe("Title updated");
+  });
+
+  it("a replay does not append a second version", async () => {
+    const f = makeHistoryFixture();
+    const input = buildInput(f);
+    expect((await submitSignedPageUpdate(input, f.deps)).ok).toBe(true);
+    const replay = await submitSignedPageUpdate(input, f.deps);
+    expect(replay.ok).toBe(true);
+    expect(replay).toMatchObject({ replayed: true });
+    expect(await readHistory(f)).toHaveLength(1);
+  });
+
+  it("a second update appends a second version, newest first", async () => {
+    const f = makeHistoryFixture();
+    expect((await submitSignedPageUpdate(buildInput(f, 1), f.deps)).ok).toBe(true);
+    expect(
+      (await submitSignedPageUpdate(buildInput(f, 2, SECOND_CID), f.deps)).ok,
+    ).toBe(true);
+    const history = await readHistory(f);
+    expect(history).toHaveLength(2);
+    expect(history[0].kind).toBe("signed");
+    if (history[0].kind === "signed") expect(history[0].nonce).toBe(2);
+    if (history[1].kind === "signed") expect(history[1].nonce).toBe(1);
+  });
+
+  it("an on-chain retirement leaves the signed version in history with its base noted", async () => {
+    const f = makeHistoryFixture();
+    expect((await submitSignedPageUpdate(buildInput(f), f.deps)).ok).toBe(true);
+    // The owner publishes on-chain, retiring the base CID — the signed
+    // update stops being served (base mismatch), but its history row
+    // stays, still noting the base it edited from.
+    const eff = await resolveEffectivePage("danny", "bafyonchaincid2", f.deps);
+    expect(eff.signedUpdate).toBeNull();
+    const history = await readHistory(f);
+    expect(history).toHaveLength(1);
+    const v = history[0];
+    expect(v.kind).toBe("signed");
+    if (v.kind !== "signed") return;
+    expect(v.cid).toBe(NEW_CID);
+    expect(v.baseCid).toBe(ON_CHAIN_CID);
+  });
+
+  it("a history-append failure never fails the update", async () => {
+    const f = makeHistoryFixture();
+    // A store whose set fails on the HISTORY key only — the update's own
+    // record set still succeeds. (Delegating wrapper, not a spread: the
+    // memory store's methods read this.entries, so a spread would break
+    // every call, not just the history one.)
+    const base = f.deps.store!;
+    const flaky: KvStore = {
+      get: (key) => base.get(key),
+      set: async (key, value, ttlMs) => {
+        if (key.startsWith("signed-page-update:history:")) {
+          throw new Error("kv down");
+        }
+        return base.set(key, value, ttlMs);
+      },
+      setNx: (key, value, ttlMs) => base.setNx(key, value, ttlMs),
+      incr: (key, ttlMs) => base.incr(key, ttlMs),
+      del: (key) => base.del(key),
+      mget: (keys) => base.mget!(keys),
+      clearPrefix: (prefix) => base.clearPrefix(prefix),
+    };
+    const res = await submitSignedPageUpdate(buildInput(f), { ...f.deps, store: flaky });
+    expect(res.ok).toBe(true);
   });
 });

@@ -28,10 +28,17 @@ export default function GuestComments({
   page,
   thread = "general",
   title,
+  readOnly,
 }: {
   page: string;
   thread?: string;
   title?: string;
+  /**
+   * Old-version view (page history): the comments list still reads, but
+   * nobody posts — the form, Reply and Hide actions are all hidden. A
+   * visitor must not comment on a version that is not the page.
+   */
+  readOnly?: boolean;
 }) {
   const [comments, setComments] = useState<GuestCommentView[]>([]);
   const [canModerate, setCanModerate] = useState(false);
@@ -166,20 +173,22 @@ export default function GuestComments({
         <span className="pv-guest-date vs-mono">{new Date(c.ts).toLocaleString()}</span>
       </div>
       <p>{c.body}</p>
-      <div className="pv-guest-actions">
-        <button
-          type="button"
-          className="vs-btn vs-btn-ghost th-btn-sm"
-          onClick={() => setReplyTo({ id: c.id, name: c.name })}
-        >
-          Reply
-        </button>
-        {canModerate && (
-          <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => hide(c.id)}>
-            Hide
+      {!readOnly && (
+        <div className="pv-guest-actions">
+          <button
+            type="button"
+            className="vs-btn vs-btn-ghost th-btn-sm"
+            onClick={() => setReplyTo({ id: c.id, name: c.name })}
+          >
+            Reply
           </button>
-        )}
-      </div>
+          {canModerate && (
+            <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => hide(c.id)}>
+              Hide
+            </button>
+          )}
+        </div>
+      )}
     </article>
   );
 
@@ -190,59 +199,62 @@ export default function GuestComments({
         <span>{title || "Guest comments"}</span>
       </h2>
       <p className="pv-guest-note">
-        No sign-in needed — you&apos;re posting as a guest. Please don&apos;t use someone
-        else&apos;s page name.
+        {readOnly
+          ? "You're viewing an old version — comments are read-only here."
+          : "No sign-in needed — you're posting as a guest. Please don't use someone else's page name."}
       </p>
 
-      <div className="pv-guest-form" ref={formRef}>
-        <input
-          className="vs-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onFocus={onFieldFocus}
-          onBlur={onFieldBlur}
-          placeholder="Your name"
-          maxLength={24}
-          aria-label="Your name"
-        />
-        <textarea
-          className="vs-input"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          onFocus={onFieldFocus}
-          onBlur={onFieldBlur}
-          placeholder="Say something nice…"
-          rows={2}
-          maxLength={500}
-          aria-label="Your comment"
-        />
-        {replyTo && (
-          <p className="pv-guest-replying" role="status">
-            Replying to {replyTo.name}{" "}
-            <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setReplyTo(null)}>
-              Cancel
+      {!readOnly && (
+        <div className="pv-guest-form" ref={formRef}>
+          <input
+            className="vs-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onFocus={onFieldFocus}
+            onBlur={onFieldBlur}
+            placeholder="Your name"
+            maxLength={24}
+            aria-label="Your name"
+          />
+          <textarea
+            className="vs-input"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onFocus={onFieldFocus}
+            onBlur={onFieldBlur}
+            placeholder="Say something nice…"
+            rows={2}
+            maxLength={500}
+            aria-label="Your comment"
+          />
+          {replyTo && (
+            <p className="pv-guest-replying" role="status">
+              Replying to {replyTo.name}{" "}
+              <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setReplyTo(null)}>
+                Cancel
+              </button>
+            </p>
+          )}
+          <div>
+            <button
+              type="button"
+              className="vs-btn vs-btn-primary"
+              onClick={submit}
+              disabled={posting || !name.trim() || !body.trim()}
+            >
+              {posting ? "Posting…" : "Post comment"}
             </button>
-          </p>
-        )}
-        <div>
-          <button
-            type="button"
-            className="vs-btn vs-btn-primary"
-            onClick={submit}
-            disabled={posting || !name.trim() || !body.trim()}
-          >
-            {posting ? "Posting…" : "Post comment"}
-          </button>
+          </div>
+          {postError && (
+            <p className="th-error" role="alert">
+              {postError}{" "}
+              <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setPostError(null)}>
+                Dismiss
+              </button>
+            </p>
+          )}
         </div>
-        {postError && (
-          <p className="th-error" role="alert">
-            {postError}{" "}
-            <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setPostError(null)}>
-              Dismiss
-            </button>
-          </p>
-        )}
-      </div>
+      )}
 
       {loading && <p className="pv-empty">Loading comments…</p>}
       {error && (

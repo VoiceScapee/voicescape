@@ -13,6 +13,9 @@ export interface ChainConfig {
   nativeCurrency: { name: string; symbol: string; decimals: number };
   rpcUrl: string;
   blockExplorer: string;
+  /** Mirror-node REST base (no /api/v1 suffix) — the read path for
+   *  on-chain history, earnings and delivery receipts. */
+  mirrorNodeUrl: string;
 }
 
 export const CHAINS: Record<ChainKey, ChainConfig> = {
@@ -26,6 +29,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
       // Use trim() || fallback so an empty var doesn't break all RPC calls.
       process.env.NEXT_PUBLIC_HEDERA_MAINNET_RPC?.trim() || "https://mainnet.hashio.io/api",
     blockExplorer: "https://hashscan.io/mainnet",
+    mirrorNodeUrl: "https://mainnet.mirrornode.hedera.com",
   },
 };
 
