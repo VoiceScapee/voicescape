@@ -18,6 +18,7 @@
  */
 import Phaser from "phaser";
 import { OFFICE_AGENTS, OFFICE_ROOMS, type OfficeAgent } from "./office-data";
+import { isSeasonActive } from "@/lib/season";
 
 interface AgentSprite {
   agent: OfficeAgent;
@@ -96,6 +97,13 @@ export class OfficeScene extends Phaser.Scene {
     // drags and pinches pass through to the page instead of moving the
     // camera — the window plays itself (see startAutoPlay below).
     this.input.enabled = false;
+    // Gold particle dot for the seasonal tip burst (generated texture —
+    // no asset file, no new dependency). Created once per scene.
+    const dot = this.add.graphics();
+    dot.fillStyle(0xffd166, 1);
+    dot.fillCircle(5, 5, 5);
+    dot.generateTexture("xmas-gold-dot", 10, 10);
+    dot.destroy();
     this.drawRooms();
     this.drawProps();
     this.drawAgents();
@@ -155,6 +163,17 @@ export class OfficeScene extends Phaser.Scene {
     // December tree.
     this.add.triangle(560, 700, 0, 30, 28, -30, 56, 30, 0x2e7d32);
     this.add.rectangle(588, 736, 10, 14, 0x6d4c41);
+    // Christmas ornaments (seasonal, date-gated — they revert with the
+    // season, never left on the tree into February): gold + red bauble
+    // dots on the tree and a gold star above the apex. Drawn only while
+    // the season is live; the plain December tree is the default.
+    if (isSeasonActive()) {
+      this.add.circle(578, 700, 3, 0xffd166);
+      this.add.circle(592, 712, 3, 0xc62828);
+      this.add.circle(584, 690, 3, 0xffd166);
+      this.add.circle(600, 700, 3, 0xc62828);
+      this.add.star(588, 660, 5, 4, 9, 0xffd166);
+    }
     // Studio screening screen.
     this.add.rectangle(960, 620, 150, 90, 0x1a1a2e).setStrokeStyle(3, 0x14b8a6);
     this.add.triangle(960, 620, 0, -18, 0, 18, 26, 0, 0xffffff);
@@ -406,6 +425,26 @@ export class OfficeScene extends Phaser.Scene {
   announce(text: string): void {
     const danny = this.sprites.find((s) => s.agent.id === "danny");
     if (!danny) return;
+    // Seasonal gold burst (Christmas): one burst per real settled tip,
+    // in the house pattern of NetworkPulse (one real event = one visible
+    // pulse). Only while the season is live, never under
+    // prefers-reduced-motion. Visual only — no input, watch-only holds.
+    if (
+      isSeasonActive() &&
+      typeof window !== "undefined" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const burst = this.add.particles(320, 600, "xmas-gold-dot", {
+        speed: { min: 40, max: 140 },
+        angle: { min: 0, max: 360 },
+        lifespan: 900,
+        quantity: 24,
+        scale: { start: 1, end: 0 },
+        emitting: false,
+      });
+      burst.explode(24, 320, 600);
+      this.time.delayedCall(1200, () => burst.destroy());
+    }
     this.walkTo(danny, 320, 660, () => {
       danny.bubble.setText(text);
       this.time.delayedCall(6000, () => {

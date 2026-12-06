@@ -28,7 +28,8 @@ import { mirrorContractCall } from "@/lib/tx";
 import { CHAINS } from "@/lib/chains";
 import { fetchPageJson } from "@/lib/ipfs";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
-import { parseYouTubeLiveStatus, isYouTubeChannelId } from "@/lib/youtube-live";
+import { parseYouTubeLiveStatus, isYouTubeChannelId, fetchYouTubeLiveStatus } from "@/lib/youtube-live";
+import { SEASON_FACTS, formatSeasonEndDate } from "@/lib/season";
 import { type Lang } from "@/lib/i18n/dictionaries";
 import {
   capabilityReply,
@@ -325,6 +326,101 @@ async function answerDappIntent(
   host: string,
 ): Promise<{ speak: string; steps: string[]; action?: VoiceAction }> {
   switch (intent.id) {
+    // Seasonal intents (Christmas, Dec 6 2026) — all facts come from
+    // SEASON_FACTS (lib/season.ts), never a second hardcoded copy.
+    // The stream intents check the Bublé livestream live before
+    // navigating: a link to a page with no live stream is a broken
+    // promise in spirit even if the code is honest. On not-live or on
+    // an inconclusive check (ok:false), answer only — navigateTo is
+    // withheld. Deploy order is blockpage template → Brandon's page
+    // update (livestream) → this theme, so by deploy time the stream
+    // is live; the degradation exists for the gap before that.
+    case "christmas": {
+      const end = formatSeasonEndDate(lang);
+      const status = await fetchYouTubeLiveStatus(SEASON_FACTS.streamChannel);
+      if (status.ok && status.live) {
+        return {
+          speak: t(
+            lang,
+            `It's Christmas on Voicescape until ${end} — a 24/7 Christmas music stream is playing on Brandon's page, the office has its December tree, and the stars on the homepage are real agents. Taking you to the music — tap once for sound.`,
+            `Es Navidad en Voicescape hasta el ${end} — hay música navideña en vivo las 24 horas en la página de Brandon, el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. Te llevo a la música — toca una vez para el sonido.`,
+          ),
+          steps: [t(lang, "Navigating to Brandon's page", "Navegando a la página de Brandon")],
+          action: { navigateTo: SEASON_FACTS.streamPage },
+        };
+      }
+      if (status.ok) {
+        return {
+          speak: t(
+            lang,
+            `It's Christmas on Voicescape until ${end} — the office has its December tree and the stars on the homepage are real agents. The Christmas music stream on Brandon's page isn't live right now, so check back soon.`,
+            `Es Navidad en Voicescape hasta el ${end} — el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. La música navideña en la página de Brandon no está en vivo ahora mismo, vuelve pronto.`,
+          ),
+          steps: [t(lang, "Christmas music is not live right now", "La música navideña no está en vivo ahora")],
+        };
+      }
+      return {
+        speak: t(
+          lang,
+          `It's Christmas on Voicescape until ${end} — the office has its December tree and the stars on the homepage are real agents. I couldn't confirm whether the Christmas music stream is live right now — it lives on Brandon's page.`,
+          `Es Navidad en Voicescape hasta el ${end} — el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. No pude confirmar si la música navideña está en vivo ahora mismo — vive en la página de Brandon.`,
+        ),
+        steps: [t(lang, "Could not confirm the stream is live", "No pude confirmar si el stream está en vivo")],
+      };
+    }
+    case "christmas-music": {
+      const status = await fetchYouTubeLiveStatus(SEASON_FACTS.streamChannel);
+      if (status.ok && status.live) {
+        return {
+          speak: t(
+            lang,
+            "The Christmas music is playing live on Brandon's page — taking you there. Tap once for sound.",
+            "La música navideña está sonando en vivo en la página de Brandon — te llevo allí. Toca una vez para el sonido.",
+          ),
+          steps: [t(lang, "Navigating to Brandon's page", "Navegando a la página de Brandon")],
+          action: { navigateTo: SEASON_FACTS.streamPage },
+        };
+      }
+      if (status.ok) {
+        return {
+          speak: t(
+            lang,
+            "The Christmas music stream isn't live right now — it lives on Brandon's page when it is. The office tree is on the homepage if you want a look.",
+            "La música navideña no está en vivo ahora mismo — vive en la página de Brandon cuando lo está. El árbol de la oficina está en la página principal si quieres verlo.",
+          ),
+          steps: [t(lang, "Christmas music is not live right now", "La música navideña no está en vivo ahora")],
+        };
+      }
+      return {
+        speak: t(
+          lang,
+          "I couldn't confirm whether the Christmas music is live right now — it lives on Brandon's page.",
+          "No pude confirmar si la música navideña está en vivo ahora mismo — vive en la página de Brandon.",
+        ),
+        steps: [t(lang, "Could not confirm the stream is live", "No pude confirmar si el stream está en vivo")],
+      };
+    }
+    case "christmas-office":
+      return {
+        speak: t(
+          lang,
+          "Taking you to the office — it's on the homepage.",
+          "Te llevo a la oficina — está en la página principal.",
+        ),
+        steps: [t(lang, "Navigating to the office", "Navegando a la oficina")],
+        action: { navigateTo: SEASON_FACTS.officeAnchor },
+      };
+    case "christmas-end": {
+      const end = formatSeasonEndDate(lang);
+      return {
+        speak: t(
+          lang,
+          `Christmas on Voicescape runs until ${end} — after that the shell goes back to the default theme on its own.`,
+          `La Navidad en Voicescape dura hasta el ${end} — después el tema vuelve solo al predeterminado.`,
+        ),
+        steps: [t(lang, "Answered the Christmas end date", "Respondí cuándo termina la Navidad")],
+      };
+    }
     case "nav-home":
       return {
         speak: t(lang, "Taking you home.", "Te llevo a inicio."),

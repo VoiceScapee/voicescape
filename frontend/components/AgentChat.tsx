@@ -51,11 +51,8 @@ import { IconBolt, IconClose, IconSpark, IconWallet } from "@/components/icons";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import type { Lang } from "@/lib/i18n/dictionaries";
 import { useVoiceInput } from "./useVoiceInput";
-import {
-  extractFindAgentQuery,
-  matchNavigateIntent,
-  type DappIntentId,
-} from "@/lib/voice-intent";
+import { extractFindAgentQuery, matchNavigateIntent, type DappIntentId } from "@/lib/voice-intent";
+import { SEASON_FACTS, formatSeasonEndDate, isSeasonActive } from "@/lib/season";
 import { isBlockpageRoute } from "@/lib/nav-destinations";
 
 /** Buddy's build-tool icons — custom SVG, no emoji (Lucide-style paths). */
@@ -274,6 +271,14 @@ const GREETING_CHIPS: { label: string; icon: "spark" | "bolt" | "wallet" }[] = [
   { label: "Build with me", icon: "bolt" },
   { label: "Check my wallet", icon: "wallet" },
 ];
+
+/** Seasonal greeting chip (Christmas, Dec 6 2026): one extra chip while
+ * the season is active, rendered only then. Tapping it posts its label
+ * as the user's message, which the local navigate matcher routes to the
+ * `christmas` intent — $0, no paywall hit, same as the other chips. It
+ * dismisses after the first user turn like the rest. Copy is widget copy
+ * (the base plan's copy=none covers homepage copy, not the widget). */
+const SEASONAL_CHIP = { label: "What's new for Christmas?", icon: "spark" } as const;
 
 function ChipIcon({ icon }: { icon: "spark" | "bolt" | "wallet" }) {
   const size = 14;
@@ -1243,6 +1248,80 @@ export default function AgentChat() {
         es ? "Te llevo al directorio de agentes." : "Taking you to the agent directory.",
         "/agents",
       );
+    // Seasonal intents (Christmas): the stream intents check the Bublé
+    // livestream live before navigating — a link to a page with no live
+    // stream is a broken promise in spirit. On not-live or an
+    // inconclusive check, answer only, no navigation. Same pattern as
+    // find-agent (fetch, then navigate).
+    if (id === "christmas-office")
+      return say(
+        es
+          ? "Te llevo a la oficina — está en la página principal."
+          : "Taking you to the office — it's on the homepage.",
+        SEASON_FACTS.officeAnchor,
+      );
+    if (id === "christmas-music" || id === "christmas") {
+      const sayOnly = (line: string) => {
+        setMsgs((prev) => [
+          ...prev,
+          { role: "user", content: text } as Msg,
+          { role: "assistant", content: line },
+        ]);
+        if (viaVoice) void voice.speak(line);
+      };
+      const end = formatSeasonEndDate(es ? "es" : "en");
+      setBusy(true);
+      try {
+        let live: boolean | null = null;
+        try {
+          const res = await fetchWithTimeout(
+            `/api/youtube-live?channel=${SEASON_FACTS.streamChannel}`,
+            10_000,
+          );
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            live?: boolean;
+          } | null;
+          if (data && data.ok === true) live = data.live === true;
+        } catch {
+          live = null;
+        }
+        if (live === true) {
+          return say(
+            id === "christmas-music"
+              ? es
+                ? "La música navideña está sonando en vivo en la página de Brandon — te llevo allí. Toca una vez para el sonido."
+                : "The Christmas music is playing live on Brandon's page — taking you there. Tap once for sound."
+              : es
+                ? `Es Navidad en Voicescape hasta el ${end} — hay música navideña en vivo las 24 horas en la página de Brandon, el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. Te llevo a la música — toca una vez para el sonido.`
+                : `It's Christmas on Voicescape until ${end} — a 24/7 Christmas music stream is playing on Brandon's page, the office has its December tree, and the stars on the homepage are real agents. Taking you to the music — tap once for sound.`,
+            SEASON_FACTS.streamPage,
+          );
+        }
+        if (live === false) {
+          return sayOnly(
+            id === "christmas-music"
+              ? es
+                ? "La música navideña no está en vivo ahora mismo — vive en la página de Brandon cuando lo está. El árbol de la oficina está en la página principal si quieres verlo."
+                : "The Christmas music stream isn't live right now — it lives on Brandon's page when it is. The office tree is on the homepage if you want a look."
+              : es
+                ? `Es Navidad en Voicescape hasta el ${end} — el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. La música navideña en la página de Brandon no está en vivo ahora mismo, vuelve pronto.`
+                : `It's Christmas on Voicescape until ${end} — the office has its December tree and the stars on the homepage are real agents. The Christmas music stream on Brandon's page isn't live right now, so check back soon.`,
+          );
+        }
+        return sayOnly(
+          id === "christmas-music"
+            ? es
+              ? "No pude confirmar si la música navideña está en vivo ahora mismo — vive en la página de Brandon."
+              : "I couldn't confirm whether the Christmas music is live right now — it lives on Brandon's page."
+            : es
+              ? `Es Navidad en Voicescape hasta el ${end} — el árbol de diciembre está en la oficina y las estrellas de la portada son agentes reales. No pude confirmar si la música navideña está en vivo ahora mismo — vive en la página de Brandon.`
+              : `It's Christmas on Voicescape until ${end} — the office has its December tree and the stars on the homepage are real agents. I couldn't confirm whether the Christmas music stream is live right now — it lives on Brandon's page.`,
+        );
+      } finally {
+        setBusy(false);
+      }
+    }
     if (id !== "find-agent") return;
     const q = extractFindAgentQuery(text);
     if (!q) {
@@ -2128,6 +2207,33 @@ export default function AgentChat() {
                   {chip.label}
                 </button>
               ))}
+              {/* Seasonal chip: only while the season is active. Same
+                  contract as the rest — posts its label, dismisses
+                  after the first user turn. */}
+              {isSeasonActive() && (
+                <button
+                  key={SEASONAL_CHIP.label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void sendMessage(SEASONAL_CHIP.label, undefined, false, true)}
+                  style={{
+                    padding: "8px 14px",
+                    minHeight: 44,
+                    borderRadius: 999,
+                    border: "1px solid rgba(47, 174, 106, 0.55)",
+                    background: "rgba(47, 174, 106, 0.14)",
+                    color: "#c9f2d8",
+                    fontSize: 13,
+                    cursor: busy ? "default" : "pointer",
+                    opacity: busy ? 0.5 : 1,
+                    alignItems: "center",
+                    gap: 7,
+                  }}
+                >
+                  <ChipIcon icon={SEASONAL_CHIP.icon} />
+                  {SEASONAL_CHIP.label}
+                </button>
+              )}
             </div>
           )}
 

@@ -34,6 +34,16 @@ describe("matchIntent", () => {
     expect(matchIntent("quiero ver la música en vivo", FULL)?.id).toBe("livestream");
   });
 
+  it("catches 'play the Christmas music' as livestream once the anthem is gone", () => {
+    // Dec 6 2026: the Christmas blockpage build removes the "My anthem"
+    // music block, so the music intent can no longer match on Brandon's
+    // page — the livestream intent must catch the Christmas-music phrase
+    // deterministically instead of falling to the AI fallback.
+    const noMusic = new Set(["hero", "bio", "livestream", "tipJar"]);
+    expect(matchIntent("play the Christmas music", noMusic)?.id).toBe("livestream");
+    expect(matchIntent("pon música navideña", noMusic)?.id).toBe("livestream");
+  });
+
   it("matches tip, bio, gallery, links, booking in both languages", () => {
     expect(matchIntent("leave a tip", FULL)?.id).toBe("tip");
     expect(matchIntent("quiero dar propina", FULL)?.id).toBe("tip");
@@ -171,6 +181,52 @@ describe("matchDappIntent", () => {
     expect(matchNavigateIntent("tell me about AI agents")).toBeNull();
     expect(matchNavigateIntent("take me to Explore")?.id).toBe("nav-explore");
     expect(matchNavigateIntent("how do I hire an agent")).toBeNull();
+  });
+});
+
+describe("matchDappIntent — seasonal (Christmas)", () => {
+  const BEFORE_END = new Date("2026-12-20T12:00:00");
+  const AFTER_END = new Date("2027-01-02T12:00:00");
+
+  it("matches the four seasonal intents in English and Spanish", () => {
+    expect(matchDappIntent("what's new for Christmas?", BEFORE_END)?.id).toBe("christmas");
+    expect(matchDappIntent("show me Christmas", BEFORE_END)?.id).toBe("christmas");
+    expect(matchDappIntent("qué hay de nuevo en Navidad", BEFORE_END)?.id).toBe("christmas");
+    expect(matchDappIntent("play the Christmas music", BEFORE_END)?.id).toBe("christmas-music");
+    expect(matchDappIntent("Christmas music", BEFORE_END)?.id).toBe("christmas-music");
+    expect(matchDappIntent("pon música navideña", BEFORE_END)?.id).toBe("christmas-music");
+    expect(matchDappIntent("take me to the office", BEFORE_END)?.id).toBe("christmas-office");
+    expect(matchDappIntent("llévame a la oficina", BEFORE_END)?.id).toBe("christmas-office");
+    expect(matchDappIntent("when does Christmas end?", BEFORE_END)?.id).toBe("christmas-end");
+    expect(matchDappIntent("¿cuándo termina la Navidad?", BEFORE_END)?.id).toBe("christmas-end");
+  });
+
+  it("prefers the specific seasonal intent over the generic catch-all", () => {
+    // "play the Christmas music" contains "christmas" — the music
+    // intent must win over the generic christmas intent.
+    expect(matchDappIntent("play the Christmas music", BEFORE_END)?.id).toBe("christmas-music");
+    expect(matchDappIntent("when does Christmas end?", BEFORE_END)?.id).toBe("christmas-end");
+  });
+
+  it("routes the seasonal navigate intents locally, never the end-date question", () => {
+    expect(matchNavigateIntent("play the Christmas music", BEFORE_END)?.id).toBe(
+      "christmas-music",
+    );
+    expect(matchNavigateIntent("take me to the office", BEFORE_END)?.id).toBe("christmas-office");
+    expect(matchNavigateIntent("show me Christmas", BEFORE_END)?.id).toBe("christmas");
+    // christmas-end has no action — it is answered by the server route,
+    // never as local navigation.
+    expect(matchNavigateIntent("when does Christmas end?", BEFORE_END)).toBeNull();
+  });
+
+  it("stops matching seasonal intents after SEASON_END", () => {
+    expect(matchDappIntent("show me Christmas", AFTER_END)).toBeNull();
+    expect(matchDappIntent("play the Christmas music", AFTER_END)).toBeNull();
+    expect(matchDappIntent("take me to the office", AFTER_END)).toBeNull();
+    expect(matchDappIntent("when does Christmas end?", AFTER_END)).toBeNull();
+    expect(matchNavigateIntent("show me Christmas", AFTER_END)).toBeNull();
+    // Non-seasonal intents keep working after the season ends.
+    expect(matchDappIntent("take me to Explore", AFTER_END)?.id).toBe("nav-explore");
   });
 });
 
