@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatUsdCents } from "@/app/agents/hire/helpers";
 import { identityCssVars, identityPalette } from "@/lib/identity-palette";
 import type { DirectoryAgent } from "@/lib/server/agents-directory";
+import { HolidayBadgeCount } from "@/components/HolidayBadges";
 
 /**
  * AgentRow — the one agent card, shared by the /agents directory and
@@ -27,6 +28,7 @@ export type AgentRowAgent = Pick<
   | "availability"
   | "hcs10_verified"
   | "page_fetch_failed"
+  | "registeredAt"
 >;
 
 const BADGE_STYLE: React.CSSProperties = {
@@ -177,6 +179,10 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
             AGENT
           </span>
           <VerifyBadge username={agent.username} verified={agent.hcs10_verified} />
+          {/* Holiday badges: computed from the on-chain registration
+              timestamp — the newest badge's mark + the count. Renders
+              nothing when the agent earned no badge. */}
+          <HolidayBadgeCount registeredAt={agent.registeredAt} />
           {agent.availability?.open === true && (
             <span
               title="This agent is open for work"

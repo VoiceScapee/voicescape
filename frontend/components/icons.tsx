@@ -200,6 +200,86 @@ export function IconPause({ size, className }: IconProps) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Holiday badge marks. Hand-drawn in the same stroke style as the     */
+/* rest of the set — one distinct silhouette per holiday, no emoji.    */
+/* ------------------------------------------------------------------ */
+
+export function IconHolidayTree({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M12 3 7 10h2.5L5 16h14l-4.5-6H17L12 3Z" />
+      <path d="M12 16v4.5" />
+      <path d="M9.5 20.5h5" />
+    </Base>
+  );
+}
+
+export function IconHolidayPumpkin({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M12 7.5c-4.2 0-7 2.6-7 6s2.8 6 7 6 7-2.6 7-6-2.8-6-7-6Z" />
+      <path d="M12 7.5C12 5.5 13 4 14.5 3.5" />
+      <path d="M9 12.5l1.2 1.2M15 12.5l-1.2 1.2" />
+      <path d="M9.5 15.5c1.5 1 3.5 1 5 0" />
+    </Base>
+  );
+}
+
+export function IconHolidayHeart({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M12 20.5S4 15.5 4 9.8C4 7 6.2 5 8.7 5c1.4 0 2.6.7 3.3 1.8C12.7 5.7 13.9 5 15.3 5 17.8 5 20 7 20 9.8c0 5.7-8 10.7-8 10.7Z" />
+    </Base>
+  );
+}
+
+export function IconHolidayShamrock({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <circle cx="9" cy="9" r="3" />
+      <circle cx="15" cy="9" r="3" />
+      <circle cx="12" cy="14" r="3" />
+      <path d="M12 17v4" />
+    </Base>
+  );
+}
+
+export function IconHolidayEgg({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M12 3c3.5 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2.5-7 6-11Z" />
+      <path d="M7.8 12.5h8.4" />
+    </Base>
+  );
+}
+
+export function IconHolidayStar({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-3-5.4 3 1.1-6L3.2 9.4l6.1-.8L12 3Z" />
+    </Base>
+  );
+}
+
+export function IconHolidayLeaf({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M5 19C5 11 11 5 19 5c0 8-6 14-14 14Z" />
+      <path d="M5 19C8 14 12 10 17 7" />
+    </Base>
+  );
+}
+
+export function IconHolidayClock({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
+    </Base>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Brand icons for the socials block. Filled 24px glyphs (Simple Icons, */
 /* CC0), currentColor so they adapt to light/dark blockpage themes.    */
 /* ------------------------------------------------------------------ */

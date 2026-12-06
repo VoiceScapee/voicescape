@@ -15,6 +15,8 @@ import {
   parseCachedDirectory,
   type CachedDirectory,
 } from "@/lib/server/directory-cache";
+import { refreshHolidayRegistrationIndex } from "@/lib/server/holiday-registration-index";
+import { getRegistryAddress } from "@/lib/contracts";
 
 /**
  * GET /api/agents/directory
@@ -75,6 +77,10 @@ function projectAgent(a: DirectoryAgent): Record<string, unknown> {
     // Absent on pre-Step-3 cached rows — always emitted as a boolean.
     hcs10_verified: a.hcs10_verified === true,
     page_fetch_failed: a.page_fetch_failed ?? false,
+    // Registration timestamp from the on-chain replay — the directory
+    // row renders the computed holiday badges from this, never from
+    // page JSON. Null when the replay could not resolve a timestamp.
+    registeredAt: a.registeredAt ?? null,
   };
 }
 
@@ -190,6 +196,20 @@ export async function GET(req: NextRequest) {
       await store.set(DIRECTORY_CACHE_KEY, JSON.stringify(toCache), DIRECTORY_CACHE_RETAIN_MS);
     } catch {
       /* a missed cache write is not an error */
+    }
+
+    // Holiday badges: refresh the username → registration index from
+    // the same mirror replay, on the directory schedule. Fire-and-
+    // forget — a failed refresh leaves the previous index in place and
+    // badges degrade; it must never slow or fail this response.
+    const registryAddress = getRegistryAddress();
+    if (registryAddress) {
+      refreshHolidayRegistrationIndex(registryAddress).catch((e) => {
+        console.warn(
+          "[agents-directory] holiday registration index refresh failed:",
+          e instanceof Error ? e.message : String(e),
+        );
+      });
     }
 
     const filtered = applyFilters(dir.agents, filters);

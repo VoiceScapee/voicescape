@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
+import { holidaysFor } from "@/lib/holiday-badges";
 import type { CSSProperties } from "react";
 import type { Block, RegistryMeta, VoicescapePage } from "@/lib/schema";
 import { defaultPollId, normalizeBlockForRender } from "@/lib/schema";
@@ -44,6 +45,7 @@ import PollBlock from "@/components/PollBlock";
 import HeartbeatBlock from "@/components/HeartbeatBlock";
 import { parseVideoUrl, splitVideoTitle, videoEmbedUrl } from "@/lib/video";
 import NetworkPulse from "@/components/NetworkPulse";
+import { HolidayBadgesRow, HolidayBadgesShelf } from "@/components/HolidayBadges";
 import "./renderer.css";
 
 interface RendererProps {
@@ -68,6 +70,15 @@ interface RendererProps {
    * omits it (falls back to page.username for preview purposes only).
    */
   canonicalUsername?: string | null;
+  /**
+   * On-chain registration timestamp + registerPage tx id, from the
+   * server's holiday-registration index. Drives the computed holiday
+   * badges (hero row + shelf) — never from page JSON, so an owner
+   * cannot forge a badge by editing their page. Null/absent means
+   * no badges, never a guess. The builder preview omits them.
+   */
+  registeredAt?: string | null;
+  registrationTxId?: string | null;
   /**
    * Builder preview: blocks may show quiet config notes instead of rendering
    * nothing (used by the livestream block's invalid-channel note). Never set
@@ -523,6 +534,8 @@ function TabsBlock({
   tipPaused,
   tipOwner,
   preview,
+  registeredAt,
+  registrationTxId,
 }: {
   tabs: { label: string; blocks: Block[] }[];
   onPayService?: (s: ServiceItem) => void;
@@ -533,6 +546,9 @@ function TabsBlock({
   tipPaused?: boolean;
   tipOwner?: string | null;
   preview?: boolean;
+  /** Holiday badges (computed, never from page JSON) — forwarded to tab blocks. */
+  registeredAt?: string | null;
+  registrationTxId?: string | null;
 }) {
   const [active, setActive] = useState(0);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -597,6 +613,8 @@ function TabsBlock({
                 tipPaused={tipPaused}
                 tipOwner={tipOwner}
                 preview={preview}
+                registeredAt={registeredAt}
+                registrationTxId={registrationTxId}
               />
             ))}
         </div>
@@ -616,6 +634,8 @@ function BlockView({
   tipPaused,
   tipOwner,
   preview,
+  registeredAt,
+  registrationTxId,
 }: {
   block: Block;
   onPayService?: (s: ServiceItem) => void;
@@ -633,6 +653,10 @@ function BlockView({
   tipOwner?: string | null;
   /** Builder preview flag (forwarded to blocks that need it). */
   preview?: boolean;
+  /** Holiday badges (computed from the on-chain registration, never
+   *  from page JSON) — hero row + tabs forwarding. */
+  registeredAt?: string | null;
+  registrationTxId?: string | null;
 }) {
   switch (block.type) {
     case "hero": {
@@ -655,7 +679,9 @@ function BlockView({
           </div>
           <h1 className="pv-title">{block.title}</h1>
           {block.subtitle && <p className="pv-subtitle">{block.subtitle}</p>}
-          {(isFounder || (block.badges && block.badges.length > 0)) && (
+          {(isFounder ||
+            (block.badges && block.badges.length > 0) ||
+            holidaysFor(registeredAt).length > 0) && (
             <div className="pv-hero-badges">
               {isFounder && <FounderBadge />}
               {(block.badges ?? []).map((badge, i) => (
@@ -663,6 +689,14 @@ function BlockView({
                   {badge}
                 </span>
               ))}
+              {/* Holiday badges: computed from the on-chain registration
+                  timestamp — renderer-owned, next to the Founder badge,
+                  newest first, capped at 3 (the shelf below has all). */}
+              <HolidayBadgesRow
+                registeredAt={registeredAt}
+                registrationTxId={registrationTxId}
+                max={3}
+              />
             </div>
           )}
         </section>
@@ -937,6 +971,8 @@ function BlockView({
           tipPaused={tipPaused}
           tipOwner={tipOwner}
           preview={preview}
+          registeredAt={registeredAt}
+          registrationTxId={registrationTxId}
         />
       );
     default:
@@ -1167,7 +1203,7 @@ function AgentBanner({ meta }: { meta: RegistryMeta }) {
   );
 }
 
-export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview }: RendererProps) {
+export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview, registeredAt, registrationTxId }: RendererProps) {
   const { theme } = page;
   // Builder stepped flow (2026-10-18): when the page carries a seeded theme
   // variant, it overrides bg/accent/font plus radius/spacing/gradient-angle
@@ -1211,6 +1247,9 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
   const safeBlocks = page.blocks
     .map(normalizeBlockForRender)
     .filter((b): b is Block => b !== null);
+  // Holiday badge shelf placement: directly below the hero block when
+  // the page has one; after the trust row when it does not.
+  const hasHero = safeBlocks.some((b) => b.type === "hero");
 
   return (
     // data-sovereign: the seasonal shell theme must never restyle a user's
@@ -1243,30 +1282,50 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
           <span className="pv-trust-badge">Page owned by its wallet, not rented</span>
           <span className="pv-trust-badge">Tips split 98 / 2 on-chain</span>
         </div>
+        {/* Holiday badge shelf when the page has no hero block to sit
+            under — renders nothing when the page earned no badge. */}
+        {!hasHero && (
+          <HolidayBadgesShelf
+            registeredAt={registeredAt}
+            registrationTxId={registrationTxId}
+          />
+        )}
         {safeBlocks.map((block, i) => (
           // data-pv-block anchors let the page voice mic smooth-scroll to a
           // block ("play their music" -> the music block). A section wrapper
           // is layout-neutral here: .pv-blocks is a flex column with gap.
-          <section key={i} data-pv-block={block.type} style={{ scrollMarginTop: 16 }}>
-          <BlockView
-            block={block}
-            onPayService={onPayService}
-            isFounder={isFounder}
-            tipName={canonicalUsername ?? page.username}
-            tipInteractive={tipInteractive}
-            onTip={onTip}
-            tipPaused={tipPaused}
-            tipOwner={meta?.owner ?? null}
-            preview={preview}
-            profileTrackIndex={
-              block.type === "music" &&
-              page.profileSong &&
-              page.profileSong.blockIndex === i
-                ? page.profileSong.trackIndex
-                : undefined
-            }
-          />
-          </section>
+          <Fragment key={i}>
+            <section data-pv-block={block.type} style={{ scrollMarginTop: 16 }}>
+              <BlockView
+                block={block}
+                onPayService={onPayService}
+                isFounder={isFounder}
+                tipName={canonicalUsername ?? page.username}
+                tipInteractive={tipInteractive}
+                onTip={onTip}
+                tipPaused={tipPaused}
+                tipOwner={meta?.owner ?? null}
+                preview={preview}
+                registeredAt={registeredAt}
+                registrationTxId={registrationTxId}
+                profileTrackIndex={
+                  block.type === "music" &&
+                  page.profileSong &&
+                  page.profileSong.blockIndex === i
+                    ? page.profileSong.trackIndex
+                    : undefined
+                }
+              />
+            </section>
+            {/* Holiday badge shelf directly below the hero block —
+                renders nothing when the page earned no badge. */}
+            {block.type === "hero" && (
+              <HolidayBadgesShelf
+                registeredAt={registeredAt}
+                registrationTxId={registrationTxId}
+              />
+            )}
+          </Fragment>
         ))}
 
         {tipInteractive && (

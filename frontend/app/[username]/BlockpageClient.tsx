@@ -114,6 +114,15 @@ type LoadState =
        * content the visitor didn't see.
        */
       signedUpdate: SignedUpdateSummary | null;
+      /**
+       * On-chain registration timestamp + registerPage tx id, from the
+       * server's holiday-registration index. Null on the client-side
+       * resolve fallback (it has no registration proof) — the renderer
+       * then shows no holiday badges, never a guess. Server path is
+       * primary: first paint or not at all.
+       */
+      registeredAt: string | null;
+      registrationTxId: string | null;
     };
 
 const TIP_PRESETS_USD = ["0.10", "1", "5", "10", "25"];
@@ -1411,6 +1420,10 @@ function PublicPageInner({
     page: VoicescapePage;
     meta: RegistryMeta;
     signedUpdate?: SignedUpdateSummary | null;
+    /** On-chain registration timestamp + registerPage tx id (server
+     *  index). Absent/null on the client fallback — no badges there. */
+    registeredAt?: string | null;
+    registrationTxId?: string | null;
   } | null;
   /** Server-fetched tip totals, passed through to EarningsPanel. */
   initialEarnings?: EarningsData | null;
@@ -1422,6 +1435,8 @@ function PublicPageInner({
           page: initialPage.page,
           meta: initialPage.meta,
           signedUpdate: initialPage.signedUpdate ?? null,
+          registeredAt: initialPage.registeredAt ?? null,
+          registrationTxId: initialPage.registrationTxId ?? null,
         }
       : { status: "loading" },
   );
@@ -1586,6 +1601,8 @@ function PublicPageInner({
         page: initialPage.page,
         meta: initialPage.meta,
         signedUpdate: initialPage.signedUpdate ?? null,
+        registeredAt: initialPage.registeredAt ?? null,
+        registrationTxId: initialPage.registrationTxId ?? null,
       });
       return;
     }
@@ -1664,7 +1681,16 @@ function PublicPageInner({
           purpose: resolved.purpose,
         };
         if (!cancelled)
-          setState({ status: "ready", page: parsed, meta, signedUpdate: servedSigned });
+          setState({
+            status: "ready",
+            page: parsed,
+            meta,
+            signedUpdate: servedSigned,
+            // Client-side resolve has no registration proof — holiday
+            // badges stay absent here. Server path is primary.
+            registeredAt: null,
+            registrationTxId: null,
+          });
       } catch (e) {
         if (!cancelled) {
           const timedOut = e instanceof DOMException && e.name === "AbortError";
@@ -1798,6 +1824,11 @@ function PublicPageInner({
         // /api/resolve confirms the on-chain registration. The Founder badge
         // is gated on this — never on the IPFS page JSON.
         canonicalUsername={username}
+        // Holiday badges: computed server-side from the on-chain
+        // registration timestamp (null on the client fallback — no
+        // badges there, never a guess).
+        registeredAt={state.registeredAt}
+        registrationTxId={state.registrationTxId}
       />
       {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
           mic button answers page questions from this page's live blocks,
@@ -1873,6 +1904,8 @@ export default function BlockpageClient({
     page: VoicescapePage;
     meta: RegistryMeta;
     signedUpdate?: SignedUpdateSummary | null;
+    registeredAt?: string | null;
+    registrationTxId?: string | null;
   } | null;
   initialEarnings?: EarningsData | null;
 }) {
