@@ -64,6 +64,41 @@ describe("christmas bright palette (Dec 6 2026 — Christmas morning)", () => {
     }
   });
 
+  it("is warmer than round 1: candlelit cream, not snow-white minimal", () => {
+    // Round 2 golden age warms #fdf8ef toward #f7efdd; the panel stays
+    // the near-white #fffdf8 for card contrast.
+    expect(token("bg")).toBe("#f7efdd");
+    expect(token("panel")).toBe("#fffdf8");
+    // Muted is warm umber now, not sage.
+    expect(token("muted")).toBe("#6b5d4f");
+    expect(contrast(token("muted"), token("bg"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("golden-age depth tokens exist and pass AA where they carry text", () => {
+    // Burgundy velvet (under-layer) and bronze (the ONLY gold for small
+    // text) both read on cream; antique gold + candle glow are display
+    // only and must never appear as a text color.
+    expect(token("vs-burgundy")).toBe("#7a1f2b");
+    expect(token("vs-bronze")).toBe("#755a1d");
+    const bg = token("bg");
+    expect(contrast(token("vs-burgundy"), bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token("vs-bronze"), bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token("vs-soft-link"), bg)).toBeGreaterThanOrEqual(4.5);
+    expect(css).not.toContain("color: #c9a24b");
+    expect(css).not.toContain("color: #ffd97a");
+    expect(css).not.toContain("color: #d4af37");
+  });
+
+  it("indigo and sage are gone from the golden-age palette", () => {
+    // Round 1's minimalist leftovers: deep indigo eyebrow/badge chips
+    // and sage muted text. Neither hex may appear anywhere in the skin
+    // (the sovereignty guard re-pins to dark defaults and never used
+    // them either — the guard keeps its own violet/indigo tokens).
+    expect(css).not.toContain("#3730a3");
+    expect(css).not.toContain("#55665a");
+    expect(token("vs-soft-link")).toBe("#8c2434");
+  });
+
   it("white CTA text passes AA on every stop of the deep gradient", () => {
     const gradient = token("gradient");
     const stops = gradient.match(/#[0-9a-f]{6}/gi) ?? [];
@@ -138,11 +173,12 @@ describe("christmas BadgeRow override (Dec 6 2026 — inline-style escape hatch)
   it("deepens chip text on cream without touching the pinned dark hex", () => {
     expect(css).toContain('.th-badge-row [data-category="purchased"]');
     expect(css).toContain("color: #92400e !important");
-    expect(css).toContain("color: #3730a3 !important");
+    // Round 2: the non-purchased chip is bronze, not indigo.
+    expect(css).toContain("color: #755a1d !important");
     // Both override colors pass AA on the cream background.
     const bg = token("bg");
     expect(contrast("#92400e", bg)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#3730a3", bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#755a1d", bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -151,7 +187,62 @@ describe("christmas hero eyebrow (Dec 6 2026 — phone-check catch)", () => {
     const i = css.indexOf('html[data-season="christmas"] .vs-eyebrow');
     expect(i).toBeGreaterThan(-1);
     const block = css.slice(i, i + 400);
-    expect(block).toContain("color: #3730a3");
-    expect(contrast("#3730a3", token("bg"))).toBeGreaterThanOrEqual(4.5);
+    // Round 2: deep cranberry, not indigo.
+    expect(block).toContain("color: #8c2434");
+    expect(contrast("#8c2434", token("bg"))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("christmas footer tree row (Dec 6 2026 round 2 — redo, not removal)", () => {
+  it("is a lush layered tree row, not the flat pine strip", () => {
+    const i = css.indexOf('[data-season-page="home"] body::before');
+    expect(i).toBeGreaterThan(-1);
+    const block = css.slice(i, i + 6000);
+    // Layered greens + gold star + cranberry baubles + gold garland.
+    expect(block).toContain("%2317301f");
+    expect(block).toContain("%23177245");
+    expect(block).toContain("%23d4af37");
+    expect(block).toContain("%238c2434");
+    expect(block).toContain("%23c9a24b");
+    expect(block).toContain("460px 110px repeat-x");
+    // The sky survives behind the strip.
+    expect(block).toContain("var(--xmas-sky)");
+  });
+});
+
+describe("christmas splash tree + presents (Dec 6 2026 round 2)", () => {
+  it("styles the presents row with 44px tap targets and a visible focus ring", () => {
+    expect(css).toContain(".xmas-presents");
+    expect(css).toContain(".xmas-present");
+    expect(css).toContain("min-width: 44px");
+    expect(css).toContain("min-height: 44px");
+    expect(css).toContain(".xmas-present:focus-visible");
+    expect(css).toContain("outline: 3px solid #92400e");
+  });
+
+  it("gives the tree lights a staggered warm-white twinkle, static on reduced motion", () => {
+    expect(css).toContain("@keyframes xmasTreeTwinkle");
+    expect(css).toContain(".xmas-tree-g2");
+    expect(css).toContain(".xmas-tree-g3");
+    expect(css).toContain("animation-delay: -0.9s");
+    const reduced = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reduced).toContain(".xmas-tree-light");
+    expect(reduced).toContain("animation: none");
+  });
+
+  it("reserves the decorative faces for greeting/caption only", () => {
+    expect(css).toContain(".xmas-script");
+    expect(css).toContain("var(--font-xmas-script");
+    expect(css).toContain(".xmas-presents-caption");
+    expect(css).toContain("var(--font-xmas-display");
+  });
+
+  it("keeps snow above the splash but below toasts and sheets", () => {
+    // .xmas-snow z-index 60 beats the splash's 59 (Splash.tsx) and
+    // stays below toasts (90) and the sheet backdrop (100) in
+    // globals.css — flakes drift over the landing overlay without ever
+    // covering an interactive overlay.
+    const snow = css.slice(css.indexOf(".xmas-snow"), css.indexOf(".xmas-snow") + 300);
+    expect(snow).toContain("z-index: 60");
   });
 });

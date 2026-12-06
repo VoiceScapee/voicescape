@@ -5,12 +5,19 @@
  * overrides inherit through the DOM, so shell pages re-skin automatically.
  *
  * Design (Brandon, Dec 6 2026: "It shouldn't feel dark — this is the best
- * time of year"): Christmas MORNING, not Christmas night. Warm snow-cream
- * page, deep-pine ink, cranberry ribbon, deep-gold light. The old skin
- * ("evergreen melting into cranberry, then into violet" on pine-black) is
- * retired — a dark page in December reads like a night the holiday never
- * arrives in. Every text pair below is AA-checked (see christmas.test.ts);
- * the CTA gradient stays deep so white button text holds 4.5:1.
+ * time of year"; round 2 the same day: "golden age of Christmas, not
+ * minimalist"): GOLDEN AGE — rich, classic, lush, vintage Christmas-card /
+ * Rockefeller-tree era. Warm candlelit cream, deep pine, deep cranberry,
+ * burgundy velvet depth, antique gold as ornament/display only. Round 1's
+ * minimalist 2026 direction (snow-cream minimal, sage, dusty tones,
+ * white-space-as-a-feature) is SUPERSEDED wherever it conflicts: bright
+ * here means glowing and abundant, not sparse. Every text pair below is
+ * AA-checked (see christmas.test.ts); the CTA gradient stays deep so
+ * white button text holds 4.5:1. Gold rule: antique gold #c9a24b/#d4af37
+ * is display/border/ornament ONLY (never body copy on cream — it fails
+ * AA); small gold text is bronze #755a1d. Candle glow #ffd97a lives on
+ * dark green only. Palette sources: edenglowpublishing.com (Victorian),
+ * drawthisnext.com, designizo.com, filmora "Classic Cranberry Pine".
  *
  * SOVEREIGNTY RULE (do not weaken): user blockpages render inside
  * [data-sovereign] (PageRenderer root). The guard at the bottom re-pins
@@ -28,13 +35,13 @@
 html[data-season="christmas"] {
   /* Seasonal token remap: Christmas morning — snow cream, deep pine,
    * cranberry ribbon, deep gold light. */
-  --bg: #fdf8ef;
-  --bg2: #f8efdb;
+  --bg: #f7efdd;
+  --bg2: #f6ead2;
   --panel: #fffdf8;
   --panel2: #f6ead2;
   --line: rgba(23, 48, 31, 0.16);
   --text: #17301f;
-  --muted: #55665a;
+  --muted: #6b5d4f;
   --violet: #177245;
   --mint: #92400e;
   --amber: #b45309;
@@ -48,8 +55,14 @@ html[data-season="christmas"] {
   /* Soft link/label lavender is a dark-theme color: on cream it must be
    * a deep indigo, and purchased-gold must be a deep amber. Both live
    * here so the whole shell (and the token-swapped components) follow. */
-  --vs-soft-link: #3730a3;
+  --vs-soft-link: #8c2434;
   --vs-gold-strong: #92400e;
+  /* Golden-age depth: burgundy velvet under-layer, bronze (the only gold
+   * for small text), candle glow + antique gold (display/ornament only). */
+  --vs-burgundy: #7a1f2b;
+  --vs-bronze: #755a1d;
+  --vs-candle: #ffd97a;
+  --vs-gold-display: #c9a24b;
   /* Office status colors: the terminal chrome is light now, so the
    * live/working/waiting greens and ambers must be deep, not neon. */
   --vs-live-ok: #166534;
@@ -70,11 +83,11 @@ html[data-season="christmas"] {
     radial-gradient(circle 1px at 93% 7%, rgba(180, 83, 9, 0.55), transparent 70%),
     radial-gradient(circle at 12% 95%, rgba(217, 119, 6, 0.16), transparent 26rem),
     radial-gradient(circle at 88% 92%, rgba(217, 119, 6, 0.1), transparent 30rem),
-    linear-gradient(180deg, #fdf8ef 0, #fbf3e3 46%, #f6ead2 100%);
+    linear-gradient(180deg, #f7efdd 0, #faf1de 46%, #f6ead2 100%);
 }
 
 html[data-season="christmas"] body {
-  background: #fdf8ef;
+  background: #f7efdd;
 }
 
 html[data-season="christmas"] body::before {
@@ -96,7 +109,7 @@ html[data-season="christmas"] .vs-splash {
   background:
     radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.14), transparent 26rem),
     radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.14), transparent 30rem),
-    linear-gradient(180deg, #fdf8ef 0, #fbf3e3 46%, #f6ead2 100%);
+    linear-gradient(180deg, #f7efdd 0, #faf1de 46%, #f6ead2 100%);
 }
 html[data-season="christmas"] .vs-splash-orb-a {
   background: radial-gradient(circle, rgba(23, 114, 69, 0.28) 0%, transparent 65%);
@@ -214,12 +227,13 @@ html[data-season="christmas"] .xmas-flake {
  * wins over stylesheets, so this needs !important — scoped to the
  * Christmas skin and the badge row, so it cannot leak into the default
  * theme or sovereign pages. Both override colors are AA on cream
- * (gold #92400e 6.56:1, indigo #3730a3 9.39:1 — see christmas.test.ts). */
+ * (gold #92400e 6.19:1, bronze #755a1d 5.67:1 on the warmer cream —
+ * see christmas.test.ts). Indigo is out (round 2 golden age). */
 html[data-season="christmas"] .th-badge-row [data-category="purchased"] {
   color: #92400e !important;
 }
 html[data-season="christmas"] .th-badge-row [data-category]:not([data-category="purchased"]) {
-  color: #3730a3 !important;
+  color: #755a1d !important;
 }
 
 /* ---- Hardcoded dark surfaces (globals.css) that tokens don't reach ---
@@ -269,9 +283,9 @@ html[data-season="christmas"] .vs-live-dot {
  * The agent badge (dark chip, gold text) already reads on cream and
  * stays as-is. */
 html[data-season="christmas"] .vs-badge-human {
-  border-color: rgba(79, 70, 229, 0.45);
-  color: #3730a3;
-  background: rgba(79, 70, 229, 0.08);
+  border-color: rgba(140, 36, 52, 0.45);
+  color: #8c2434;
+  background: rgba(140, 36, 52, 0.08);
 }
 html[data-season="christmas"] .vs-badge-business {
   color: #1d4ed8;
@@ -280,15 +294,15 @@ html[data-season="christmas"] .vs-badge-business {
 }
 
 /* Hero eyebrow chip (Dec 6 phone check): pale lavender text on a violet
- * wash is unreadable on cream. Deep indigo text on an indigo wash —
- * the same treatment as the human badge above, AA on cream. Narrow
- * screens also tighten the tracking so the kicker fits on one line at
- * 375px instead of wrapping mid-phrase. */
+ * wash is unreadable on cream. Round 2: deep cranberry text on a
+ * cranberry wash — indigo is out of the golden-age palette — AA on
+ * cream. Narrow screens also tighten the tracking so the kicker fits
+ * on one line at 375px instead of wrapping mid-phrase. */
 html[data-season="christmas"] .vs-eyebrow {
-  color: #3730a3;
-  border-color: rgba(79, 70, 229, 0.45);
-  background: rgba(79, 70, 229, 0.08);
-  box-shadow: 0 0 28px rgba(79, 70, 229, 0.18);
+  color: #8c2434;
+  border-color: rgba(140, 36, 52, 0.45);
+  background: rgba(140, 36, 52, 0.08);
+  box-shadow: 0 0 28px rgba(140, 36, 52, 0.18);
 }
 @media (max-width: 560px) {
   html[data-season="christmas"] .vs-eyebrow {
@@ -299,10 +313,10 @@ html[data-season="christmas"] .vs-eyebrow {
 /* Sticky chrome: the scrolled header and the mobile bottom bar are
  * hardcoded near-black in globals.css — re-ink them in cream. */
 html[data-season="christmas"] .vs-nav-scrolled {
-  background: rgba(253, 248, 239, 0.88);
+  background: rgba(247, 239, 221, 0.88);
 }
 html[data-season="christmas"] .vs-bottombar {
-  background: rgba(253, 248, 239, 0.94);
+  background: rgba(247, 239, 221, 0.94);
 }
 
 /* Inputs: dark field on a light page reads as a hole. */
@@ -332,11 +346,20 @@ html[data-season="christmas"] .vs-congrats p b {
 
 /* ---- Per-page motifs (bright) --------------------------------------- */
 
+/* Footer tree row (Dec 6 2026 round 2 — REDO of the flat pine strip):
+ * Brandon said the old strip (two flat pine triangles + gold dots)
+ * looked wrong. The new row is a lush golden-age tree row in the same
+ * visual language as the splash tree: layered green tiers, gold stars,
+ * glossy cranberry + gold baubles, warm lights, and a gold-bead garland
+ * swag along the bottom. Same strip format (460px tile, repeat-x,
+ * --xmas-sky behind it) so the sky is untouched. Decision rule from
+ * the brief: it looks right at 375px or it's out — verified in the
+ * round-2 375px check (screenshot round2/04-home-footer.png). */
 html[data-season="christmas"][data-season-page="home"] body::before,
 html[data-season="christmas"][data-season-page="marketplace"] body::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 100'%3E%3Cg%3E%3Cpath d='M60 96 L40 66 L52 66 L44 48 L56 48 L60 30 L64 48 L76 48 L68 66 L80 66 Z' fill='%23177245' opacity='0.2'/%3E%3Ccircle cx='56' cy='58' r='3' fill='%23d97706' opacity='0.6'/%3E%3Ccircle cx='66' cy='72' r='3' fill='%23d97706' opacity='0.5'/%3E%3Cpath d='M400 96 L384 70 L394 70 L388 56 L398 56 L400 42 L402 56 L412 56 L406 70 L416 70 Z' fill='%23177245' opacity='0.17'/%3E%3Ccircle cx='396' cy='64' r='3' fill='%23d97706' opacity='0.55'/%3E%3C/g%3E%3C/svg%3E")
-      left bottom / 460px 100px repeat-x,
+    url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%20460%20110%27%3E%3Cg%3E%3Cpath%20d%3D%27M70%2030%20L108%2084%20L32%2084%20Z%27%20fill%3D%27%2317301f%27%2F%3E%3Cpath%20d%3D%27M70%2018%20L100%2066%20L40%2066%20Z%27%20fill%3D%27%23177245%27%2F%3E%3Cpath%20d%3D%27M70%206%20L90%2046%20L50%2046%20Z%27%20fill%3D%27%2314532d%27%2F%3E%3Crect%20x%3D%2766%27%20y%3D%2784%27%20width%3D%278%27%20height%3D%2710%27%20fill%3D%27%236d4c41%27%2F%3E%3Cpath%20d%3D%27M70%200%20L72.5%206%20L79%206%20L74%2010%20L76%2017%20L70%2013%20L64%2017%20L66%2010%20L61%206%20L67.5%206%20Z%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%2758%27%20cy%3D%2752%27%20r%3D%273.5%27%20fill%3D%27%238c2434%27%2F%3E%3Ccircle%20cx%3D%2784%27%20cy%3D%2760%27%20r%3D%273.5%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%2770%27%20cy%3D%2776%27%20r%3D%273.5%27%20fill%3D%27%238c2434%27%2F%3E%3Ccircle%20cx%3D%2748%27%20cy%3D%2774%27%20r%3D%273%27%20fill%3D%27%23ffd97a%27%2F%3E%3Ccircle%20cx%3D%2792%27%20cy%3D%2774%27%20r%3D%273%27%20fill%3D%27%23ffd97a%27%2F%3E%3Cpath%20d%3D%27M390%2044%20L420%2088%20L360%2088%20Z%27%20fill%3D%27%2317301f%27%2F%3E%3Cpath%20d%3D%27M390%2034%20L414%2072%20L366%2072%20Z%27%20fill%3D%27%23177245%27%2F%3E%3Cpath%20d%3D%27M390%2024%20L406%2056%20L374%2056%20Z%27%20fill%3D%27%2314532d%27%2F%3E%3Crect%20x%3D%27387%27%20y%3D%2788%27%20width%3D%276%27%20height%3D%278%27%20fill%3D%27%236d4c41%27%2F%3E%3Cpath%20d%3D%27M390%2018%20L392%2023%20L397%2023%20L393%2026%20L394.5%2031%20L390%2028%20L385.5%2031%20L387%2026%20L383%2023%20L388%2023%20Z%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%27380%27%20cy%3D%2762%27%20r%3D%273%27%20fill%3D%27%238c2434%27%2F%3E%3Ccircle%20cx%3D%27400%27%20cy%3D%2768%27%20r%3D%273%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%27390%27%20cy%3D%2780%27%20r%3D%273%27%20fill%3D%27%238c2434%27%2F%3E%3Cpath%20d%3D%27M0%20102%20Q115%2088%20230%20102%20T460%20102%27%20fill%3D%27none%27%20stroke%3D%27%23c9a24b%27%20stroke-width%3D%272%27%20opacity%3D%270.75%27%2F%3E%3Ccircle%20cx%3D%2730%27%20cy%3D%27100%27%20r%3D%273%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%27115%27%20cy%3D%2794%27%20r%3D%273%27%20fill%3D%27%238c2434%27%2F%3E%3Ccircle%20cx%3D%27190%27%20cy%3D%27100%27%20r%3D%273%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%27270%27%20cy%3D%2794%27%20r%3D%273%27%20fill%3D%27%238c2434%27%2F%3E%3Ccircle%20cx%3D%27345%27%20cy%3D%27100%27%20r%3D%273%27%20fill%3D%27%23d4af37%27%2F%3E%3Ccircle%20cx%3D%27430%27%20cy%3D%2794%27%20r%3D%273%27%20fill%3D%27%238c2434%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E")
+      left bottom / 460px 110px repeat-x,
     var(--xmas-sky);
 }
 
@@ -377,6 +400,101 @@ html[data-season="christmas"][data-season-page="agents"] body::before {
       transparent 70%
     ),
     var(--xmas-sky);
+}
+
+/* ---- Splash tree + presents (Dec 6 2026 round 2, golden age) -------
+ * The splash grows a decorated tree (ChristmasTree.tsx) with a row of
+ * real-link presents under it, in season only. Fonts: Great Vibes is
+ * the "Merry Christmas" greeting line ONLY; Playfair Display is the
+ * "Under the tree" caption ONLY — never body copy in a decorative face.
+ * Antique gold appears here as ornament/border only; present labels
+ * are deep-pine body text (12.40:1 on cream). */
+
+/* Great Vibes greeting line on the splash. */
+html[data-season="christmas"] .xmas-script {
+  font-family: var(--font-xmas-script, cursive);
+  font-size: clamp(2rem, 8vw, 2.6rem);
+  line-height: 1.15;
+  font-weight: 400;
+  color: #8c2434;
+  margin: 0;
+}
+
+/* Playfair Display caption above the presents row. */
+html[data-season="christmas"] .xmas-presents-caption {
+  font-family: var(--font-xmas-display, serif);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8c2434;
+  margin: 0 0 2px;
+}
+
+/* Presents row: 7 gifts across, each a real link. */
+html[data-season="christmas"] .xmas-presents {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  max-width: 380px;
+  margin: 0 auto;
+}
+html[data-season="christmas"] .xmas-present {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 2px 2px;
+  border-radius: 10px;
+  text-decoration: none;
+  color: #17301f;
+}
+html[data-season="christmas"] .xmas-present-label {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: #17301f;
+  text-align: center;
+}
+html[data-season="christmas"] .xmas-present:hover {
+  background: rgba(201, 162, 75, 0.16);
+}
+html[data-season="christmas"] .xmas-present:focus-visible {
+  outline: 3px solid #92400e;
+  outline-offset: 2px;
+  background: rgba(201, 162, 75, 0.18);
+}
+
+/* Tree-light twinkle: grouped g1/g2/g3 stagger (Michelle Barker's
+ * grouped-light pattern, reimplemented) so the lights breathe in
+ * turn instead of flashing in unison. Warm-white only, never
+ * multicolor. Static under prefers-reduced-motion. */
+html[data-season="christmas"] .xmas-tree-light {
+  animation: xmasTreeTwinkle 2.8s ease-in-out infinite;
+}
+html[data-season="christmas"] .xmas-tree-g2 {
+  animation-delay: -0.9s;
+}
+html[data-season="christmas"] .xmas-tree-g3 {
+  animation-delay: -1.8s;
+}
+@keyframes xmasTreeTwinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-season="christmas"] .xmas-tree-light {
+    animation: none;
+  }
 }
 
 /* ---- Sovereignty guard -------------------------------------------------

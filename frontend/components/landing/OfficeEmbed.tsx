@@ -103,7 +103,14 @@ export default function OfficeEmbed() {
         type: Phaser.CANVAS,
         parent: stage,
         backgroundColor: "#f5efe0",
-        pixelArt: true,
+        // Round 2 (Dec 6 2026): pixelArt was the pixel-like look —
+        // it forces roundPixels + pixelated canvas scaling, so every
+        // room edge, plate and bubble rendered chunky. Smooth now:
+        // pixelArt off, roundPixels off. Verified at 375px + desktop
+        // in the round-2 phone check (camera framing, plates and
+        // bubbles unchanged — see OfficeScene.test.ts).
+        pixelArt: false,
+        roundPixels: false,
         scale: {
           mode: Phaser.Scale.RESIZE,
           parent: stage,

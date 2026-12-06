@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Lattice from "./Lattice";
+import { ChristmasTree, SplashPresents } from "./ChristmasTree";
 import { IconArrowRight } from "./icons";
 import { T } from "./T";
 import { isSeasonActive } from "@/lib/season";
@@ -63,6 +64,12 @@ export default function Splash() {
     });
   };
 
+  // Golden-age Christmas (Dec 6 2026 round 2): in season the splash
+  // grows a decorated tree with clickable presents under the Enter
+  // button. Off-season the splash is exactly the brand interstitial
+  // it always was — the tree dies with the season.
+  const seasonal = isSeasonActive();
+
   const stagger = (i: number): React.CSSProperties => ({
     animationDelay: `${i * 0.14}s`,
   });
@@ -73,7 +80,14 @@ export default function Splash() {
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 60,
+        // Snow stacking (Dec 6 2026 round 2): snowfall is z-index 60
+        // and must drift OVER the splash on the landing page, so the
+        // splash sits one step below it at 59 — still above the bottom
+        // bar / rail (50), still below toasts (90) and the More/Create
+        // sheets (100). The Buddy FAB/panel stay at 60, above the
+        // splash, so Buddy remains reachable from the landing screen.
+        // Flakes are pointer-events: none, so nothing here loses a tap.
+        zIndex: 59,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -119,14 +133,25 @@ export default function Splash() {
           position: "relative",
           zIndex: 1,
           textAlign: "center",
-          padding: "48px 24px",
+          padding: seasonal ? "12px 20px calc(12px + env(safe-area-inset-bottom))" : "48px 24px",
           maxWidth: 760,
+          width: "100%",
+          // In season the column stretches to the viewport so the tree
+          // (flex: 1, min-height: 0) absorbs every spare pixel and the
+          // Enter button + presents never get pushed off-screen at 375px.
+          height: seasonal ? "100dvh" : undefined,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 20,
+          justifyContent: "center",
+          gap: seasonal ? 8 : 20,
         }}
       >
+        {seasonal && (
+          <p className="xmas-script vs-anim-fade-up" aria-hidden="true">
+            Merry Christmas
+          </p>
+        )}
         <div style={{ position: "relative", width: "min(760px, 94vw)" }}>
           <div
             aria-hidden="true"
@@ -196,6 +221,31 @@ export default function Splash() {
             <IconArrowRight size={20} />
           </button>
         </div>
+        {seasonal && (
+          <>
+            {/* Tree BELOW the Enter button (Brandon's layout call): it
+                flexes to the leftover viewport height, so at 375px the
+                button stays on-screen and the tree simply draws shorter. */}
+            <div
+              aria-hidden="true"
+              className="vs-anim-fade-up"
+              style={{
+                ...stagger(2),
+                flex: "1 1 auto",
+                minHeight: 0,
+                width: "100%",
+                display: "flex",
+                alignItems: "flex-end",
+                justifyContent: "center",
+              }}
+            >
+              <ChristmasTree />
+            </div>
+            <div className="vs-anim-fade-up" style={{ ...stagger(3), width: "100%" }}>
+              <SplashPresents />
+            </div>
+          </>
+        )}
       </div>
 
     </section>

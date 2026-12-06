@@ -105,29 +105,40 @@ const SEASON_ROLLOUT: SeasonPage[] = [
 
 /** First path segments that belong to the dapp shell (not a /[username]).
  * NOTE: alexa-demo is deliberately NOT here — Brandon's directive
- * 2026-10-10: the Amazon demo page is never re-skinned. */
+ * 2026-10-10: the Amazon demo page is never re-skinned.
+ * Town Hall (Dec 6 2026 round 2): /forum, /chat, /events, /leaderboard,
+ * /analytics, /polls, /mod live in the (townhall) route group, which adds
+ * NO URL segment — there is no /townhall URL at all, so "townhall" was
+ * removed from this set (it mapped a 404 to a motif while the real Town
+ * Hall pages mapped to "sovereign" and got no snow or skin). */
 const SHELL_ROOTS = new Set([
   "",
   "admin",
   "agents",
   "ai-agent",
+  "analytics",
   "builder",
+  "chat",
   "console",
   "dmca",
+  "events",
   "explore",
   "following",
+  "forum",
   "fundraiser",
   "intros",
+  "leaderboard",
   "marketplace",
   "mcp",
   "messages",
   "mining-depin",
+  "mod",
   "new-to-web3",
+  "polls",
   "privacy",
   "privacy-request",
   "status",
   "terms",
-  "townhall",
   "trust",
   "workshop",
 ]);
@@ -161,11 +172,32 @@ export function seasonPageForPath(pathname: string): SeasonPage {
   const segments = path.split("/").filter(Boolean);
   if (segments.length === 0) return "home";
   const [first] = segments;
+  // Danny's Vision (Dec 6 2026 round 2): /<username>/godseye is a
+  // shell feature page, NOT a user blockpage — but its parent /danny
+  // (and /forge) IS a sovereign blockpage. Only the EXACT godseye
+  // paths opt in; adding "danny"/"forge" to SHELL_ROOTS would re-skin
+  // the blockpages themselves, so this stays an exact match. The
+  // vision page draws its own canvas; the skin touches chrome tokens
+  // and the snow layer only, and [data-sovereign] never applies here
+  // because no PageRenderer is involved.
+  if (
+    segments.length === 2 &&
+    segments[1] === "godseye" &&
+    (first === "danny" || first === "forge")
+  ) {
+    return "default";
+  }
   if (!SHELL_ROOTS.has(first)) return "sovereign";
   switch (first) {
     case "explore":
       return "discover";
-    case "townhall":
+    case "forum":
+    case "chat":
+    case "events":
+    case "leaderboard":
+    case "analytics":
+    case "polls":
+    case "mod":
       return "townhall";
     case "marketplace":
       return "marketplace";

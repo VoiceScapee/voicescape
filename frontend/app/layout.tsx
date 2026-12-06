@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Montserrat, IBM_Plex_Mono } from "next/font/google";
+import { Montserrat, IBM_Plex_Mono, Playfair_Display, Great_Vibes } from "next/font/google";
 import "./globals.css";
 import "./(townhall)/townhall.css";
 import "./seasons/christmas.css";
@@ -36,6 +36,26 @@ const mono = IBM_Plex_Mono({
   weight: ["500", "600"],
   subsets: ["latin"],
   variable: "--font-mono",
+  display: "swap",
+});
+/* Golden-age Christmas display faces (Dec 6 2026 round 2 — NOT npm
+ * deps, next/font like Montserrat above; served locally at build).
+ * Playfair Display: display headlines only. Great Vibes: the "Merry
+ * Christmas" greeting line only. Cinzel Decorative was considered for
+ * NOEL/JOY labels and left out — two seasonal faces is enough. Never
+ * body copy in a script/decorative face; Montserrat stays the UI/body
+ * face. The variables ride <html> year-round (zero cost off-season);
+ * christmas.css is the only consumer, so they die with the skin. */
+const xmasDisplay = Playfair_Display({
+  weight: ["700", "800"],
+  subsets: ["latin"],
+  variable: "--font-xmas-display",
+  display: "swap",
+});
+const xmasScript = Great_Vibes({
+  weight: ["400"],
+  subsets: ["latin"],
+  variable: "--font-xmas-script",
   display: "swap",
 });
 
@@ -101,7 +121,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${display.variable} ${sans.variable} ${mono.variable}`}
+      className={`${display.variable} ${sans.variable} ${mono.variable} ${xmasDisplay.variable} ${xmasScript.variable}`}
     >
       <body>
         <SeasonalTheme />
