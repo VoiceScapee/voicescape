@@ -796,7 +796,7 @@ function TipBox({
             </div>
             <p className="pv-tip-sub">{t("tip.subtitle")}</p>
 
-            <WalletConnect skipAutoSignIn />
+            <WalletConnect />
 
             <div className="pv-tip-cur-toggle" role="group" aria-label="Tip currency">
               {(["usd", "hbar", "token"] as const).map((c) => (
@@ -1181,7 +1181,7 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
           <div className="pv-pay-price-note">per call · paid via x402, no account needed</div>
         </div>
 
-        <WalletConnect skipAutoSignIn />
+        <WalletConnect />
 
         {phase.kind === "probing" && (
           <p className="pv-pay-status">Reading the service&apos;s payment terms (402)…</p>

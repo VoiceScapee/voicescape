@@ -208,30 +208,30 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
      before the restore above, so a page reload can't wipe a valid session
      before the wallet has had a chance to reconnect — that was the
      "asked to reconnect on every navigation" bug: the old code deleted
-     the 7-day session whenever wallet.account was momentarily null. */
+     the 7-day session whenever wallet.account was momentarily null.
+     The same rule applies to a wallet SWITCH or an account-format change
+     (a wallet reporting 0.0.x one moment and its alias EVM address the
+     next): a stored session is a bearer token and stays valid — it is
+     NEVER wiped here. Wiping on mismatch plus the header's auto-sign
+     turned every blockpage → home trip into a HashPack popup, and every
+     failed sign into the next popup — a loop (Dec 6 2026). Only explicit
+     sign-out (or a dead token, via a 401) clears a stored session. */
   useEffect(() => {
     if (!restoredRef.current) return;
     if (status === "loading" || status === "signing") return;
     const stored = sessionRef.current;
-    if (!account) {
-      // No wallet connected (yet). The 7-day session is a bearer token:
-      // it stays valid without a live wallet connection and keeps
-      // authenticating API calls. Keep it — only drop to anonymous when
-      // there is no session at all.
-      setStatus(stored && stored.chainId === chain.chainId ? "authenticated" : "anonymous");
+    if (stored && stored.chainId !== chain.chainId) {
+      // Stale: wrong chain — same clear as the mount restore.
+      writeStored(null);
+      setSessionBoth(null);
+      setStatus(account ? "connected" : "anonymous");
       return;
     }
-    const accountAddr = canonicalAddress(account);
-    if (stored && stored.chainId === chain.chainId && accountAddr && stored.address === accountAddr) {
-      setStatus("authenticated");
-      return;
-    }
-    // A different wallet connected — the old session belongs to someone
-    // else. (Explicit sign-out clears the session itself, so reaching
-    // here with no stored session just means "connected, not signed in".)
-    writeStored(null);
-    setSessionBoth(null);
-    setStatus("connected");
+    // Stored session for this chain: authenticated, whatever the wallet
+    // currently reports — connected, absent, a different wallet, or the
+    // same wallet in alias form. The wallet is only needed for new
+    // signatures; API calls authenticate on the bearer token alone.
+    setStatus(stored ? "authenticated" : account ? "connected" : "anonymous");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, status, chain.chainId]);
 
@@ -420,6 +420,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async (targetAdapter?: WalletAdapterId): Promise<StoredSession> => {
       if (signingRef.current) throw new Error("A sign-in request is already in progress.");
       signingRef.current = true;
+      // A failed or cancelled re-sign must not destroy the session the
+      // user already had — the catch below restores it (Dec 6 2026 loop
+      // fix: every failed sign wiped the session and re-armed the popup).
+      const priorSession = sessionRef.current;
       setError(null);
       setStatus("signing");
       setSignInStartedAt(Date.now());
@@ -521,9 +525,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         // error banner, no failure telemetry.
         if (isPairingCancelled(e)) {
           setError(null);
-          setSessionBoth(null);
-          writeStored(null);
-          setStatus(account ? "connected" : "anonymous");
+          if (priorSession && priorSession.chainId === chain.chainId) {
+            setSessionBoth(priorSession);
+            setStatus("authenticated");
+          } else {
+            setSessionBoth(null);
+            writeStored(null);
+            setStatus(account ? "connected" : "anonymous");
+          }
           throw e instanceof Error ? e : new PairingCancelledError();
         }
         // Report the reason (not just a failed attempt) so the founder
@@ -547,9 +556,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           }
         }
         setError(rejected ? "Signature request was dismissed in the wallet." : friendlyWalletError(msg));
-        setSessionBoth(null);
-        writeStored(null);
-        setStatus(account && !staleSession ? "connected" : "anonymous");
+        if (priorSession && priorSession.chainId === chain.chainId) {
+          // A failed re-sign must not destroy the session the user
+          // already had — keep it, so the next navigation doesn't
+          // re-prompt (Dec 6 2026 loop fix).
+          setSessionBoth(priorSession);
+          setStatus("authenticated");
+        } else {
+          setSessionBoth(null);
+          writeStored(null);
+          setStatus(account && !staleSession ? "connected" : "anonymous");
+        }
         throw e instanceof Error ? e : new Error(msg);
       } finally {
         signingRef.current = false;

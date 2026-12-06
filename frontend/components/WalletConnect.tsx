@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import ExternalLink from "./ExternalLink";
 import { deriveUsername, getVanityName } from "@/lib/identity";
 import { NotificationBell } from "./NotificationBell";
@@ -75,9 +76,10 @@ function SignInProgress({ startedAt, onCancel }: { startedAt: number; onCancel: 
   );
 }
 
-export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boolean } = {}) {
+export function WalletConnect() {
   const { account, isConnecting, error, bootSettled, userDisconnected, inAppBrowser, connect, disconnect } = useWallet();
   const { t } = useLanguage();
+  const pathname = usePathname();
   // SessionProvider is mounted at the root layout; when present the button
   // drives full sign-in, otherwise it degrades to connect-only.
   let session: ReturnType<typeof useSession> | null = null;
@@ -185,32 +187,39 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
     }
   }
 
-  // Two visible steps, not one surprise: connecting the wallet (step 1) is
-  // followed by a wallet signature for the session (step 2). The old
-  // code fired step 2 instantly, so the login prompt ambushed the user right
-  // after the pairing prompt — two app-switches disguised as one gesture.
-  // Now the step-2 copy below is on screen for a beat BEFORE the wallet
-  // prompt appears, and tip surfaces can opt out entirely via
-  // skipAutoSignIn (tipping never uses the session).
-  const autoSignFor = useRef<string | null>(null);
-  const [autoSignArmed, setAutoSignArmed] = useState(false);
+  // Sign-in is EXPLICIT only — never automatic. A wallet signature prompt
+  // must come from the user's own tap on "Sign in", never from a mount or
+  // a navigation. The old auto-sign effect fired session.signIn() 1.5s
+  // after every mount with a connected-but-unsigned wallet; combined with
+  // the session layer wiping the stored session on a wallet switch, that
+  // turned every blockpage → home trip into a HashPack popup, and every
+  // failed sign into the next popup — a loop (Dec 6 2026). The step-2
+  // copy below stays on screen so the user knows what the Sign in button
+  // does; the button itself is the only way step 2 starts.
+  //
+  // Funnel telemetry only: record a wallet connection once per account.
+  // No signature, no prompt — just the aggregate counter.
+  const connectedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (skipAutoSignIn) return;
-    if (!session || session.status !== "connected" || !account) return;
-    if (autoSignFor.current === account) return;
-    autoSignFor.current = account;
+    if (!account) return;
+    if (connectedFor.current === account) return;
+    connectedFor.current = account;
     // Funnel telemetry: a wallet connection succeeded. Aggregate counter
     // only — recordConversionEvent never throws and never stores identity.
     recordConversionEvent("wallet_connected");
-    setAutoSignArmed(true);
-    const t = setTimeout(() => {
-      setAutoSignArmed(false);
-      void session.signIn().catch(() => {
-        // Dismissal surfaces via session.error; the user can sign in later.
-      });
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [session, account, skipAutoSignIn]);
+  }, [account]);
+
+  // The picker is a transient popover, not navigation state: close it on
+  // route change so it can't linger across pages (Dec 6 2026 video: the
+  // wallet panel stayed visible at the top of the homepage on every
+  // return). The connected-but-unsigned panel is header state, not the
+  // picker — it clears when the user signs in or disconnects.
+  useEffect(() => {
+    setShowOptions(false);
+    setShowNoWalletHelp(false);
+    setPendingAdapter(null);
+    setQrBypass(false);
+  }, [pathname]);
 
   // In-chat one-tap approvals (BuddyActionCard) live outside the wallet
   // provider, so they can't call connect() directly. When the pairing is
@@ -353,7 +362,7 @@ export function WalletConnect({ skipAutoSignIn = false }: { skipAutoSignIn?: boo
         <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
           <div>✓ Step 1 — wallet connected ({shortAccount(account)})</div>
           <div>
-            {showProgress || autoSignArmed
+            {showProgress
               ? "Step 2 — check your wallet to sign the login…"
               : "Step 2 — sign the login request in your wallet"}
           </div>
