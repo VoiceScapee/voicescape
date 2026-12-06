@@ -336,6 +336,7 @@ export const PICKER_LABELS: Partial<Record<BlockType, string>> = {
   guestComments: "💬 Guest comments",
   poll: "📊 Poll",
   office: "🏢 Office",
+  services: "⚡ Services — pay per call",
 };
 
 export type BlockType = (typeof BLOCK_TYPES)[number];

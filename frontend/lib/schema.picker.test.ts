@@ -52,4 +52,8 @@ describe("PICKER_LABELS", () => {
   it("labels socials as Links & socials", () => {
     expect(PICKER_LABELS.socials).toBe("🔗 Links & socials");
   });
+
+  it("labels services as pay per call, not the raw type name", () => {
+    expect(PICKER_LABELS.services).toBe("⚡ Services — pay per call");
+  });
 });
