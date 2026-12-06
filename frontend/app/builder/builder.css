@@ -1328,6 +1328,37 @@ select.vs-input option {
   flex-wrap: wrap;
 }
 
+/* Gas-free updates (Dec 6): the wallet couldn't sign the free update —
+   publish stops until the user chooses. Full-width stacked buttons so
+   all three choices are tappable at 375px. */
+.vb-gas-fallback {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 184, 107, 0.08);
+  border: 1px solid rgba(255, 184, 107, 0.45);
+}
+.vb-gas-fallback-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 4px;
+  color: var(--vs-text);
+}
+.vb-gas-fallback-sub {
+  font-size: 13px;
+  color: var(--vs-muted);
+  line-height: 1.55;
+  margin: 0 0 12px;
+}
+.vb-gas-fallback-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vb-gas-fallback-actions .vs-btn {
+  width: 100%;
+}
+
 /* ------------------------------------------------------------------ */
 /* Reduced motion (builder stepped flow, 2026-10-18): no keyframe       */
 /* animations and no smooth scrolling in the builder shell.             */

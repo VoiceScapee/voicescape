@@ -4,11 +4,12 @@
  * The agent drops the /p/<id> link in its OWN chat. Pairing
  * (DAppConnector) is the only auth — no 7-day session needed. The flow:
  * fetch the proposal summary → review → tap Approve → finalize (server
- * pins the proposed page + builds the frozen updatePage tx with the paired
- * wallet as payer; the paired wallet MUST own the page) →
- * submitPreparedTx → done.
+ * pins the proposed page + returns the signed off-chain path with the
+ * paired wallet as signer; the paired wallet MUST own the page) →
+ * approveSignedPageUpdate (one free message signature) → done.
  */
 import type { PendingAction } from "@/lib/server/pending-actions";
+import type { SignedFinalize } from "./signed-proposal-approve";
 
 export interface UpdateSummary {
   proposal_id: string;
@@ -22,15 +23,12 @@ export interface UpdateSummary {
   expires_at: string;
 }
 
-export interface FinalizedUpdate extends PendingAction {
-  unsignedTxBytes: string;
-  transactionId: string;
-  signerAccountId: string;
-  /** Normalized "0.0.x" owner — the wallet that must sign. */
-  owner_account_id: string;
-  cid: string;
-  note: string;
-}
+export type FinalizedUpdate = SignedFinalize &
+  PendingAction & {
+    /** Normalized "0.0.x" owner — the wallet that must sign. */
+    owner_account_id: string;
+    note?: string;
+  };
 
 export class UpdateLinkError extends Error {}
 
@@ -55,7 +53,7 @@ export async function fetchUpdateSummary(id: string): Promise<UpdateSummary> {
 
 /**
  * Finalize a proposal for the paired wallet: pins the proposed page and
- * builds the frozen updatePage transaction with `accountId` as payer.
+ * returns the signed off-chain path with `accountId` as signer.
  * The server rejects any account that doesn't own the page. Throws
  * UpdateLinkError with the server's honest message.
  */
@@ -78,8 +76,42 @@ export async function finalizeUpdateProposal(
     throw new UpdateLinkError(
       typeof body?.error === "string" && body.error
         ? body.error
-        : "Couldn't prepare the transaction — try again in a moment.",
+        : "Couldn't prepare the update — try again in a moment.",
     );
   }
-  return body as unknown as FinalizedUpdate;
+  const b = body as unknown as {
+    mode?: string;
+    username: string;
+    owner_account_id: string;
+    signerAccountId: string;
+    cid: string;
+    baseCid: string;
+    label: string;
+    title: string;
+    summary: string;
+    costEstimate: string;
+    note?: string;
+  };
+  if (b.mode !== "signed") {
+    throw new UpdateLinkError(
+      "Couldn't prepare the update — the server returned an unexpected format. Try again in a moment.",
+    );
+  }
+  return {
+    id,
+    kind: "agent-page-update",
+    createdAt: Date.now(),
+    ownerAccountId: b.owner_account_id,
+    label: b.label,
+    title: b.title,
+    summary: b.summary,
+    costEstimate: b.costEstimate,
+    mode: "signed",
+    username: b.username,
+    owner_account_id: b.owner_account_id,
+    signerAccountId: b.signerAccountId,
+    cid: b.cid,
+    baseCid: b.baseCid,
+    note: b.note,
+  };
 }

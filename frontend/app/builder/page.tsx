@@ -55,7 +55,7 @@ import {
 } from "@/lib/quickbuild";
 import { TEMPLATES, isTemplateVisible, type Template } from "@/lib/templates";
 import { createThemeVariant, getTemplateDesign } from "@/lib/template-variants";
-import { friendlyWalletError, getHederaPairing, isStaleConnectionError, repairStaleConnection, requestWalletConnectUI, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
+import { friendlyWalletError, getHederaPairing, isStaleConnectionError, repairStaleConnection, requestWalletConnectUI, rewakeHederaPairing, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { sanitizeDraftName, draftFileUrl } from "@/lib/drafts";
 import { WalletConnect } from "@/components/WalletConnect";
@@ -96,6 +96,11 @@ import {
   SignedUpdateSignUnavailableError,
 } from "@/lib/signed-page-updates";
 import { PAGE_UPDATE_WINDOW_MS } from "@/lib/signed-page-update-message";
+import {
+  decidePageUpdatePublish,
+  NoChangesPublishError,
+  PublishCancelledError,
+} from "@/lib/page-publish-decision";
 import { postJson } from "@/lib/townhall";
 import {
   createWalletHederaSigner,
@@ -2659,6 +2664,28 @@ function PublishPanel({
       setRepairing(false);
     }
   };
+  // Gas-free updates (Dec 6): when the wallet can't sign the free
+  // update, publish STOPS and asks the user — the on-chain updatePage
+  // path needs an explicit confirm at that moment, and without it
+  // nothing is submitted. The prompt holds the resolver for the choice:
+  // "retry" re-runs the free sign, "onchain" is the explicit gas
+  // confirm (~0.12 HBAR), "cancel" stops everything.
+  type GasFallbackChoice = "retry" | "onchain" | "cancel";
+  const [gasFallback, setGasFallback] = useState<{ name: string } | null>(null);
+  const gasFallbackResolveRef = useRef<(c: GasFallbackChoice) => void>(() => {});
+  const askGasFallback = (name: string): Promise<GasFallbackChoice> => {
+    // Drop the progress overlay so the prompt is reachable and tappable.
+    setPublishStage(null);
+    setStatus({ kind: "info", text: "Your wallet couldn't sign the free update." });
+    setGasFallback({ name });
+    return new Promise<GasFallbackChoice>((resolve) => {
+      gasFallbackResolveRef.current = resolve;
+    });
+  };
+  const resolveGasFallback = (choice: GasFallbackChoice) => {
+    setGasFallback(null);
+    gasFallbackResolveRef.current(choice);
+  };
   // Builder-simplify (2026-09-28): staged publish progress for the overlay
   // (#4) — pinning -> wallet signature -> on-chain confirmation.
   const [publishStage, setPublishStage] = useState<"pinning" | "signing" | "wallet" | "confirming" | null>(null);
@@ -2714,6 +2741,7 @@ function PublishPanel({
     setTxHash(null);
     setPendingPage(null);
     setLinkCopied(false);
+    setGasFallback(null);
     // Session: use the stored one; if the user dismissed the auto-prompt at
     // connect time, request the signature once here (graceful).
     try {
@@ -2812,11 +2840,11 @@ function PublishPanel({
       // registers (or updates) the single chosen name; no second entry.
       // An UPDATE, though, tries the signed off-chain path first: the
       // owner signs a message with their own wallet key (free, no gas,
-      // no transaction) and the server verifies it. Only when the wallet
-      // cannot sign messages (notably HashPack's dapp browser, where the
-      // prompt never appears) does it fall back to the on-chain
-      // updatePage, which costs gas. A first-time register always goes
-      // on-chain — a signed update can only point at an existing name.
+      // no transaction) and the server verifies it. Only when the user
+      // EXPLICITLY confirms at the gas-fallback prompt does it fall back
+      // to the on-chain updatePage, which costs gas. A first-time
+      // register always goes on-chain — a signed update can only point
+      // at an existing name. Identical content publishes nothing at all.
       const sender = await getTxSender();
       const ownerFlag = ownerType === "agent" ? 1 : 0;
       type PublishNameResult =
@@ -2827,9 +2855,16 @@ function PublishPanel({
         newCid: string,
         baseCid: string,
       ): Promise<PublishNameResult | null> => {
-        const pairing = getHederaPairing();
-        if (!pairing || !account) return null;
-        try {
+        // One sign attempt: fetch a fresh nonce, build the message, ask
+        // the wallet to sign it. Kept separate so a stale-session
+        // failure can retry it after a re-wake without re-pinning or
+        // re-resolving anything. The pairing is re-read per attempt —
+        // a re-wake replaces the connector.
+        const attemptSign = async (): Promise<PublishNameResult> => {
+          const live = getHederaPairing();
+          if (!live || !account) {
+            throw new SignedUpdateSignUnavailableError("no wallet connected to sign with");
+          }
           setPublishStage("signing");
           setStatus({
             kind: "info",
@@ -2847,7 +2882,7 @@ function PublishPanel({
             uri: window.location.origin,
           };
           const { message, signatureHex } = await signPageUpdateMessage({
-            connector: pairing.hc,
+            connector: live.hc,
             signerAccountId: account,
             fields,
           });
@@ -2863,17 +2898,33 @@ function PublishPanel({
             throw new Error(submitted.error ?? "The signed update was rejected.");
           }
           return { kind: "signed", cid: newCid, nonce: submitted.nonce ?? fields.nonce };
+        };
+        try {
+          return await attemptSign();
         } catch (e) {
           if (
             e instanceof SignedUpdateSignTimeoutError ||
             e instanceof SignedUpdateSignUnavailableError
           ) {
-            // The wallet cannot sign messages — fall back to the on-chain
-            // update, which costs gas.
-            setStatus({
-              kind: "info",
-              text: "Your wallet couldn't sign the free update — updating on-chain instead (costs a little gas)…",
-            });
+            // The wallet cannot sign messages — HashPack goes silent on
+            // stale sessions. The wallet layer knows this: re-wake the
+            // pairing once and retry the signature before giving up. A
+            // second failure returns null and the caller STOPS to ask
+            // the user — it never silently falls back to a gas tx.
+            const rewoken = await rewakeHederaPairing().catch(() => null);
+            if (rewoken) {
+              try {
+                return await attemptSign();
+              } catch (retryError) {
+                if (
+                  retryError instanceof SignedUpdateSignTimeoutError ||
+                  retryError instanceof SignedUpdateSignUnavailableError
+                ) {
+                  return null;
+                }
+                throw retryError;
+              }
+            }
             return null;
           }
           throw e;
@@ -2923,14 +2974,36 @@ function PublishPanel({
           if (account && isSameOnchainOwner(owner, account, alias)) {
             // Free first: a signed off-chain update when the content
             // actually changed and the on-chain pointer is known.
-            if (baseCid && baseCid !== ipfsHash) {
-              const signed = await trySignedPageUpdate(name, ipfsHash, baseCid);
-              if (signed) return signed;
-              // Wallet couldn't sign — fall through to the on-chain
-              // update below (the stage flips back to "wallet" so the
-              // overlay copy matches the transaction prompt).
-              setPublishStage("wallet");
+            const decision = decidePageUpdatePublish({
+              onChainCid: baseCid,
+              newCid: ipfsHash,
+              signedFailed: false,
+            });
+            if (decision.step === "no-change") {
+              // Content unchanged — nothing to publish, no tx of any kind.
+              throw new NoChangesPublishError(name);
             }
+            if (decision.step === "try-signed") {
+              let signed = await trySignedPageUpdate(name, ipfsHash, baseCid);
+              // Wallet couldn't sign — STOP and ask. The on-chain update
+              // below runs ONLY on the user's explicit "onchain" tap;
+              // Retry re-runs the free sign; Cancel stops everything.
+              while (!signed) {
+                const choice = await askGasFallback(name);
+                if (choice === "cancel") throw new PublishCancelledError();
+                if (choice === "retry") {
+                  signed = await trySignedPageUpdate(name, ipfsHash, baseCid);
+                  continue;
+                }
+                break; // "onchain" — explicit confirm, fall through below.
+              }
+              if (signed) return signed;
+            }
+            // Either the on-chain pointer was unknown (no signed base
+            // exists) or the user explicitly confirmed the gas update
+            // at the prompt above — the stage flips back to "wallet" so
+            // the overlay copy matches the transaction prompt.
+            setPublishStage("wallet");
             setStatus({ kind: "info", text: `Updating /${name} on-chain…` });
             walletStepStarted = true;
             const hash = await updatePage(name, ipfsHash, sender);
@@ -3109,15 +3182,24 @@ function PublishPanel({
         });
       }
     } catch (e) {
-      // Report the reason (not just the count) so the founder dashboard can
-      // show WHY publishes fail; plain-words copy for the phone user.
-      reportError(e, "builder-publish", { action: "publish", walletState: account ? "connected" : "disconnected" });
-      recordConversionEvent("publish_failed");
-      // Internal usage telemetry (founder eyes only): why publishes fail.
-      recordUsageEvent("builder.publish_failed", { detail: e instanceof Error ? e.message.slice(0, 120) : "unknown" });
-      const stale = isStaleConnectionError(e instanceof Error ? e.message : String(e));
-      setPublishStale(stale);
-      setStatus({ kind: "err", text: `Publish failed: ${friendlyWalletError(e)}` });
+      // Cancel and no-change are NOT failures: the user chose to stop,
+      // or there was nothing to publish — no failure telemetry, no
+      // "publish failed" copy, and (by construction) no gas spent.
+      if (e instanceof PublishCancelledError) {
+        setStatus({ kind: "info", text: e.message });
+      } else if (e instanceof NoChangesPublishError) {
+        setStatus({ kind: "ok", text: e.message });
+      } else {
+        // Report the reason (not just the count) so the founder dashboard can
+        // show WHY publishes fail; plain-words copy for the phone user.
+        reportError(e, "builder-publish", { action: "publish", walletState: account ? "connected" : "disconnected" });
+        recordConversionEvent("publish_failed");
+        // Internal usage telemetry (founder eyes only): why publishes fail.
+        recordUsageEvent("builder.publish_failed", { detail: e instanceof Error ? e.message.slice(0, 120) : "unknown" });
+        const stale = isStaleConnectionError(e instanceof Error ? e.message : String(e));
+        setPublishStale(stale);
+        setStatus({ kind: "err", text: `Publish failed: ${friendlyWalletError(e)}` });
+      }
     } finally {
       setBusy(false);
       setPublishStage(null);
@@ -3319,6 +3401,30 @@ function PublishPanel({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Gas-free updates (Dec 6): the wallet couldn't sign the free
+          update — publish is STOPPED until the user chooses. On-chain
+          runs only on the explicit confirm tap; Cancel submits nothing. */}
+      {gasFallback && (
+        <div className="vb-gas-fallback" role="alertdialog" aria-label="Wallet couldn't sign the free update">
+          <p className="vb-gas-fallback-title">Your wallet couldn&apos;t sign the free update</p>
+          <p className="vb-gas-fallback-sub">
+            The free update needs one signature in your wallet — the prompt never appeared. Try again, or update
+            on-chain instead (about 0.12 HBAR in gas).
+          </p>
+          <div className="vb-gas-fallback-actions">
+            <button type="button" className="vs-btn vs-btn-primary" onClick={() => resolveGasFallback("retry")}>
+              Try again
+            </button>
+            <button type="button" className="vs-btn vs-btn-ghost" onClick={() => resolveGasFallback("onchain")}>
+              Update on-chain (~0.12 HBAR)
+            </button>
+            <button type="button" className="vs-btn vs-btn-ghost" onClick={() => resolveGasFallback("cancel")}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 

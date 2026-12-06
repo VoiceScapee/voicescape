@@ -1785,6 +1785,33 @@ function PublicPageInner({
           </span>
         ) : null}
       </div>
+      {/* Gas-free updates (Dec 6): the owner gets an Edit entry — the
+          builder auto-loads their published page, and updates are free
+          (signed off-chain). Owner-only, in-flow above the content so
+          it never covers anything, full-width tappable on phones. */}
+      {isOwner && (
+        <div style={{ display: "flex", justifyContent: "center", padding: "12px 18px 0" }}>
+          <a
+            href="/builder"
+            style={{
+              display: "inline-block",
+              width: "100%",
+              maxWidth: 420,
+              textAlign: "center",
+              padding: "10px 16px",
+              borderRadius: 10,
+              border: "1px solid rgba(130, 89, 239, 0.45)",
+              background: "rgba(130, 89, 239, 0.12)",
+              color: "#c9a8ff",
+              fontSize: 14,
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            ✎ Edit page
+          </a>
+        </div>
+      )}
       <PageRenderer
         page={state.page}
         meta={state.meta}

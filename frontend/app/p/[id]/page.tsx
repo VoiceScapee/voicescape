@@ -17,7 +17,6 @@ import { WalletConnect } from "@/components/WalletConnect";
 import { getHederaPairing, requestWalletConnectUI, useWallet } from "@/lib/wallet";
 import { reportError } from "@/lib/report-error";
 import {
-  submitPreparedTx,
   hashscanTxUrl,
   NoWalletPairingError,
   type PreparedTxPhase,
@@ -29,6 +28,7 @@ import {
   UpdateLinkError,
   type UpdateSummary,
 } from "@/lib/update-link";
+import { approveSignedPageUpdate } from "@/lib/signed-proposal-approve";
 
 type Phase =
   | { kind: "loading" }
@@ -36,7 +36,9 @@ type Phase =
   | { kind: "review" }
   // confirmed=false means the signature was submitted but the 2-minute
   // mirror window expired without a receipt — never claim "on-chain".
-  | { kind: "done"; confirmed: boolean; txId: string };
+  // signed=true means the approval was a free message signature, not a
+  // chain transaction — then txId is "" and there is no HashScan link.
+  | { kind: "done"; confirmed: boolean; txId: string; signed?: boolean };
 
 /**
  * Update flow (agent-page-update) — the original /p/<id> flow, unchanged.
@@ -78,11 +80,11 @@ function UpdateApprovalFlow() {
     };
   }, [id]);
 
-  // One-tap approve: finalize (pin the proposed page + build the frozen
-  // updatePage tx with the ACTUALLY CONNECTED account as payer — the server
-  // rejects any wallet that doesn't own the page) then the whole post-tap
-  // pipeline in submitPreparedTx — the human's only action is this tap plus
-  // the wallet's own confirmation screen.
+  // One-tap approve: finalize (pin the proposed page + return the signed
+  // off-chain path with the ACTUALLY CONNECTED account as signer — the
+  // server rejects any wallet that doesn't own the page) then sign the
+  // free update message in the wallet. The human's only action is this
+  // tap plus the wallet's own confirmation screen. No gas, no tx.
   const approve = useCallback(async (): Promise<SubmitPreparedTxResult> => {
     const pairing = getHederaPairing();
     const paired = pairing?.accountId;
@@ -90,28 +92,20 @@ function UpdateApprovalFlow() {
     const fin = await finalizeUpdateProposal(id, paired).catch((e) => {
       reportError(e, "proposal-approve", { action: "finalize-update", walletState: "connected" });
       throw new Error(
-        e instanceof UpdateLinkError ? e.message : "Couldn't prepare the transaction — try again in a moment.",
+        e instanceof UpdateLinkError ? e.message : "Couldn't prepare the update — try again in a moment.",
       );
     });
-    return submitPreparedTx(
-      {
-        transactionList: fin.unsignedTxBytes,
-        signerAccountId: fin.signerAccountId,
-        transactionId: fin.transactionId,
-      },
-      {
-        restoreIfMissing: true,
-        expectedOwnerAccountId: fin.owner_account_id,
-        onPhase: setTxPhase,
-      },
-    );
+    return approveSignedPageUpdate(fin, {
+      expectedOwnerAccountId: fin.owner_account_id,
+      onPhase: setTxPhase,
+    });
   }, [id]);
 
   const onSettled = useCallback((result: SubmitPreparedTxResult) => {
     // confirmed=false is NOT success: the signature was submitted but the
-    // 2-minute mirror window expired without a receipt. The done UI branches
-    // on this — never claim "on-chain" without confirmation.
-    setPhase({ kind: "done", confirmed: result.confirmed, txId: result.txId });
+    // update couldn't be confirmed within the window. The done UI branches
+    // on this — never claim success without confirmation.
+    setPhase({ kind: "done", confirmed: result.confirmed, txId: result.txId, signed: result.signed });
   }, []);
 
   // Approve-before-connect: once the human has tapped Approve (intent) and
@@ -367,19 +361,24 @@ function UpdateApprovalFlow() {
             <div style={{ border: "1px solid rgba(120,255,170,.35)", borderRadius: 12, padding: "16px 18px", background: "rgba(80,255,150,.06)" }}>
               {phase.confirmed ? (
                 <>
-                  <div style={{ fontWeight: 800, marginBottom: 6 }}>Updated 🎉</div>
+                  <div style={{ fontWeight: 800, marginBottom: 6 }}>
+                    {phase.signed ? "Updated free 🎉" : "Updated 🎉"}
+                  </div>
                   <div style={{ fontSize: 14, lineHeight: 1.6, opacity: 0.9 }}>
-                    The update to @{summary.username} is now on-chain.
+                    {phase.signed
+                      ? "The update to your blockpage is live — you signed a message, not a transaction, so nothing was spent."
+                      : "The update to @{summary.username} is now on-chain."}
                   </div>
                 </>
               ) : (
                 <>
-                  <div style={{ fontWeight: 800, marginBottom: 6 }}>Signature submitted — waiting on the network</div>
+                  <div style={{ fontWeight: 800, marginBottom: 6 }}>
+                    {phase.signed ? "Signature submitted — waiting to confirm" : "Signature submitted — waiting on the network"}
+                  </div>
                   <div style={{ fontSize: 14, lineHeight: 1.6, opacity: 0.9 }}>
-                    Your signature went through, but we couldn't confirm it
-                    on-chain within 2 minutes. It may still land — check the
-                    transaction below. If it never confirms, it's safe to try
-                    again; nothing was published.
+                    {phase.signed
+                      ? "Your signature went through, but we couldn't confirm the update within the window. It may still land — check the page before retrying. If it never appears, it's safe to try again; nothing was published."
+                      : "Your signature went through, but we couldn't confirm it on-chain within 2 minutes. It may still land — check the transaction below. If it never confirms, it's safe to try again; nothing was published."}
                   </div>
                 </>
               )}
