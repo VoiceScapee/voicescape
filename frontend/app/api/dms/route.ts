@@ -15,6 +15,7 @@ import {
   sendDm,
   setBlocked,
 } from "@/lib/server/dms";
+import { codeWriteCap } from "@/lib/server/code-write-cap";
 
 export const runtime = "nodejs";
 
@@ -34,14 +35,30 @@ export const runtime = "nodejs";
  * Rate limits: per-IP gate + per-wallet daily quota (Sybil bound).
  */
 
-async function getAddress(req: NextRequest): Promise<string | null> {
+/**
+ * The caller's session: wallet address + (for code sessions) the page
+ * username. Code sessions are accepted here (KV-backed, no chain write)
+ * — see lib/server/townhall/auth.ts `allowCode`. The address is the page
+ * owner's wallet, so per-address quotas still bind a code session.
+ */
+async function getSession(req: NextRequest): Promise<{
+  address: string;
+  authMethod?: "wallet" | "code";
+  username?: string;
+} | null> {
   const cred = sessionCredentialFrom(req);
   if (!cred) return null;
   try {
     const deps = defaultDeps();
-    const verified = await deps.auth.verifySession(cred);
+    const verified = await deps.auth.verifySession(cred, { allowCode: true });
     if (!verified.ok) return null;
-    return verified.session.address?.toLowerCase() || null;
+    const address = verified.session.address?.toLowerCase();
+    if (!address) return null;
+    return {
+      address,
+      authMethod: verified.session.authMethod,
+      username: verified.session.username,
+    };
   } catch {
     return null;
   }
@@ -59,8 +76,14 @@ export async function POST(req: NextRequest) {
   );
   if (gated) return gated;
 
-  const from = await getAddress(req);
-  if (!from) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const caller = await getSession(req);
+  if (!caller) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const from = caller.address;
+
+  // Per-code daily write cap (code sessions only — wallet sessions are
+  // already bound by their per-address quota in sendDm/reportDm).
+  const capHit = await codeWriteCap(caller);
+  if (capHit) return NextResponse.json({ error: capHit.error }, { status: capHit.status });
 
   let body: any;
   try {
@@ -124,8 +147,9 @@ export async function POST(req: NextRequest) {
 
 /** GET /api/dms — inbox, thread, or block list */
 export async function GET(req: NextRequest) {
-  const address = await getAddress(req);
-  if (!address) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const caller = await getSession(req);
+  if (!caller) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const address = caller.address;
 
   const { searchParams } = new URL(req.url);
   const withAddr = searchParams.get("with")?.toLowerCase();

@@ -43,6 +43,7 @@ import {
   fillTipShareText,
 } from "@/lib/tx-proof";
 import { WalletConnect } from "@/components/WalletConnect";
+import SigninCodeCard from "@/components/SigninCodeCard";
 import BringCryptoChecklist from "@/components/BringCryptoChecklist";
 import CommentWall from "@/components/townhall/CommentWall";
 import DannyAgentCard from "@/components/DannyAgentCard";
@@ -1396,6 +1397,12 @@ function JustPublishedBanner({ username }: { username: string }) {
         <button type="button" className="vs-btn vs-btn-ghost" onClick={share}>
           📤 Share
         </button>
+      </div>
+      {/* Sign-in code, offered right after the on-chain publish completes:
+          the owner can now sign in and post without the wallet. Content
+          updates stay wallet-only. */}
+      <div style={{ textAlign: "left", marginTop: 12 }}>
+        <SigninCodeCard username={username} />
       </div>
     </div>
   );

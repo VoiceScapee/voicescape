@@ -13,20 +13,25 @@
  */
 
 import { getKvStore, type KvStore } from "../store";
+import { defaultAuthPort, type VerifyOptions, type VerifyResult } from "../townhall/auth";
+import { codeWriteCap } from "../code-write-cap";
 import {
   getPollResults as storeResults,
   hasVoted,
   hashIp,
+  hashPageIdentity,
   recordVote,
   type PollResults,
 } from "./store";
 
 export interface PollDeps {
   store: KvStore;
+  /** Optional auth port — only needed for sign-in-code identity votes. */
+  auth?: { verifySession(cred: unknown, opts?: VerifyOptions): Promise<VerifyResult> };
 }
 
 export function defaultPollDeps(): PollDeps {
-  return { store: getKvStore() };
+  return { store: getKvStore(), auth: defaultAuthPort() };
 }
 
 export type HandlerResult = { status: number; json: unknown };
@@ -67,12 +72,25 @@ export async function getPoll(
   pageInput: unknown,
   pollIdInput: unknown,
   ip: string,
+  auth?: unknown,
 ): Promise<HandlerResult> {
   const page = normalizePage(pageInput);
   const pollId = normalizePollId(pollIdInput);
   if (!page || !pollId) return err(400, "unknown page or poll");
   const results = await storeResults(deps.store, page, pollId);
-  const votedOption = await hasVoted(deps.store, page, pollId, hashIp(ip));
+  // A code session's own choice first (identity vote), else the IP vote.
+  // An invalid session on a public read just falls back to the IP —
+  // never a 401 here.
+  let votedOption: number | null = null;
+  if (auth != null && deps.auth) {
+    const v = await deps.auth.verifySession(auth, { allowCode: true }).catch(() => null);
+    if (v?.ok && v.session.authMethod === "code" && v.session.username) {
+      votedOption = await hasVoted(deps.store, page, pollId, hashPageIdentity(v.session.username));
+    }
+  }
+  if (votedOption === null) {
+    votedOption = await hasVoted(deps.store, page, pollId, hashIp(ip));
+  }
   return {
     status: 200,
     json: { ...results, votedOption } satisfies PollResultsResponse,
@@ -85,6 +103,7 @@ export async function castVote(
   pollIdInput: unknown,
   input: { optionIndex?: unknown; options?: unknown },
   ip: string,
+  auth?: unknown,
 ): Promise<HandlerResult> {
   const page = normalizePage(pageInput);
   const pollId = normalizePollId(pollIdInput);
@@ -99,13 +118,28 @@ export async function castVote(
   ) {
     return err(400, "pick one of the options");
   }
+  // Optional identity: a per-page sign-in-code session votes as its page
+  // (one vote per page), not per IP. Wallet sessions keep IP votes,
+  // status quo — a wallet token carries no username. A code vote records
+  // BOTH the identity hash and the IP hash, so one person can't vote
+  // twice by switching between signed-in and anonymous.
+  let voterHashes: string[] = [hashIp(ip)];
+  if (auth != null && deps.auth) {
+    const v = await deps.auth.verifySession(auth, { allowCode: true });
+    if (!v.ok) return err(401, v.error);
+    if (v.session.authMethod === "code" && v.session.username) {
+      voterHashes = [hashPageIdentity(v.session.username), hashIp(ip)];
+      const capHit = await codeWriteCap(v.session, deps.store);
+      if (capHit) return err(capHit.status, capHit.error);
+    }
+  }
   const outcome = await recordVote(
     deps.store,
     page,
     pollId,
     options,
     input.optionIndex,
-    hashIp(ip),
+    voterHashes,
   );
   if (outcome.status === "already-voted") {
     return {

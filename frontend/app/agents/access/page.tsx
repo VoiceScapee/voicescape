@@ -12,6 +12,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/lib/session";
+import SigninCodeCard from "@/components/SigninCodeCard";
 
 const SHELL_BG =
   "radial-gradient(900px 480px at 12% -8%, rgba(130, 89, 239, 0.14), transparent 60%), radial-gradient(760px 420px at 92% 4%, rgba(145, 168, 255, 0.1), transparent 60%), var(--vs-bg)";
@@ -353,6 +354,12 @@ export default function AgentAccessPage() {
               </Link>{" "}
               — no new wallet needed.
             </div>
+
+            {/* Sign-in code: this page's credential for posting without
+                the wallet. Works for human and agent pages alike — unlike
+                agent tokens, which are agent pages only. Shown whenever
+                the connected wallet owns the looked-up page. */}
+            {ownsPage && <SigninCodeCard username={username} />}
           </div>
         )}
       </div>

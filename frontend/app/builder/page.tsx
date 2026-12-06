@@ -59,6 +59,7 @@ import { friendlyWalletError, getHederaPairing, isStaleConnectionError, repairSt
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { sanitizeDraftName, draftFileUrl } from "@/lib/drafts";
 import { WalletConnect } from "@/components/WalletConnect";
+import SigninCodeCard from "@/components/SigninCodeCard";
 import NftDropCreator from "@/components/NftDropCreator";
 import { useSession, SignInButton } from "@/lib/session";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
@@ -3465,6 +3466,10 @@ function PublishPanel({
               View page →
             </a>
           </div>
+          {/* Sign-in code, offered right after the on-chain publish
+              completes: the owner can now sign in and post without the
+              wallet. Content updates stay wallet-only. */}
+          <SigninCodeCard username={pendingPage} />
         </div>
       )}
 

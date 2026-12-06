@@ -61,6 +61,14 @@ export { SignInRequired, SESSION_HEADER };
 /** localStorage key for the persisted wallet session (readable outside the provider). */
 export const SESSION_STORAGE_KEY = "vs-session-v1";
 const STORAGE_KEY = SESSION_STORAGE_KEY;
+/**
+ * localStorage key for the persisted sign-in-code session. A SEPARATE key
+ * from the wallet session on purpose: the two credentials are independent
+ * (different tokens, different revocation counters), and signing out of
+ * one must never sign out of the other. Never write a code token under
+ * vs-session-v1, and never a wallet token under this key.
+ */
+export const CODE_SESSION_STORAGE_KEY = "vs-code-session-v1";
 
 export type SessionStatus =
   | "loading" // restoring from storage
@@ -86,9 +94,13 @@ const ADAPTER_SIGNERS: Record<WalletAdapterId, SignerInfo> = {
 
 export interface SessionContextValue {
   status: SessionStatus;
-  /** Null unless status === "authenticated". */
+  /** Null unless status === "authenticated". Wallet session when present, else the code session. */
   session: StoredSession | null;
   isAuthenticated: boolean;
+  /** The code session, when signed in with a sign-in code (null otherwise). */
+  codeSession: StoredSession | null;
+  /** The page username of the code session, or null. */
+  codeUsername: string | null;
   /** Connected wallet info (null when no wallet). */
   signer: SignerInfo | null;
   /** Connected wallet account id (0.0.x or 0x…), regardless of sign-in. */
@@ -97,6 +109,10 @@ export interface SessionContextValue {
   error: string | null;
   /** Connect (if needed) and complete the wallet sign-in (message or login transaction). */
   signIn: (adapterId?: WalletAdapterId) => Promise<StoredSession>;
+  /** Sign in with a per-page sign-in code — no wallet, no gas. */
+  signInWithCode: (username: string, code: string) => Promise<StoredSession>;
+  /** Sign out of the code session only (the wallet session is untouched). */
+  signOutCode: () => Promise<void>;
   /**
    * Abort an in-flight signIn (the Hedera login polls the mirror for up to
    * 2 minutes). No-op when nothing is signing. Cancellation is quiet — it
@@ -138,6 +154,25 @@ function writeStored(s: StoredSession | null) {
   }
 }
 
+/** Read the persisted code session. Only a session minted as a code session counts. */
+function readStoredCode(): StoredSession | null {
+  try {
+    const { session } = restoreSession(window.localStorage.getItem(CODE_SESSION_STORAGE_KEY));
+    return session?.authMethod === "code" ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCode(s: StoredSession | null) {
+  try {
+    if (s) window.localStorage.setItem(CODE_SESSION_STORAGE_KEY, serializeSession(s));
+    else window.localStorage.removeItem(CODE_SESSION_STORAGE_KEY);
+  } catch {
+    /* storage unavailable — session just won't persist */
+  }
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const wallet = useWallet();
   const chain = getActiveChain();
@@ -166,39 +201,61 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     sessionRef.current = s;
     setSession(s);
   }, []);
+  /** The code session, parallel to the wallet session above — its own state, own key. */
+  const [codeSession, setCodeSession] = useState<StoredSession | null>(null);
+  const codeSessionRef = useRef<StoredSession | null>(null);
+  const setCodeSessionBoth = useCallback((s: StoredSession | null) => {
+    codeSessionRef.current = s;
+    setCodeSession(s);
+  }, []);
 
   const account = wallet.account;
   const adapterId = (wallet.adapterName ?? null) as WalletAdapterId | null;
   const signer: SignerInfo | null = adapterId ? (ADAPTER_SIGNERS[adapterId] ?? null) : null;
 
-  /* Restore a persisted session on mount (effect, not render — avoids an
-     SSR hydration mismatch). The session is a bearer token (server-signed,
-     verified on every request), so it stays valid even before the wallet
-     reconnects — that gives the honest 7-day reload. */
+  /* Restore persisted sessions on mount (effect, not render — avoids an
+     SSR hydration mismatch). The wallet session is a bearer token
+     (server-signed, verified on every request), so it stays valid even
+     before the wallet reconnects — that gives the honest 7-day reload.
+     The code session restores the same way, independently: either
+     credential alone authenticates. */
   const restoredRef = useRef(false);
   const pathname = usePathname();
   useEffect(() => {
     const stored = readStored();
-    if (stored && stored.chainId === chain.chainId) {
+    const walletOk = !!stored && stored.chainId === chain.chainId;
+    if (walletOk) {
       setSessionBoth(stored);
-      setStatus("authenticated");
     } else {
       if (stored) writeStored(null); // stale: wrong chain or expired
       setSessionBoth(null);
-      setStatus(account ? "connected" : "anonymous");
     }
+    const storedCode = readStoredCode();
+    const codeOk = !!storedCode && storedCode.chainId === chain.chainId;
+    if (codeOk) {
+      setCodeSessionBoth(storedCode);
+    } else {
+      if (storedCode) writeStoredCode(null); // stale: wrong chain or expired
+      setCodeSessionBoth(null);
+    }
+    setStatus(walletOk || codeOk ? "authenticated" : account ? "connected" : "anonymous");
     restoredRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* Re-verify the session on every route change. HashPack's in-app browser
-     can drop React context on navigation — this restores the session from
+  /* Re-verify the sessions on every route change. HashPack's in-app browser
+     can drop React context on navigation — this restores the sessions from
      storage so the user never has to sign in twice. Never wipes, only restores. */
   useEffect(() => {
     if (!restoredRef.current) return; // mount effect handles the first load
     const stored = readStored();
     if (stored && stored.chainId === chain.chainId && !sessionRef.current) {
       setSessionBoth(stored);
+      setStatus("authenticated");
+    }
+    const storedCode = readStoredCode();
+    if (storedCode && storedCode.chainId === chain.chainId && !codeSessionRef.current) {
+      setCodeSessionBoth(storedCode);
       setStatus("authenticated");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,18 +277,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!restoredRef.current) return;
     if (status === "loading" || status === "signing") return;
     const stored = sessionRef.current;
+    const codeOk = codeSessionRef.current?.chainId === chain.chainId;
     if (stored && stored.chainId !== chain.chainId) {
       // Stale: wrong chain — same clear as the mount restore.
       writeStored(null);
       setSessionBoth(null);
-      setStatus(account ? "connected" : "anonymous");
+      setStatus(codeOk ? "authenticated" : account ? "connected" : "anonymous");
       return;
     }
     // Stored session for this chain: authenticated, whatever the wallet
     // currently reports — connected, absent, a different wallet, or the
     // same wallet in alias form. The wallet is only needed for new
     // signatures; API calls authenticate on the bearer token alone.
-    setStatus(stored ? "authenticated" : account ? "connected" : "anonymous");
+    // (Wallet-loop fix, Dec 6 2026: wiping on account mismatch turned
+    // every blockpage → home trip into a HashPack popup, because the same
+    // wallet can report its alias EVM address instead of 0.0.x — so an
+    // address-equality check here would reintroduce the loop.)
+    // A code session is a separate credential and is never wiped by a
+    // wallet change — either credential alone authenticates.
+    setStatus(
+      stored || codeOk ? "authenticated" : account ? "connected" : "anonymous",
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, status, chain.chainId]);
 
@@ -578,6 +644,113 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
+   * Sign in with a per-page sign-in code — no wallet, no gas. The code is
+   * exchanged once at /api/auth/code/login for an HMAC session token that
+   * carries authMethod:"code" + the page username. The token lives under
+   * its own localStorage key (vs-code-session-v1) and is independent of
+   * the wallet session: signing out of one never signs out of the other.
+   * A seed-phrase-shaped input (12/24 words) is rejected client-side
+   * with an explicit error — it is never sent to the server.
+   */
+  const signInWithCode = useCallback(
+    async (usernameInput: string, codeInput: string): Promise<StoredSession> => {
+      const username = usernameInput.trim().toLowerCase();
+      if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
+        throw new Error("Enter your page name (3–32 letters, numbers, _ or -).");
+      }
+      const words = codeInput.trim().split(/\s+/).filter(Boolean);
+      if (words.length === 12 || words.length === 24) {
+        throw new Error(
+          "That looks like a wallet recovery phrase (12 or 24 words). Never enter your recovery phrase here — your sign-in code is 16 letters and numbers in 4 groups.",
+        );
+      }
+      const code = codeInput.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (code.length !== 16) {
+        throw new Error("Enter your 16-character sign-in code (4 groups of 4).");
+      }
+      setError(null);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/code/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username, code }),
+        });
+      } catch {
+        throw new Error("Sign-in could not be reached — check your connection and try again.");
+      }
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        token?: string;
+        session?: { address?: string; username?: string; expiresAtMs?: number };
+      } | null;
+      if (!res.ok || !json?.ok || typeof json.token !== "string") {
+        const msg = json?.error ?? "Sign-in with code failed.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      const created = createSession({
+        token: json.token,
+        address: (json.session?.address ?? "").toLowerCase(),
+        chainId: chain.chainId,
+        adapterId: "code",
+        expiresAtMs: json.session?.expiresAtMs ?? 0,
+        username,
+        authMethod: "code",
+      });
+      setCodeSessionBoth(created);
+      writeStoredCode(created);
+      setStatus("authenticated");
+      return created;
+    },
+    [chain.chainId, setCodeSessionBoth],
+  );
+
+  /**
+   * Sign out of the code session only: POST /api/auth/code/logout bumps
+   * the page's code-session generation so the token dies everywhere, then
+   * clears local code state. The wallet session is untouched. On network
+   * failure the code session is kept (same pattern as wallet signOut) and
+   * the failure surfaces via `error`.
+   */
+  const signOutCode = useCallback(async () => {
+    const t = codeSessionRef.current?.token;
+    if (!t) {
+      setCodeSessionBoth(null);
+      writeStoredCode(null);
+      setError(null);
+      if (!sessionRef.current) setStatus("anonymous");
+      return;
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/code/logout", {
+          method: "POST",
+          headers: { [SESSION_HEADER]: t },
+          signal: ctrl.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok && res.status !== 401) {
+        throw new Error(`sign-out failed (HTTP ${res.status})`);
+      }
+      setCodeSessionBoth(null);
+      writeStoredCode(null);
+      setError(null);
+      if (!sessionRef.current) setStatus("anonymous");
+    } catch {
+      setError(
+        "Couldn't sign out of the code session — it's still active. Check your connection and try again.",
+      );
+    }
+  }, [setCodeSessionBoth]);
+
+  /**
    * Clear the session and disconnect the wallet — only after the server
    * confirms the kill. POST /api/auth/logout bumps the wallet's session
    * generation so the token dies everywhere, not just on this device.
@@ -587,11 +760,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * believing they signed out while the token is still valid elsewhere.
    * A 401 also clears locally: the server is telling us the token is
    * already dead (revoked/expired), so there is nothing left to kill.
+   *
+   * Signing out of one credential never signs out of the other:
+   * signOut() signs out the wallet session when one exists, else the
+   * code session (use signOutCode() to drop the code session while
+   * keeping the wallet session).
    */
   const signOut = useCallback(async () => {
-    const t = session?.token;
-    if (!t) {
-      // No token to revoke server-side — just clear local state.
+    if (!session?.token) {
+      if (codeSessionRef.current) {
+        await signOutCode();
+        return;
+      }
+      // No session of either kind — just clear local state.
       setSessionBoth(null);
       writeStored(null);
       setError(null);
@@ -599,6 +780,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setStatus("anonymous");
       return;
     }
+    const t = session.token;
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 10_000);
@@ -621,7 +803,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       writeStored(null);
       setError(null);
       void wallet.disconnect();
-      setStatus("anonymous");
+      // A code session still authenticates on its own — stay signed in.
+      setStatus(codeSessionRef.current ? "authenticated" : "anonymous");
     } catch {
       // Keep the session: the token is still valid server-side. Surface
       // the failure so the user can retry from the same sign-out button.
@@ -629,12 +812,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         "Couldn't sign out — your session is still active. Check your connection and try signing out again.",
       );
     }
-  }, [wallet, session]);
+  }, [wallet, session, signOutCode]);
+
+  /** The effective session: the wallet session when present, else the code session. */
+  const effectiveSession = session ?? codeSession;
 
   const authHeader = useCallback((): Record<string, string> => {
-    if (!session) return {};
-    return { [SESSION_HEADER]: session.token };
-  }, [session]);
+    // Wallet token wins when both exist; the code token is the fallback.
+    if (!effectiveSession) return {};
+    return { [SESSION_HEADER]: effectiveSession.token };
+  }, [effectiveSession]);
 
   /* Keep the plain client helpers (postJson, pin*) in sync: they attach the
      session header automatically, including across dust-fee retries. */
@@ -644,24 +831,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [authHeader]);
 
   const token = useCallback(() => {
-    if (!session) return null;
-    return session.token;
-  }, [session]);
+    if (!effectiveSession) return null;
+    return effectiveSession.token;
+  }, [effectiveSession]);
 
   const requireSession = useCallback((): StoredSession => {
-    if (!session || status !== "authenticated") throw new SignInRequired();
-    return session;
-  }, [session, status]);
+    if (!effectiveSession || status !== "authenticated") throw new SignInRequired();
+    return effectiveSession;
+  }, [effectiveSession, status]);
 
   const value = useMemo<SessionContextValue>(
     () => ({
       status,
-      session: status === "authenticated" ? session : null,
-      isAuthenticated: status === "authenticated" && !!session,
+      session: status === "authenticated" ? effectiveSession : null,
+      isAuthenticated: status === "authenticated" && !!effectiveSession,
+      codeSession,
+      codeUsername: codeSession?.username ?? null,
       signer,
       account,
       error,
       signIn,
+      signInWithCode,
+      signOutCode,
       cancelSignIn,
       signInStartedAt,
       signOut,
@@ -669,7 +860,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       token,
       requireSession,
     }),
-    [status, session, signer, account, error, signIn, cancelSignIn, signInStartedAt, signOut, authHeader, token, requireSession],
+    [status, effectiveSession, codeSession, signer, account, error, signIn, signInWithCode, signOutCode, cancelSignIn, signInStartedAt, signOut, authHeader, token, requireSession],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -704,7 +895,7 @@ export function useSessionOptional(): SessionContextValue | null {
 export function RequireSession({
   children,
   title = "Sign in to continue",
-  description = "Connect your wallet and approve the sign-in request to use this feature.",
+  description = "Sign in with your wallet, or with your page's sign-in code, to use this feature.",
 }: {
   children: React.ReactNode;
   title?: string;
@@ -747,11 +938,33 @@ export function RequireSession({
  * same flow with full connection-state chrome.)
  */
 export function SignInButton() {
-  const { signIn, status, error } = useSession();
+  const { signIn, signInWithCode, status, error } = useSession();
   const chain = getActiveChain();
   const [showOptions, setShowOptions] = useState(false);
   const options = WALLET_ADAPTERS.filter((a) => a.chains.includes(chain.key));
   const busy = status === "signing";
+  // Sign-in-with-code form state (local: a code error must never
+  // clobber the wallet sign-in error above).
+  const [showCodeForm, setShowCodeForm] = useState(false);
+  const [codeUsername, setCodeUsername] = useState("");
+  const [codeValue, setCodeValue] = useState("");
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+
+  async function submitCode() {
+    setCodeBusy(true);
+    setCodeError(null);
+    try {
+      await signInWithCode(codeUsername, codeValue);
+      setShowOptions(false);
+      setShowCodeForm(false);
+      setCodeValue("");
+    } catch (e) {
+      setCodeError(e instanceof Error ? e.message : "Sign-in failed.");
+    } finally {
+      setCodeBusy(false);
+    }
+  }
 
   return (
     <div style={{ position: "relative", display: "inline-block" }}>
@@ -821,6 +1034,103 @@ export function SignInButton() {
               {o.name}
             </button>
           ))}
+          <div
+            style={{
+              margin: "4px 6px",
+              borderTop: "1px solid var(--vs-border)",
+            }}
+          />
+          <button
+            onClick={() => setShowCodeForm((s) => !s)}
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "10px 12px",
+              textAlign: "left",
+              cursor: "pointer",
+              background: "none",
+              border: "none",
+              borderRadius: 8,
+              color: "var(--vs-text)",
+              fontFamily: "var(--vs-font)",
+              fontSize: 14,
+            }}
+          >
+            Sign in with code
+          </button>
+          {showCodeForm && (
+            <div
+              style={{
+                padding: "8px 12px 12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <input
+                value={codeUsername}
+                onChange={(e) => setCodeUsername(e.target.value)}
+                placeholder="Your page name"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontFamily: "var(--vs-font)",
+                  fontSize: 14,
+                }}
+              />
+              <input
+                value={codeValue}
+                onChange={(e) => setCodeValue(e.target.value)}
+                placeholder="XXXX-XXXX-XXXX-XXXX"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                className="vs-mono"
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontSize: 14,
+                  textTransform: "uppercase",
+                }}
+              />
+              <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--vs-muted)" }}>
+                Your sign-in code only signs you in to Voicescape. It is NOT your wallet key, NOT a
+                seed phrase, NOT a private key.
+              </p>
+              {codeError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    background: "rgba(255,80,80,0.12)",
+                    border: "1px solid rgba(255,80,80,0.4)",
+                    color: "#ff9a9a",
+                    fontSize: 13,
+                  }}
+                >
+                  {codeError}
+                </div>
+              )}
+              <button
+                onClick={() => void submitCode()}
+                disabled={codeBusy}
+                className="vs-btn vs-btn-primary"
+                style={{ padding: "9px 12px", fontSize: 14 }}
+              >
+                {codeBusy ? "Signing in…" : "Sign in with code"}
+              </button>
+            </div>
+          )}
           <div className="vs-mono" style={{ padding: "8px 12px", fontSize: 11, color: "var(--vs-muted)" }}>
             {chain.label}
           </div>

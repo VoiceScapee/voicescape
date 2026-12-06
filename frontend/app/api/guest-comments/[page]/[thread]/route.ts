@@ -57,6 +57,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pag
     page,
     thread,
     (body ?? {}) as { name?: unknown; body?: unknown; parentId?: unknown },
+    // Optional session: a signed-in page owner posts as themselves with
+    // a verified mark; anonymous guests post as a typed-in name.
+    sessionCredentialFrom(req),
   );
   return NextResponse.json(json, { status });
 }

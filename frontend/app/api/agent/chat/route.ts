@@ -452,12 +452,15 @@ export async function POST(req: NextRequest) {
   // The signed-in wallet (EVM address), or null for anonymous visitors.
   // Builds need a wallet — anonymous users are stopped at the paywall.
   // The wallet also identifies chat metering (anonymous chat is keyed by
-  // IP and can never pay on-chain).
+  // IP and can never pay on-chain). A per-page sign-in-code session
+  // meters like a wallet session: its address IS the page owner's wallet,
+  // so the same 5-free-then-paid meter applies — the HBAR leg still needs
+  // the wallet itself.
   let walletEvm: string | null = null;
   if (!meteringBypass()) {
     const cred = sessionCredentialFrom(req);
     const verified =
-      typeof cred === "string" ? await verifySessionToken(cred) : null;
+      typeof cred === "string" ? await verifySessionToken(cred, Date.now(), undefined, { allowCode: true }) : null;
     if (verified && verified.ok) walletEvm = verified.session.address;
   }
   const buildWallet = buildComplete ? walletEvm : null;

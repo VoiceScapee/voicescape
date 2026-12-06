@@ -24,8 +24,14 @@
 
 import { canonicalAddress } from "../../session-message";
 import { getKvStore, type KvStore } from "../store";
-import { defaultAuthPort, type VerifyResult, type VerifiedSession } from "../townhall/auth";
+import {
+  defaultAuthPort,
+  type VerifyOptions,
+  type VerifyResult,
+  type VerifiedSession,
+} from "../townhall/auth";
 import { defaultRegistryPort } from "../townhall/registry-check";
+import { codeWriteCap } from "../code-write-cap";
 import {
   appendComment,
   getCommentById,
@@ -39,7 +45,7 @@ import {
 export interface GuestCommentsDeps {
   store: KvStore;
   registry: { resolveOwner(username: string): Promise<string | null> };
-  auth: { verifySession(cred: unknown): Promise<VerifyResult> };
+  auth: { verifySession(cred: unknown, opts?: VerifyOptions): Promise<VerifyResult> };
 }
 
 export function defaultGuestCommentsDeps(): GuestCommentsDeps {
@@ -98,24 +104,42 @@ function validBody(body: unknown): string | null {
   return b.length >= 1 ? b : null;
 }
 
-/** Verify an optional session. Returns the address or null (anonymous). */
+/**
+ * Verify an optional session. Returns the address or null (anonymous).
+ * Wallet sessions and per-page sign-in-code sessions both verify — a
+ * code session's address is the page owner's wallet, so it can moderate
+ * its own page and post as itself (see postGuestComment).
+ */
 async function optionalAddress(
   deps: GuestCommentsDeps,
   auth: unknown,
 ): Promise<{ ok: true; address: string | null } | { ok: false; error: string }> {
   if (auth == null) return { ok: true, address: null };
-  const v = await deps.auth.verifySession(auth);
+  const v = await deps.auth.verifySession(auth, { allowCode: true });
   if (!v.ok) return { ok: false, error: v.error };
   return { ok: true, address: v.session.address };
 }
 
-/** Require a valid session. */
+/** Verify an optional session, returning the full session or null (anonymous). */
+async function optionalSession(
+  deps: GuestCommentsDeps,
+  auth: unknown,
+): Promise<{ ok: true; session: VerifiedSession | null } | { ok: false; error: string }> {
+  if (auth == null) return { ok: true, session: null };
+  const v = await deps.auth.verifySession(auth, { allowCode: true });
+  if (!v.ok) return { ok: false, error: v.error };
+  return { ok: true, session: v.session };
+}
+
+/** Require a valid session (wallet or sign-in code). */
 async function requireAddress(
   deps: GuestCommentsDeps,
   auth: unknown,
 ): Promise<{ ok: true; session: VerifiedSession } | { ok: false; result: HandlerResult }> {
-  if (auth == null) return { ok: false, result: err(401, "sign in with your wallet first") };
-  const v = await deps.auth.verifySession(auth);
+  if (auth == null) {
+    return { ok: false, result: err(401, "sign in with your wallet or your sign-in code first") };
+  }
+  const v = await deps.auth.verifySession(auth, { allowCode: true });
   if (!v.ok) return { ok: false, result: err(401, v.error) };
   return { ok: true, session: v.session };
 }
@@ -163,11 +187,20 @@ export async function listGuestComments(
   return { status: 200, json: { comments, canModerate } satisfies GuestCommentsList };
 }
 
+/**
+ * Post a guest comment. `auth` is optional: anonymous guests post with a
+ * self-asserted name; a signed-in caller (wallet session or per-page
+ * sign-in-code session) who posts as a username their session's address
+ * owns on-chain gets the comment marked with `verifiedUsername` — proof
+ * the comment really came from that page's owner, not a typed-in name.
+ * The reserved-name block is skipped for that proven owner only.
+ */
 export async function postGuestComment(
   deps: GuestCommentsDeps,
   pageInput: unknown,
   threadInput: unknown,
   input: { name?: unknown; body?: unknown; parentId?: unknown },
+  auth?: unknown,
 ): Promise<HandlerResult> {
   const page = normalizePage(pageInput);
   const thread = normalizeThread(threadInput ?? "general");
@@ -186,20 +219,43 @@ export async function postGuestComment(
   if (!name) return err(400, "a name is required (1–24 characters)");
   const body = validBody(input.body);
   if (!body) return err(400, "a comment is required (1–500 characters)");
+  // Attributed identity: when the caller is signed in and the typed
+  // name's on-chain owner IS the session's address, the comment is
+  // provably from that page's owner. Works for wallet sessions and for
+  // sign-in-code sessions (their address is the owner's wallet).
+  const caller = await optionalSession(deps, auth);
+  if (!caller.ok) return err(401, caller.error);
+  let typedOwner: string | null = null;
+  try {
+    typedOwner = await deps.registry.resolveOwner(name.toLowerCase());
+  } catch {
+    typedOwner = null;
+  }
+  let verifiedUsername: string | undefined;
+  if (caller.session && typedOwner) {
+    let match = false;
+    try {
+      match = canonicalAddress(typedOwner) === canonicalAddress(caller.session.address);
+    } catch {
+      match = typedOwner.toLowerCase() === caller.session.address.toLowerCase();
+    }
+    if (match) verifiedUsername = name.toLowerCase();
+  }
   // Reserved names: static blocklist first, then the live registry.
   // resolveOwner returning null is ambiguous (unregistered or outage),
-  // so only a positive hit rejects.
-  if (RESERVED_GUEST_NAMES.has(name.toLowerCase())) {
-    return err(409, "that name belongs to a page on Voicescape — pick another name");
+  // so only a positive hit rejects. Skipped for the proven owner above.
+  if (!verifiedUsername) {
+    if (RESERVED_GUEST_NAMES.has(name.toLowerCase())) {
+      return err(409, "that name belongs to a page on Voicescape — pick another name");
+    }
+    if (typedOwner !== null) {
+      return err(409, "that name belongs to a registered page — pick another name");
+    }
   }
-  let owner: string | null = null;
-  try {
-    owner = await deps.registry.resolveOwner(name.toLowerCase());
-  } catch {
-    owner = null;
-  }
-  if (owner !== null) {
-    return err(409, "that name belongs to a registered page — pick another name");
+  // Per-code daily write cap (code sessions only).
+  if (caller.session) {
+    const capHit = await codeWriteCap(caller.session, deps.store);
+    if (capHit) return err(capHit.status, capHit.error);
   }
   // Replies must attach to a real comment in this thread.
   let parentId: number | null = null;
@@ -211,7 +267,12 @@ export async function postGuestComment(
     if (!parent) return err(400, "reply target not found in this thread");
     parentId = input.parentId;
   }
-  const id = await appendComment(deps.store, page, thread, { name, body, parentId });
+  const id = await appendComment(deps.store, page, thread, {
+    name,
+    body,
+    parentId,
+    ...(verifiedUsername ? { verifiedUsername } : {}),
+  });
   return { status: 201, json: { id } };
 }
 

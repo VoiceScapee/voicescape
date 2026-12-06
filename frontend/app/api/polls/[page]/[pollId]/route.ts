@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clientIpFromHeaders, ipGate } from "@/lib/server/rate-limit";
+import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
 import { castVote, defaultPollDeps, getPoll } from "@/lib/server/polls/handlers";
 
 export const runtime = "nodejs";
@@ -23,6 +24,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ page
     page,
     pollId,
     clientIpFromHeaders(req.headers),
+    // Optional session: a code session's own choice is read by identity.
+    sessionCredentialFrom(req),
   );
   return NextResponse.json(json, { status });
 }
@@ -53,6 +56,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pag
     pollId,
     (body ?? {}) as { optionIndex?: unknown; options?: unknown },
     clientIpFromHeaders(req.headers),
+    // Optional session: a code session votes as its page, not per IP.
+    sessionCredentialFrom(req),
   );
   return NextResponse.json(json, { status });
 }

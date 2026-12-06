@@ -25,6 +25,13 @@ export interface GuestComment {
   /** Null for a top-level comment, otherwise the id of the comment it replies to. */
   parentId: number | null;
   ts: number;
+  /**
+   * Present ONLY when the commenter proved they own this page username:
+   * a wallet session or a per-page sign-in-code session whose address is
+   * the username's on-chain owner. The UI renders a ✓ beside the name.
+   * Absent = an unverified typed-in name.
+   */
+  verifiedUsername?: string;
 }
 
 interface StoredGuestComment extends GuestComment {
@@ -112,7 +119,7 @@ export async function appendComment(
   store: KvStore,
   page: string,
   thread: string,
-  comment: { name: string; body: string; parentId: number | null },
+  comment: { name: string; body: string; parentId: number | null; verifiedUsername?: string },
 ): Promise<number> {
   const id = await store.incr(kSeq(page, thread), THREAD_TTL_MS);
   const stored: StoredGuestComment = { id, ts: Date.now(), hidden: false, ...comment };

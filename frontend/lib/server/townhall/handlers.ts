@@ -341,8 +341,24 @@ type SessionCheck = { ok: true; session: VerifiedSession } | { ok: false; result
 
 /** Verify the signed wallet session. 401 when missing/invalid/expired. */
 async function requireSession(deps: TownhallDeps, body: AuthBody): Promise<SessionCheck> {
-  const res = await deps.auth.verifySession(body?.auth);
+  // Verify with allowCode:true so a code session reaches the explicit
+  // rejection below with a clear message — instead of the port's generic
+  // 401. Option B (Brandon, Dec 6 2026): Town Hall stays wallet-only.
+  // A per-page sign-in code NEVER writes to Town Hall (forum posts, chat,
+  // votes, proposals — anything that is or was a user-signed HCS
+  // message). There is no operator-submit path: the code user must sign
+  // in with their wallet to post here.
+  const res = await deps.auth.verifySession(body?.auth, { allowCode: true });
   if (!res.ok) return { ok: false, result: err(401, res.error) };
+  if (res.session.authMethod === "code") {
+    return {
+      ok: false,
+      result: err(
+        403,
+        "Town Hall posts need your wallet sign-in — a sign-in code can't post here. Sign in with your wallet to post, vote, or propose.",
+      ),
+    };
+  }
   return { ok: true, session: res.session };
 }
 

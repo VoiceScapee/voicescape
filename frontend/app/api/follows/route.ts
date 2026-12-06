@@ -16,6 +16,7 @@ import {
   USERNAME_RE,
 } from "@/lib/follows";
 import { recordFollowEvent } from "@/lib/server/notify";
+import { codeWriteCap } from "@/lib/server/code-write-cap";
 
 export const runtime = "nodejs";
 
@@ -33,12 +34,28 @@ export const runtime = "nodejs";
  * Response: { ok: true, following: [...] }
  */
 
-async function authedWallet(req: NextRequest): Promise<{ wallet: string } | NextResponse> {
-  const verified = await defaultAuthPort().verifySession(sessionCredentialFrom(req));
+/**
+ * The caller's verified session. Code sessions are accepted here
+ * (KV-backed, no chain write) — see lib/server/townhall/auth.ts
+ * `allowCode`. The wallet is the page owner's wallet, so per-address
+ * quotas still bind a code session. Reads are unmetered; POST/DELETE
+ * enforce the per-code daily write cap.
+ */
+async function authedWallet(req: NextRequest): Promise<
+  | { wallet: string; authMethod?: "wallet" | "code"; username?: string }
+  | NextResponse
+> {
+  const verified = await defaultAuthPort().verifySession(sessionCredentialFrom(req), {
+    allowCode: true,
+  });
   if (!verified.ok) {
     return NextResponse.json({ error: verified.error }, { status: 401 });
   }
-  return { wallet: verified.session.address };
+  return {
+    wallet: verified.session.address,
+    authMethod: verified.session.authMethod,
+    username: verified.session.username,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -110,6 +127,9 @@ export async function POST(req: NextRequest) {
   const authed = await authedWallet(req);
   if (authed instanceof NextResponse) return authed;
 
+  const capHit = await codeWriteCap(authed);
+  if (capHit) return NextResponse.json({ error: capHit.error }, { status: capHit.status });
+
   const { username } = await readBody(req);
   const name = typeof username === "string" ? username.trim().toLowerCase() : "";
   if (!USERNAME_RE.test(name)) {
@@ -163,6 +183,9 @@ export async function DELETE(req: NextRequest) {
   if (gated) return gated;
   const authed = await authedWallet(req);
   if (authed instanceof NextResponse) return authed;
+
+  const capHit = await codeWriteCap(authed);
+  if (capHit) return NextResponse.json({ error: capHit.error }, { status: capHit.status });
 
   const { username } = await readBody(req);
   const name = typeof username === "string" ? username.trim().toLowerCase() : "";
