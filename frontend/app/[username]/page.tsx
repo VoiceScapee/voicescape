@@ -83,6 +83,10 @@ export default async function BlockpagePage({
       initialPage={{
         page: data.page,
         meta,
+        // Holiday badges: the on-chain registration timestamp + tx id
+        // from the server index — computed badges, never page JSON.
+        registeredAt: data.registeredAt,
+        registrationTxId: data.registrationTxId,
         // The signed off-chain update the served page came from, or
         // null when the on-chain version was served — drives the
         // visitor-facing mark. The record is already public

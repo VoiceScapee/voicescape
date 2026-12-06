@@ -33,6 +33,7 @@ import {
   resolveEffectivePage,
   type SignedPageUpdateRecord,
 } from "./signed-page-updates";
+import { getHolidayRegistration } from "./holiday-registration-index";
 
 const FETCH_TIMEOUT_MS = 5000;
 
@@ -51,6 +52,16 @@ export type BlockpageLoad =
        * visitor didn't see.
        */
       signedUpdate: SignedPageUpdateRecord | null;
+      /**
+       * On-chain registration timestamp + registerPage tx id, from the
+       * holiday-registration index (KV, refreshed on the directory
+       * schedule). Both null when the index has no record for this
+       * username — the renderer then shows no holiday badges, never a
+       * guess. The badges are computed from `registeredAt` server-side
+       * (lib/holiday-badges.ts), never from page JSON.
+       */
+      registeredAt: string | null;
+      registrationTxId: string | null;
     }
   | { status: "not-registered" }
   | { status: "unavailable" };
@@ -61,6 +72,15 @@ export const loadBlockpage = cache(
     // No registry configured: cannot tell registered from unregistered —
     // fail open instead of 404ing every blockpage.
     if (!getRegistryAddress()) return { status: "unavailable" };
+    // Holiday badges: the registration timestamp + tx id come from the
+    // KV index, read in parallel with the resolve and capped at 1 s —
+    // a slow or missing index must never eat the 5 s render budget.
+    // The race is settled long before either resolved return below,
+    // so awaiting it there costs nothing. Nulls mean "no proof".
+    const registrationPromise = Promise.race([
+      getHolidayRegistration(username).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ]);
     // A timed-out or failed resolve is "couldn't ask", never "not
     // registered": only a definitive contract revert 404s. The timeout
     // races against a sentinel so it cannot be confused with a revert
@@ -83,8 +103,17 @@ export const loadBlockpage = cache(
     // (UsernameInvalid) — the name is not registered.
     if (!resolved?.ipfsHash) return { status: "not-registered" };
     const remaining = FETCH_TIMEOUT_MS - (Date.now() - started);
-    if (remaining <= 0)
-      return { status: "resolved", resolved, page: null, signedUpdate: null };
+    if (remaining <= 0) {
+      const registration = await registrationPromise;
+      return {
+        status: "resolved",
+        resolved,
+        page: null,
+        signedUpdate: null,
+        registeredAt: registration?.registeredAt ?? null,
+        registrationTxId: registration?.txId ?? null,
+      };
+    }
     const loaded = await Promise.race([
       (async (): Promise<{
         page: VoicescapePage | null;
@@ -123,6 +152,14 @@ export const loadBlockpage = cache(
         setTimeout(() => resolve({ page: null, signedUpdate: null }), remaining),
       ),
     ]);
-    return { status: "resolved", resolved, page: loaded.page, signedUpdate: loaded.signedUpdate };
+    const registration = await registrationPromise;
+    return {
+      status: "resolved",
+      resolved,
+      page: loaded.page,
+      signedUpdate: loaded.signedUpdate,
+      registeredAt: registration?.registeredAt ?? null,
+      registrationTxId: registration?.txId ?? null,
+    };
   },
 );
