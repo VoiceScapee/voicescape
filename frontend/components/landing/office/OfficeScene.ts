@@ -1,0 +1,422 @@
+/**
+ * Voicescape Office — Phaser 3.90 scene (Canvas only, NO WebGL).
+ *
+ * A pixel office floor, 1280x1080 world: 8 rooms, 7 agents at their desks,
+ * a wall board, a 28-book shelf, a December tree and a screening screen.
+ * Phones open close-up on the CEO Cabin (Brandon and Buddy on their own
+ * desks); desktop opens the whole floor.
+ *
+ * WATCH-ONLY (Brandon, Dec 5 20:32 EST): this scene takes no input at all —
+ * no taps, no panels, no tour buttons, no zoom controls. It plays itself:
+ * agents wander near their desks, stand-up walks the team to the Meeting
+ * Room on a timer, and an auto-play camera drifts between viewpoints on a
+ * loop. The React host feeds real mirror-node events in through announce().
+ *
+ * Everything drawn here is Phaser-generated rectangles + text (no copied
+ * art, no fan art, original Voicescape characters only). Character walking
+ * is animation; the DATA is live.
+ */
+import Phaser from "phaser";
+import { OFFICE_AGENTS, OFFICE_ROOMS, type OfficeAgent } from "./office-data";
+
+interface AgentSprite {
+  agent: OfficeAgent;
+  container: Phaser.GameObjects.Container;
+  body: Phaser.GameObjects.Rectangle;
+  bubble: Phaser.GameObjects.Text;
+  home: { x: number; y: number };
+  walking: boolean;
+}
+
+const WORLD_W = 1280;
+const WORLD_H = 1080;
+const ROOM_W = 640;
+const ROOM_H = 270;
+
+const ROOM_POS: Record<string, { x: number; y: number }> = {
+  dev: { x: 0, y: 0 },
+  ceo: { x: 640, y: 0 },
+  qa: { x: 0, y: 270 },
+  growth: { x: 640, y: 270 },
+  meeting: { x: 0, y: 540 },
+  studio: { x: 640, y: 540 },
+  engagement: { x: 0, y: 810 },
+  lounge: { x: 640, y: 810 },
+};
+
+const ROOM_TINT: Record<string, number> = {
+  dev: 0xe8f5e9,
+  ceo: 0xfff3e0,
+  qa: 0xe3f2fd,
+  growth: 0xf3e5f5,
+  meeting: 0xfffde7,
+  studio: 0xfce4ec,
+  engagement: 0xe0f2f1,
+  lounge: 0xefebe9,
+};
+
+const AGENT_HOME: Record<string, { x: number; y: number }> = {
+  danny: { x: 320, y: 170 },
+  brandon: { x: 830, y: 170 },
+  buddy: { x: 1090, y: 170 },
+  qa: { x: 320, y: 440 },
+  marketing: { x: 960, y: 440 },
+  bacon: { x: 320, y: 950 },
+  studio: { x: 960, y: 710 },
+};
+
+const MEETING_SPOTS: Record<string, { x: number; y: number }> = {
+  brandon: { x: 320, y: 640 },
+  danny: { x: 200, y: 700 },
+  buddy: { x: 440, y: 700 },
+  marketing: { x: 180, y: 780 },
+  qa: { x: 460, y: 780 },
+  bacon: { x: 320, y: 800 },
+  studio: { x: 540, y: 640 },
+};
+
+export class OfficeScene extends Phaser.Scene {
+  private sprites: AgentSprite[] = [];
+  private autoplayTimer: Phaser.Time.TimerEvent | null = null;
+  private wanderTimer: Phaser.Time.TimerEvent | null = null;
+
+  constructor() {
+    super({ key: "OfficeScene" });
+  }
+
+  create(): void {
+    // NO camera bounds on purpose. Phaser's bounds clamp is wrong when the
+    // camera viewport is wider than the world (desktop fit-zoom): it forces
+    // scrollX to bounds.x + (displayWidth - width) / 2, which pinned the
+    // floor right-of-centre with empty space on the left. Scroll limits
+    // live in clampScroll() below, applied every frame instead.
+    this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+    this.cameras.main.useBounds = false;
+    // Watch-only: no input at all. Phaser input stays disabled so taps,
+    // drags and pinches pass through to the page instead of moving the
+    // camera — the window plays itself (see startAutoPlay below).
+    this.input.enabled = false;
+    this.drawRooms();
+    this.drawProps();
+    this.drawAgents();
+    this.setupCamera();
+    this.startWander();
+    this.startAutoPlay();
+    this.time.delayedCall(18000, () => this.standUp());
+    this.time.addEvent({ delay: 75000, loop: true, callback: () => this.standUp() });
+  }
+
+  // ---------- drawing ----------
+
+  private drawRooms(): void {
+    for (const room of OFFICE_ROOMS) {
+      const p = ROOM_POS[room.id];
+      this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, ROOM_TINT[room.id]).setStrokeStyle(2, 0x8d6e63);
+      this.add
+        .text(p.x + ROOM_W / 2, p.y + ROOM_H - 22, room.label, {
+          fontFamily: "monospace",
+          fontSize: "16px",
+          color: "#5d4037",
+        })
+        .setOrigin(0.5, 0.5);
+    }
+    // Bookshelf wall along the bottom — 28 books, one per finished task.
+    this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
+    const bookColors = [0xef5350, 0x42a5f5, 0x66bb6a, 0xffca28, 0xab47bc, 0x26a69a, 0xff7043];
+    for (let i = 0; i < 28; i++) {
+      this.add.rectangle(20 + i * 44, WORLD_H - 16, 14, 22, bookColors[i % bookColors.length]);
+    }
+    this.add
+      .text(WORLD_W / 2, WORLD_H - 34, "BOOKSHELF WALL · 28 BOOKS", {
+        fontFamily: "monospace",
+        fontSize: "13px",
+        color: "#5d4037",
+      })
+      .setOrigin(0.5, 0.5);
+  }
+
+  private drawProps(): void {
+    // Wall board in the Meeting Room.
+    const board = this.add.rectangle(150, 620, 210, 110, 0xffffff).setStrokeStyle(3, 0x333333);
+    board.setInteractive(new Phaser.Geom.Rectangle(45, 565, 210, 110), Phaser.Geom.Rectangle.Contains);
+    this.add
+      .text(150, 585, "WALL BOARD", { fontFamily: "monospace", fontSize: "16px", color: "#111111", fontStyle: "bold" })
+      .setOrigin(0.5, 0.5);
+    this.add
+      .text(
+        150,
+        630,
+        "WORKING\nDanny · Dec 9 watch\nMarketing · funnel\nDONE · Audit 4,130/4,130",
+        { fontFamily: "monospace", fontSize: "12px", color: "#00695c", align: "center", lineSpacing: 4 },
+      )
+      .setOrigin(0.5, 0.5);
+    // Meeting table.
+    this.add.rectangle(320, 720, 220, 16, 0x8d6e63);
+    // December tree.
+    this.add.triangle(560, 700, 0, 30, 28, -30, 56, 30, 0x2e7d32);
+    this.add.rectangle(588, 736, 10, 14, 0x6d4c41);
+    // Studio screening screen.
+    this.add.rectangle(960, 620, 150, 90, 0x1a1a2e).setStrokeStyle(3, 0x14b8a6);
+    this.add.triangle(960, 620, 0, -18, 0, 18, 26, 0, 0xffffff);
+    this.add.text(960, 680, "TOWN HALL EP 1", { fontFamily: "monospace", fontSize: "13px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+    // Lounge sofa.
+    this.add.rectangle(960, 950, 180, 40, 0x7e57c2);
+    this.add.text(960, 1000, "SOFA · VISITORS WAIT HERE", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+    // Empty desk in the Engagement Room — the next agent's desk.
+    this.add.rectangle(480, 950, 120, 14, 0x8d6e63);
+    this.add.text(480, 985, "EMPTY DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+  }
+
+  private drawAgents(): void {
+    for (const agent of OFFICE_AGENTS) {
+      const home = AGENT_HOME[agent.id];
+      const c = this.add.container(home.x, home.y);
+      // Desk + laptop.
+      c.add(this.add.rectangle(0, 52, 120, 14, 0x8d6e63));
+      c.add(this.add.rectangle(0, 38, 46, 26, 0x263238));
+      // Body + head + hair.
+      const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
+      const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
+      const hair = this.add.rectangle(0, -48, 34, 10, agent.id === "danny" ? 0x111111 : 0x4e342e);
+      c.add([body, head, hair]);
+      if (agent.id === "bacon") {
+        // Dino spikes.
+        c.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
+      }
+      // Name plate below the desk.
+      const plate = this.add
+        .text(0, 74, agent.name, {
+          fontFamily: "monospace",
+          fontSize: "15px",
+          color: "#ffffff",
+          backgroundColor: agent.color,
+          padding: { x: 8, y: 4 },
+        })
+        .setOrigin(0.5, 0.5);
+      c.add(plate);
+      // Speech bubble above.
+      const bubble = this.add
+        .text(0, -96, agent.bubble, {
+          fontFamily: "monospace",
+          fontSize: "14px",
+          color: "#111111",
+          backgroundColor: "#ffffff",
+          padding: { x: 8, y: 6 },
+          align: "center",
+          wordWrap: { width: 170 },
+        })
+        .setOrigin(0.5, 0.5);
+      c.add(bubble);
+      // Blocked badge.
+      if (agent.blockedNote) {
+        c.add(
+          this.add
+            .text(34, -60, "?", {
+              fontFamily: "monospace",
+              fontSize: "16px",
+              color: "#ffffff",
+              backgroundColor: "#d32f2f",
+              padding: { x: 6, y: 2 },
+            })
+            .setOrigin(0.5, 0.5),
+        );
+      }
+      c.setInteractive(new Phaser.Geom.Rectangle(-70, -120, 140, 220), Phaser.Geom.Rectangle.Contains);
+      this.sprites.push({ agent, container: c, body, bubble, home, walking: false });
+    }
+  }
+
+  // ---------- camera ----------
+
+  private isPortrait(): boolean {
+    return this.scale.width < 760;
+  }
+
+  private closeZoom(): number {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    return Math.max(w / 460, h / 1080);
+  }
+
+  private fitZoom(): number {
+    return Math.min(this.scale.width / WORLD_W, this.scale.height / WORLD_H);
+  }
+
+  /** Re-apply the default framing after a resize (portrait close-up / desktop whole floor). */
+  relayout(): void {
+    this.setupCamera();
+  }
+
+  /**
+   * Keep the camera near the floor. Applied every frame: it is the only
+   * scroll limit now that Phaser bounds are off (see create()). Phaser's
+   * scroll is defined so the view centre is scroll + viewport/2 — so the
+   * centred scroll for a world point is point - viewport/2, with NO zoom
+   * division (the camera origin term cancels it exactly; dividing by zoom
+   * was the bug that shoved the desktop floor right and the phone
+   * close-up off-centre). When the whole floor fits the viewport the
+   * scroll is pinned centred; otherwise the view centre may pan up to
+   * 300px past an edge. Never fights a pan/zoom tween — every tour/focus
+   * target is inside the allowed range.
+   */
+  private clampScroll(): void {
+    const cam = this.cameras.main;
+    const vw = cam.width / cam.zoom;
+    const vh = cam.height / cam.zoom;
+    if (vw >= WORLD_W) {
+      cam.scrollX = WORLD_W / 2 - cam.width / 2;
+    } else {
+      cam.scrollX = Phaser.Math.Clamp(cam.scrollX, -300 - cam.width / 2, WORLD_W + 300 - cam.width / 2);
+    }
+    if (vh >= WORLD_H) {
+      cam.scrollY = WORLD_H / 2 - cam.height / 2;
+    } else {
+      cam.scrollY = Phaser.Math.Clamp(cam.scrollY, -300 - cam.height / 2, WORLD_H + 300 - cam.height / 2);
+    }
+  }
+
+  update(): void {
+    this.clampScroll();
+  }
+
+  /**
+   * Centre the camera on a world point. Phaser's centerOn() sets
+   * scroll = point - viewport/2 in screen pixels — no zoom division —
+   * because the camera's origin term (viewport/2 * (1 - zoom)) cancels
+   * the zoom exactly. The earlier "zoom-aware" version divided by zoom
+   * and centred on the wrong place: the desktop floor sat right-of-centre
+   * with empty space on the left, and the phone close-up was off-centre
+   * with Brandon's bubble clipped. This is plain centerOn semantics.
+   */
+  private centerOnWorld(x: number, y: number): void {
+    const cam = this.cameras.main;
+    cam.scrollX = x - cam.width / 2;
+    cam.scrollY = y - cam.height / 2;
+  }
+
+  private setupCamera(): void {
+    const cam = this.cameras.main;
+    if (this.isPortrait()) {
+      // Close-up on the CEO Cabin, centred at x=960 so Brandon (830) and
+      // Buddy (1090) are both on their own desks with name plates and
+      // speech bubbles fully inside the frame. At 640/700 the view showed
+      // Brandon alone with his bubble clipped at the right edge.
+      cam.setZoom(this.closeZoom());
+      this.centerOnWorld(960, 350);
+    } else {
+      cam.setZoom(this.fitZoom());
+      this.centerOnWorld(WORLD_W / 2, WORLD_H / 2);
+    }
+  }
+
+  // ---------- auto-play camera (watch-only: the window drifts itself) ----------
+
+  /**
+   * The camera drifts between viewpoints on its own loop — Brandon, Danny,
+   * Buddy, the other desks, the wall board, the bookshelf, then the whole
+   * floor — and starts over. No captions, no buttons, no input: the window
+   * just plays. The first viewpoint waits 8s so the default framing (CEO
+   * Cabin close-up on phones, whole floor on desktop) reads first.
+   */
+  private startAutoPlay(): void {
+    const stops: { x: number; y: number; ms: number }[] = [
+      { x: 830, y: 170, ms: 7000 }, // Brandon — CEO Cabin
+      { x: 320, y: 170, ms: 6000 }, // Danny — Dev Area
+      { x: 1090, y: 170, ms: 6000 }, // Buddy — CEO Cabin
+      { x: 960, y: 440, ms: 6000 }, // Marketing & Growth
+      { x: 320, y: 950, ms: 6000 }, // Bacon — Engagement Room
+      { x: 320, y: 440, ms: 6000 }, // QA Lab
+      { x: 960, y: 710, ms: 6000 }, // Design & Community Studio
+      { x: 150, y: 620, ms: 6000 }, // Wall board, Meeting Room
+      { x: 640, y: 1040, ms: 6000 }, // Bookshelf wall — 28 books
+      { x: 640, y: 540, ms: 7000 }, // Whole floor
+    ];
+    let i = 0;
+    const next = () => {
+      const s = stops[i % stops.length];
+      i += 1;
+      const cam = this.cameras.main;
+      if (s.x === WORLD_W / 2 && s.y === WORLD_H / 2) {
+        cam.pan(s.x, s.y, 900);
+        cam.zoomTo(this.fitZoom(), 900);
+      } else {
+        cam.pan(s.x, s.y, 900);
+        cam.zoomTo(Math.max(this.closeZoom(), this.fitZoom() * 1.7), 900);
+      }
+      this.autoplayTimer = this.time.delayedCall(s.ms, next);
+    };
+    this.autoplayTimer = this.time.delayedCall(8000, next);
+  }
+
+  // ---------- movement ----------
+
+  private walkTo(s: AgentSprite, x: number, y: number, done?: () => void): void {
+    s.walking = true;
+    const dist = Math.hypot(x - s.container.x, y - s.container.y);
+    this.tweens.add({
+      targets: s.container,
+      x,
+      y,
+      duration: Math.max(400, (dist / 140) * 1000),
+      ease: "Linear",
+      onComplete: () => {
+        s.walking = false;
+        done?.();
+      },
+    });
+  }
+
+  private startWander(): void {
+    // Agents stay near their desks: a wander is a short step (±70px) and
+    // the first one waits 15s, so the default first impression shows every
+    // agent readable at their own desk with their plate and bubble intact.
+    this.wanderTimer = this.time.addEvent({
+      delay: 12000,
+      loop: true,
+      callback: () => {
+        const s = this.sprites[Math.floor(Math.random() * this.sprites.length)];
+        if (!s || s.walking) return;
+        const tx = s.home.x + (Math.random() * 140 - 70);
+        const ty = s.home.y + (Math.random() * 80 - 40);
+        this.walkTo(s, tx, ty, () => {
+          this.time.delayedCall(5000, () => {
+            if (!s.walking) this.walkTo(s, s.home.x, s.home.y);
+          });
+        });
+      },
+    });
+  }
+
+  standUp(): void {
+    const brandon = this.sprites.find((s) => s.agent.id === "brandon");
+    for (const s of this.sprites) {
+      const spot = MEETING_SPOTS[s.agent.id];
+      if (spot) this.walkTo(s, spot.x, spot.y);
+    }
+    if (brandon) {
+      brandon.bubble.setText("Stand-up: next gate is Dec 9/10");
+      this.time.delayedCall(8000, () => {
+        brandon.bubble.setText(brandon.agent.bubble);
+        for (const s of this.sprites) this.walkTo(s, s.home.x, s.home.y);
+      });
+    }
+  }
+
+  /** A real on-chain event landed — Danny walks to the board and says so. */
+  announce(text: string): void {
+    const danny = this.sprites.find((s) => s.agent.id === "danny");
+    if (!danny) return;
+    this.walkTo(danny, 320, 660, () => {
+      danny.bubble.setText(text);
+      this.time.delayedCall(6000, () => {
+        danny.bubble.setText(danny.agent.bubble);
+        this.walkTo(danny, danny.home.x, danny.home.y);
+      });
+    });
+  }
+
+  shutdown(): void {
+    this.wanderTimer?.remove(false);
+    this.autoplayTimer?.remove(false);
+  }
+}

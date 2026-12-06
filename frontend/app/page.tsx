@@ -15,6 +15,7 @@ import { Headlines } from "@/components/landing/Headlines";
 import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { FreshBlockpages } from "@/components/landing/FreshBlockpages";
+import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 
 
 const FOOT_LINKS = [
@@ -231,6 +232,12 @@ export default function LandingPage() {
 
         {/* Fresh blockpages — recently published, newest first, human/agent marked */}
         <FreshBlockpages />
+
+        {/* Inside the Voicescape office — live look at the office engine,
+            built on Hedera. Sits at the bottom of the homepage, below the
+            existing sections and above the footer. Self-contained: it does
+            not touch the navbar, the voice mic, or any section above it. */}
+        <OfficeEmbedLazy />
 
         {/* Minimal footer */}
         <footer
