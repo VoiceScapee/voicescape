@@ -31,8 +31,9 @@
   font-family: var(--pv-font);
   min-height: 100vh;
   min-height: 100dvh;
-  /* Home-indicator clearance on notched iPhones. */
-  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  /* Home-indicator clearance on notched iPhones, plus room for the
+     floating Buddy button so it never covers the footer content. */
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
   -webkit-font-smoothing: antialiased;
 }
 
@@ -99,7 +100,7 @@
 }
 
 .pv-empty {
-  opacity: 0.55;
+  opacity: 0.7;
   font-size: 14px;
   margin: 4px 0;
 }
@@ -141,7 +142,7 @@
 
 .pv-trust-badge {
   font-family: var(--vs-mono, "IBM Plex Mono", monospace);
-  font-size: 12.5px;
+  font-size: 14px;
   letter-spacing: 0.02em;
   line-height: 1.45;
   color: var(--pv-fg);
@@ -149,6 +150,106 @@
   border: 1px solid color-mix(in srgb, var(--pv-fg) 35%, transparent);
   border-radius: 4px;
   padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- founder on-chain proof ---------- */
+/* Founder-gated section (PageRenderer, after the hero): the trust score,
+   live tip stats and HashScan links — all from live mirror-node data,
+   never from page JSON. Same template-pass language: bordered card,
+   mono kickers, display score. */
+.pv-proof {
+  border: 1px solid color-mix(in srgb, var(--pv-fg) 18%, transparent);
+  border-radius: var(--pv-radius, var(--vs-radius, 16px));
+  background: color-mix(in srgb, var(--pv-fg) 5%, transparent);
+  padding: 20px;
+}
+
+.pv-proof-score {
+  margin: 0 0 16px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pv-proof-score-num {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.pv-proof-score-den {
+  font-family: var(--vs-mono, "IBM Plex Mono", monospace);
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.pv-proof-beta {
+  font-family: var(--vs-mono, "IBM Plex Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid color-mix(in srgb, var(--pv-accent) 60%, transparent);
+  color: var(--pv-accent);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.pv-proof-note,
+.pv-proof-fine {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.55;
+  opacity: 0.85;
+}
+
+.pv-proof-fine {
+  margin: 16px 0 0;
+}
+
+.pv-proof-stats {
+  margin: 0 0 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.pv-proof-stats dt {
+  font-family: var(--vs-mono, "IBM Plex Mono", monospace);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-bottom: 2px;
+}
+
+.pv-proof-stats dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.pv-proof-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pv-proof-links a {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--pv-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .pv-glass {
@@ -211,7 +312,7 @@
   font-family: var(--vs-mono, "IBM Plex Mono", monospace);
   font-size: clamp(13px, 3.5vw, 15px);
   letter-spacing: 0.03em;
-  opacity: 0.72;
+  opacity: 0.88;
   margin: 0;
   max-width: 520px;
   margin-left: auto;
@@ -327,8 +428,8 @@
 }
 
 .pv-link-url {
-  font-size: 13px;
-  opacity: 0.6;
+  font-size: 14px;
+  opacity: 0.75;
   overflow-wrap: anywhere;
 }
 
@@ -423,13 +524,13 @@
 }
 
 .pv-gb-date {
-  font-size: 12px;
-  opacity: 0.55;
+  font-size: 13px;
+  opacity: 0.7;
 }
 
 .pv-gb-card p {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.55;
 }
 
@@ -437,9 +538,9 @@
 
 .pv-delivery-note {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
-  opacity: 0.75;
+  opacity: 0.85;
 }
 
 /* ---------- video block ---------- */
@@ -1188,7 +1289,7 @@ a.pv-friend:hover {
   text-align: center;
   margin-top: 48px;
   font-size: 13px;
-  opacity: 0.5;
+  opacity: 0.65;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1695,7 +1796,7 @@ a.pv-friend:hover {
 
   /* Template pass: the preview's rows must hold at phone width. */
   .pv-trust-badge {
-    font-size: 12px;
+    font-size: 13.5px;
     padding: 9px 12px;
   }
 
@@ -1713,7 +1814,7 @@ a.pv-friend:hover {
   }
 
   .pv-link-url {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 

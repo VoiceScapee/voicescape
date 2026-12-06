@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import type { CSSProperties } from "react";
 import type { Block, RegistryMeta, VoicescapePage } from "@/lib/schema";
@@ -10,6 +10,7 @@ import type { ThemeVariant } from "@/lib/template-variants";
 import { variantCssVars } from "@/lib/template-variants";
 import { resolveFounderBadge } from "@/lib/founders";
 import FounderBadge from "@/components/FounderBadge";
+import FounderProof from "@/components/FounderProof";
 import Logo from "@/components/Logo";
 import { getActiveChain } from "@/lib/chains";
 import { audioGatewayUrl } from "@/lib/ipfs";
@@ -1247,7 +1248,11 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
           // data-pv-block anchors let the page voice mic smooth-scroll to a
           // block ("play their music" -> the music block). A section wrapper
           // is layout-neutral here: .pv-blocks is a flex column with gap.
-          <section key={i} data-pv-block={block.type} style={{ scrollMarginTop: 16 }}>
+          // The founder proof section lands right after the hero — it is
+          // founder-gated like FounderBadge and renders nothing in preview
+          // or without an owner wallet.
+          <Fragment key={i}>
+          <section data-pv-block={block.type} style={{ scrollMarginTop: 16 }}>
           <BlockView
             block={block}
             onPayService={onPayService}
@@ -1267,6 +1272,14 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
             }
           />
           </section>
+          {isFounder && block.type === "hero" ? (
+            <FounderProof
+              username={canonicalUsername ?? page.username}
+              ownerEvm={meta?.owner ?? null}
+              preview={preview}
+            />
+          ) : null}
+          </Fragment>
         ))}
 
         {tipInteractive && (

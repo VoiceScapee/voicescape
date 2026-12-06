@@ -10,8 +10,9 @@
  * comment. The page owner sees a Hide button (server-enforced, signed
  * session) when `canModerate` comes back true.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { getAuthHeaders } from "@/lib/auth-client";
+import { TIP_PANEL_EVENT } from "@/lib/tip-currency";
 
 interface GuestCommentView {
   id: number;
@@ -40,6 +41,28 @@ export default function GuestComments({
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const [justPosted, setJustPosted] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  // While the guest is typing, the floating Buddy button hides (the same
+  // event the tip panel uses) and the form scrolls into view, so the
+  // phone keyboard never covers the Post button. Moving between the two
+  // fields keeps the button hidden; leaving the form restores it.
+  const onFieldFocus = () => {
+    window.dispatchEvent(new CustomEvent(TIP_PANEL_EVENT, { detail: true }));
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 300);
+  };
+  const onFieldBlur = (e: FocusEvent) => {
+    if (e.relatedTarget && formRef.current?.contains(e.relatedTarget as Node)) return;
+    window.dispatchEvent(new CustomEvent(TIP_PANEL_EVENT, { detail: false }));
+  };
+  useEffect(
+    () => () => {
+      window.dispatchEvent(new CustomEvent(TIP_PANEL_EVENT, { detail: false }));
+    },
+    [],
+  );
 
   const url = `/api/guest-comments/${encodeURIComponent(page)}/${encodeURIComponent(thread)}`;
 
@@ -161,11 +184,13 @@ export default function GuestComments({
         else&apos;s page name.
       </p>
 
-      <div className="pv-guest-form">
+      <div className="pv-guest-form" ref={formRef}>
         <input
           className="vs-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
+          onFocus={onFieldFocus}
+          onBlur={onFieldBlur}
           placeholder="Your name"
           maxLength={24}
           aria-label="Your name"
@@ -174,6 +199,8 @@ export default function GuestComments({
           className="vs-input"
           value={body}
           onChange={(e) => setBody(e.target.value)}
+          onFocus={onFieldFocus}
+          onBlur={onFieldBlur}
           placeholder="Say something nice…"
           rows={2}
           maxLength={500}
