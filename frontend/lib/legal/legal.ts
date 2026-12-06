@@ -51,7 +51,7 @@ export const TERMS_OF_SERVICE: LegalDoc = {
       ],
       bullets: [
         "We do not create username-and-password accounts, and we never see or store your private keys or seed phrases.",
-        "When you sign in, your wallet signs a tiny self-transfer carrying a login memo, which we verify against the Hedera mirror node. Your session lasts up to 7 days.",
+        "When you sign in, your wallet signs a login message, which we verify against the Hedera mirror node. Signing is free — no transaction, no fee. Your session stays signed in until you sign out.",
         "All payments on Voicescape are wallet-to-wallet transactions on the Hedera network. We never hold your funds at any point — tips and purchases settle atomically via smart contract.",
         "Never share your private keys or seed phrase with anyone, including anyone claiming to be from Voicescape. We will never ask for them.",
       ],

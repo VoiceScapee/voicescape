@@ -26,6 +26,12 @@ import { getActiveChain, type ChainConfig } from "./chains";
 import type { TxSender } from "./tx";
 import { reportError } from "./report-error";
 import { recordConversionEvent } from "./metrics";
+// session-message is pure (ethers only) — no cycle: session.tsx imports
+// this module, but this module never imports session.tsx. The two
+// helpers below are the pairing layer's only use of it: reading the
+// stored session for boot diagnostics, and normalising a restored
+// account id that reports its alias form.
+import { longZeroToAccountId, restoreSession } from "./session-message";
 // NOTE: ./tx is intentionally NOT statically imported here. It pulls in the
 // entire @hiero-ledger/sdk (~2.3MB) which Vercel's CDN fails to serve reliably
 // on mobile ("Loading chunk 3322 failed"). The tx senders are dynamically
@@ -570,7 +576,7 @@ const accountChangedListeners = new Set<(newAccount: string) => void>();
 /**
  * Subscribe to wallet-side account switches. When the user changes accounts
  * in HashPack (or any HIP-820 wallet), the SignClient fires session_update
- * with the new account list. The dApp's pairing and 7-day sign-in session
+ * with the new account list. The dApp's pairing and stored sign-in session
  * are both bound to the OLD address, so the only safe move is to drop the
  * pairing and have the user reconnect — otherwise the UI would show one
  * account while the wallet signs as another.
@@ -1003,36 +1009,87 @@ async function ensureInitialized(timeoutMessage: string): Promise<DAppConnector 
 }
 
 /**
- * Silently restore a previously-approved Hedera pairing after a page
- * reload. WalletConnect's SignClient persists sessions in localStorage, so
- * init() rehydrates them into `connector.signers` — no re-prompt, no
- * openModal() needed when a live session exists.
+ * Normalise the account id a restored signer reports. Pure, unit-tested.
  *
- * Returns the account id when a usable pairing was restored, null
- * otherwise. Never throws: a failed restore just means the user connects
- * manually (or via the in-app-browser auto-connect).
+ * Wallets report the same account in different forms: `0.0.x` (usual),
+ * the long-zero EVM form (`0x0000…09f0eff`, same account), or the alias
+ * EVM address (`0x30c6…`, ECDSA keys). The old gate accepted ONLY
+ * `0.0.x` and discarded a live pairing that reported its alias form —
+ * the user then had to re-pair, and the re-pair re-charged a sign-in
+ * (Dec 6 2026 wallet-persist fix). Long-zero converts exactly to
+ * `0.0.x`; an alias is kept as-is, matching what connect-time
+ * accountIdFromSession already returns for the same pairing. Anything
+ * else (empty, garbage) is not a usable account → null.
  */
-export async function restoreHederaPairing(): Promise<string | null> {
+export function normalizeRestoredAccountId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^0\.0\.\d+$/.test(trimmed)) return trimmed;
+  if (/^0x[0-9a-fA-F]{40}$/.test(trimmed)) {
+    const fromLongZero = longZeroToAccountId(trimmed);
+    if (fromLongZero) return fromLongZero;
+    // Alias EVM address: a live pairing, not a broken one.
+    return trimmed;
+  }
+  return null;
+}
+
+/** Outcome of a pairing-restore attempt, distinguished so boot can decide whether a retry can help. */
+export type RestorePairingStatus =
+  | "restored" // a live pairing was rehydrated
+  | "absent" // init worked, but nothing persisted (clean absence — retrying is pointless)
+  | "failed"; // init threw/timed out or the client never came up (cold relay on wake — a retry may help)
+
+export interface RestorePairingOutcome {
+  status: RestorePairingStatus;
+  accountId: string | null;
+}
+
+/**
+ * Silently restore a previously-approved Hedera pairing after a page
+ * reload, reporting WHY it did or didn't work. WalletConnect's SignClient
+ * persists sessions in IndexedDB (migrated out of localStorage by
+ * @walletconnect/keyvaluestorage), so init() rehydrates them into
+ * `connector.signers` — no re-prompt, no openModal() needed when a live
+ * session exists.
+ *
+ * Never throws: a failed restore just means the user connects manually
+ * (or via the in-app-browser auto-connect). Superseded restores (an
+ * explicit connect tap replaced the connector mid-init) report "absent"
+ * and must NOT be retried — the explicit flow owns the connector now.
+ */
+export async function restoreHederaPairingOutcome(): Promise<RestorePairingOutcome> {
   try {
-    if (_connector && hcAccountId) return hcAccountId; // already live
+    if (_connector && hcAccountId) return { status: "restored", accountId: hcAccountId }; // already live
     const connector = await ensureInitialized("Wallet restore timed out.");
+    if (!connector) return { status: "failed", accountId: null };
     // The restore may have been superseded by an explicit connect tap
     // while init was in flight — only adopt the pairing when this
     // connector is still the live singleton.
-    if (!connector || _connector !== connector) return null;
+    if (_connector !== connector) return { status: "absent", accountId: null };
     const signer = connector.signers?.[0];
-    const accountId = signer?.getAccountId?.()?.toString?.() ?? null;
-    if (!accountId || !/^0\.0\.\d+$/.test(accountId)) return null;
+    const accountId = normalizeRestoredAccountId(signer?.getAccountId?.()?.toString?.() ?? null);
+    if (!accountId) return { status: "absent", accountId: null };
     hcAccountId = accountId;
     markPairedNow();
     // No session object here (signer-derived) — reconstruct the HIP-30
     // identity from the active chain for change detection.
     hcSessionAccount = `hedera:${networkFromChainKey(getActiveChain().key)}:${accountId}`;
-    return accountId;
+    return { status: "restored", accountId };
   } catch {
     // Stale storage / relay unreachable / HashPack #291: not connected.
-    return null;
+    return { status: "failed", accountId: null };
   }
+}
+
+/**
+ * Silently restore a previously-approved Hedera pairing after a page
+ * reload. Thin wrapper over restoreHederaPairingOutcome for callers
+ * that only need the account id (or null). Never throws.
+ */
+export async function restoreHederaPairing(): Promise<string | null> {
+  return (await restoreHederaPairingOutcome()).accountId;
 }
 
 /**
@@ -1580,6 +1637,82 @@ export function writeStoredAdapterId(id: WalletAdapterId | null): void {
   }
 }
 
+/**
+ * Which adapter a pair-only "Reconnect wallet" tap should use. Pure,
+ * unit-tested. Preference: the adapter the stored session was issued
+ * with (the wallet the user actually signed in with), then the last
+ * paired adapter, then HashPack. Never returns an unknown id — an
+ * unrecognised stored value falls through to the next source instead
+ * of pairing into a dead end.
+ */
+export function resolveReconnectAdapterId(storedAdapterId: string | null | undefined): WalletAdapterId {
+  if (storedAdapterId && WALLET_ADAPTERS.some((a) => a.id === storedAdapterId)) {
+    return storedAdapterId as WalletAdapterId;
+  }
+  return readStoredAdapterId() ?? "hashpack";
+}
+
+/**
+ * State of the stored wallet session at boot, for diagnostics only.
+ * Reads localStorage directly (this module must not import session.tsx —
+ * it would cycle). The key must match SESSION_STORAGE_KEY in
+ * lib/session.tsx. Returns "present" only for a well-formed, unexpired,
+ * same-chain token; "expired"/"corrupt" when a value is there but
+ * unusable; "absent" when nothing is stored. No address or token is
+ * ever included — only the state word.
+ */
+export type StoredTokenState = "present" | "absent" | "expired" | "corrupt";
+
+export function readStoredTokenState(): StoredTokenState {
+  try {
+    if (typeof window === "undefined") return "absent";
+    const { session, reason } = restoreSession(window.localStorage.getItem("vs-session-v1"));
+    if (session) return session.chainId === getActiveChain().chainId ? "present" : "expired";
+    return reason === "expired" ? "expired" : reason === "corrupt" ? "corrupt" : "absent";
+  } catch {
+    return "corrupt";
+  }
+}
+
+/**
+ * Boot-restore outcome log (Dec 6 2026 wallet-persist fix).
+ *
+ * One fire-and-forget row to the founder dashboard (/api/client-error,
+ * component "wallet-boot-restore") so the next report can tell "token
+ * gone" from "pairing gone" instead of guessing: token:present +
+ * pairing:failed/absent means the pairing died while the sign-in
+ * survived (the loop this fix addresses); token:absent + pairing:absent
+ * means storage itself didn't survive the app switch (ephemeral
+ * WebView / private mode — no client fix can help that case).
+ *
+ * Only reported when something is NOT a clean first-try restore — a
+ * healthy boot (token present, pairing restored first try) stays quiet
+ * so the dashboard isn't spammed once per page load. No PII: the
+ * message carries only state words, never an address or token.
+ * Console-logged always (dev visibility), reported only when notable.
+ */
+export function reportBootRestoreOutcome(outcome: {
+  token: StoredTokenState;
+  pairing: "restored" | "restored-retry" | "absent" | "failed";
+  retried: boolean;
+}): void {
+  const msg =
+    `boot-restore token:${outcome.token} pairing:${outcome.pairing} ` +
+    `retry:${outcome.retried ? "yes" : "no"}`;
+  try {
+    // eslint-disable-next-line no-console
+    console.info(`[wallet] ${msg}`);
+  } catch {
+    /* logging must never throw */
+  }
+  const cleanRestore = outcome.token === "present" && outcome.pairing === "restored" && !outcome.retried;
+  if (cleanRestore) return;
+  reportError(new Error(msg), "wallet-boot-restore", {
+    action: "boot-restore",
+    walletState: outcome.pairing === "restored" || outcome.pairing === "restored-retry" ? "connected" : "disconnected",
+  });
+}
+
 const WalletContext = createContext<WalletState | null>(null);
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
@@ -1677,7 +1810,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   /* Wallet-side session loss (session_delete / session_expire from
      HashPack): clear React state instantly so the UI stops showing a
-     connected wallet. The 7-day sign-in session (layer b) is untouched —
+     connected wallet. The stored sign-in session (layer b) is untouched —
      it stays valid for API calls; only the live pairing is gone. */
   useEffect(() => {
     return onPairingLost(() => {
@@ -1706,8 +1839,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   /* Boot on mount — restore first, pair only when needed:
      1. Silently restore a previously-approved pairing. WalletConnect
-        persists sessions in localStorage, so a page reload must NOT force
+        persists sessions in IndexedDB, so a page reload must NOT force
         a reconnect: init() rehydrates the session with no user gesture.
+        A restore that FAILS (cold relay / init timeout on wake from
+        background) is retried ONCE via rewakeHederaPairing (drop +
+        rebuild) — the exact case rewake was built for. A clean absence
+        (nothing persisted) is NOT retried: there is nothing to wake,
+        and retrying would just stall the header for 12s on every fresh
+        visit. The outcome (token + pairing state) is logged once via
+        reportBootRestoreOutcome so the next report can tell "token
+        gone" from "pairing gone".
      2. Only when nothing is restorable AND we're inside a wallet's in-app
         browser (HashPack), pair immediately — the wallet is one tap away
         there, so auto-connect instead of showing the picker. Everywhere
@@ -1721,12 +1862,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (account) return;
     bootTried.current = true;
     (async () => {
+      // Outcome tracking for the boot log (emitted in finally): the
+      // token state is read up front (localStorage is synchronous and
+      // the session provider restores the same value on mount).
+      let pairingOutcome: "restored" | "restored-retry" | "absent" | "failed" = "absent";
+      let retried = false;
       try {
         setIsConnecting(true);
         try {
-          const restoredAccount = await restoreHederaPairing();
-          const pairing = getHederaPairing();
+          const outcome = await restoreHederaPairingOutcome();
+          let restoredAccount = outcome.accountId;
+          let pairing = getHederaPairing();
+          if (outcome.status === "failed") {
+            // Single-shot restore failed — retry once via rewake before
+            // giving up. Never retried on clean absence.
+            retried = true;
+            const rewoken = await rewakeHederaPairing();
+            if (rewoken) {
+              restoredAccount = rewoken.accountId;
+              pairing = getHederaPairing();
+            }
+          }
           if (restoredAccount && pairing) {
+            pairingOutcome = retried ? "restored-retry" : "restored";
             const chain = getActiveChain();
             senderGetter.current = hederaGetTxSender(chain);
             setAccount(pairing.accountId);
@@ -1734,8 +1892,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
             setAdapterName(readStoredAdapterId() ?? "hashpack");
             return;
           }
+          pairingOutcome = outcome.status === "failed" && !pairing ? "failed" : "absent";
         } catch {
           /* restore failed — fall through to the flows below */
+          pairingOutcome = "failed";
         } finally {
           setIsConnecting(false);
         }
@@ -1753,8 +1913,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
             // state is the user-visible signal and the manual picker
             // remains as a fallback.
           });
+          // The auto-connect may have paired after the restore failed —
+          // reflect the final state in the boot log, not the stale one.
+          if (getHederaPairing()) pairingOutcome = retried ? "restored-retry" : "restored";
         }
       } finally {
+        reportBootRestoreOutcome({
+          token: readStoredTokenState(),
+          pairing: pairingOutcome,
+          retried,
+        });
         setBootSettled(true);
       }
     })();

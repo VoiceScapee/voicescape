@@ -13,6 +13,15 @@
  * is never wiped on wallet mismatch, and a failed/cancelled re-sign
  * restores the session the user already had.
  *
+ * Correction (Dec 6 2026, wallet-persist diagnosis): claim (3) as
+ * originally stated — "NavShell no longer unmounts WalletConnect on
+ * blockpages" — was FALSE. NavShell still returns null on blockpages
+ * (immersive, no-chrome by design, C1) and that is INTENTIONAL: the
+ * re-arm vector was the auto-sign effect, which is gone, so the
+ * unmount is now harmless — and blockpages render their own
+ * WalletConnect inside the tip/pay panels anyway. The test below pins
+ * the true behaviour instead of the false claim.
+ *
  * Repo convention: source assertions (no DOM in this suite).
  */
 import { readFileSync } from "node:fs";
@@ -23,6 +32,14 @@ const walletSrc = readFileSync(
   "utf8",
 );
 const sessionSrc = readFileSync(new URL("./session.tsx", import.meta.url), "utf8");
+const walletLibSrc = readFileSync(new URL("./wallet.tsx", import.meta.url), "utf8");
+const providersSrc = readFileSync(new URL("../app/providers.tsx", import.meta.url), "utf8");
+const navDestinationsSrc = readFileSync(new URL("./nav-destinations.ts", import.meta.url), "utf8");
+const blockpageSrc = readFileSync(
+  new URL("../app/[username]/BlockpageClient.tsx", import.meta.url),
+  "utf8",
+);
+const legalSrc = readFileSync(new URL("./legal/legal.ts", import.meta.url), "utf8");
 
 describe("wallet sign-in loop — no unsolicited signature prompt", () => {
   it("WalletConnect has no auto-sign effect left", () => {
@@ -73,5 +90,151 @@ describe("wallet sign-in loop — a stored session is never wiped on mismatch", 
 
   it("sign-in still canonicalises the wallet address for the new session", () => {
     expect(sessionSrc).toContain("canonicalAddress(activeAccount)");
+  });
+});
+
+describe("wallet persistence — reconnecting never re-signs (Dec 6 2026, path 2)", () => {
+  it("signIn() returns an existing valid session instead of minting a login tx", () => {
+    expect(sessionSrc).toContain("shouldReuseStoredSession({");
+    expect(sessionSrc).toContain("return existing;");
+    // The guard runs before the in-flight guard, so a redundant call
+    // never even claims the signing slot.
+    const guardAt = sessionSrc.indexOf("shouldReuseStoredSession({");
+    const flightAt = sessionSrc.indexOf('if (signingRef.current) throw new Error("A sign-in request is already in progress.");');
+    expect(guardAt).toBeGreaterThan(-1);
+    expect(flightAt).toBeGreaterThan(-1);
+    expect(guardAt).toBeLessThan(flightAt);
+  });
+
+  it("the picker pairs only when a valid stored session exists", () => {
+    expect(walletSrc).toContain("if (getStoredWalletSession()) {");
+    expect(walletSrc).toContain("await connect(adapterId);");
+    // Pair-only reconnect is an explicit tap, never automatic: no
+    // auto-connect/auto-sign on this path.
+    expect(walletSrc).not.toContain("autoSign");
+  });
+
+  it("a pair-only Reconnect wallet affordance exists on path 2", () => {
+    expect(walletSrc).toContain("Reconnect wallet");
+    expect(walletSrc).toContain("handleReconnectWallet");
+    expect(walletSrc).toContain("resolveReconnectAdapterId");
+    // The reconnect path never calls signIn().
+    const reconnectAt = walletSrc.indexOf("async function handleReconnectWallet()");
+    const signInAt = walletSrc.indexOf("session.signIn(", reconnectAt);
+    const reconnectEnd = walletSrc.indexOf("async function handleSignIn()", reconnectAt);
+    expect(reconnectAt).toBeGreaterThan(-1);
+    expect(reconnectEnd).toBeGreaterThan(reconnectAt);
+    expect(signInAt === -1 || signInAt > reconnectEnd).toBe(true);
+  });
+
+  it("only the two explicit sign-in taps call session.signIn()", () => {
+    // (A comment mentions the old auto-sign's session.signIn() call, so
+    // count awaited calls — the two real taps — not bare mentions.)
+    const calls = walletSrc.match(/await session\.signIn\(/g) ?? [];
+    expect(calls.length).toBe(2);
+  });
+
+  it("boot restore retries once via rewake on failure, never on clean absence", () => {
+    expect(walletLibSrc).toContain("restoreHederaPairingOutcome");
+    expect(walletLibSrc).toContain('if (outcome.status === "failed") {');
+    expect(walletLibSrc).toContain("await rewakeHederaPairing()");
+    expect(walletLibSrc).toContain("reportBootRestoreOutcome");
+  });
+
+  it("the restore gate accepts alias EVM addresses instead of discarding the pairing", () => {
+    expect(walletLibSrc).toContain("normalizeRestoredAccountId");
+    expect(walletLibSrc).not.toContain("if (!accountId || !/^0\\.0\\.\\d+$/.test(accountId)) return null;");
+  });
+
+  it("the 7-day copy is gone from user-facing session wording", () => {
+    expect(walletSrc).not.toContain("signed in for 7 days");
+    expect(legalSrc).not.toContain("lasts up to 7 days");
+    expect(sessionSrc).not.toContain("stateless HMAC session token (7 days)");
+    expect(walletSrc).toContain("stay signed in until you sign out");
+  });
+});
+
+describe("wallet sign-in loop — NavShell unmount is intentional, not a re-arm vector", () => {
+  it("NavShell still hides chrome on blockpages (immersive C1 design)", () => {
+    expect(navDestinationsSrc).toContain("return isBlockpageRoute(pathname);");
+  });
+
+  it("blockpages render their own WalletConnect, so the NavShell unmount removes no wallet UI", () => {
+    expect(blockpageSrc).toContain("<WalletConnect />");
+  });
+
+  it("no mount-time sign-in exists for the unmount to re-arm", () => {
+    // The only signIn() calls are the two explicit taps (pinned above);
+    // no useEffect in WalletConnect calls signIn, and the auto-sign
+    // effect is gone.
+    expect(walletSrc).not.toContain("autoSignFor");
+    expect(walletSrc).not.toContain("autoSignArmed");
+    expect(walletSrc).not.toContain("setTimeout(() =>");
+  });
+});
+
+describe("app update check — a stale in-memory bundle gets a reload offer, never a forced reload", () => {
+  it("the banner is wired into the root providers", () => {
+    expect(providersSrc).toContain("AppUpdateBanner");
+    expect(providersSrc).toContain("Reload now");
+    expect(providersSrc).toContain("visibilitychange");
+    expect(providersSrc).toContain("pageshow");
+  });
+
+  it("reload happens only on an explicit tap", () => {
+    expect(providersSrc).toContain("onClick={() => window.location.reload()}");
+    // No auto-reload timer or visibility-triggered reload in the banner.
+    expect(providersSrc).not.toContain("setTimeout(() => window.location.reload()");
+  });
+
+  it("the banner is suppressed while a sign-in is in flight", () => {
+    expect(providersSrc).toContain('if (session?.status === "signing") return null;');
+  });
+});
+
+describe("sign-in is a free message signature — the VSLOGIN tx path is cut (Dec 6 2026 simplification)", () => {
+  it("Hedera sign-in signs the login message via the pairing connector", () => {
+    expect(sessionSrc).toContain("signHederaLoginMessage");
+    expect(sessionSrc).toContain("connector.signMessage");
+    expect(sessionSrc).toContain("hedera:mainnet:${accountId}");
+    expect(sessionSrc).toContain("decodeSignatureMap");
+    // The message is the same EIP-4361-style text the EVM branch signs.
+    expect(sessionSrc).toContain("buildSignInMessage({");
+  });
+
+  it("no transaction path remains in the client sign-in", () => {
+    // The VSLOGIN 1-tinybar self-transfer login charged a fee on every
+    // sign-in — the loop Brandon reported. Cut, not deprecated: no
+    // tx minting, no mirror polling for a login tx, no memo commitment.
+    expect(sessionSrc).not.toContain("signHederaLoginTx");
+    expect(sessionSrc).not.toContain("VSLOGIN");
+    expect(sessionSrc).not.toContain("loginTxId");
+    expect(sessionSrc).not.toContain("TransferTransaction");
+    expect(sessionSrc).not.toContain("findLoginTxByMemo");
+    expect(sessionSrc).not.toContain("checkLoginTxLanded");
+    expect(sessionSrc).not.toContain("signAndExecuteTransaction");
+  });
+
+  it("a hanging sign prompt is bounded and cancellable, never a stuck 'checking' state", () => {
+    expect(sessionSrc).toContain("SIGN_MESSAGE_TIMEOUT_MS");
+    expect(sessionSrc).toContain('new Error("Sign-in cancelled.")');
+    // Every long wait races against the cancel promise.
+    expect(sessionSrc).toContain("Promise.race([wallet.connect(targetAdapter), signInCancelled])");
+    // The login exchange tells a user cancel apart from a timeout.
+    expect(sessionSrc).toContain("Sign-in timed out — check your connection and try again.");
+  });
+
+  it("a user cancel is quiet — no error banner, no failure telemetry", () => {
+    expect(sessionSrc).toContain('msg === "Sign-in cancelled."');
+    // SignInButton offers the escape while the sign-in is in flight.
+    expect(sessionSrc).toContain("cancelSignIn");
+    expect(sessionSrc).toContain("Cancel");
+  });
+
+  it("the user-facing copy no longer promises a self-transfer", () => {
+    expect(walletSrc).toContain("just a signature, no transaction, no fee");
+    expect(walletSrc).not.toContain("1 tinybar to yourself");
+    expect(legalSrc).toContain("your wallet signs a login message");
+    expect(legalSrc).toContain("no transaction, no fee");
   });
 });

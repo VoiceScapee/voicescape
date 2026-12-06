@@ -5,13 +5,16 @@
  * *connection* into a wallet *sign-in*:
  *
  *  1. The user connects a wallet (existing `useWallet` flow).
- *  2. They sign a tiny login transaction in the wallet — a 1-tinybar
- *     self-transfer whose memo carries the login challenge
- *     (EVM: personal_sign · Hedera: hedera_signAndExecuteTransaction,
- *     the same primitive tipping uses).
- *  3. The transaction id is POSTed ONCE to /api/auth/login, which verifies
- *     the confirmed transaction server-side (mirror node) and returns a
- *     stateless HMAC session token (7 days).
+ *  2. They sign the login message with their wallet key — a free
+ *     message signature (`hedera_signMessage` via the WalletConnect
+ *     pairing, `personal_sign` for EVM wallets). No transaction, no
+ *     fee, ever (Dec 6 2026 simplification: the old 1-tinybar
+ *     self-transfer login is cut — it charged a fee on every sign-in).
+ *  3. The message + signature is POSTed ONCE to /api/auth/login, which
+ *     verifies it server-side (Hedera keys against the mirror node,
+ *     EVM via ecrecover) and returns a stateless HMAC session token
+ *     (until sign-out; the `exp` claim is a 10-year structural
+ *     backstop, not a user-facing lifetime).
  *  4. The token rides in the `x-vs-session` header on every write; the
  *     server verifies it with no I/O and no server-side session storage.
  *
@@ -40,6 +43,10 @@ import { getActiveChain } from "./chains";
 import { setAuthHeaderProvider } from "./auth-client";
 import { reportError } from "./report-error";
 import { recordConversionEvent } from "./metrics";
+// The Hedera login message is signed with the same primitive the
+// gas-free signed page updates use — no cycle: signed-page-updates
+// never imports this module.
+import { bytesToHex, decodeSignatureMap, SIGN_MESSAGE_TIMEOUT_MS } from "./signed-page-updates";
 import {
   SESSION_HEADER,
   SESSION_TTL_MS,
@@ -51,6 +58,7 @@ import {
   isHederaAccountId,
   restoreSession,
   serializeSession,
+  shouldReuseStoredSession,
   verifyEvmSignature,
   type StoredSession,
 } from "./session-message";
@@ -145,6 +153,26 @@ function readStored(): StoredSession | null {
   }
 }
 
+/**
+ * Read the persisted wallet session (if any) without a provider — for
+ * pair-only reconnect decisions in the header (WalletConnect) and other
+ * components that render outside the session tree. Returns null on the
+ * server, when storage is unavailable, or when the stored session is
+ * expired, corrupt, or for another chain. Never returns a code session:
+ * those live under their own key (vs-code-session-v1).
+ */
+export function getStoredWalletSession(): StoredSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const { session } = restoreSession(window.localStorage.getItem(STORAGE_KEY));
+    if (!session) return null;
+    if (session.chainId !== getActiveChain().chainId) return null;
+    return session;
+  } catch {
+    return null;
+  }
+}
+
 function writeStored(s: StoredSession | null) {
   try {
     if (s) window.localStorage.setItem(STORAGE_KEY, serializeSession(s));
@@ -181,9 +209,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const signingRef = useRef(false);
   /**
-   * Cancellation for the in-flight sign-in. signHederaLoginTx installs a
-   * closure here that flips its poll loop's cancelled flag; cancelSignIn
-   * invokes it. Cleared when the attempt settles.
+   * Cancellation for the in-flight sign-in. signIn() installs a closure
+   * here that rejects the current step's cancel race (pairing wait,
+   * signature wait, login exchange); cancelSignIn invokes it. Cleared
+   * when the attempt settles. Every long wait in signIn() races against
+   * it, so a stuck prompt can never leave the UI on "Check your
+   * wallet…" with no way out (Dec 6 2026 builder stuck state).
    */
   const signInCancelRef = useRef<(() => void) | null>(null);
   const [signInStartedAt, setSignInStartedAt] = useState<number | null>(null);
@@ -216,7 +247,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   /* Restore persisted sessions on mount (effect, not render — avoids an
      SSR hydration mismatch). The wallet session is a bearer token
      (server-signed, verified on every request), so it stays valid even
-     before the wallet reconnects — that gives the honest 7-day reload.
+     before the wallet reconnects — that gives the honest reload-persists
+     sign-in: the token stays valid until sign-out.
      The code session restores the same way, independently: either
      credential alone authenticates. */
   const restoredRef = useRef(false);
@@ -265,7 +297,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
      before the restore above, so a page reload can't wipe a valid session
      before the wallet has had a chance to reconnect — that was the
      "asked to reconnect on every navigation" bug: the old code deleted
-     the 7-day session whenever wallet.account was momentarily null.
+     the stored session whenever wallet.account was momentarily null.
      The same rule applies to a wallet SWITCH or an account-format change
      (a wallet reporting 0.0.x one moment and its alias EVM address the
      next): a stored session is a bearer token and stays valid — it is
@@ -302,170 +334,89 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [account, status, chain.chainId]);
 
   /**
-   * Hedera login via a wallet-signed transaction — the KISS Hedera method.
+   * Hedera login via a free message signature — the simple Hedera
+   * standard (Dec 6 2026 simplification, Brandon: "Make simple using
+   * our voicescape Hedera standards").
    *
-   * `hedera_signMessage` is unreliable in some wallets (notably HashPack's
-   * dapp browser): the prompt never appears and the request hangs until it
-   * times out. But `hedera_signAndExecuteTransaction` provably works there
-   * (tipping uses it every day). So the login challenge goes in a
-   * transaction memo instead of a signed message: the wallet signs a
-   * 1-tinybar self-transfer carrying
-   * "VSLOGIN <account> <commit> <expiresAtMs> <origin>", and the server
-   * verifies the confirmed transaction on the mirror node. No message
-   * signing, no custom crypto — just a Hedera transaction and the mirror.
+   * The wallet signs the EIP-4361-style login message with its own key
+   * (`hedera_signMessage` via the WalletConnect pairing) — no
+   * transaction, no fee, ever. The server verifies the signature
+   * against the mirror-node account key (Ed25519 or ECDSA secp256k1)
+   * and issues the session token. Same primitive the gas-free signed
+   * page updates already use (lib/signed-page-updates), same message
+   * the EVM branch signs — only the transport differs
+   * (connector.signMessage instead of personal_sign).
    *
-   * Replay protection: the memo carries sha256(secret) (truncated), while
-   * the secret itself travels only in the HTTPS POST body — the public
-   * transaction id alone can't be replayed into a session.
+   * CUT (same change): the old 1-tinybar self-transfer login
+   * (tx-based login + mirror polling) is deleted, not deprecated.
+   * It charged a network fee on EVERY sign-in — the loop Brandon
+   * reported — and it is the step the message path replaces. The
+   * server still accepts tx credentials for old bundles in
+   * transition; the client never mints one.
    *
-   * Costs the standard transaction fee (~$0.0001); the 1-tinybar transfer
-   * itself moves nothing. Returns { loginTxId, secret }.
+   * Known limit, bounded: `hedera_signMessage` hangs in HashPack's
+   * in-app browser (prompt never appears). The request races against
+   * a 30s timeout, and `onCancel` rejects it immediately — it can
+   * never stick on "Check your wallet…" the way the old flow did. The
+   * in-app browser can't load the app at all since the Dec 3 framing
+   * headers, so the hang case is unreachable on the supported path
+   * (Chrome + WalletConnect → HashPack app).
    */
-  const signHederaLoginTx = useCallback(
-    async (accountId: string): Promise<{ loginTxId: string; secret: string }> => {
+  const signHederaLoginMessage = useCallback(
+    async (
+      accountId: string,
+      onCancel: Promise<never>,
+    ): Promise<{ message: string; signature: string }> => {
       const pairing = getHederaPairing();
       if (!pairing) throw new Error("Wallet session not ready — reconnect and try again.");
-      const { AccountId, Client, Hbar, TransactionId, TransferTransaction } =
-        await import("@hiero-ledger/sdk");
-      const chain = (await import("./chains")).getActiveChain();
-      const network = "mainnet"; // mainnet only — no testnet
-      // Secret stays off-chain; only its hash goes in the public memo.
-      const secret = generateNonce();
-      const commit = (await sha256Hex(secret)).slice(0, 16);
-      const expiresAtMs = Date.now() + SESSION_TTL_MS;
-      // Login challenge in the memo (100-byte tx memo limit).
-      const memo = `VSLOGIN ${accountId} ${commit} ${expiresAtMs} ${window.location.origin}`;
-      if (memo.length > 100) throw new Error("Login challenge too long — try again.");
-
-      const tx = new TransferTransaction()
-        .addHbarTransfer(accountId, Hbar.fromTinybars(-1))
-        .addHbarTransfer(accountId, Hbar.fromTinybars(1))
-        .setTransactionMemo(memo);
-      tx.setTransactionId(TransactionId.generate(AccountId.fromString(accountId)));
-      tx.freezeWith(Client.forMainnet());
-      const txId = tx.transactionId?.toString() ?? "";
-      const txBase64 = Buffer.from(tx.toBytes()).toString("base64");
-
-      // Don't wait on the wallet response — it often gets lost in HashPack's
-      // in-app browser. Send the tx, then watch the mirror for the approval.
-      // The user approves in the wallet; we see it land and complete login.
-      // This is the reliable path: the chain is the source of truth, not the
-      // wallet's response callback.
-      const walletSend = (
-        pairing.hc.signAndExecuteTransaction as unknown as (
-          params: object,
-        ) => Promise<unknown>
-      )({
-        signerAccountId: `hedera:${network}:${accountId}`,
-        transactionList: txBase64,
-      });
-      // A lost response just never settles; a real rejection (user hit
-      // Reject) should surface instead of polling for 2 minutes.
-      let walletRejected: unknown = null;
-      walletSend.catch((e) => {
-        walletRejected = e;
-      });
-      // Fast path: wallet returns the txId (works on desktop/good connections).
-      const returned = await Promise.race([
-        walletSend.then(() => txId as string | null).catch(() => null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000)),
-      ]);
-      if (returned && (await checkLoginTxLanded(returned))) {
-        return { loginTxId: returned, secret };
-      }
-      if (walletRejected) throw walletRejected;
-      // Reliable path: poll the mirror for our login memo. The user has up
-      // to 2 minutes to approve in the wallet. cancelSignIn() flips the
-      // flag below so the UI's Cancel button actually stops the wait.
-      let cancelled = false;
-      signInCancelRef.current = () => {
-        cancelled = true;
+      const connector = pairing.hc as unknown as {
+        signMessage?: (args: { signerAccountId: string; message: string }) => Promise<unknown>;
       };
-      const deadline = Date.now() + 120_000;
-      for (;;) {
-        if (cancelled) throw new Error("Sign-in cancelled.");
-        if (walletRejected) throw walletRejected;
-        const found = await findLoginTxByMemo(accountId, commit);
-        if (found) return { loginTxId: found, secret };
-        if (Date.now() >= deadline) break;
-        await new Promise((r) => setTimeout(r, 3_000));
+      if (typeof connector.signMessage !== "function") {
+        throw new Error("This wallet can't sign messages — update your wallet app and try again.");
       }
-      throw new Error(
-        "Didn't see your approval on-chain. Approve the transaction in your " +
-          "wallet and try again.",
-      );
-    },
-    [],
-  );
-
-  /** SHA-256 hex digest (WebCrypto). Used for the login memo commitment. */
-  async function sha256Hex(input: string): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-  }
-
-  /**
-   * Mirror-node check: did our login transaction actually execute?
-   * Recovery path for a wallet that goes silent after the user approves —
-   * we generated the txId, so we can look it up directly.
-   */
-  async function checkLoginTxLanded(txId: string): Promise<boolean> {
-    try {
-      const { toMirrorTxId } = await import("./tx-confirm");
-      const res = await fetch(
-        `https://mainnet.mirrornode.hedera.com/api/v1/transactions/${encodeURIComponent(toMirrorTxId(txId))}`,
-      );
-      if (!res.ok) return false;
-      const data = (await res.json()) as { transactions?: Array<{ result?: string }> };
-      return data.transactions?.[0]?.result === "SUCCESS";
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Fallback for when the wallet submits the login tx but loses the response
-   * (txId unknown). Searches the mirror for a recent successful transfer from
-   * the account whose memo carries our login commitment.
-   */
-  async function findLoginTxByMemo(accountId: string, commit: string): Promise<string | null> {
-    try {
-      // Bounded per iteration: the 120s poll loop checks its deadline AFTER
-      // each fetch, so a hung fetch would stall the loop past the deadline.
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 10_000);
-      let res: Response;
+      const now = new Date();
+      const message = buildSignInMessage({
+        address: accountId,
+        // Bind the signature to this deployment (EIP-4361 "uri"): a
+        // phishing site asking the user to sign the same text gets a
+        // credential the real server rejects.
+        uri: window.location.origin,
+        chainId: chain.chainId,
+        nonce: generateNonce(),
+        issuedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        res = await fetch(
-          `https://mainnet.mirrornode.hedera.com/api/v1/transactions` +
-            `?account.id=${encodeURIComponent(accountId)}` +
-            `&transactiontype=cryptotransfer&limit=10&order=desc`,
-          { signal: ctrl.signal },
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        transactions?: Array<{ transaction_id?: string; result?: string; memo_base64?: string }>;
-      };
-      for (const t of data.transactions ?? []) {
-        if (t.result !== "SUCCESS" || !t.transaction_id || !t.memo_base64) continue;
-        let memo = "";
-        try {
-          memo = Buffer.from(t.memo_base64, "base64").toString("utf8");
-        } catch {
-          continue;
+        const result = (await Promise.race([
+          connector.signMessage({ signerAccountId: `hedera:mainnet:${accountId}`, message }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("Your wallet didn't answer the sign request — try again.")),
+              SIGN_MESSAGE_TIMEOUT_MS,
+            );
+          }),
+          onCancel,
+        ])) as unknown as {
+          result?: { signatureMap?: unknown };
+          signatureMap?: unknown;
+        } | null;
+        // SignMessageResult is a JsonRpcResult: the map lives under
+        // `.result.signatureMap`. Read the flat shape too — some
+        // connectors return it unwrapped at runtime despite the type.
+        const map = result?.result?.signatureMap ?? result?.signatureMap;
+        if (typeof map !== "string" || !map) {
+          throw new Error("The wallet returned no signature — try again.");
         }
-        if (memo.includes(commit)) return t.transaction_id;
+        const signatureHex = bytesToHex(decodeSignatureMap(map));
+        return { message, signature: `0x${signatureHex}` };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      return null;
-    } catch {
-      return null;
-    }
-  }
+    },
+    [chain.chainId],
+  );
 
   const signEvmMessage = useCallback(async (message: string, address: string): Promise<string> => {
     const eth = (window as unknown as { ethereum?: unknown }).ethereum as
@@ -484,6 +435,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = useCallback(
     async (targetAdapter?: WalletAdapterId): Promise<StoredSession> => {
+      // Idempotent on a live session (Dec 6 2026 wallet-persist fix):
+      // signing in while a valid session already exists must NEVER mint
+      // a fresh login credential — the stored bearer token is already
+      // good until sign-out. Return it untouched instead. This is the
+      // belt-and-braces guard behind the header's pair-only reconnect:
+      // no caller (picker, publish fallback, agent access) can
+      // accidentally re-sign a signed-in user. A different connected
+      // wallet does NOT reuse the old session — the user is switching
+      // accounts and the fresh sign-in is the real one.
+      // Checked before the in-flight guard so a redundant call never
+      // even claims the signing slot.
+      if (
+        shouldReuseStoredSession({
+          stored: sessionRef.current,
+          chainId: chain.chainId,
+          connectedAccount: account,
+        })
+      ) {
+        const existing = sessionRef.current as StoredSession;
+        setStatus("authenticated");
+        return existing;
+      }
       if (signingRef.current) throw new Error("A sign-in request is already in progress.");
       signingRef.current = true;
       // A failed or cancelled re-sign must not destroy the session the
@@ -493,13 +466,24 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setError(null);
       setStatus("signing");
       setSignInStartedAt(Date.now());
+      // Cancel race (Dec 6 2026 simplification: no stuck "checking"
+      // state): every long wait below races against this promise, and
+      // cancelSignIn() rejects it — the user can always back out of a
+      // hanging prompt. The .catch() keeps a late cancel from surfacing
+      // as an unhandled rejection after the sign-in already settled.
+      let cancelSignInStep: (() => void) | null = null;
+      const signInCancelled = new Promise<never>((_, reject) => {
+        cancelSignInStep = () => reject(new Error("Sign-in cancelled."));
+      });
+      signInCancelled.catch(() => {});
+      signInCancelRef.current = () => cancelSignInStep?.();
       try {
         let activeAdapter = adapterId;
         let activeAccount = account;
         if ((!activeAdapter || !activeAccount) && targetAdapter) {
           // connect() throws with the specific failure reason on error,
           // so the catch block below will show the actual message.
-          activeAccount = await wallet.connect(targetAdapter);
+          activeAccount = await Promise.race([wallet.connect(targetAdapter), signInCancelled]);
           activeAdapter = targetAdapter;
         }
         if (!activeAdapter || !activeAccount) {
@@ -512,12 +496,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
-        let credential: { loginTxId: string; secret: string } | { message: string; signature: string };
+        let credential: { message: string; signature: string };
         if (isHederaAccountId(activeAccount)) {
-          // Hedera login = wallet-signed transaction (the KISS Hedera
-          // method). The server verifies the confirmed transaction on the
-          // mirror node and issues the session token.
-          credential = await signHederaLoginTx(activeAccount);
+          // Hedera login = free message signature (Dec 6 2026
+          // simplification). No transaction, no fee — the wallet signs
+          // the login message and the server verifies it against the
+          // mirror-node key.
+          credential = await signHederaLoginMessage(activeAccount, signInCancelled);
         } else {
           const now = new Date();
           const message = buildSignInMessage({
@@ -531,7 +516,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             issuedAt: now.toISOString(),
             expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
           });
-          const signature = await signEvmMessage(message, activeAccount);
+          const signature = await Promise.race([
+            signEvmMessage(message, activeAccount),
+            signInCancelled,
+          ]);
           // Client-side check before we trust the session locally.
           if (!verifyEvmSignature(message, signature, activeAccount)) {
             throw new Error(
@@ -553,11 +541,40 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         let token: string;
         let expiresAtMs: number;
         try {
-          const loginRes = await fetch("/api/auth/login", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ credential }),
-          });
+          // Bounded (Dec 6 2026 builder stuck state): an untimed login
+          // exchange leaves the sign-in stuck on "Check your wallet…"
+          // forever when the connection stalls — a hung fetch is a dead
+          // end the user can only escape by reloading. 30s: the server
+          // verifies against the mirror node, which can take a few
+          // seconds; a timeout here surfaces as a retryable error
+          // instead of a hang.
+          // Cancel (SignInButton) aborts the fetch too, so the user can
+          // always back out — a user cancel surfaces as "Sign-in
+          // cancelled." and the catch below handles it quietly.
+          const ctrl = new AbortController();
+          let userCancelled = false;
+          signInCancelRef.current = () => {
+            userCancelled = true;
+            ctrl.abort();
+          };
+          const timer = setTimeout(() => ctrl.abort(), 30_000);
+          let loginRes: Response;
+          try {
+            loginRes = await fetch("/api/auth/login", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ credential }),
+              signal: ctrl.signal,
+            });
+          } catch (e) {
+            if (userCancelled) throw new Error("Sign-in cancelled.");
+            if (e instanceof Error && e.name === "AbortError") {
+              throw new Error("Sign-in timed out — check your connection and try again.");
+            }
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
           const loginJson = (await loginRes.json().catch(() => null)) as {
             ok?: boolean;
             error?: string;
@@ -586,10 +603,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         return created;
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Sign-in failed.";
-        // The pairing modal was dismissed before approval — a deliberate
-        // cancel, not a failure. Back to the pre-sign-in state quietly: no
-        // error banner, no failure telemetry.
-        if (isPairingCancelled(e)) {
+        // A deliberate cancel — the pairing modal was dismissed, or the
+        // user hit Cancel on a hanging prompt. Back to the pre-sign-in
+        // state quietly: no error banner, no failure telemetry.
+        if (isPairingCancelled(e) || msg === "Sign-in cancelled.") {
           setError(null);
           if (priorSession && priorSession.chainId === chain.chainId) {
             setSessionBoth(priorSession);
@@ -604,7 +621,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         // Report the reason (not just a failed attempt) so the founder
         // dashboard can show WHY sign-ins fail; fail-silent by design.
         // The wallet is connected at this point (it just signed the login
-        // memo) — a failure here is verification/network, not pairing.
+        // message) — a failure here is verification/network, not pairing.
         reportError(e, "sign-in", { action: "sign-in", walletState: "connected" });
         recordConversionEvent("signin_failed");
         // User rejection shouldn't look like an app error.
@@ -640,7 +657,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setSignInStartedAt(null);
       }
     },
-    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginTx, wallet],
+    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginMessage, wallet],
   );
 
   /**
@@ -938,7 +955,7 @@ export function RequireSession({
  * same flow with full connection-state chrome.)
  */
 export function SignInButton() {
-  const { signIn, signInWithCode, status, error } = useSession();
+  const { signIn, signInWithCode, status, error, cancelSignIn } = useSession();
   const chain = getActiveChain();
   const [showOptions, setShowOptions] = useState(false);
   const options = WALLET_ADAPTERS.filter((a) => a.chains.includes(chain.key));
@@ -976,6 +993,15 @@ export function SignInButton() {
       >
         {busy ? "Check your wallet…" : "Sign in with wallet"}
       </button>
+      {busy && (
+        <button
+          onClick={() => cancelSignIn()}
+          className="vs-btn vs-btn-ghost"
+          style={{ display: "block", margin: "8px auto 0", padding: "8px 14px", fontSize: 13 }}
+        >
+          Cancel
+        </button>
+      )}
       {error && !busy && (
         <div
           role="alert"
