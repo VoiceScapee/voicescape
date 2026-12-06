@@ -103,7 +103,14 @@ export default function OfficeEmbed() {
         type: Phaser.CANVAS,
         parent: stage,
         backgroundColor: "#f5efe0",
-        pixelArt: true,
+        // Round 2 (Dec 6 2026): pixelArt was the pixel-like look —
+        // it forces roundPixels + pixelated canvas scaling, so every
+        // room edge, plate and bubble rendered chunky. Smooth now:
+        // pixelArt off, roundPixels off. Verified at 375px + desktop
+        // in the round-2 phone check (camera framing, plates and
+        // bubbles unchanged — see OfficeScene.test.ts).
+        pixelArt: false,
+        roundPixels: false,
         scale: {
           mode: Phaser.Scale.RESIZE,
           parent: stage,
@@ -224,13 +231,16 @@ export default function OfficeEmbed() {
         read live from Hedera mainnet, not a demo.
       </p>
 
-      {/* Terminal window — watch-only, no controls inside */}
+      {/* Terminal window — watch-only, no controls inside.
+          Chrome colors are --vs-* tokens so the Christmas skin can
+          brighten the frame (cream) while the default theme keeps the
+          dark terminal look. The stage canvas stays warm cream in both. */}
       <div
         style={{
-          border: "1px solid #2b2b2b",
+          border: "1px solid var(--vs-border)",
           borderRadius: 12,
           overflow: "hidden",
-          background: "#111111",
+          background: "var(--vs-panel)",
           boxShadow: "0 8px 30px rgba(0,0,0,0.18)",
         }}
       >
@@ -242,8 +252,8 @@ export default function OfficeEmbed() {
             gap: 8,
             flexWrap: "wrap",
             padding: "10px 14px",
-            background: "#1e1e1e",
-            color: "#e8e8e8",
+            background: "var(--vs-panel2)",
+            color: "var(--vs-text)",
           }}
         >
           <span aria-hidden="true" style={{ display: "flex", gap: 6 }}>
@@ -256,7 +266,7 @@ export default function OfficeEmbed() {
           </span>
           <span
             className="vs-mono"
-            style={{ marginLeft: "auto", fontSize: 12, color: liveOk ? "#7CFC9A" : "#f59e0b", whiteSpace: "nowrap" }}
+            style={{ marginLeft: "auto", fontSize: 12, color: liveOk ? "var(--vs-live-ok)" : "var(--vs-status-waiting)", whiteSpace: "nowrap" }}
             aria-live="polite"
           >
             <span aria-hidden="true">{liveOk ? "● " : "○ "}</span>
@@ -306,34 +316,34 @@ export default function OfficeEmbed() {
             alignItems: "center",
             padding: "10px 14px",
             paddingBottom: "calc(10px + env(safe-area-inset-bottom, 0px))",
-            background: "#1e1e1e",
-            color: "#bdbdbd",
+            background: "var(--vs-panel2)",
+            color: "var(--vs-muted)",
             fontSize: 12,
           }}
         >
           <span>
-            {OFFICE_AGENTS.length} agents · <span style={{ color: "#14b8a6" }}>●</span> Working {OFFICE_WORKING_COUNT} ·{" "}
-            <span style={{ color: "#f59e0b" }}>●</span> Waiting {OFFICE_WAITING_COUNT} · Roster {OFFICE_SNAPSHOT_DATE}
+            {OFFICE_AGENTS.length} agents · <span style={{ color: "var(--vs-status-working)" }}>●</span> Working {OFFICE_WORKING_COUNT} ·{" "}
+            <span style={{ color: "var(--vs-status-waiting)" }}>●</span> Waiting {OFFICE_WAITING_COUNT} · Roster {OFFICE_SNAPSHOT_DATE}
           </span>
           {liveOk && live && (
             <span>
               Registry{" "}
-              <a href={hashscanAccount(REGISTRY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "#7CFC9A" }}>
+              <a href={hashscanAccount(REGISTRY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
                 {live.registry.balanceHbar ?? "—"} HBAR
               </a>{" "}
               · Tips{" "}
-              <a href={hashscanAccount(TIPS_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "#7CFC9A" }}>
+              <a href={hashscanAccount(TIPS_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
                 {live.tips.balanceHbar ?? "—"} HBAR
               </a>{" "}
               · Treasury{" "}
-              <a href={hashscanAccount(TREASURY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "#7CFC9A" }}>
+              <a href={hashscanAccount(TREASURY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
                 {live.treasury.balanceHbar ?? "—"} HBAR
               </a>
               {live.latestTip && (
                 <>
                   {" "}
                   · Latest tip{" "}
-                  <a href={hashscanTx(live.latestTip.txId)} target="_blank" rel="noopener noreferrer" style={{ color: "#7CFC9A" }}>
+                  <a href={hashscanTx(live.latestTip.txId)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
                     {live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "receipt"}
                   </a>
                 </>

@@ -39,7 +39,27 @@ describe("season", () => {
   it("maps shell routes to their seasonal page motifs", () => {
     expect(seasonPageForPath("/")).toBe("home");
     expect(seasonPageForPath("/explore")).toBe("discover");
-    expect(seasonPageForPath("/townhall")).toBe("townhall");
+    // Town Hall (Dec 6 2026 round 2): the REAL Town Hall URLs — the
+    // (townhall) route group adds no segment, so /forum etc. are the
+    // pages. There is no /townhall route at all (no app/townhall/
+    // page.tsx), so it maps to sovereign like any unknown /[username].
+    expect(seasonPageForPath("/forum")).toBe("townhall");
+    expect(seasonPageForPath("/forum/general")).toBe("townhall");
+    expect(seasonPageForPath("/chat")).toBe("townhall");
+    expect(seasonPageForPath("/chat/lobby")).toBe("townhall");
+    expect(seasonPageForPath("/events")).toBe("townhall");
+    expect(seasonPageForPath("/leaderboard")).toBe("townhall");
+    expect(seasonPageForPath("/analytics")).toBe("townhall");
+    expect(seasonPageForPath("/polls")).toBe("townhall");
+    expect(seasonPageForPath("/mod")).toBe("townhall");
+    expect(seasonPageForPath("/townhall")).toBe("sovereign");
+    // Danny's Vision is a shell feature page, not a blockpage — the
+    // exact godseye paths opt in, the blockpages stay sovereign.
+    expect(seasonPageForPath("/danny/godseye")).toBe("default");
+    expect(seasonPageForPath("/forge/godseye")).toBe("default");
+    expect(seasonPageForPath("/danny")).toBe("sovereign");
+    expect(seasonPageForPath("/forge")).toBe("sovereign");
+    expect(seasonPageForPath("/other/godseye")).toBe("sovereign");
     expect(seasonPageForPath("/marketplace")).toBe("marketplace");
     expect(seasonPageForPath("/builder")).toBe("voice");
     expect(seasonPageForPath("/agents")).toBe("agents");
@@ -75,7 +95,14 @@ describe("season", () => {
     // user blockpages) still keeps the default theme, forever.
     expect(seasonForPath("/", BEFORE_END)).toBe(ACTIVE_SEASON);
     expect(seasonForPath("/explore", BEFORE_END)).toBe(ACTIVE_SEASON);
-    expect(seasonForPath("/townhall", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/forum", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/chat", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/events", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/leaderboard", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/polls", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/danny/godseye", BEFORE_END)).toBe(ACTIVE_SEASON);
+    expect(seasonForPath("/townhall", BEFORE_END)).toBe("none");
+    expect(seasonForPath("/danny", BEFORE_END)).toBe("none");
     expect(seasonForPath("/marketplace", BEFORE_END)).toBe(ACTIVE_SEASON);
     expect(seasonForPath("/builder", BEFORE_END)).toBe(ACTIVE_SEASON);
     expect(seasonForPath("/agents", BEFORE_END)).toBe(ACTIVE_SEASON);
@@ -89,7 +116,8 @@ describe("season", () => {
     // ships with the auto-revert from day one.
     expect(seasonForPath("/", AFTER_END)).toBe("none");
     expect(seasonForPath("/explore", AFTER_END)).toBe("none");
-    expect(seasonForPath("/townhall", AFTER_END)).toBe("none");
+    expect(seasonForPath("/forum", AFTER_END)).toBe("none");
+    expect(seasonForPath("/danny/godseye", AFTER_END)).toBe("none");
     expect(seasonForPath("/marketplace", AFTER_END)).toBe("none");
     expect(seasonForPath("/builder", AFTER_END)).toBe("none");
     expect(seasonForPath("/agents", AFTER_END)).toBe("none");

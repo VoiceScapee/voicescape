@@ -11,6 +11,10 @@
  * as such — the gold is not a verification claim); evergreen = the
  * rest. Unverified stars carry no mark, never a red X.
  *
+ * The sky is BRIGHT now (Christmas morning, Dec 6 2026): the star
+ * fills are deep gold (#b45309) and deep evergreen (#1e7a4e), not the
+ * pale gold/green of the old night sky — pale gold vanishes on cream.
+ *
  * Construction (base plan's motif construction, extended): the field
  * sits behind content (fixed, z-index -1, pointer-events none) with
  * pointer-events auto only on the star links — so it can never cover
@@ -164,7 +168,9 @@ export default function ChristmasStarfield() {
     >
       {(stars ?? []).map((star, i) => {
         const pos = STAR_POSITIONS[i % STAR_POSITIONS.length] ?? { left: "50%", top: 60 };
-        const color = star.verified || star.founder ? "#ffd166" : "#2fae6a";
+        // Deep fills for the bright sky: pale gold (#ffd166) is ~1.5:1
+        // on cream and disappears; #b45309 holds 4.2:1, #1e7a4e 5.0:1.
+        const color = star.verified || star.founder ? "#b45309" : "#1e7a4e";
         return (
           <Link
             key={star.username}

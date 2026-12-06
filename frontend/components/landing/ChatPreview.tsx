@@ -106,7 +106,7 @@ export function ChatPreview() {
               className="vs-mono"
               style={{
                 fontSize: 11,
-                color: "#cfc2ff",
+                color: "var(--vs-soft-link)",
                 display: "block",
                 marginBottom: 4,
               }}

@@ -250,7 +250,7 @@ export default function AdminErrorsPage() {
                               border: "1px solid rgba(130,89,239,0.35)",
                               borderRadius: 999,
                               padding: "2px 10px",
-                              color: "#cfc2ff",
+                              color: "var(--vs-soft-link)",
                             }}
                           >
                             <code>{event}</code> · {surface} ×{d.contexts[name]}

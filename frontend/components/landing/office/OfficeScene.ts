@@ -1,8 +1,12 @@
 /**
  * Voicescape Office — Phaser 3.90 scene (Canvas only, NO WebGL).
  *
- * A pixel office floor, 1280x1080 world: 8 rooms, 7 agents at their desks,
- * a wall board, a 28-book shelf, a December tree and a screening screen.
+ * A smooth office floor (round 2, Dec 6 2026: pixelArt off — the
+ * pixel-like look is gone), 1280x1080 world: 8 rooms, 7 agents at their
+ * desks, a wall board, a 28-book shelf, a December tree and a screening
+ * screen. In season the floor wears Christmas dressing (garlands, wreaths,
+ * lush trees, warm string lights) — date-gated via isSeasonActive(), so
+ * it reverts with the season.
  * Phones open close-up on the CEO Cabin (Brandon and Buddy on their own
  * desks); desktop opens the whole floor.
  *
@@ -17,7 +21,7 @@
  * is animation; the DATA is live.
  */
 import Phaser from "phaser";
-import { OFFICE_AGENTS, OFFICE_ROOMS, type OfficeAgent } from "./office-data";
+import { OFFICE_AGENTS, OFFICE_ROOMS, plateTextColorFor, type OfficeAgent } from "./office-data";
 import { isSeasonActive } from "@/lib/season";
 
 interface AgentSprite {
@@ -80,6 +84,8 @@ export class OfficeScene extends Phaser.Scene {
   private sprites: AgentSprite[] = [];
   private autoplayTimer: Phaser.Time.TimerEvent | null = null;
   private wanderTimer: Phaser.Time.TimerEvent | null = null;
+  /** Warm string-light dots, for the seasonal twinkle (create()). */
+  private xmasLights: Phaser.GameObjects.Arc[] = [];
 
   constructor() {
     super({ key: "OfficeScene" });
@@ -106,6 +112,7 @@ export class OfficeScene extends Phaser.Scene {
     dot.destroy();
     this.drawRooms();
     this.drawProps();
+    this.startXmasTwinkle();
     this.drawAgents();
     this.setupCamera();
     this.startWander();
@@ -120,13 +127,18 @@ export class OfficeScene extends Phaser.Scene {
     for (const room of OFFICE_ROOMS) {
       const p = ROOM_POS[room.id];
       this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, ROOM_TINT[room.id]).setStrokeStyle(2, 0x8d6e63);
+      // Room label, top-left. It used to sit at the room bottom
+      // (y + ROOM_H - 22) — exactly the band the name plates occupy
+      // (home.y + 74) — so "CEO CABIN · PLANNING / REVIEW" printed
+      // straight through Brandon's and Buddy's plates (Dec 6 phone
+      // shot). Top-left is clear of plates, bubbles and desks.
       this.add
-        .text(p.x + ROOM_W / 2, p.y + ROOM_H - 22, room.label, {
+        .text(p.x + 12, p.y + 14, room.label, {
           fontFamily: "monospace",
-          fontSize: "16px",
+          fontSize: "13px",
           color: "#5d4037",
         })
-        .setOrigin(0.5, 0.5);
+        .setOrigin(0, 0.5);
     }
     // Bookshelf wall along the bottom — 28 books, one per finished task.
     this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
@@ -160,19 +172,15 @@ export class OfficeScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5);
     // Meeting table.
     this.add.rectangle(320, 720, 220, 16, 0x8d6e63);
-    // December tree.
-    this.add.triangle(560, 700, 0, 30, 28, -30, 56, 30, 0x2e7d32);
-    this.add.rectangle(588, 736, 10, 14, 0x6d4c41);
-    // Christmas ornaments (seasonal, date-gated — they revert with the
-    // season, never left on the tree into February): gold + red bauble
-    // dots on the tree and a gold star above the apex. Drawn only while
-    // the season is live; the plain December tree is the default.
+    // December trees — lush and layered in season (drawTree), plain
+    // triangles off-season. Meeting room tree + a bigger lounge tree
+    // by the sofa; garlands + wreaths are seasonal only.
+    this.drawTree(585, 745, 0.8);
+    this.drawTree(1170, 1000, 1.15);
     if (isSeasonActive()) {
-      this.add.circle(578, 700, 3, 0xffd166);
-      this.add.circle(592, 712, 3, 0xc62828);
-      this.add.circle(584, 690, 3, 0xffd166);
-      this.add.circle(600, 700, 3, 0xc62828);
-      this.add.star(588, 660, 5, 4, 9, 0xffd166);
+      this.drawGarlands();
+      this.drawWreath(1215, 44);
+      this.drawWreath(700, 852);
     }
     // Studio screening screen.
     this.add.rectangle(960, 620, 150, 90, 0x1a1a2e).setStrokeStyle(3, 0x14b8a6);
@@ -184,6 +192,102 @@ export class OfficeScene extends Phaser.Scene {
     // Empty desk in the Engagement Room — the next agent's desk.
     this.add.rectangle(480, 950, 120, 14, 0x8d6e63);
     this.add.text(480, 985, "EMPTY DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+  }
+
+  /**
+   * Lush golden-age tree (round 2): layered green tiers, trunk, and —
+   * in season — candlelight glow spilling behind it, gold star, glossy
+   * baubles, gold-bead garland and warm-white lights (the lights join
+   * xmasLights for the twinkle). Off-season it is the plain December
+   * tree: tiers + trunk, no ornaments. cx = centre x, baseY = floor
+   * line, s = scale.
+   */
+  private drawTree(cx: number, baseY: number, s: number): void {
+    const festive = isSeasonActive();
+    if (festive) {
+      // Candlelight glow spilling onto the nearby floor/wall.
+      this.add.ellipse(cx, baseY - 70 * s, 150 * s, 130 * s, 0xffd97a, 0.14);
+    }
+    this.add.rectangle(cx, baseY - 7 * s, 10 * s, 14 * s, 0x6d4c41);
+    // Tiers, back to front: deep pine base, evergreen mid, lit top.
+    this.add.triangle(cx, baseY - 14 * s, -52 * s, 0, 0, -81 * s, 52 * s, 0, 0x17301f);
+    this.add.triangle(cx, baseY - 60 * s, -42 * s, 0, 0, -70 * s, 42 * s, 0, 0x177245);
+    this.add.triangle(cx, baseY - 100 * s, -30 * s, 0, 0, -60 * s, 30 * s, 0, 0x14532d);
+    if (!festive) return;
+    this.add.star(cx, baseY - 168 * s, 5, 4 * s, 9 * s, 0xffd166);
+    // Gold-bead garland swag across the mid tier.
+    const beadY = (t: number): number => baseY - 92 * s + 10 * s * 4 * t * (1 - t);
+    for (let i = 0; i <= 4; i++) {
+      const t = i / 4;
+      this.add.circle(cx + (t - 0.5) * 72 * s, beadY(t), 2.5 * s, 0xd4af37);
+    }
+    // Glossy baubles: cranberry + burgundy + gold, with warm lights
+    // deep in the branches.
+    const bauble = (x: number, y: number, r: number, color: number): void => {
+      this.add.circle(x, y, r, color);
+    };
+    bauble(cx - 24 * s, baseY - 48 * s, 3.5 * s, 0xc62828);
+    bauble(cx + 26 * s, baseY - 52 * s, 3.5 * s, 0x7a1f2b);
+    bauble(cx - 14 * s, baseY - 84 * s, 3 * s, 0xffd166);
+    bauble(cx + 16 * s, baseY - 88 * s, 3 * s, 0xc62828);
+    bauble(cx, baseY - 34 * s, 3.5 * s, 0x8c2434);
+    const light = (x: number, y: number): void => {
+      this.xmasLights.push(this.add.circle(x, y, 2.5 * s, 0xfff7d6));
+    };
+    light(cx - 30 * s, baseY - 66 * s);
+    light(cx + 30 * s, baseY - 70 * s);
+    light(cx - 8 * s, baseY - 110 * s);
+    light(cx + 10 * s, baseY - 118 * s);
+    light(cx, baseY - 60 * s);
+  }
+
+  /** Garland swags across every room top (seasonal). Beads sag 10px at
+   * mid-room — clear of the room labels (top-left) and the speech
+   * bubbles (lowest bubble top is ~4px below the deepest sag). Gold
+   * beads join the twinkle set. */
+  private drawGarlands(): void {
+    const colors = [0x177245, 0x8c2434, 0xd4af37];
+    for (const room of OFFICE_ROOMS) {
+      const p = ROOM_POS[room.id];
+      const y0 = p.y + 26;
+      const steps = 22;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = p.x + 16 + t * (ROOM_W - 32);
+        const y = y0 + 10 * 4 * t * (1 - t);
+        const color = colors[i % colors.length] ?? 0x177245;
+        const dot = this.add.circle(x, y, 3.5, color);
+        if (color === 0xd4af37) this.xmasLights.push(dot);
+      }
+    }
+  }
+
+  /** Evergreen wreath with a cranberry bow (seasonal). */
+  private drawWreath(x: number, y: number): void {
+    const ring = this.add.circle(x, y, 14, 0x177245);
+    ring.setStrokeStyle(6, 0x14532d);
+    this.add.circle(x, y, 7, 0xf5efe0);
+    this.add.circle(x, y + 14, 3, 0xc62828);
+    this.add.circle(x - 4, y + 16, 2.5, 0xc62828);
+    this.add.circle(x + 4, y + 16, 2.5, 0xc62828);
+  }
+
+  /** Gentle twinkle on the string lights (seasonal, reduced-motion
+   * safe — static when the visitor prefers reduced motion). Phaser
+   * tweens die with the scene, so there is nothing to clean up. */
+  private startXmasTwinkle(): void {
+    if (!isSeasonActive() || this.xmasLights.length === 0) return;
+    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    this.xmasLights.forEach((dot, i) => {
+      this.tweens.add({
+        targets: dot,
+        alpha: 0.35,
+        duration: 900 + ((i * 137) % 600),
+        delay: (i * 260) % 1200,
+        yoyo: true,
+        repeat: -1,
+      });
+    });
   }
 
   private drawAgents(): void {
@@ -202,27 +306,32 @@ export class OfficeScene extends Phaser.Scene {
         // Dino spikes.
         c.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
       }
-      // Name plate below the desk.
+      // Name plate below the desk. Text color is picked by luminance
+      // (plateTextColorFor): white on the light agent colors is
+      // 2.1–2.8:1 and unreadable; black is 6.7–8.8:1.
       const plate = this.add
         .text(0, 74, agent.name, {
           fontFamily: "monospace",
           fontSize: "15px",
-          color: "#ffffff",
+          color: plateTextColorFor(agent.color),
           backgroundColor: agent.color,
           padding: { x: 8, y: 4 },
         })
         .setOrigin(0.5, 0.5);
       c.add(plate);
-      // Speech bubble above.
+      // Speech bubble above. Wrap is 210px so the longest bubble
+      // ("Watching the Dec 9 deadline") breaks cleanly on two lines
+      // instead of squeezing at the edge; it sits a touch higher
+      // (-100) to clear hair and dino spikes.
       const bubble = this.add
-        .text(0, -96, agent.bubble, {
+        .text(0, -100, agent.bubble, {
           fontFamily: "monospace",
           fontSize: "14px",
           color: "#111111",
           backgroundColor: "#ffffff",
-          padding: { x: 8, y: 6 },
+          padding: { x: 10, y: 6 },
           align: "center",
-          wordWrap: { width: 170 },
+          wordWrap: { width: 210 },
         })
         .setOrigin(0.5, 0.5);
       c.add(bubble);
@@ -346,6 +455,7 @@ export class OfficeScene extends Phaser.Scene {
       { x: 320, y: 950, ms: 6000 }, // Bacon — Engagement Room
       { x: 320, y: 440, ms: 6000 }, // QA Lab
       { x: 960, y: 710, ms: 6000 }, // Design & Community Studio
+      { x: 1170, y: 930, ms: 6000 }, // Lounge Christmas tree
       { x: 150, y: 620, ms: 6000 }, // Wall board, Meeting Room
       { x: 640, y: 1040, ms: 6000 }, // Bookshelf wall — 28 books
       { x: 640, y: 540, ms: 7000 }, // Whole floor
@@ -396,7 +506,9 @@ export class OfficeScene extends Phaser.Scene {
         const s = this.sprites[Math.floor(Math.random() * this.sprites.length)];
         if (!s || s.walking) return;
         const tx = s.home.x + (Math.random() * 140 - 70);
-        const ty = s.home.y + (Math.random() * 80 - 40);
+        // Wander up at most 20px: higher and a bubble (top = y - 130)
+        // would cross the room label that now sits at the room top.
+        const ty = s.home.y + (Math.random() * 60 - 20);
         this.walkTo(s, tx, ty, () => {
           this.time.delayedCall(5000, () => {
             if (!s.walking) this.walkTo(s, s.home.x, s.home.y);

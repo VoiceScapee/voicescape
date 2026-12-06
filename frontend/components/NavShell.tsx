@@ -177,6 +177,26 @@ const MORE_ROWS: { href: string; title: string; sub?: string; external?: boolean
   { href: "/dmca", title: "Copyright" },
 ];
 
+/** More-sheet groups (Dec 6 2026 — Brandon, from his phone: the flat
+ * 20-row list is "too much to navigate"). KISS + first principles,
+ * current social standards: 3–5 primaries stay in the bar/rail, and
+ * overflow must not be a dumping ground (UXPin, Mobile Navigation
+ * Design 2026) — group the overflow by user intent into a few generic
+ * categories, the way WhatsApp's Material Design 3 Expressive settings
+ * redesign groups similar options into rounded containers. The same 18
+ * rows, no route added/removed/renamed — this restructures the menu,
+ * not the map. MORE_ROWS stays the flat source of truth (reachability
+ * tests slice it); groups only reference hrefs, so a dropped row fails
+ * the grouping test instead of silently vanishing. Order is by use:
+ * Community first (the social core), Discover, Build, About last
+ * (legal/status is what users don't mind hunting for). */
+const MORE_GROUPS: { heading: string; hrefs: string[] }[] = [
+  { heading: "Community", hrefs: ["/forum", "/messages", "/following", "/intros"] },
+  { heading: "Discover", hrefs: ["/marketplace", "/fundraiser", "/leaderboard", "/mining-depin", "/new-to-web3"] },
+  { heading: "Build", hrefs: ["/agents/start", "/ai-agent", "/mcp", "/console"] },
+  { heading: "About", hrefs: ["/status", "/trust", "/terms", "/privacy", "/dmca"] },
+];
+
 function Sheet({
   label,
   onClose,
@@ -339,6 +359,32 @@ export default function NavShell() {
   }, []);
 
   const closeSheet = useCallback(() => setSheet(null), []);
+
+  /** One More-sheet row, shared by every group: internal rows are Links
+   * (C13: Town Hall returns to the last room), external rows are anchors. */
+  const moreRow = (r: (typeof MORE_ROWS)[number]) =>
+    r.external ? (
+      <a key={r.href} href={r.href} target="_blank" rel="noopener noreferrer" className="vs-sheet-row" onClick={closeSheet}>
+        <span className="vs-sheet-row-title">{r.title}</span>
+        {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
+      </a>
+    ) : (
+      /* C13: the Town Hall row returns to the last room (not always
+         /forum) and marks the navigation as a bar tap so the C12 scroll
+         restore runs on landing. */
+      <Link
+        key={r.href}
+        href={r.href === "/forum" ? townhallHref : r.href}
+        className="vs-sheet-row"
+        onClick={() => {
+          if (r.href === "/forum") markViaBar();
+          closeSheet();
+        }}
+      >
+        <span className="vs-sheet-row-title">{r.title}</span>
+        {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
+      </Link>
+    );
 
   if (!showTop && !showBar) return null;
 
@@ -571,46 +617,33 @@ export default function NavShell() {
               </div>
             )}
           </div>
-          <div className="vs-sheet-list">
-            {MORE_ROWS.map((r) =>
-              r.external ? (
-                <a key={r.href} href={r.href} target="_blank" rel="noopener noreferrer" className="vs-sheet-row" onClick={closeSheet}>
-                  <span className="vs-sheet-row-title">{r.title}</span>
-                  {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
-                </a>
-              ) : (
-                /* C13: the Town Hall row returns to the last room (not
-                   always /forum) and marks the navigation as a bar tap
-                   so the C12 scroll restore runs on landing. */
-                <Link
-                  key={r.href}
-                  href={r.href === "/forum" ? townhallHref : r.href}
-                  className="vs-sheet-row"
-                  onClick={() => {
-                    if (r.href === "/forum") markViaBar();
-                    closeSheet();
-                  }}
-                >
-                  <span className="vs-sheet-row-title">{r.title}</span>
-                  {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
-                </Link>
-              ),
-            )}
-            <a href={SUPPORT_HREF} target="_blank" rel="noopener noreferrer" className="vs-sheet-row" onClick={closeSheet}>
-              <span className="vs-sheet-row-title">
-                <T k="nav.support" /> ↗
-              </span>
-              <span className="vs-sheet-row-sub">Customer support on Discord</span>
-            </a>
-            <div className="vs-sheet-tools">
-              {/* Phones: the wallet lives here (the top-bar wallet hides
-                  <768px). Desktop hides this row — the top bar has it. */}
-              <div className="vs-sheet-wallet">
-                <WalletConnect />
+          {MORE_GROUPS.map((g) => (
+            <div key={g.heading} className="vs-sheet-group">
+              <div className="vs-sheet-group-head">{g.heading}</div>
+              <div className="vs-sheet-list">
+                {g.hrefs.map((href) => {
+                  const r = MORE_ROWS.find((row) => row.href === href);
+                  return r ? moreRow(r) : null;
+                })}
+                {g.heading === "About" && (
+                  <a href={SUPPORT_HREF} target="_blank" rel="noopener noreferrer" className="vs-sheet-row" onClick={closeSheet}>
+                    <span className="vs-sheet-row-title">
+                      <T k="nav.support" /> ↗
+                    </span>
+                    <span className="vs-sheet-row-sub">Customer support on Discord</span>
+                  </a>
+                )}
               </div>
-              <InstallAppButton />
-              <LanguageSelector />
             </div>
+          ))}
+          <div className="vs-sheet-tools">
+            {/* Phones: the wallet lives here (the top-bar wallet hides
+                <768px). Desktop hides this row — the top bar has it. */}
+            <div className="vs-sheet-wallet">
+              <WalletConnect />
+            </div>
+            <InstallAppButton />
+            <LanguageSelector />
           </div>
         </Sheet>
       )}

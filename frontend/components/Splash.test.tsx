@@ -67,3 +67,28 @@ describe("splash scroll behavior", () => {
     expect(splash).toContain("vs-anim-cta-glow");
   });
 });
+
+describe("splash snow stacking (Dec 6 2026 round 2)", () => {
+  it("sits below the snowfall layer so flakes drift over the landing page", () => {
+    const css = readFileSync(join(here, "..", "app", "seasons", "christmas.css"), "utf8");
+    const splashZ = Number((splash.match(/zIndex:\s*(\d+)/) ?? [])[1]);
+    const snowZ = Number((css.match(/\.xmas-snow\s*\{[^}]*z-index:\s*(\d+)/) ?? [])[1]);
+    expect(splashZ).toBe(59);
+    expect(snowZ).toBe(60);
+    expect(snowZ).toBeGreaterThan(splashZ);
+    // Still below toasts (90) and the More/Create sheets (100).
+    const globals = readFileSync(join(here, "..", "app", "globals.css"), "utf8");
+    expect(globals).toContain("z-index: 90");
+    expect(globals).toContain("z-index: 100");
+  });
+});
+
+describe("splash Christmas tree + presents (Dec 6 2026 round 2)", () => {
+  it("grows the tree only while the season is live", () => {
+    expect(splash).toContain("isSeasonActive()");
+    expect(splash).toContain("ChristmasTree");
+    expect(splash).toContain("SplashPresents");
+    // Tree below the Enter button, flexed to the viewport.
+    expect(splash).toContain("100dvh");
+  });
+});

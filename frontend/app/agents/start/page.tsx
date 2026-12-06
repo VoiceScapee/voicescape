@@ -95,7 +95,7 @@ const STEP_NUM: React.CSSProperties = {
   borderRadius: "50%",
   background: "var(--vs-accent-soft)",
   border: "1px solid rgba(130, 89, 239, 0.45)",
-  color: "#cfc2ff",
+  color: "var(--vs-soft-link)",
   fontFamily: "var(--vs-mono)",
   fontSize: 13,
   fontWeight: 700,
