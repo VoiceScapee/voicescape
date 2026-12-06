@@ -7,7 +7,6 @@ import { RootProviders } from "./providers";
 import { Analytics } from "@vercel/analytics/next";
 import { siteUrl } from "@/lib/seo";
 import AgentChat from "@/components/AgentChat";
-import DappVoiceMicMount from "@/components/DappVoiceMicMount";
 import NavShell from "@/components/NavShell";
 import SeasonalTheme from "@/components/SeasonalTheme";
 import Toasts from "@/components/Toasts";
@@ -114,13 +113,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="vs-nav-content">
             <NavShell />
             {children}
-            {/* Inside RootProviders: the mic needs LanguageProvider (see
-                AgentChat's note — it mounts outside and can't useLanguage). */}
-            <DappVoiceMicMount />
+            {/* Unified widget (Phase 4, Dec 5 2026): the mic and Buddy
+                are ONE widget. AgentChat mounts here, inside
+                RootProviders, so it can useLanguage() for the voice
+                language — and it gates itself off Town Hall / /embed /
+                /admin / /alexa-demo / short links. No DappVoiceMicMount:
+                voice is an input mode inside AgentChat's panel. */}
+            <AgentChat />
           </div>
         </RootProviders>
         <Analytics />
-        <AgentChat />
         <Toasts />
       </body>
     </html>

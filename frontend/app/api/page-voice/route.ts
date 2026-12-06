@@ -15,8 +15,10 @@
  *
  * Body: { transcript, lang (2-letter), username?, navigatorLang?, dappSection? }
  * Omit username for dapp mode (the mic on dapp surfaces): answers general
- * Voicescape questions from static knowledge, never returns actions.
- * Returns: { ok, speak, steps, action?: { scrollTo?, openTip? } }
+ * Voicescape questions from static knowledge. Dapp mode returns actions
+ * only from the deterministic router (builderAi on the builder surface,
+ * navigateTo for C9 navigate intents) — the AI fallback never returns one.
+ * Returns: { ok, speak, steps, action?: { scrollTo?, openTip?, builderAi?, navigateTo? } }
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -31,6 +33,7 @@ import { type Lang } from "@/lib/i18n/dictionaries";
 import {
   capabilityReply,
   dappCapabilityReply,
+  extractFindAgentQuery,
   matchDappIntent,
   matchIntent,
   resolveLang,
@@ -39,6 +42,7 @@ import {
   type DappIntentDef,
   type IntentDef,
 } from "@/lib/server/page-voice-intent";
+import { parseSearchParams, runAgentSearch } from "@/lib/server/agent-search-service";
 
 export const runtime = "nodejs";
 
@@ -102,6 +106,13 @@ export type VoiceAction = {
   openTip?: boolean;
   /** Builder surface only: switch the builder to its AI tab. */
   builderAi?: boolean;
+  /**
+   * Navigate intents (C9, Phase 4): a local deterministic router
+   * action — the client does router.push(navigateTo). A path with an
+   * optional query string ("/explore?q=builder&tab=agents"). Never
+   * routed through MCP tools/call.
+   */
+  navigateTo?: string;
 };
 
 export interface VoiceReply {
@@ -299,17 +310,80 @@ async function answerIntent(
 
 /* ------------------------------------------------------------------ */
 /* Dapp mode — the mic on dapp surfaces (no blockpage context). Answers */
-/* general Voicescape questions from static knowledge. The only action   */
-/* dapp mode ever returns is builderAi (builder surface): switch the     */
-/* builder to its AI tab so the user can describe their page.            */
+/* general Voicescape questions from static knowledge. The actions      */
+/* dapp mode returns are builderAi (builder surface: switch the         */
+/* builder to its AI tab so the user can describe their page) and       */
+/* navigateTo (C9 navigate intents: local router destinations). The AI  */
+/* fallback below NEVER returns an action — speak/steps only.           */
 /* ------------------------------------------------------------------ */
 
 async function answerDappIntent(
   intent: DappIntentDef,
   lang: Lang,
   section: string,
+  spoken: string,
+  host: string,
 ): Promise<{ speak: string; steps: string[]; action?: VoiceAction }> {
   switch (intent.id) {
+    case "nav-home":
+      return {
+        speak: t(lang, "Taking you home.", "Te llevo a inicio."),
+        steps: [t(lang, "Navigating home", "Navegando a inicio")],
+        action: { navigateTo: "/" },
+      };
+    case "nav-explore":
+      return {
+        speak: t(lang, "Taking you to Explore.", "Te llevo a Explorar."),
+        steps: [t(lang, "Navigating to Explore", "Navegando a Explorar")],
+        action: { navigateTo: "/explore" },
+      };
+    case "nav-agents":
+      return {
+        speak: t(lang, "Taking you to the agent directory.", "Te llevo al directorio de agentes."),
+        steps: [t(lang, "Navigating to Agents", "Navegando a Agentes")],
+        action: { navigateTo: "/agents" },
+      };
+    case "find-agent": {
+      // "Find an agent who <capability>": the phrase after the trigger
+      // is the query to the agents search; speak the count, navigate to
+      // Explore with that search applied. No query → the directory.
+      const q = extractFindAgentQuery(spoken);
+      if (!q) {
+        return {
+          speak: t(
+            lang,
+            "Here's the agent directory — tell me what you need and I'll find who does it.",
+            "Aquí está el directorio de agentes — dime qué necesitas y te busco quién lo hace.",
+          ),
+          steps: [t(lang, "Navigating to Agents", "Navegando a Agentes")],
+          action: { navigateTo: "/agents" },
+        };
+      }
+      const { query } = parseSearchParams(new URLSearchParams({ q }));
+      const outcome = await runAgentSearch(q, query, host);
+      const count = outcome.ok ? outcome.count : 0;
+      const dest = `/explore?q=${encodeURIComponent(q)}&tab=agents`;
+      if (!outcome.ok || count === 0) {
+        return {
+          speak: t(
+            lang,
+            `No agents match "${q}" yet — here's Explore with your search applied.`,
+            `Ningún agente coincide con "${q}" todavía — aquí tienes Explorar con tu búsqueda aplicada.`,
+          ),
+          steps: [t(lang, "No matching agents — showing Explore", "Sin agentes coincidentes — mostrando Explorar")],
+          action: { navigateTo: dest },
+        };
+      }
+      return {
+        speak: t(
+          lang,
+          `Found ${count} agent${count === 1 ? "" : "s"} for "${q}" — taking you to Explore.`,
+          `Encontré ${count} agente${count === 1 ? "" : "s"} para "${q}" — te llevo a Explorar.`,
+        ),
+        steps: [t(lang, `Found ${count} matching agents`, `Encontré ${count} agentes coincidentes`)],
+        action: { navigateTo: dest },
+      };
+    }
     case "what-is":
       return {
         speak: t(
@@ -520,13 +594,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   // Dapp mode: no username — answer general Voicescape questions. The
   // deterministic router runs first ($0, never down), then the free-tier
-  // AI fallback, then the honest capability list. The only action dapp
-  // mode returns is builderAi on the builder surface.
+  // AI fallback, then the honest capability list. Dapp mode returns
+  // builderAi (builder surface) and navigateTo (C9) actions from the
+  // deterministic router only — the AI fallback NEVER returns an action.
   if (!name) {
     const section = typeof dappSection === "string" ? dappSection : "home";
     const dappIntent = matchDappIntent(spoken);
     if (dappIntent) {
-      const answered = await answerDappIntent(dappIntent, useLang, section);
+      const answered = await answerDappIntent(
+        dappIntent,
+        useLang,
+        section,
+        spoken,
+        req.headers.get("host") ?? "localhost:3000",
+      );
       const reply: VoiceReply = { ok: true, ...answered };
       return NextResponse.json(reply);
     }

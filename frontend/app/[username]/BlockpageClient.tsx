@@ -20,7 +20,6 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { consensusTimestampToDate } from "@/lib/tx-confirm";
 import { useSearchParams } from "next/navigation";
 import PageRenderer, { type ServiceItem } from "@/components/PageRenderer";
-import PageVoiceMic from "@/components/PageVoiceMic";
 import { useSession } from "@/lib/session";
 import "@/components/renderer.css";
 import { isValidPage, type RegistryMeta, type VoicescapePage } from "@/lib/schema";
@@ -1718,9 +1717,6 @@ function PublicPageInner({
         <p className="pv-loading-text">
           Resolving <span className="vs-mono">{username}</span>… on-chain
         </p>
-        {/* Mic renders even while resolving — answers come from the API,
-            which re-resolves the page server-side. */}
-        <PageVoiceMic username={username} page={null} />
       </div>
     );
   }
@@ -1735,7 +1731,6 @@ function PublicPageInner({
         <a className="pv-state-link" href="/builder">
           Create it in the builder
         </a>
-        <PageVoiceMic username={username} page={null} />
       </div>
     );
   }
@@ -1753,7 +1748,6 @@ function PublicPageInner({
             Go to the builder
           </a>
         </div>
-        <PageVoiceMic username={username} page={null} />
       </div>
     );
   }
@@ -1805,11 +1799,9 @@ function PublicPageInner({
         // is gated on this — never on the IPFS page JSON.
         canonicalUsername={username}
       />
-      {/* Per-blockpage voice mic: talk to this page, answers come from its
-          live blocks. Docked in-flow after the blocks (video-fix): the old
-          floating button covered link text at idle on phones. AgentChat
-          stays bottom-right, untouched. */}
-      <PageVoiceMic username={username} page={state.page} />
+      {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
+          mic button answers page questions from this page's live blocks,
+          with the page username as context. No second widget here. */}
       {tipTarget !== null && (
         <TipBox
           username={tipTarget}

@@ -9,12 +9,14 @@ import { describe, expect, it } from "vitest";
 import {
   capabilityReply,
   dappCapabilityReply,
+  extractFindAgentQuery,
   matchDappIntent,
   matchIntent,
+  matchNavigateIntent,
   resolveLang,
   t,
   truncateSentence,
-} from "./page-voice-intent";
+} from "./voice-intent";
 
 const FULL = new Set(["hero", "bio", "music", "livestream", "tipJar", "links", "gallery", "booking"]);
 const BARE = new Set(["hero", "bio"]);
@@ -153,6 +155,38 @@ describe("matchDappIntent", () => {
   it("returns null for gibberish", () => {
     expect(matchDappIntent("blorpt zzz quux")).toBeNull();
     expect(matchDappIntent("")).toBeNull();
+  });
+
+  it("matches navigate intents first — they beat the generic agents intent", () => {
+    expect(matchDappIntent("take me to Agents")?.id).toBe("nav-agents");
+    expect(matchDappIntent("take me to Explore")?.id).toBe("nav-explore");
+    expect(matchDappIntent("take me home")?.id).toBe("nav-home");
+    expect(matchDappIntent("find an agent who builds websites")?.id).toBe("find-agent");
+    expect(matchDappIntent("llévame a explorar")?.id).toBe("nav-explore");
+    expect(matchDappIntent("buscar un agente que diseñe logos")?.id).toBe("find-agent");
+  });
+
+  it("does not mistake a plain agents question for navigation", () => {
+    expect(matchDappIntent("tell me about AI agents")?.id).toBe("agents");
+    expect(matchNavigateIntent("tell me about AI agents")).toBeNull();
+    expect(matchNavigateIntent("take me to Explore")?.id).toBe("nav-explore");
+    expect(matchNavigateIntent("how do I hire an agent")).toBeNull();
+  });
+});
+
+describe("find-agent query extraction", () => {
+  it("takes the phrase after the trigger as the query", () => {
+    expect(extractFindAgentQuery("find an agent who builds websites")).toBe("builds websites");
+    expect(extractFindAgentQuery("find me an agent that writes smart contracts")).toBe(
+      "writes smart contracts",
+    );
+    expect(extractFindAgentQuery("find an agent to design my logo")).toBe("design my logo");
+    expect(extractFindAgentQuery("buscar un agente que diseñe logos")).toBe("diseñe logos");
+  });
+
+  it("returns empty when there is no query after the trigger", () => {
+    expect(extractFindAgentQuery("find an agent")).toBe("");
+    expect(extractFindAgentQuery("hello there")).toBe("");
   });
 });
 

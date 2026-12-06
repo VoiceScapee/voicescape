@@ -1,9 +1,36 @@
 /**
- * AgentChat — floating onboarding-buddy chat widget.
+ * AgentChat — the unified Buddy widget (nav simplification Phase 4,
+ * Dec 5 2026: the mic widget and the Buddy widget are ONE widget).
  *
- * Mounted in the root layout so it appears on every page. Talks to
- * POST /api/agent/chat. Degrades gracefully when the backend is unavailable
- * (503) or rate-limited (429).
+ * One floating button, one conversation surface. Voice is an input
+ * mode, not a separate widget: the panel's input row has a mic button
+ * (Web Speech recognition + synthesis, transcript visible while
+ * listening, spoken answers for voice-originated replies). Buddy
+ * answers in both modes; navigate intents ("take me to Explore",
+ * "find an agent who…") run from voice AND typed text through the
+ * local deterministic router — never a backend round trip for a local
+ * route change.
+ *
+ * Routing per message (after the local navigate check):
+ *   - a Buddy flow is active (tweak/preview/build state, or an
+ *     explicit Buddy chip/banner) → POST /api/agent/chat (unchanged:
+ *     paywall metering, build jobs, drafts, proposals, dashboard).
+ *   - on a blockpage otherwise → POST /api/page-voice with the page
+ *     username: answers come from the page's live blocks (scroll to a
+ *     block, open the tip box). The page-voice AI fallback there is
+ *     unmetered, like the old mic.
+ *   - everywhere else → Buddy.
+ *
+ * Mounted once in the root layout, inside RootProviders (it needs
+ * LanguageProvider for the voice language). Never mounts on Town Hall
+ * routes (own chat UI), /embed (no floating chrome in iframes),
+ * /admin, /alexa-demo, short-link redirects, or inside a third-party
+ * iframe. /builder stays mounted: the builder's "Ask Buddy" banner
+ * opens this chat, and the panel's mic button never covers step
+ * content the way the old floating mic did.
+ *
+ * Talks to POST /api/agent/chat. Degrades gracefully when the backend
+ * is unavailable (503) or rate-limited (429).
  *
  * For owners of an AI agent blockpage the chat doubles as mission control:
  * a compact dashboard (live registration status, recent on-chain tips,
@@ -17,9 +44,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { IconBolt, IconClose, IconSpark, IconWallet } from "@/components/icons";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import type { Lang } from "@/lib/i18n/dictionaries";
+import { useVoiceInput } from "./useVoiceInput";
+import {
+  extractFindAgentQuery,
+  matchNavigateIntent,
+  type DappIntentId,
+} from "@/lib/voice-intent";
+import { isBlockpageRoute } from "@/lib/nav-destinations";
 
 /** Buddy's build-tool icons — custom SVG, no emoji (Lucide-style paths). */
 function HammerSvg({ size = 22 }: { size?: number }) {
@@ -78,6 +115,44 @@ function EyeSvg({ size = 14 }: { size?: number }) {
     >
       <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
       <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+/** Mic / stop icons for the voice input button in the panel's input row
+ * (same shapes the old docked mic used; voice is an input mode now). */
+function MicSvg({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <line x1="12" y1="17" x2="12" y2="22" />
+      <line x1="8" y1="22" x2="16" y2="22" />
+    </svg>
+  );
+}
+
+function StopSvg({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      stroke="none"
+      aria-hidden="true"
+    >
+      <rect x="6" y="6" width="12" height="12" rx="2" />
     </svg>
   );
 }
@@ -307,8 +382,9 @@ function celebrationMsg(username: string | null): Msg {
   };
 }
 
-/** Header tagline + input placeholder: hard-coded on purpose — this widget
- *  mounts outside LanguageProvider, so useLanguage() is unavailable here. */
+/** Header tagline + input placeholder: hard-coded English — Buddy's
+ * script is English. The voice language (mic input + spoken replies)
+ * follows the app language via useLanguage(). */
 const HEADER_TAGLINE = "Ask me anything — I check the chain";
 const INPUT_PLACEHOLDER = "Ask Buddy…";
 
@@ -319,6 +395,62 @@ const FAILED = "Something went wrong — tap to retry.";
 const TIMED_OUT = "That took too long — tap to retry.";
 /** Client-side cap: never leave "Buddy is thinking" hanging forever. */
 const CLIENT_TIMEOUT_MS = 60_000;
+
+/** Surfaces where the unified widget never mounts. Town Hall routes have
+ * their own chat UI; /embed must not leak floating chrome into iframes;
+ * /admin and /alexa-demo stay pristine; short links are redirects. */
+const WIDGET_EXCLUDED_PREFIXES = ["/embed", "/admin", "/alexa-demo", "/api", "/c/", "/v/", "/t/", "/p/"];
+const TOWNHALL_FIRST_SEGMENTS = new Set([
+  "forum",
+  "chat",
+  "events",
+  "polls",
+  "marketplace",
+  "leaderboard",
+  "analytics",
+  "mod",
+]);
+
+function widgetVisibleOn(pathname: string): boolean {
+  if (WIDGET_EXCLUDED_PREFIXES.some((p) => pathname === p || pathname.startsWith(p))) return false;
+  const first = pathname.split("/").filter(Boolean)[0];
+  return first === undefined || !TOWNHALL_FIRST_SEGMENTS.has(first);
+}
+
+/**
+ * VoiceAction — the action half of a /api/page-voice reply. The route is
+ * the source of truth (app/api/page-voice/route.ts `VoiceAction`); this
+ * mirrors its shape so the widget doesn't import a route module.
+ */
+type VoiceAction = {
+  scrollTo?: string;
+  openTip?: boolean;
+  builderAi?: boolean;
+  /** C9 navigate intent: a local router path ("/explore?q=…&tab=agents"). */
+  navigateTo?: string;
+};
+
+/** Page-voice suggestion chips, derived from the block types actually
+ * rendered on this blockpage (read off the DOM — no network, no store).
+ * The same chips the old docked mic showed; the page's live blocks are
+ * the source of truth for what can be asked about. */
+const PAGE_CHIP_ORDER: { type: string; label: string }[] = [
+  { type: "music", label: "What music do you offer?" },
+  { type: "livestream", label: "What livestreams do you offer?" },
+  { type: "bio", label: "Tell me about this page" },
+  { type: "gallery", label: "Show me the gallery" },
+  { type: "links", label: "What links do you have?" },
+  { type: "booking", label: "What can I book here?" },
+  { type: "tipJar", label: "How do tips work?" },
+];
+
+function pageChipsFor(blockTypes: Set<string>): string[] {
+  return PAGE_CHIP_ORDER.filter((c) => blockTypes.has(c.type)).map((c) => c.label).slice(0, 4);
+}
+
+// Exported for the unit test (the derivation is pure; the DOM read that
+// feeds it is covered by the source assertion in PageVoiceMic.test.tsx).
+export { pageChipsFor };
 
 /**
  * The wallet session header, when the visitor is signed in. This widget
@@ -379,6 +511,44 @@ export default function AgentChat() {
   // Initialized from sessionStorage so closing/reopening the chat keeps
   // the server-tracked progress; written back on every new token.
   const buildStateRef = useRef<string>(readStoredBuildState());
+
+  // --- Unified widget: routing, page context, voice (Phase 4) ---
+  const router = useRouter();
+  const pathname = usePathname() ?? "/";
+  const { lang } = useLanguage();
+  // Blockpage context: the first segment is the page username on
+  // blockpage routes ("/danny/godseye" → "danny"). Null elsewhere.
+  const pageUsername = isBlockpageRoute(pathname)
+    ? (pathname.split("/").filter(Boolean)[0] ?? null)
+    : null;
+  // Which path the last user message took — the retry button re-sends
+  // through the same path (a failed Buddy build message must not
+  // re-route to page-voice on retry).
+  const lastPathRef = useRef<"buddy" | "page">("buddy");
+  // Voice input: the mic button in the panel's input row. The final
+  // transcript is sent as a message; replies are spoken only for
+  // voice-originated messages (typed replies stay silent).
+  const voice = useVoiceInput({
+    lang,
+    onFinal: (text) => {
+      void sendVoiceMessage(text);
+    },
+  });
+  // Page chips: the block types actually rendered on this blockpage,
+  // read off the DOM when the panel opens. [] while the page loads.
+  const [pageChips, setPageChips] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open || !pageUsername) {
+      setPageChips([]);
+      return;
+    }
+    const types = new Set(
+      [...document.querySelectorAll("[data-pv-block]")].map(
+        (el) => el.getAttribute("data-pv-block") ?? "",
+      ),
+    );
+    setPageChips(pageChipsFor(types));
+  }, [open, pageUsername]);
   // Free off-topic messages remaining (null = unknown / not metered).
   // Voicescape & blockchain questions are always free and never count.
   // Anonymous visitors start at the documented allowance so the pill is
@@ -610,7 +780,7 @@ export default function AgentChat() {
   useEffect(() => {
     if (open && buildIntentRef.current && !busy) {
       buildIntentRef.current = false;
-      void sendMessage("Build with me");
+      void sendMessage("Build with me", undefined, false, true);
     }
   });
 
@@ -693,6 +863,10 @@ export default function AgentChat() {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) {
+      // Closing the panel ends the voice turn too: stop listening and
+      // cancel any spoken reply in flight.
+      voice.stopListening();
+      voice.stopSpeaking();
       // Return focus to whatever opened the chat — don't strand keyboard users.
       if (everOpenedRef.current) {
         (returnFocusRef.current ?? launcherRef.current)?.focus();
@@ -951,13 +1125,181 @@ export default function AgentChat() {
       trimmed.pop();
     }
     setMsgs(trimmed);
-    void sendMessage(lastUser.content, trimmed);
+    void sendMessage(lastUser.content, trimmed, false, lastPathRef.current === "buddy");
   }
 
-  async function sendMessage(text: string, base?: Msg[]) {
+  /** Voice-originated message: the same pipeline as typed text, plus
+   * the reply is spoken (navigate confirmations and page answers too). */
+  async function sendVoiceMessage(text: string) {
+    await sendMessage(text, undefined, true);
+  }
+
+  /** Run a page-voice action from a /api/page-voice reply (the same
+   * actions the old docked mic ran): scroll to a block, open the tip
+   * box, switch the builder to its AI tab, or navigate locally. */
+  const runPageVoiceAction = useCallback(
+    (action?: VoiceAction) => {
+      if (!action) return;
+      if (action.scrollTo) {
+        document
+          .querySelector(`[data-pv-block="${action.scrollTo}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      if (action.openTip && pageUsername) {
+        const hasTip = [...document.querySelectorAll("[data-pv-block]")].some(
+          (el) => el.getAttribute("data-pv-block") === "tipJar",
+        );
+        if (hasTip) {
+          setOpen(false);
+          const nonce = Date.now().toString(36);
+          router.push(`/${pageUsername}?tip=1&nonce=${nonce}`);
+        }
+      }
+      if (action.builderAi) {
+        window.dispatchEvent(new CustomEvent("vs:open-builder-ai"));
+      }
+      if (action.navigateTo) router.push(action.navigateTo);
+    },
+    [pageUsername, router],
+  );
+
+  /** Ask the page (blockpage context only): POST /api/page-voice with
+   * the page username; the answer comes from the page's live blocks.
+   * Appends the assistant reply to the thread and speaks it when the
+   * question was voiced. */
+  async function askPageVoice(text: string, viaVoice: boolean) {
+    setBusy(true);
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), CLIENT_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/page-voice", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transcript: text, lang, username: pageUsername }),
+        signal: ctrl.signal,
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        speak?: string;
+        action?: VoiceAction;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) throw new Error(data?.error ?? "page voice failed");
+      const speakText = data.speak ?? "";
+      runPageVoiceAction(data.action);
+      setMsgs((prev) => [...prev, { role: "assistant", content: speakText }]);
+      if (viaVoice) void voice.speak(speakText);
+      lastPathRef.current = "page";
+      recordUsageEvent("buddy.message_sent");
+    } catch {
+      recordUsageEvent("buddy.message_failed", {
+        detail: ctrl.signal.aborted ? "timeout" : "network",
+      });
+      setMsgs((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: ctrl.signal.aborted ? TIMED_OUT : FAILED,
+          failed: true,
+          fallback: true,
+        },
+      ]);
+    } finally {
+      clearTimeout(timeout);
+      setBusy(false);
+    }
+  }
+
+  /** Local navigate intent (C9): speak a confirmation line and push the
+   * route — a deterministic router action, never a backend call.
+   * "Find an agent who <capability>" fetches the count from
+   * /api/agents/search, speaks it, then lands on Explore with the
+   * search applied. */
+  async function handleNavigateIntent(
+    id: DappIntentId,
+    text: string,
+    viaVoice: boolean,
+  ) {
+    const say = (line: string, dest: string) => {
+      setMsgs((prev) => [
+        ...prev,
+        { role: "user", content: text } as Msg,
+        { role: "assistant", content: line },
+      ]);
+      if (viaVoice) void voice.speak(line);
+      router.push(dest);
+    };
+    const es = lang === "es";
+    if (id === "nav-home")
+      return say(es ? "Te llevo a inicio." : "Taking you home.", "/");
+    if (id === "nav-explore")
+      return say(es ? "Te llevo a Explorar." : "Taking you to Explore.", "/explore");
+    if (id === "nav-agents")
+      return say(
+        es ? "Te llevo al directorio de agentes." : "Taking you to the agent directory.",
+        "/agents",
+      );
+    if (id !== "find-agent") return;
+    const q = extractFindAgentQuery(text);
+    if (!q) {
+      return say(
+        es
+          ? "Aquí está el directorio de agentes — dime qué necesitas y te busco quién lo hace."
+          : "Here's the agent directory — tell me what you need and I'll find who does it.",
+        "/agents",
+      );
+    }
+    setBusy(true);
+    const dest = `/explore?q=${encodeURIComponent(q)}&tab=agents`;
+    try {
+      const res = await fetchWithTimeout(
+        `/api/agents/search?q=${encodeURIComponent(q)}&limit=5`,
+        10_000,
+      );
+      const data = (await res.json().catch(() => null)) as { count?: number } | null;
+      const count = typeof data?.count === "number" ? data.count : 0;
+      const line =
+        count > 0
+          ? es
+            ? `Encontré ${count} agente${count === 1 ? "" : "s"} para "${q}" — te llevo a Explorar.`
+            : `Found ${count} agent${count === 1 ? "" : "s"} for "${q}" — taking you to Explore.`
+          : es
+            ? `Ningún agente coincide con "${q}" todavía — aquí tienes Explorar con tu búsqueda aplicada.`
+            : `No agents match "${q}" yet — here's Explore with your search applied.`;
+      say(line, dest);
+    } catch {
+      say(
+        es
+          ? "No pude consultar la búsqueda de agentes — aquí tienes Explorar con tu búsqueda aplicada."
+          : "I couldn't reach the agent search — here's Explore with your search applied.",
+        dest,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendMessage(text: string, base?: Msg[], viaVoice = false, forceBuddy = false) {
     if (!text || busy) return;
+    // 1. Local navigate intents first (C9) — instant, no backend, the
+    // same matcher the server route uses, so voice and typed text agree.
+    const nav = matchNavigateIntent(text);
+    if (nav) {
+      await handleNavigateIntent(nav.id, text, viaVoice);
+      return;
+    }
     const next = [...(base ?? msgs), { role: "user", content: text } as Msg];
     setMsgs(next);
+    // 2. Page mode: on a blockpage, free-form questions go to page-voice
+    // (answers from the page's live blocks, unmetered like the old mic)
+    // — unless a Buddy flow is active (tweak/preview/build in progress)
+    // or the message came from an explicit Buddy chip/banner.
+    const pageMode =
+      !forceBuddy && !tweakDraft && !tweakingPreview && !buildStateRef.current && pageUsername;
+    if (pageMode) {
+      await askPageVoice(text, viaVoice);
+      return;
+    }
     setBusy(true);
     const ctrl = new AbortController();
     const timeout = setTimeout(() => ctrl.abort(), CLIENT_TIMEOUT_MS);
@@ -1102,6 +1444,10 @@ export default function AgentChat() {
           fallback: fallback || undefined,
         },
       ]);
+      // Voice-originated messages get a spoken reply; typed replies
+      // stay silent (a spoken answer to a typed question is a surprise).
+      if (viaVoice && !failed) void voice.speak(reply);
+      lastPathRef.current = "buddy";
       // Internal usage telemetry: message outcome.
       recordUsageEvent(failed ? "buddy.message_failed" : "buddy.message_sent");
     } catch {
@@ -1125,8 +1471,12 @@ export default function AgentChat() {
   // Never render inside a third-party iframe (e.g. the embeddable tip
   // widget): the Buddy widget belongs to voicescape.vercel.app pages, and
   // a floating chat button would sit on top of someone else's embed.
-  // Placed after all hooks so hook order stays stable.
+  // Never on Town Hall routes (own chat UI), /embed, /admin,
+  // /alexa-demo, or short-link redirects — the mic's exclusions now
+  // apply to the one widget. Placed after all hooks so hook order stays
+  // stable.
   if (typeof window !== "undefined" && window.self !== window.top) return null;
+  if (!widgetVisibleOn(pathname)) return null;
 
   return (
     <>
@@ -1717,7 +2067,9 @@ export default function AgentChat() {
           {/* Quick-reply chips: greeting entry points. Tapping one posts
               it as the user's message; they dismiss after the first
               user turn (Skype pattern — no stale taps). Free text always
-              stays available. */}
+              stays available. On a blockpage the page's own chips come
+              first (questions about this page, answered from its live
+              blocks); Buddy's chips are explicit Buddy flows. */}
           {!msgs.some((m) => m.role === "user") && (
             <div
               style={{
@@ -1727,12 +2079,33 @@ export default function AgentChat() {
                 padding: "10px 12px 0",
               }}
             >
+              {pageChips.map((label) => (
+                <button
+                  key={label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void sendMessage(label)}
+                  style={{
+                    padding: "8px 14px",
+                    minHeight: 44,
+                    borderRadius: 999,
+                    border: "1px solid rgba(255, 255, 255, 0.18)",
+                    background: "rgba(255, 255, 255, 0.06)",
+                    color: "#e8eaf0",
+                    fontSize: 13,
+                    cursor: busy ? "default" : "pointer",
+                    opacity: busy ? 0.5 : 1,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
               {GREETING_CHIPS.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   disabled={busy}
-                  onClick={() => void sendMessage(chip.label)}
+                  onClick={() => void sendMessage(chip.label, undefined, false, true)}
                   style={{
                     padding: "8px 14px",
                     minHeight: 44,
@@ -1943,6 +2316,42 @@ export default function AgentChat() {
               borderTop: "1px solid rgba(130, 89, 239, 0.2)",
             }}
           >
+            {/* Voice input (Phase 4): the mic is an input mode in this
+                panel, not a second widget. While listening the live
+                transcript shows below; the spoken answer lands in the
+                thread as Buddy's reply. Unsupported browsers lean on
+                typed input — the universal fallback. */}
+            {voice.supported && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (voice.listening) voice.stopListening();
+                  else voice.startListening();
+                }}
+                aria-label={voice.listening ? "Stop listening" : "Speak to Buddy"}
+                aria-pressed={voice.listening}
+                title={voice.listening ? "Stop listening" : "Speak to Buddy"}
+                style={{
+                  flex: "0 0 auto",
+                  width: 44,
+                  minHeight: 44,
+                  borderRadius: 12,
+                  border: voice.listening
+                    ? "1px solid rgba(239, 68, 68, 0.7)"
+                    : "1px solid rgba(255, 255, 255, 0.09)",
+                  background: voice.listening ? "#ef4444" : "#0d111a",
+                  color: "#fff",
+                  cursor: busy ? "default" : "pointer",
+                  opacity: busy ? 0.5 : 1,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {voice.listening ? <StopSvg size={16} /> : <MicSvg size={18} />}
+              </button>
+            )}
             <input
               ref={inputRef}
               value={input}
@@ -1958,6 +2367,10 @@ export default function AgentChat() {
               maxLength={2000}
               style={{
                 flex: 1,
+                // The mic button shares this row — without minWidth: 0
+                // the input's intrinsic width pushes Send past the
+                // panel edge on a 375px phone (measured: right 382).
+                minWidth: 0,
                 borderRadius: 12,
                 border: "1px solid rgba(255, 255, 255, 0.09)",
                 background: "#0d111a",
@@ -1988,6 +2401,42 @@ export default function AgentChat() {
               Send
             </button>
           </form>
+          {/* Voice status: the live transcript while listening (C10 —
+              what was heard stays visible), a mic error line when the
+              browser reports one, and the unsupported note. The spoken
+              answer itself lands in the thread as Buddy's reply. */}
+          {voice.listening && voice.transcript && (
+            <p
+              aria-live="polite"
+              style={{
+                margin: 0,
+                padding: "0 12px 10px",
+                fontSize: 13,
+                fontStyle: "italic",
+                color: "rgba(232, 234, 240, 0.75)",
+              }}
+            >
+              &ldquo;{voice.transcript}&rdquo;
+            </p>
+          )}
+          {voice.listening && !voice.transcript && (
+            <p
+              aria-live="polite"
+              style={{ margin: 0, padding: "0 12px 10px", fontSize: 13, color: "#ef4444" }}
+            >
+              Listening…
+            </p>
+          )}
+          {voice.voiceError && (
+            <p style={{ margin: 0, padding: "0 12px 10px", fontSize: 13, color: "#f59e0b" }}>
+              {voice.voiceError}
+            </p>
+          )}
+          {!voice.supported && (
+            <p style={{ margin: 0, padding: "0 12px 10px", fontSize: 12, color: "rgba(232, 234, 240, 0.55)" }}>
+              Voice input isn&apos;t supported in this browser — type below instead.
+            </p>
+          )}
         </div>
       )}
 

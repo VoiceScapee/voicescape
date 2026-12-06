@@ -56,9 +56,22 @@ describe("AgentChat", () => {
     expect(widgetSrc).toContain(".slice(-6)");
   });
 
-  it("is mounted in the root layout", () => {
+  it("is mounted in the root layout, inside RootProviders (unified widget)", () => {
     expect(layoutSrc).toContain('import AgentChat from "@/components/AgentChat"');
     expect(layoutSrc).toContain("<AgentChat />");
+    // Phase 4: the unified widget lives INSIDE RootProviders so it can
+    // useLanguage() for the voice language — the old outside mount is gone.
+    const providersOpen = layoutSrc.indexOf("<RootProviders>");
+    const chatMount = layoutSrc.indexOf("<AgentChat />");
+    const providersClose = layoutSrc.indexOf("</RootProviders>");
+    expect(providersOpen).toBeGreaterThan(-1);
+    expect(chatMount).toBeGreaterThan(providersOpen);
+    expect(chatMount).toBeLessThan(providersClose);
+    // No second widget: the mic mount is retired (the name may still
+    // appear in a comment explaining the combine — assert no import
+    // and no mount instead).
+    expect(layoutSrc).not.toContain("import DappVoiceMicMount");
+    expect(layoutSrc).not.toContain("<DappVoiceMicMount");
   });
 
   it("shows the one-time post-publish celebration and consumes the flag", () => {
