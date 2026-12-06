@@ -108,6 +108,13 @@ export interface SubmitPreparedTxResult {
   txId: string;
   /** False only when the 2-minute mirror window expired without a receipt. */
   confirmed: boolean;
+  /**
+   * True when the approval was a free signed MESSAGE, not a chain
+   * transaction — then txId is "" (nothing on-chain to link) and
+   * username names the updated blockpage for the receipt link.
+   */
+  signed?: boolean;
+  username?: string;
 }
 
 /**

@@ -422,7 +422,7 @@ export async function stashPageUpdateProposal(
     label: "Agent page update",
     title: `Update @${username}`,
     summary: changeSummary,
-    costEstimate: "Network gas only — a few cents of HBAR. No fee to Voicescape.",
+    costEstimate: "Free — no gas, no transaction. You sign a message in your wallet, not a payment.",
     pageUpdate: {
       spec: { ...spec, username },
       changeSummary,

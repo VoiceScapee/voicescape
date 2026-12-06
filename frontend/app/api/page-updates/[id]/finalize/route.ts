@@ -6,23 +6,22 @@
  * approval page. The agent dropped the /p/<id> link in its OWN chat, so the
  * human never needs the dapp's Buddy chat or a session.
  *
- * Auth: none beyond the unguessable proposal id — the output is unsigned
- * bytes; only the proposal owner's wallet can sign them, and the wallet's
- * own confirmation screen is the authorization. The paired account MUST
+ * Auth: none beyond the unguessable proposal id — the output is the
+ * signed off-chain path (base CID + new CID for the update message);
+ * only the proposal owner's wallet can sign it, and the wallet's own
+ * confirmation screen is the authorization. The paired account MUST
  * equal the proposal's owner (the human who issued the agent's capability
  * token); anything else is rejected. On-chain ownership is re-verified at
- * tap time. Only updatePage(username, newCid) is ever built — no fund
- * movement, no ownership change, no key change. Rate-limited per IP.
+ * tap time. No updatePage transaction is built here: proposals only ever
+ * target an existing page, and the on-chain tx path stays for first
+ * registration (claim packages) only. Rate-limited per IP.
  * Never touches keys; never signs.
  */
 export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { getPendingActionByPublicId } from "@/lib/server/pending-actions";
-import { lookupBlockpage } from "@/lib/server/mcp-tools";
-import { assembleClaimPage } from "@/lib/server/page-customize";
-import { publishPageJson } from "@/lib/server/publish.js";
-import { buildOwnerUpdatePageTx } from "@/lib/server/update-page-tx";
+import { prepareSignedPageUpdateFinalize } from "@/lib/server/finalize-signed-update";
 import { ipGate } from "@/lib/server/rate-limit";
 
 const PROPOSAL_MAX_AGE_MS = 24 * 3_600_000;
@@ -68,7 +67,7 @@ export async function POST(
 
   // The paired wallet MUST be the proposal's owner (the human who issued
   // the agent's capability token). This is the authorization — a different
-  // wallet cannot approve someone else's proposal, and the unsigned output
+  // wallet cannot approve someone else's proposal, and the signed message
   // below is signable only by this account anyway.
   if (accountId !== action.ownerAccountId) {
     return NextResponse.json(
@@ -77,52 +76,15 @@ export async function POST(
     );
   }
 
-  const username = action.pageUpdate.spec.username;
-  // Re-verify on-chain ownership at approve time (kills the propose/approve race).
-  const page = await lookupBlockpage(username);
-  if (!page.found || !page.owner_account || page.owner_account !== accountId) {
-    return NextResponse.json(
-      { error: "ownership changed since this was proposed — ask your agent to propose it again" },
-      { status: 409 },
-    );
+  // Pin the proposed page, re-verify ownership, and return the signed
+  // off-chain path (mode: "signed", baseCid + cid for the message).
+  // Pinning is server-side (Pinata JWT) — no VSLOGIN session is needed
+  // for the pin itself; the pairing above is the auth, and the wallet
+  // message signature is verified again at submit time.
+  const prepared = await prepareSignedPageUpdateFinalize(accountId, action);
+  if (!prepared.ok) {
+    return NextResponse.json({ error: prepared.error }, { status: prepared.status });
   }
 
-  // Pin the proposed page (same gates as /api/pin via assembleClaimPage),
-  // then build the frozen unsigned updatePage with the owner as signer.
-  let cid: string;
-  try {
-    const assembled = assembleClaimPage(action.pageUpdate.spec);
-    const pinned = (await publishPageJson(assembled)) as { cid: string };
-    cid = pinned.cid;
-    if (!cid) throw new Error("empty cid");
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "could not pin the updated page" },
-      { status: 422 },
-    );
-  }
-
-  let built;
-  try {
-    built = buildOwnerUpdatePageTx({ ownerAccountId: accountId, username, ipfsCid: cid });
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "could not build the update transaction" },
-      { status: 500 },
-    );
-  }
-
-  return NextResponse.json({
-    username,
-    owner_account_id: accountId,
-    unsignedTxBytes: built.unsignedTxBytes,
-    transactionId: built.transactionId,
-    signerAccountId: accountId,
-    cid,
-    label: action.label,
-    title: action.title,
-    summary: action.summary,
-    costEstimate: action.costEstimate,
-    note: "Review the summary, then sign once in your wallet. Network gas only — a few cents of HBAR.",
-  });
+  return NextResponse.json(prepared.payload);
 }

@@ -2,28 +2,27 @@
  * page-updates — client helpers for keyless-agent page-update proposals.
  *
  * The human taps Approve on a one-tap card in chat. This finalizes the
- * proposal: the server pins the proposed page and builds the frozen
- * unsigned updatePage transaction with the human's account as payer —
- * then the human signs once in their wallet via submitPreparedTx.
+ * proposal: the server pins the proposed page and returns the signed
+ * off-chain path (mode: "signed", baseCid + new cid) — then the human
+ * signs a MESSAGE once in their wallet via approveSignedPageUpdate.
+ * Free, no gas, no transaction. The on-chain updatePage transaction
+ * is gone from this flow: proposals only ever target an existing page,
+ * and the tx path stays for first registration (claim packages) only.
  *
  * The finalize route is session-authenticated (x-vs-session); callers pass
  * the session header like the proposals inbox does.
  */
 import type { PendingAction } from "@/lib/server/pending-actions";
+import type { SignedFinalize } from "./signed-proposal-approve";
 
-export interface FinalizedPageUpdate extends PendingAction {
-  unsignedTxBytes: string;
-  transactionId: string;
-  signerAccountId: string;
-  cid: string;
-}
+export type FinalizedPageUpdate = SignedFinalize & PendingAction;
 
 export class PageUpdateError extends Error {}
 
 /**
  * Finalize an update proposal for the signed-in owner: pins the proposed
- * page and builds the frozen updatePage transaction. Throws
- * PageUpdateError with the server's honest message.
+ * page and returns the signed off-chain path. Throws PageUpdateError
+ * with the server's honest message.
  */
 export async function finalizePageUpdate(
   id: string,
@@ -47,17 +46,23 @@ export async function finalizePageUpdate(
     );
   }
   const b = body as unknown as {
+    mode?: string;
     username: string;
     owner_account_id: string;
-    unsignedTxBytes: string;
-    transactionId: string;
     signerAccountId: string;
     cid: string;
+    baseCid: string;
     label: string;
     title: string;
     summary: string;
     costEstimate: string;
+    note?: string;
   };
+  if (b.mode !== "signed") {
+    throw new PageUpdateError(
+      "Couldn't prepare the update — the server returned an unexpected format. Try again in a moment.",
+    );
+  }
   return {
     id,
     kind: "agent-page-update",
@@ -67,9 +72,12 @@ export async function finalizePageUpdate(
     title: b.title,
     summary: b.summary,
     costEstimate: b.costEstimate,
-    unsignedTxBytes: b.unsignedTxBytes,
-    transactionId: b.transactionId,
+    mode: "signed",
+    username: b.username,
+    owner_account_id: b.owner_account_id,
     signerAccountId: b.signerAccountId,
     cid: b.cid,
+    baseCid: b.baseCid,
+    note: b.note,
   };
 }

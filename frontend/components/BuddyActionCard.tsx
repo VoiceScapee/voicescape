@@ -49,8 +49,10 @@ export interface BuddyActionCardProps {
   costEstimate: string;
   /**
    * The pending action. The frozen transaction is NOT baked in: the host's
-   * onApprove finalizes the claim package (pins the page, builds the tx
-   * with the connected wallet as payer) and then submits it.
+   * onApprove finalizes the claim package at tap time for claims (pins the
+   * page, builds the tx with the connected wallet as payer) and finalizes
+   * the signed off-chain path for page updates (pins the page, the owner
+   * signs a free message, no tx) — and then submits it.
    */
   action: PendingAction;
   /**
@@ -68,7 +70,7 @@ type CardState =
   | { kind: "working"; phase: PreparedTxPhase }
   | { kind: "needs-pairing" }
   | { kind: "stale" }
-  | { kind: "done"; txId: string; confirmed: boolean }
+  | { kind: "done"; txId: string; confirmed: boolean; signed?: boolean; username?: string }
   | { kind: "error"; message: string };
 
 const PHASE_COPY: Record<PreparedTxPhase, string> = {
@@ -110,7 +112,13 @@ export default function BuddyActionCard({
     setState({ kind: "working", phase: "checking" });
     try {
       const result = await onApprove(action);
-      setState({ kind: "done", txId: result.txId, confirmed: result.confirmed });
+      setState({
+        kind: "done",
+        txId: result.txId,
+        confirmed: result.confirmed,
+        signed: result.signed,
+        username: result.username ?? action.pageUpdate?.spec.username,
+      });
       onSettled?.(result);
     } catch (e) {
       if (e instanceof NoWalletPairingError) {
@@ -214,7 +222,24 @@ export default function BuddyActionCard({
         </>
       )}
 
-      {state.kind === "done" && state.confirmed && (
+      {state.kind === "done" && state.confirmed && state.signed && (
+        <div style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 700 }}>✅ Approved — updated free, no gas</div>
+          <div style={{ marginTop: 4, opacity: 0.85 }}>
+            You signed a message, not a transaction — nothing was spent.
+          </div>
+          {state.username && (
+            <a
+              href={`/${state.username}`}
+              style={{ color: "#b45cf0", fontWeight: 700, display: "inline-block", marginTop: 6 }}
+            >
+              View the updated page →
+            </a>
+          )}
+        </div>
+      )}
+
+      {state.kind === "done" && state.confirmed && !state.signed && (
         <div style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.6 }}>
           <div style={{ fontWeight: 700 }}>✅ Approved &amp; confirmed on Hedera</div>
           <div style={{ fontFamily: "monospace", fontSize: 12, marginTop: 6, wordBreak: "break-all", opacity: 0.85 }}>
@@ -234,18 +259,33 @@ export default function BuddyActionCard({
       {state.kind === "done" && !state.confirmed && (
         <>
           <div style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.6 }}>
-            <div style={{ fontWeight: 700 }}>⚠️ Submitted, but not confirmed yet</div>
-            <div style={{ marginTop: 4, opacity: 0.85 }}>
-              Check HashScan before retrying — the transaction may still land.
+            <div style={{ fontWeight: 700 }}>
+              {state.signed ? "⚠️ Signed, but not confirmed yet" : "⚠️ Submitted, but not confirmed yet"}
             </div>
-            <a
-              href={hashscanTxUrl(state.txId)}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "#b45cf0", fontWeight: 700 }}
-            >
-              Check on HashScan →
-            </a>
+            <div style={{ marginTop: 4, opacity: 0.85 }}>
+              {state.signed
+                ? "Check the page before retrying — the update may still land."
+                : "Check HashScan before retrying — the transaction may still land."}
+            </div>
+            {state.signed && state.username ? (
+              <a
+                href={`/${state.username}`}
+                style={{ color: "#b45cf0", fontWeight: 700, display: "inline-block", marginTop: 6 }}
+              >
+                Check the page →
+              </a>
+            ) : (
+              !state.signed && (
+                <a
+                  href={hashscanTxUrl(state.txId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: "#b45cf0", fontWeight: 700 }}
+                >
+                  Check on HashScan →
+                </a>
+              )
+            )}
           </div>
           <button
             type="button"

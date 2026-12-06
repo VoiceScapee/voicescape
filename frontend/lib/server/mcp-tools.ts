@@ -1511,7 +1511,7 @@ export async function prepareAgentClaim(
  * verifies the token's human owns the page on-chain, and the proposal
  * lands in the human's approval inbox as a one-tap card. Nothing is
  * pinned and no transaction is built until the human taps Approve —
- * then their wallet signs updatePage once.
+ * then their wallet signs a free update MESSAGE once (no gas, no tx).
  *
  * Pure preparation — no keys, no signing, no submission, no spending.
  * The human's single signature is the only thing that can execute it.
@@ -1676,7 +1676,7 @@ export async function proposePageUpdate(
       next:
         `Share this approval link with your human in YOUR OWN chat: ${getRequestContext().origin.replace(/\/$/, "")}/p/${action.id} — ` +
         `they open it, review "${changeSummary.slice(0, 120)}", tap Approve, and sign ONCE in their wallet ` +
-        `(a few cents of HBAR network gas). Nothing is pinned and no transaction is built until they tap. ` +
+        `(a free message signature — no gas, no transaction). Nothing is pinned and nothing is built until they tap. ` +
         `The proposal is also in their Buddy chat approval inbox as a card. ` +
         `Untapped proposals expire after 24h. Do not resubmit the same proposal — if the inbox is full ` +
         `(3 max), ask the human to clear it first.`,
