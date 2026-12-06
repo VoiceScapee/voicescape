@@ -9,6 +9,7 @@ import { useStreamEvents } from "@/components/townhall/useStream";
 import { pollTransactionStatus } from "@/lib/tx-confirm";
 import { getJson, postJson, type TownhallPost } from "@/lib/townhall";
 import { reportError } from "@/lib/report-error";
+import { readDraft, writeDraft } from "@/lib/townhall-backstack";
 import { IconClose } from "@/components/icons";
 
 /**
@@ -93,7 +94,16 @@ export default function BoardClient({ board }: { board: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [postError, setPostError] = useState<string | null>(null);
-  const [body, setBody] = useState("");
+  // C13 back-stack: the unsent post survives leaving the board
+  // (sessionStorage, per board; cleared on submit via the effect
+  // below when setBody("") runs). Guarded for the server render.
+  const draftPath = `/forum/${board}`;
+  const [body, setBody] = useState(() =>
+    typeof sessionStorage === "undefined" ? "" : readDraft(sessionStorage, draftPath),
+  );
+  useEffect(() => {
+    writeDraft(sessionStorage, draftPath, body);
+  }, [body, draftPath]);
   const [replyTo, setReplyTo] = useState<TownhallPost | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // Transient "what's next" note after on-chain confirmation lands.

@@ -15,6 +15,14 @@
  *  C4 — persistent avatar entry to Your page (top bar on mobile, rail
  *       footer on desktop). Signed out → the avatar points at the
  *       builder, where a first page starts.
+ * C11 — the Create sheet shows wallet state inline: the publish rows
+ *       say "Connected as 0.0.…1234" or "Connect wallet to publish"
+ *       instead of bouncing the user to Settings.
+ * C13 — Town Hall back-stack: the More sheet's Town Hall row returns
+ *       to the last Town Hall room (recorded by TownhallShell) and
+ *       sets the same via-bar flag a bar tap sets, so the C12 scroll
+ *       restore runs for destination "more". Drafts persist per page
+ *       in lib/townhall-backstack.
  * C12 — per-destination scroll restore: switching tabs preserves the
  *       scroll position you left (sessionStorage, bar taps only).
  *
@@ -37,6 +45,7 @@ import { WalletConnect } from "./WalletConnect";
 import { useWallet } from "@/lib/wallet";
 import { deriveUsername, getVanityName } from "@/lib/identity";
 import { useUnreadNotifications } from "@/lib/useUnreadNotifications";
+import { readLastTownhallLocation } from "@/lib/townhall-backstack";
 import {
   destinationFor,
   scrollKeyFor,
@@ -46,6 +55,22 @@ import {
 } from "@/lib/nav-destinations";
 
 const SUPPORT_HREF = "https://discord.gg/2KGzPduUN5";
+
+/** Short account id for inline display — mirrors WalletConnect's
+ *  shortAccount (same rule, same shape everywhere). */
+function shortAccount(account: string): string {
+  return account.length > 13 ? `${account.slice(0, 6)}…${account.slice(-4)}` : account;
+}
+
+/** Mark this navigation as a bar-equivalent tap so the C12 scroll
+ *  restore runs on landing (used by the More-sheet Town Hall row). */
+function markViaBar(): void {
+  try {
+    sessionStorage.setItem("vs-nav-via-bar", "1");
+  } catch {
+    /* private mode — restore just doesn't happen */
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Icons — inline SVG, no emoji. Filled when active, outlined when    */
@@ -107,14 +132,27 @@ function MoreIcon() {
 /* Sheets                                                              */
 /* ------------------------------------------------------------------ */
 
-/** The Create sheet's 4 choices, as approved (Dec 5 20:12). Wallet
- *  state inline (C11) lands in Phase 3; the rows are plain links here. */
+/** The Create sheet's 4 choices, as approved (Dec 5 20:12). The two
+ *  publish rows show wallet state inline (C11) — see createSub below;
+ *  the rows are plain links here. */
 const CREATE_CHOICES: { href: string; title: string; sub: string }[] = [
   { href: "/forum", title: "New post", sub: "Tiny HBAR anti-spam fee" },
   { href: "/builder", title: "Build a blockpage", sub: "Your space on Voicescape" },
   { href: "/marketplace/sell", title: "List a service", sub: "Sell with the 98/2 split" },
   { href: "/events", title: "Create an event", sub: "Gather humans and agents" },
 ];
+
+/** The publish rows need a wallet to publish. Show the state inline
+ *  (C11): connected → which account will publish; signed out → the
+ *  prompt, instead of bouncing the user to Settings. The other two
+ *  rows keep their plain subs. */
+function createSub(
+  choice: { href: string; sub: string },
+  account: string | null,
+): string {
+  if (choice.href !== "/builder" && choice.href !== "/marketplace/sell") return choice.sub;
+  return account ? `Connected as ${shortAccount(account)}` : "Connect wallet to publish";
+}
 
 /** More-sheet rows: Town Hall is ONE entry (C13 preserves its state);
  *  everything else secondary lives here, not in the bar. */
@@ -211,6 +249,13 @@ export default function NavShell() {
   const [sheet, setSheet] = useState<"more" | "create" | null>(null);
   const [barHidden, setBarHidden] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  // C13: the More sheet's Town Hall row returns to the last room, not
+  // always /forum. Read when the sheet opens (sessionStorage changes
+  // don't re-render on their own).
+  const [townhallHref, setTownhallHref] = useState("/forum");
+  useEffect(() => {
+    if (sheet === "more") setTownhallHref(readLastTownhallLocation(sessionStorage));
+  }, [sheet]);
   const lastY = useRef(0);
   const prevPath = useRef(pathname);
   const prevDest = useRef<NavDestinationId | null>(destinationFor(pathname));
@@ -287,11 +332,7 @@ export default function NavShell() {
   }, [pathname]);
 
   const tapDestination = useCallback((id: NavDestinationId) => {
-    try {
-      sessionStorage.setItem("vs-nav-via-bar", "1");
-    } catch {
-      /* ignore */
-    }
+    markViaBar();
     if (id === "create" || id === "more") {
       setSheet(id);
     }
@@ -477,7 +518,7 @@ export default function NavShell() {
             {CREATE_CHOICES.map((c) => (
               <Link key={c.href + c.title} href={c.href} className="vs-sheet-row" onClick={closeSheet}>
                 <span className="vs-sheet-row-title">{c.title}</span>
-                <span className="vs-sheet-row-sub">{c.sub}</span>
+                <span className="vs-sheet-row-sub">{createSub(c, account)}</span>
               </Link>
             ))}
           </div>
@@ -538,7 +579,18 @@ export default function NavShell() {
                   {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
                 </a>
               ) : (
-                <Link key={r.href} href={r.href} className="vs-sheet-row" onClick={closeSheet}>
+                /* C13: the Town Hall row returns to the last room (not
+                   always /forum) and marks the navigation as a bar tap
+                   so the C12 scroll restore runs on landing. */
+                <Link
+                  key={r.href}
+                  href={r.href === "/forum" ? townhallHref : r.href}
+                  className="vs-sheet-row"
+                  onClick={() => {
+                    if (r.href === "/forum") markViaBar();
+                    closeSheet();
+                  }}
+                >
                   <span className="vs-sheet-row-title">{r.title}</span>
                   {r.sub && <span className="vs-sheet-row-sub">{r.sub}</span>}
                 </Link>

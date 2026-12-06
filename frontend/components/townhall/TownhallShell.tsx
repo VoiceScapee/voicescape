@@ -11,6 +11,7 @@ import { useWriteGate } from "./useTownhall";
 import RestrictionBanner from "./RestrictionBanner";
 import ActivityTicker from "./ActivityTicker";
 import { getAuthHeaders } from "@/lib/auth-client";
+import { recordTownhallLocation } from "@/lib/townhall-backstack";
 
 const NAV: { href: string; label: string }[] = [
   { href: "/forum", label: "Forum" },
@@ -87,6 +88,11 @@ function IdentityBar() {
 
 export default function TownhallShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  // C13 back-stack: remember the last Town Hall room so the More
+  // sheet's Town Hall row returns here instead of always /forum.
+  useEffect(() => {
+    if (pathname) recordTownhallLocation(sessionStorage, pathname);
+  }, [pathname]);
   return (
     <div className="th-shell">
       {/* Nav simplification (Dec 5 2026): the global NavShell (root

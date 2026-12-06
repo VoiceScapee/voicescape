@@ -11,6 +11,7 @@ import { pollTransactionStatus } from "@/lib/tx-confirm";
 import { recordConversionEvent } from "@/lib/metrics";
 import { useSession } from "@/lib/session";
 import { postJson, getJson, timeAgo, type ChatMessage } from "@/lib/townhall";
+import { readDraft, writeDraft } from "@/lib/townhall-backstack";
 
 /** Reserved room id — entering/posting requires the Builder badge. */
 const BUILDERS_ROOM_ID = "builders";
@@ -36,7 +37,17 @@ export default function ChatRoomClient({ room }: { room: string }) {
   const isBuildersRoom = room === BUILDERS_ROOM_ID;
   const hcs = useHcsSubmit();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [body, setBody] = useState("");
+  // C13 back-stack: the unsent message survives leaving the room
+  // (sessionStorage, per room; cleared on send). The lazy init reads
+  // it back on mount — guarded for the server render, where there is
+  // no sessionStorage.
+  const draftPath = `/chat/${room}`;
+  const [body, setBody] = useState(() =>
+    typeof sessionStorage === "undefined" ? "" : readDraft(sessionStorage, draftPath),
+  );
+  useEffect(() => {
+    writeDraft(sessionStorage, draftPath, body);
+  }, [body, draftPath]);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [builderBadge, setBuilderBadge] = useState<BuilderProgress | null>(null);
   const seenRef = useRef<Set<number>>(new Set());
