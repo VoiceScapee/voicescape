@@ -32,6 +32,25 @@ const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
  */
 const GATHER_TIMEOUT_MS = 10_000;
 
+/**
+ * Normalize a registration timestamp for the client. The Registry scan
+ * returns a Hedera consensus timestamp ("1789155251.346772104", seconds
+ * with a fractional part); the client needs ISO. An already-ISO value
+ * passes through unchanged.
+ */
+export function toIsoRegisteredAt(registeredAt: string | null): string | null {
+  if (!registeredAt) return null;
+  if (/^\d+(\.\d+)?$/.test(registeredAt.trim())) {
+    const secs = Number(registeredAt.split(".")[0]);
+    if (Number.isFinite(secs) && secs > 0) {
+      return new Date(secs * 1000).toISOString();
+    }
+    return null;
+  }
+  const d = new Date(registeredAt);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
     p,
@@ -89,7 +108,7 @@ export async function GET(
       "trust score",
     );
 
-    return NextResponse.json({ username, registeredAt, ...score });
+    return NextResponse.json({ username, registeredAt: toIsoRegisteredAt(registeredAt), ...score });
   } catch {
     // A failed gather is "couldn't check", never a fabricated score.
     return NextResponse.json({
