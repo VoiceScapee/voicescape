@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import {
   decidePairingChannel,
   detectHashPackInAppBrowser,
@@ -10,12 +11,15 @@ import {
   isPairingCancelled,
   isPairingFresh,
   isValidPairingUri,
+  isValidWalletConnectProjectId,
   PairingCancelledError,
   sessionTopic,
   shouldSuggestWalletInstall,
   SingleFlight,
   __setPairedAtMsForTests,
 } from "./wallet";
+
+const walletLibSrc = readFileSync(new URL("./wallet.tsx", import.meta.url), "utf8");
 
 describe("detectInjectedHederaWallet", () => {
   it("detects the HashPack extension injection", () => {
@@ -465,5 +469,55 @@ describe("isPairingFresh — fresh-pairing probe skip", () => {
     expect(isPairingFresh(120_000)).toBe(true);
     __setPairedAtMsForTests(null);
     expect(isPairingFresh(120_000)).toBe(false);
+  });
+});
+
+describe("isValidWalletConnectProjectId — Reown project ID shape", () => {
+  it("accepts a 32-hex project ID (lower, upper, mixed)", () => {
+    expect(isValidWalletConnectProjectId("abcdef0123456789abcdef0123456789")).toBe(true);
+    expect(isValidWalletConnectProjectId("ABCDEF0123456789ABCDEF0123456789")).toBe(true);
+    expect(isValidWalletConnectProjectId("AbCdEf0123456789aBcDeF0123456789")).toBe(true);
+  });
+
+  it("rejects empty, short, long, non-hex and non-string values", () => {
+    expect(isValidWalletConnectProjectId("")).toBe(false);
+    expect(isValidWalletConnectProjectId("abcdef0123456789abcdef012345678")).toBe(false); // 31
+    expect(isValidWalletConnectProjectId("abcdef0123456789abcdef01234567890")).toBe(false); // 33
+    expect(isValidWalletConnectProjectId("abcdef0123456789abcdef012345678g")).toBe(false); // non-hex
+    expect(isValidWalletConnectProjectId("abcdef01-2345-6789-abcd-ef0123456789")).toBe(false); // dashes
+    expect(isValidWalletConnectProjectId(" abcdef0123456789abcdef0123456789")).toBe(false); // space
+    expect(isValidWalletConnectProjectId(null)).toBe(false);
+    expect(isValidWalletConnectProjectId(undefined)).toBe(false);
+  });
+});
+
+describe("pairing-failure copy — never suggests the wallet's built-in browser (Dec 6 2026)", () => {
+  it("relay-rejection copy names the relay/rate-limit and tells the user to retry, with no wallet-browser detour", () => {
+    expect(walletLibSrc).toContain(
+      "The WalletConnect relay rejected the pairing request — usually a brief relay or network hiccup",
+    );
+    expect(walletLibSrc).not.toContain(
+      "or open this page in your wallet's built-in browser instead.",
+    );
+  });
+
+  it("pairing-URI safety-check copy no longer suggests the wallet browser", () => {
+    expect(walletLibSrc).toContain(
+      "The wallet pairing code failed a safety check. Please try again.",
+    );
+    expect(walletLibSrc).not.toContain(
+      "Please try again, or open this page in your wallet's built-in browser.",
+    );
+  });
+
+  it("generic pairing-failure copy no longer suggests the wallet browser", () => {
+    expect(walletLibSrc).not.toContain(
+      "Try the WalletConnect option instead, or open this page in your wallet's built-in browser.",
+    );
+  });
+
+  it("a rejected pairing publish is retried once before surfacing the error", () => {
+    expect(walletLibSrc).toContain("setTimeout(r, PAIRING_PUBLISH_RETRY_DELAY_MS)");
+    expect(walletLibSrc).toContain("attemptPairing");
   });
 });

@@ -603,11 +603,22 @@ export function onPairingLost(cb: () => void): () => void {
   };
 }
 
+/**
+ * A Reown/WalletConnect Cloud project ID is 32 hex characters. Validate
+ * the shape (not the value — only Reown can say whether the project
+ * exists or is rate-limited) so a misconfigured build fails fast with a
+ * clear config error instead of a cryptic relay rejection at pairing
+ * time. Pure, unit-tested.
+ */
+export function isValidWalletConnectProjectId(pid: string | null | undefined): pid is string {
+  return typeof pid === "string" && /^[0-9a-fA-F]{32}$/.test(pid);
+}
+
 function getPairingProjectId(): string {
   const pid = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
-  if (!pid) {
+  if (!isValidWalletConnectProjectId(pid)) {
     throw new Error(
-      "NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is not set. Create a free project at https://cloud.reown.com and add the id to your .env to enable Hedera wallet pairing.",
+      "NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is not set or is not a valid Reown project ID (32 hex characters). Create a free project at https://cloud.reown.com and add the id to your .env to enable Hedera wallet pairing.",
     );
   }
   return pid;
@@ -1148,6 +1159,13 @@ export const MODAL_PAIRING_TIMEOUT_MS = 120_000;
 export const DEEP_LINK_PAIRING_TIMEOUT_MS = 90_000;
 
 /**
+ * Pause before the single retry of a rejected pairing publish (see
+ * connectHederaWallet). Long enough for a transient relay/network
+ * hiccup to clear, short enough that the tap doesn't feel dead.
+ */
+const PAIRING_PUBLISH_RETRY_DELAY_MS = 3_000;
+
+/**
  * Validates a WalletConnect v2 pairing URI.
  *
  * Defense-in-depth: the @walletconnect libraries always generate
@@ -1190,8 +1208,7 @@ async function openDeepLinkPairing(
       connector.connect((uri: string) => {
         if (!isValidPairingUri(uri)) {
           throw new Error(
-            "The wallet pairing code failed a safety check. " +
-              "Please try again, or open this page in your wallet's built-in browser.",
+            "The wallet pairing code failed a safety check. Please try again.",
           );
         }
         // Hand the full URI to the OS — it opens the wallet app with the
@@ -1249,8 +1266,7 @@ async function openPairingModal(
   modal.openModal = ((opts: { uri: string }) => {
     if (!isValidPairingUri(opts.uri)) {
       throw new Error(
-        "The wallet pairing code failed a safety check. " +
-          "Please try again, or open this page in your wallet's built-in browser.",
+        "The wallet pairing code failed a safety check. Please try again.",
       );
     }
     return origOpenModal(opts);
@@ -1308,6 +1324,33 @@ export function decidePairingChannel(opts: {
  */
 export const IN_APP_MODAL_BLOCKED_COPY =
   "You're already inside a wallet's built-in browser, so the pairing screen can't open here. Close this page and reopen it from the wallet's dApp browser (the globe icon), then connect again.";
+
+/**
+ * Map a pairing-attempt failure to the error the user sees.
+ *
+ * "Failed to publish custom payload" is a WalletConnect relay rejection —
+ * usually a transient relay/network hiccup or a rate-limited project ID
+ * (Dec 6 2026: the production project ID was verified present,
+ * well-formed and unchanged since Sep 10, and the relay reported no
+ * incident — the publish itself was the failure). Surface that
+ * specifically instead of the generic fallback. Neither message suggests
+ * the wallet's built-in browser: our X-Frame-Options/CSP headers block
+ * the dapp there, so that advice is a dead end.
+ */
+function mapPairingError(modalErr: unknown): Error {
+  // walletRejectionMessage (not String()): the SignClient can reject
+  // with a plain {code, message} object — String(obj) would render as
+  // "[object Object]" in the UI.
+  const msg = walletRejectionMessage(modalErr);
+  if (/failed to publish/i.test(msg)) {
+    return new Error(
+      "The WalletConnect relay rejected the pairing request — usually a brief relay or network hiccup, or the app's WalletConnect project is rate-limited. Please wait a minute and try again.",
+    );
+  }
+  return new Error(
+    `Could not open the wallet pairing screen (${msg}). Please try again in a minute.`,
+  );
+}
 
 /**
  * Pair a Hedera wallet through DAppConnector (@hashgraph/hedera-wallet-connect).
@@ -1485,30 +1528,32 @@ async function connectHederaWallet(chain: ChainConfig): Promise<string> {
   // Desktop keeps the QR modal. Falls back to the modal automatically if
   // the deep link doesn't produce an approval in time.
   const useDeepLinkFirst = isMobileUserAgent();
+  const attemptPairing = () =>
+    useDeepLinkFirst ? openDeepLinkPairing(connector) : openPairingModal(connector);
   let session;
   try {
-    session = useDeepLinkFirst
-      ? await openDeepLinkPairing(connector)
-      : await openPairingModal(connector);
-  } catch (modalErr) {
+    session = await attemptPairing();
+  } catch (firstErr) {
     // A dismissed modal is a deliberate cancel, not a failure — propagate
     // it untouched so connect() can reset quietly (no error banner).
-    if (isPairingCancelled(modalErr)) throw modalErr;
-    // walletRejectionMessage (not String()): the SignClient can reject
-    // with a plain {code, message} object — String(obj) would render as
-    // "[object Object]" in the UI.
-    const msg = walletRejectionMessage(modalErr);
-    // "Failed to publish custom payload" is a WalletConnect relay rejection —
-    // usually an invalid/rate-limited project ID or relay outage. Surface that
-    // specifically instead of the generic fallback advice.
-    if (/failed to publish/i.test(msg)) {
-      throw new Error(
-        "The WalletConnect relay rejected the pairing request. This usually means the app's WalletConnect project ID is invalid or rate-limited. Please try again in a minute, or open this page in your wallet's built-in browser instead.",
-      );
+    if (isPairingCancelled(firstErr)) throw firstErr;
+    // The WalletConnect relay can reject a single pairing publish
+    // transiently — slow mobile network, brief relay hiccup (Dec 6 2026:
+    // one rejected publish on a phone that had paired fine 2.5h earlier,
+    // relay status green, project ID unchanged and well-formed). Retry
+    // the publish ONCE after a short pause instead of failing the tap
+    // outright. Anything that isn't a publish failure is mapped as-is.
+    if (/failed to publish/i.test(walletRejectionMessage(firstErr))) {
+      await new Promise((r) => setTimeout(r, PAIRING_PUBLISH_RETRY_DELAY_MS));
+      try {
+        session = await attemptPairing();
+      } catch (retryErr) {
+        if (isPairingCancelled(retryErr)) throw retryErr;
+        throw mapPairingError(retryErr);
+      }
+    } else {
+      throw mapPairingError(firstErr);
     }
-    throw new Error(
-      `Could not open the wallet pairing screen (${msg}). Try the WalletConnect option instead, or open this page in your wallet's built-in browser.`,
-    );
   }
 
   const accountId = accountIdFromSession(session, networkFromChainKey(chain.key));
