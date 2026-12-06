@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.mocked(scanRegisteredUsernames).mockResolvedValue([
     { username: USERNAME, registeredAt: REGISTERED_AT },
   ]);
-  vi.mocked(getReviewSummary).mockResolvedValue({ count: 0, avg: null });
+  vi.mocked(getReviewSummary).mockResolvedValue(null);
   vi.mocked(getTopicId).mockReturnValue("0.0.10977494");
   const queryAll = vi.fn().mockResolvedValue([]);
   vi.mocked(defaultHcsPort).mockReturnValue({ queryAll } as unknown as ReturnType<
@@ -102,7 +102,7 @@ describe("GET /api/pages/:username/trust", () => {
   });
 
   it("counts zero votes when the votes topic is unconfigured", async () => {
-    vi.mocked(getTopicId).mockReturnValue(undefined);
+    vi.mocked(getTopicId).mockReturnValue(null);
     const res = await call(USERNAME);
     expect(res.status).toBe(200);
     expect(vi.mocked(aggregateRepVotes)).not.toHaveBeenCalled();
