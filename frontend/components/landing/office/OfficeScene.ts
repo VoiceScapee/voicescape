@@ -17,7 +17,7 @@
  * is animation; the DATA is live.
  */
 import Phaser from "phaser";
-import { OFFICE_AGENTS, OFFICE_ROOMS, type OfficeAgent } from "./office-data";
+import { OFFICE_AGENTS, OFFICE_ROOMS, plateTextColorFor, type OfficeAgent } from "./office-data";
 import { isSeasonActive } from "@/lib/season";
 
 interface AgentSprite {
@@ -120,13 +120,18 @@ export class OfficeScene extends Phaser.Scene {
     for (const room of OFFICE_ROOMS) {
       const p = ROOM_POS[room.id];
       this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, ROOM_TINT[room.id]).setStrokeStyle(2, 0x8d6e63);
+      // Room label, top-left. It used to sit at the room bottom
+      // (y + ROOM_H - 22) — exactly the band the name plates occupy
+      // (home.y + 74) — so "CEO CABIN · PLANNING / REVIEW" printed
+      // straight through Brandon's and Buddy's plates (Dec 6 phone
+      // shot). Top-left is clear of plates, bubbles and desks.
       this.add
-        .text(p.x + ROOM_W / 2, p.y + ROOM_H - 22, room.label, {
+        .text(p.x + 12, p.y + 14, room.label, {
           fontFamily: "monospace",
-          fontSize: "16px",
+          fontSize: "13px",
           color: "#5d4037",
         })
-        .setOrigin(0.5, 0.5);
+        .setOrigin(0, 0.5);
     }
     // Bookshelf wall along the bottom — 28 books, one per finished task.
     this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
@@ -202,27 +207,32 @@ export class OfficeScene extends Phaser.Scene {
         // Dino spikes.
         c.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
       }
-      // Name plate below the desk.
+      // Name plate below the desk. Text color is picked by luminance
+      // (plateTextColorFor): white on the light agent colors is
+      // 2.1–2.8:1 and unreadable; black is 6.7–8.8:1.
       const plate = this.add
         .text(0, 74, agent.name, {
           fontFamily: "monospace",
           fontSize: "15px",
-          color: "#ffffff",
+          color: plateTextColorFor(agent.color),
           backgroundColor: agent.color,
           padding: { x: 8, y: 4 },
         })
         .setOrigin(0.5, 0.5);
       c.add(plate);
-      // Speech bubble above.
+      // Speech bubble above. Wrap is 210px so the longest bubble
+      // ("Watching the Dec 9 deadline") breaks cleanly on two lines
+      // instead of squeezing at the edge; it sits a touch higher
+      // (-100) to clear hair and dino spikes.
       const bubble = this.add
-        .text(0, -96, agent.bubble, {
+        .text(0, -100, agent.bubble, {
           fontFamily: "monospace",
           fontSize: "14px",
           color: "#111111",
           backgroundColor: "#ffffff",
-          padding: { x: 8, y: 6 },
+          padding: { x: 10, y: 6 },
           align: "center",
-          wordWrap: { width: 170 },
+          wordWrap: { width: 210 },
         })
         .setOrigin(0.5, 0.5);
       c.add(bubble);
@@ -396,7 +406,9 @@ export class OfficeScene extends Phaser.Scene {
         const s = this.sprites[Math.floor(Math.random() * this.sprites.length)];
         if (!s || s.walking) return;
         const tx = s.home.x + (Math.random() * 140 - 70);
-        const ty = s.home.y + (Math.random() * 80 - 40);
+        // Wander up at most 20px: higher and a bubble (top = y - 130)
+        // would cross the room label that now sits at the room top.
+        const ty = s.home.y + (Math.random() * 60 - 20);
         this.walkTo(s, tx, ty, () => {
           this.time.delayedCall(5000, () => {
             if (!s.walking) this.walkTo(s, s.home.x, s.home.y);

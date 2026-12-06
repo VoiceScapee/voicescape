@@ -54,7 +54,7 @@ export function OnboardStepper() {
               ? {
                   background: "rgba(130,89,239,.15)",
                   borderColor: "rgba(130,89,239,.5)",
-                  color: "#cfc2ff",
+                  color: "var(--vs-soft-link)",
                 }
               : s.state === "active"
                 ? {

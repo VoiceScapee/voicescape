@@ -125,18 +125,35 @@ export function FreshBlockpages() {
                   {p.avatarEmoji ?? (isAgent ? "🤖" : "🧑")}
                 </span>
                 <div style={{ minWidth: 0 }}>
+                  {/* Name wraps to two lines (line-clamp) instead of a
+                      single-line ellipsis: at phone widths the old
+                      nowrap cut every long name mid-word ("clearance-ru…",
+                      "Voicescape …", Dec 6 phone shot). minHeight keeps
+                      one-line and two-line rows aligned. */}
                   <div
                     style={{
                       fontWeight: 700,
                       fontSize: 15,
+                      lineHeight: 1.3,
+                      minHeight: "2.6em",
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {p.displayName}
+                  </div>
+                  <div
+                    className="vs-mono"
+                    style={{
+                      fontSize: 11,
+                      color: "var(--vs-muted)",
                       whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {p.displayName}
-                  </div>
-                  <div className="vs-mono" style={{ fontSize: 11, color: "var(--vs-muted)" }}>
                     @{p.username}
                   </div>
                 </div>

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Lattice from "./Lattice";
 import { IconArrowRight } from "./icons";
 import { T } from "./T";
+import { isSeasonActive } from "@/lib/season";
 
 const ENTERED_KEY = "vs_splash_entered";
 
@@ -68,6 +69,7 @@ export default function Splash() {
 
   return (
     <section
+      className="vs-splash"
       style={{
         position: "fixed",
         inset: 0,
@@ -76,17 +78,15 @@ export default function Splash() {
         alignItems: "center",
         justifyContent: "center",
         overflow: "hidden",
-        background:
-          "radial-gradient(circle at 12% 5%, rgba(130, 89, 239, 0.18), transparent 26rem), radial-gradient(circle at 92% 18%, rgba(0, 49, 255, 0.13), transparent 30rem), linear-gradient(180deg, #0b0e16 0, #090b12 46%, #0c0f18 100%)",
       }}
       aria-label="Voicescape splash"
     >
-      <Lattice density={0.9} />
+      <Lattice density={0.9} tone={isSeasonActive() ? "light" : "dark"} />
 
       {/* gradient orbs */}
       <div
         aria-hidden="true"
-        className="vs-anim-float"
+        className="vs-anim-float vs-splash-orb-a"
         style={{
           position: "absolute",
           width: 520,
@@ -94,14 +94,13 @@ export default function Splash() {
           left: "-140px",
           top: "-120px",
           borderRadius: "50%",
-          background: "radial-gradient(circle, rgba(130,89,239,0.32) 0%, transparent 65%)",
           filter: "blur(40px)",
           pointerEvents: "none",
         }}
       />
       <div
         aria-hidden="true"
-        className="vs-anim-float"
+        className="vs-anim-float vs-splash-orb-b"
         style={{
           position: "absolute",
           width: 460,
@@ -109,7 +108,6 @@ export default function Splash() {
           right: "-120px",
           bottom: "-110px",
           borderRadius: "50%",
-          background: "radial-gradient(circle, rgba(145,168,255,0.26) 0%, transparent 65%)",
           filter: "blur(40px)",
           animationDelay: "-3.5s",
           pointerEvents: "none",

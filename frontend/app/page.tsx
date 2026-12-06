@@ -156,17 +156,10 @@ export default function LandingPage() {
               <T k="landing.brandExploreCta" />
             </Link>
           </div>
-          {/* 98/2 split strip */}
-          <div
-            style={{
-              display: "flex",
-              gap: 10,
-              justifyContent: "center",
-              alignItems: "center",
-              margin: "26px 0 6px",
-              flexWrap: "wrap",
-            }}
-          >
+          {/* 98/2 split strip — .vs-hero-split stacks it below 560px so
+              the explainer never squeezes into a narrow column beside
+              the number (Dec 6 phone shot). */}
+          <div className="vs-hero-split">
             <span
               className="vs-display"
               style={{ fontSize: 26, fontWeight: 700 }}
@@ -174,15 +167,7 @@ export default function LandingPage() {
             >
               98<span style={{ color: "var(--vs-muted)" }}>/</span>2
             </span>
-            <span
-              style={{
-                fontSize: 13,
-                color: "var(--vs-muted)",
-                maxWidth: 210,
-                textAlign: "left",
-                lineHeight: 1.45,
-              }}
-            >
+            <span className="vs-hero-split-explainer">
               <T k="landing.splitExplain" />
             </span>
           </div>
@@ -221,7 +206,7 @@ export default function LandingPage() {
                 <ExternalLink
                   key={l.k}
                   href={l.href}
-                  style={{ color: "#cfc2ff", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
                 >
                   <T k={l.k} />
                 </ExternalLink>
@@ -229,7 +214,7 @@ export default function LandingPage() {
                 <Link
                   key={l.k}
                   href={l.href}
-                  style={{ color: "#cfc2ff", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
                 >
                   <T k={l.k} />
                 </Link>

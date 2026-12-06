@@ -7,7 +7,26 @@ interface LatticeProps {
   style?: React.CSSProperties;
   /** Multiplier on the area-based node count (default 1). */
   density?: number;
+  /**
+   * Palette tone. "dark" is the default violet/blue lattice drawn for a
+   * dark room; "light" is the evergreen/gold lattice for a bright room
+   * (the Christmas splash). Same motion, same counts — only the ink
+   * changes, so the lattice stays legible on a cream background.
+   */
+  tone?: "dark" | "light";
 }
+
+/** Link + node inks per tone: [linkA, linkB, node0, node1, node2]. */
+const TONES: Record<"dark" | "light", { links: [string, string]; nodes: [string, string, string] }> = {
+  dark: {
+    links: ["130,89,239", "145,168,255"],
+    nodes: ["rgba(0,49,255,0.55)", "rgba(130,89,239,0.55)", "rgba(145,168,255,0.55)"],
+  },
+  light: {
+    links: ["23,114,69", "180,83,9"],
+    nodes: ["rgba(20,83,45,0.55)", "rgba(23,114,69,0.55)", "rgba(180,83,9,0.55)"],
+  },
+};
 
 interface Node {
   x: number;
@@ -17,10 +36,11 @@ interface Node {
 }
 
 /**
- * Full-bleed animated lattice: drifting nodes joined by faint violet/mint
- * lines. Device-pixel-ratio aware, cleans up on unmount, ignores pointer.
+ * Full-bleed animated lattice: drifting nodes joined by faint lines.
+ * Device-pixel-ratio aware, cleans up on unmount, ignores pointer.
+ * Violet/blue on dark, evergreen/gold on light (see `tone`).
  */
-export default function Lattice({ className, style, density = 1 }: LatticeProps) {
+export default function Lattice({ className, style, density = 1, tone = "dark" }: LatticeProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -28,6 +48,7 @@ export default function Lattice({ className, style, density = 1 }: LatticeProps)
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const palette = TONES[tone];
 
     let raf = 0;
     let nodes: Node[] = [];
@@ -78,8 +99,8 @@ export default function Lattice({ className, style, density = 1 }: LatticeProps)
             const alpha = (1 - Math.sqrt(d2) / LINK_DIST) * 0.16;
             ctx.strokeStyle =
               (i + j) % 2 === 0
-                ? `rgba(130,89,239,${alpha.toFixed(3)})`
-                : `rgba(145,168,255,${alpha.toFixed(3)})`;
+                ? `rgba(${palette.links[0]},${alpha.toFixed(3)})`
+                : `rgba(${palette.links[1]},${alpha.toFixed(3)})`;
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
@@ -92,8 +113,7 @@ export default function Lattice({ className, style, density = 1 }: LatticeProps)
       // Nodes
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
-        ctx.fillStyle =
-          i % 3 === 0 ? "rgba(0,49,255,0.55)" : i % 3 === 1 ? "rgba(130,89,239,0.55)" : "rgba(145,168,255,0.55)";
+        ctx.fillStyle = palette.nodes[i % 3];
         ctx.beginPath();
         ctx.arc(n.x, n.y, 1.6, 0, Math.PI * 2);
         ctx.fill();
@@ -110,7 +130,7 @@ export default function Lattice({ className, style, density = 1 }: LatticeProps)
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [density]);
+  }, [density, tone]);
 
   return (
     <canvas

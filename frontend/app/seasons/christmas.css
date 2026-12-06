@@ -1,10 +1,16 @@
-/* Voicescape seasonal skin: Christmas.
+/* Voicescape seasonal skin: Christmas — BRIGHT.
  *
  * Scoped under html[data-season="christmas"] — every rule here only applies
  * when the SeasonalTheme component has set the data attribute. Token
  * overrides inherit through the DOM, so shell pages re-skin automatically.
- * Design: "evergreen melting into cranberry, then into violet" — a cold
- * night, warm windows, pine and gold. No snow dump, no copy changes.
+ *
+ * Design (Brandon, Dec 6 2026: "It shouldn't feel dark — this is the best
+ * time of year"): Christmas MORNING, not Christmas night. Warm snow-cream
+ * page, deep-pine ink, cranberry ribbon, deep-gold light. The old skin
+ * ("evergreen melting into cranberry, then into violet" on pine-black) is
+ * retired — a dark page in December reads like a night the holiday never
+ * arrives in. Every text pair below is AA-checked (see christmas.test.ts);
+ * the CTA gradient stays deep so white button text holds 4.5:1.
  *
  * SOVEREIGNTY RULE (do not weaken): user blockpages render inside
  * [data-sovereign] (PageRenderer root). The guard at the bottom re-pins
@@ -20,58 +26,109 @@
  */
 
 html[data-season="christmas"] {
-  /* Seasonal token remap: evergreen primary melting into cranberry, then violet. */
-  --bg: #0a100d;
-  --bg2: #0d1512;
-  --panel: #101c15;
-  --panel2: #14231b;
-  --violet: #2fae6a;
-  --mint: #ffd166;
-  --amber: #ffca72;
-  --gradient: linear-gradient(118deg, #1e7a4e 0%, #8c2434 44%, #4f46e5 100%);
-  --vs-accent: #2fae6a;
+  /* Seasonal token remap: Christmas morning — snow cream, deep pine,
+   * cranberry ribbon, deep gold light. */
+  --bg: #fdf8ef;
+  --bg2: #f8efdb;
+  --panel: #fffdf8;
+  --panel2: #f6ead2;
+  --line: rgba(23, 48, 31, 0.16);
+  --text: #17301f;
+  --muted: #55665a;
+  --violet: #177245;
+  --mint: #92400e;
+  --amber: #b45309;
+  --blue: #1d4ed8;
+  --gradient: linear-gradient(118deg, #14532d 0%, #8c2434 44%, #92400e 100%);
+  --shadow: 0 24px 70px rgba(90, 60, 20, 0.16);
+  --vs-accent: #177245;
   --vs-accent-dim: #14532d;
-  --vs-accent-soft: rgba(47, 174, 106, 0.12);
+  --vs-accent-soft: rgba(23, 114, 69, 0.12);
+  --vs-glass: rgba(255, 253, 248, 0.72);
+  /* Soft link/label lavender is a dark-theme color: on cream it must be
+   * a deep indigo, and purchased-gold must be a deep amber. Both live
+   * here so the whole shell (and the token-swapped components) follow. */
+  --vs-soft-link: #3730a3;
+  --vs-gold-strong: #92400e;
+  /* Office status colors: the terminal chrome is light now, so the
+   * live/working/waiting greens and ambers must be deep, not neon. */
+  --vs-live-ok: #166534;
+  --vs-status-working: #0f766e;
+  --vs-status-waiting: #92400e;
 
-  /* Shared seasonal sky: starfield + warm window glow + pine dusk. */
+  /* Bright morning sky: cream gradient, warm gold horizon glow, subtle
+   * evergreen + gold sparkle (the stars are ornament light now, not
+   * night stars — white dots would vanish on cream). */
   --xmas-sky:
-    radial-gradient(circle 1.5px at 6% 9%, rgba(255, 255, 255, 0.9), transparent 70%),
-    radial-gradient(circle 1px at 18% 4%, rgba(255, 255, 255, 0.7), transparent 70%),
-    radial-gradient(circle 2px at 31% 12%, rgba(255, 255, 255, 0.85), transparent 70%),
-    radial-gradient(circle 1px at 44% 6%, rgba(255, 255, 255, 0.6), transparent 70%),
-    radial-gradient(circle 1.5px at 57% 11%, rgba(255, 255, 255, 0.8), transparent 70%),
-    radial-gradient(circle 1px at 69% 5%, rgba(255, 255, 255, 0.65), transparent 70%),
-    radial-gradient(circle 2px at 82% 10%, rgba(255, 255, 255, 0.85), transparent 70%),
-    radial-gradient(circle 1px at 93% 7%, rgba(255, 255, 255, 0.7), transparent 70%),
-    radial-gradient(circle at 12% 95%, rgba(255, 209, 102, 0.14), transparent 26rem),
-    radial-gradient(circle at 88% 92%, rgba(255, 209, 102, 0.1), transparent 30rem),
-    linear-gradient(180deg, #0d1512 0, #0a100d 46%, #0c1210 100%);
+    radial-gradient(circle 1.5px at 6% 9%, rgba(23, 114, 69, 0.5), transparent 70%),
+    radial-gradient(circle 1px at 18% 4%, rgba(180, 83, 9, 0.55), transparent 70%),
+    radial-gradient(circle 2px at 31% 12%, rgba(23, 114, 69, 0.45), transparent 70%),
+    radial-gradient(circle 1px at 44% 6%, rgba(180, 83, 9, 0.5), transparent 70%),
+    radial-gradient(circle 1.5px at 57% 11%, rgba(23, 114, 69, 0.5), transparent 70%),
+    radial-gradient(circle 1px at 69% 5%, rgba(180, 83, 9, 0.5), transparent 70%),
+    radial-gradient(circle 2px at 82% 10%, rgba(23, 114, 69, 0.45), transparent 70%),
+    radial-gradient(circle 1px at 93% 7%, rgba(180, 83, 9, 0.55), transparent 70%),
+    radial-gradient(circle at 12% 95%, rgba(217, 119, 6, 0.16), transparent 26rem),
+    radial-gradient(circle at 88% 92%, rgba(217, 119, 6, 0.1), transparent 30rem),
+    linear-gradient(180deg, #fdf8ef 0, #fbf3e3 46%, #f6ead2 100%);
 }
 
 html[data-season="christmas"] body {
-  background: #0d1512;
+  background: #fdf8ef;
 }
 
 html[data-season="christmas"] body::before {
   background: var(--xmas-sky);
 }
 
+/* The 40px grid is white lines in the default theme — invisible on
+ * cream. Re-ink it in deep pine at low opacity so the texture survives. */
+html[data-season="christmas"] body::after {
+  background-image:
+    linear-gradient(rgba(23, 48, 31, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(23, 48, 31, 0.05) 1px, transparent 1px);
+}
+
+/* Splash gate: bright morning, not a dark room. The splash background
+ * and orbs live in globals.css as .vs-splash / .vs-splash-orb-a/b with
+ * the dark values; Christmas overrides them here. */
+html[data-season="christmas"] .vs-splash {
+  background:
+    radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.14), transparent 26rem),
+    radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.14), transparent 30rem),
+    linear-gradient(180deg, #fdf8ef 0, #fbf3e3 46%, #f6ead2 100%);
+}
+html[data-season="christmas"] .vs-splash-orb-a {
+  background: radial-gradient(circle, rgba(23, 114, 69, 0.28) 0%, transparent 65%);
+}
+html[data-season="christmas"] .vs-splash-orb-b {
+  background: radial-gradient(circle, rgba(217, 119, 6, 0.26) 0%, transparent 65%);
+}
+
+/* The splash lockup is a light violet/blue gradient drawn for a dark
+ * room — on cream it washes out. Deepen it for the season (scoped to
+ * the splash image only; the brand mark itself is untouched). */
+html[data-season="christmas"] .vs-splash img {
+  filter: brightness(0.72) saturate(1.25) contrast(1.05);
+}
+
 /* Candlelight-glow pulse on primary CTAs (seasonal treatment of the
- * existing vs-anim-cta-glow idea, scoped to Christmas). */
+ * existing vs-anim-cta-glow idea, scoped to Christmas). Gold-brown
+ * shadow so the glow reads on cream. */
 html[data-season="christmas"] .vs-btn-primary {
-  box-shadow: 0 8px 28px rgba(255, 209, 102, 0.35);
+  box-shadow: 0 8px 28px rgba(180, 83, 9, 0.3);
   animation: xmasCtaGlow 3.2s ease-in-out infinite;
 }
 html[data-season="christmas"] .vs-btn-primary:hover {
-  box-shadow: 0 12px 34px rgba(255, 209, 102, 0.5);
+  box-shadow: 0 12px 34px rgba(180, 83, 9, 0.45);
 }
 @keyframes xmasCtaGlow {
   0%,
   100% {
-    box-shadow: 0 8px 28px rgba(255, 209, 102, 0.35);
+    box-shadow: 0 8px 28px rgba(180, 83, 9, 0.3);
   }
   50% {
-    box-shadow: 0 8px 38px rgba(255, 209, 102, 0.58);
+    box-shadow: 0 8px 38px rgba(180, 83, 9, 0.5);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -83,7 +140,7 @@ html[data-season="christmas"] .vs-btn-primary:hover {
 /* Active-pill ring follows the season (October left the hardcoded violet
  * ring in globals.css untouched; Christmas overrides it in its own file). */
 html[data-season="christmas"] .vs-dest.is-active .vs-dest-icon {
-  box-shadow: inset 0 0 0 1px rgba(47, 174, 106, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(23, 114, 69, 0.4);
 }
 
 /* Interactive home starfield: real-agent stars twinkle gently. Static
@@ -107,26 +164,192 @@ html[data-season="christmas"] .xmas-star {
   }
 }
 
-/* ---- Per-page motifs ------------------------------------------------ */
+/* Gentle snowfall — the 2026 signature effect (Graticle; largo.dev's
+ * 20-line baseline: transform-only, pointer-events none, reduced-motion
+ * safe). Pure CSS, zero deps: 22 deterministic flakes (Snowfall.tsx),
+ * GPU-composited translate3d, hidden unless the Christmas season is
+ * active, off entirely under prefers-reduced-motion. White flakes with
+ * a soft glow read on the cream sky as falling snow, not dirt. */
+.xmas-snow {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+}
+html[data-season="christmas"] .xmas-snow {
+  display: block;
+}
+html[data-season="christmas"] .xmas-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
+  will-change: transform;
+  animation-name: xmasSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes xmasSnowFall {
+  from {
+    transform: translate3d(0, -16px, 0);
+  }
+  to {
+    transform: translate3d(18px, 105vh, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-season="christmas"] .xmas-snow {
+    display: none;
+  }
+}
+
+/* BadgeRow chips: the pale gold (#ffe1a1) / lavender (#c6cfff) text is
+ * an inline style, pinned bit-for-bit by BadgeRow.test.tsx — it must
+ * NOT become a token (the dark theme stays exact). On cream the pale
+ * text on a light wash is unreadable, so the seasonal override deepens
+ * just the text via the chips' own data-category hook. Inline style
+ * wins over stylesheets, so this needs !important — scoped to the
+ * Christmas skin and the badge row, so it cannot leak into the default
+ * theme or sovereign pages. Both override colors are AA on cream
+ * (gold #92400e 6.56:1, indigo #3730a3 9.39:1 — see christmas.test.ts). */
+html[data-season="christmas"] .th-badge-row [data-category="purchased"] {
+  color: #92400e !important;
+}
+html[data-season="christmas"] .th-badge-row [data-category]:not([data-category="purchased"]) {
+  color: #3730a3 !important;
+}
+
+/* ---- Hardcoded dark surfaces (globals.css) that tokens don't reach ---
+ * Each override keeps the default theme untouched and only re-inks the
+ * surface for the bright season. If you add a new hardcoded dark
+ * surface to globals.css, mirror it here. */
+
+html[data-season="christmas"] .vs-card {
+  background: linear-gradient(145deg, #fffdf8, #fbf3e3);
+  box-shadow: 0 12px 32px rgba(90, 60, 20, 0.14);
+}
+html[data-season="christmas"] .vs-card-hover:hover {
+  border-color: rgba(23, 114, 69, 0.5);
+  box-shadow: 0 18px 42px rgba(90, 60, 20, 0.2);
+}
+
+html[data-season="christmas"] .vs-btn-ghost {
+  background: #fffdf8;
+}
+html[data-season="christmas"] .vs-btn-ghost:hover {
+  border-color: rgba(23, 114, 69, 0.5);
+  box-shadow: 0 0 18px rgba(23, 114, 69, 0.16);
+}
+
+html[data-season="christmas"] .vs-btn-tip {
+  background: rgba(23, 114, 69, 0.1);
+  border-color: rgba(23, 114, 69, 0.45);
+  color: #14532d;
+}
+html[data-season="christmas"] .vs-btn-tip:hover {
+  border-color: rgba(23, 114, 69, 0.8);
+  box-shadow: 0 0 18px rgba(23, 114, 69, 0.25);
+}
+
+/* Stat "LIVE" label: periwinkle on a light card is invisible. */
+html[data-season="christmas"] .vs-stat-live {
+  color: #1e40af;
+}
+
+/* Live pulse dot: violet glow becomes an evergreen glow. */
+html[data-season="christmas"] .vs-live-dot {
+  box-shadow: 0 0 0 5px rgba(23, 114, 69, 0.13),
+    0 0 24px rgba(23, 114, 69, 0.5);
+}
+
+/* Identity badges: light periwinkle/blue text on a light card fails.
+ * The agent badge (dark chip, gold text) already reads on cream and
+ * stays as-is. */
+html[data-season="christmas"] .vs-badge-human {
+  border-color: rgba(79, 70, 229, 0.45);
+  color: #3730a3;
+  background: rgba(79, 70, 229, 0.08);
+}
+html[data-season="christmas"] .vs-badge-business {
+  color: #1d4ed8;
+  border-color: rgba(29, 78, 216, 0.45);
+  background: rgba(29, 78, 216, 0.08);
+}
+
+/* Hero eyebrow chip (Dec 6 phone check): pale lavender text on a violet
+ * wash is unreadable on cream. Deep indigo text on an indigo wash —
+ * the same treatment as the human badge above, AA on cream. Narrow
+ * screens also tighten the tracking so the kicker fits on one line at
+ * 375px instead of wrapping mid-phrase. */
+html[data-season="christmas"] .vs-eyebrow {
+  color: #3730a3;
+  border-color: rgba(79, 70, 229, 0.45);
+  background: rgba(79, 70, 229, 0.08);
+  box-shadow: 0 0 28px rgba(79, 70, 229, 0.18);
+}
+@media (max-width: 560px) {
+  html[data-season="christmas"] .vs-eyebrow {
+    letter-spacing: 0.18em;
+  }
+}
+
+/* Sticky chrome: the scrolled header and the mobile bottom bar are
+ * hardcoded near-black in globals.css — re-ink them in cream. */
+html[data-season="christmas"] .vs-nav-scrolled {
+  background: rgba(253, 248, 239, 0.88);
+}
+html[data-season="christmas"] .vs-bottombar {
+  background: rgba(253, 248, 239, 0.94);
+}
+
+/* Inputs: dark field on a light page reads as a hole. */
+html[data-season="christmas"] .vs-input {
+  background: #fffdf8;
+}
+html[data-season="christmas"] .vs-input:focus {
+  box-shadow: 0 0 0 3px rgba(23, 114, 69, 0.14);
+}
+
+/* Mobile nav accordion card: near-invisible white tint on cream. */
+html[data-season="christmas"] .vs-nav-accordion {
+  background: rgba(23, 48, 31, 0.04);
+}
+
+/* One-time congrats card: a dark card whose muted text would go
+ * unreadable once --vs-muted turns pine-gray. Re-ink the whole card
+ * light; the gradient button inside follows --vs-gradient. */
+html[data-season="christmas"] .vs-congrats {
+  background: linear-gradient(150deg, #fffdf8, #f6ead2);
+  border-color: rgba(23, 114, 69, 0.5);
+  box-shadow: 0 0 44px rgba(23, 114, 69, 0.18);
+}
+html[data-season="christmas"] .vs-congrats p b {
+  color: #17301f;
+}
+
+/* ---- Per-page motifs (bright) --------------------------------------- */
 
 html[data-season="christmas"][data-season-page="home"] body::before,
 html[data-season="christmas"][data-season-page="marketplace"] body::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 100'%3E%3Cg%3E%3Cpath d='M60 96 L40 66 L52 66 L44 48 L56 48 L60 30 L64 48 L76 48 L68 66 L80 66 Z' fill='%232fae6a' opacity='0.16'/%3E%3Ccircle cx='56' cy='58' r='3' fill='%23ffd166' opacity='0.55'/%3E%3Ccircle cx='66' cy='72' r='3' fill='%23ffd166' opacity='0.45'/%3E%3Cpath d='M400 96 L384 70 L394 70 L388 56 L398 56 L400 42 L402 56 L412 56 L406 70 L416 70 Z' fill='%232fae6a' opacity='0.13'/%3E%3Ccircle cx='396' cy='64' r='3' fill='%23ffd166' opacity='0.5'/%3E%3C/g%3E%3C/svg%3E")
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 100'%3E%3Cg%3E%3Cpath d='M60 96 L40 66 L52 66 L44 48 L56 48 L60 30 L64 48 L76 48 L68 66 L80 66 Z' fill='%23177245' opacity='0.2'/%3E%3Ccircle cx='56' cy='58' r='3' fill='%23d97706' opacity='0.6'/%3E%3Ccircle cx='66' cy='72' r='3' fill='%23d97706' opacity='0.5'/%3E%3Cpath d='M400 96 L384 70 L394 70 L388 56 L398 56 L400 42 L402 56 L412 56 L406 70 L416 70 Z' fill='%23177245' opacity='0.17'/%3E%3Ccircle cx='396' cy='64' r='3' fill='%23d97706' opacity='0.55'/%3E%3C/g%3E%3C/svg%3E")
       left bottom / 460px 100px repeat-x,
     var(--xmas-sky);
 }
 
 html[data-season="christmas"][data-season-page="discover"] body::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 120'%3E%3Cg fill='%23ffd166' opacity='0.35'%3E%3Cpath d='M150 8 L160 52 L206 62 L160 72 L150 114 L140 72 L94 62 L140 52 Z'/%3E%3C/g%3E%3C/svg%3E")
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 120'%3E%3Cg fill='%23d97706' opacity='0.55'%3E%3Cpath d='M150 8 L160 52 L206 62 L160 72 L150 114 L140 72 L94 62 L140 52 Z'/%3E%3C/g%3E%3C/svg%3E")
       right 4% top 110px / 300px 120px no-repeat,
     var(--xmas-sky);
 }
 
 html[data-season="christmas"][data-season-page="townhall"] body::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 140'%3E%3Cg%3E%3Cpath d='M40 140 V70 L150 20 L260 70 V140 Z' fill='%2314231b' opacity='0.55'/%3E%3Cpath d='M40 70 L150 20 L260 70 L250 78 L150 32 L50 78 Z' fill='%23ffffff' opacity='0.5'/%3E%3Crect x='135' y='100' width='30' height='40' fill='%23ffd166' opacity='0.22'/%3E%3Ccircle cx='150' cy='120' r='6' fill='%232fae6a' opacity='0.85'/%3E%3Crect x='70' y='85' width='22' height='22' fill='%23ffd166' opacity='0.18'/%3E%3Crect x='208' y='85' width='22' height='22' fill='%23ffd166' opacity='0.18'/%3E%3C/g%3E%3C/svg%3E")
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 140'%3E%3Cg%3E%3Cpath d='M40 140 V70 L150 20 L260 70 V140 Z' fill='%2314532d' opacity='0.55'/%3E%3Cpath d='M40 70 L150 20 L260 70 L250 78 L150 32 L50 78 Z' fill='%23a4133c' opacity='0.85'/%3E%3Crect x='135' y='100' width='30' height='40' fill='%23d97706' opacity='0.5'/%3E%3Ccircle cx='150' cy='120' r='6' fill='%23177245' opacity='0.9'/%3E%3Crect x='70' y='85' width='22' height='22' fill='%23d97706' opacity='0.4'/%3E%3Crect x='208' y='85' width='22' height='22' fill='%23d97706' opacity='0.4'/%3E%3C/g%3E%3C/svg%3E")
       center bottom / 300px 140px no-repeat,
     var(--xmas-sky);
 }
@@ -135,12 +358,12 @@ html[data-season="christmas"][data-season-page="voice"] body::before {
   background:
     radial-gradient(
       ellipse 240px 130px at 50% 100%,
-      rgba(255, 209, 102, 0.22),
+      rgba(217, 119, 6, 0.25),
       transparent 70%
     ),
     radial-gradient(
       ellipse 160px 90px at 50% 100%,
-      rgba(47, 174, 106, 0.16),
+      rgba(23, 114, 69, 0.18),
       transparent 70%
     ),
     var(--xmas-sky);
@@ -150,7 +373,7 @@ html[data-season="christmas"][data-season-page="agents"] body::before {
   background:
     radial-gradient(
       circle 90px at 12% 78%,
-      rgba(255, 209, 102, 0.13),
+      rgba(217, 119, 6, 0.16),
       transparent 70%
     ),
     var(--xmas-sky);
@@ -180,6 +403,12 @@ html[data-season="christmas"] [data-sovereign] {
   --vs-accent: #8259ef;
   --vs-accent-dim: #4a3791;
   --vs-accent-soft: rgba(130, 89, 239, 0.12);
+  --vs-glass: rgba(255, 255, 255, 0.055);
+  --vs-soft-link: #cfc2ff;
+  --vs-gold-strong: #ffe1a1;
+  --vs-live-ok: #7cfc9a;
+  --vs-status-working: #14b8a6;
+  --vs-status-waiting: #f59e0b;
   /* Fixed Hedera brand tokens (sorting-colors UI): mirrored with
    * IDENTICAL values per the guard rule. They are never remapped by the
    * season — brand devices and identity palettes stay Hedera-true and

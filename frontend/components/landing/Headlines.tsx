@@ -122,7 +122,7 @@ export function Headlines() {
               style={{
                 fontSize: 10,
                 letterSpacing: "0.08em",
-                color: "#c8d1ff",
+                color: "var(--vs-soft-link)",
                 textTransform: "uppercase",
               }}
             >

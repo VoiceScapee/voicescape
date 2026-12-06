@@ -9,6 +9,7 @@ import { siteUrl } from "@/lib/seo";
 import AgentChat from "@/components/AgentChat";
 import NavShell from "@/components/NavShell";
 import SeasonalTheme from "@/components/SeasonalTheme";
+import Snowfall from "@/components/landing/Snowfall";
 import Toasts from "@/components/Toasts";
 
 /* Design-system type: Montserrat for display headings AND body/UI —
@@ -104,6 +105,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body>
         <SeasonalTheme />
+        <Snowfall />
         <RootProviders>
           {/* Nav simplification (Dec 5 2026): ONE nav component, mounted
               here — the top bar + mobile bottom bar + desktop rail + More

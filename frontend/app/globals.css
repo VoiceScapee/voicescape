@@ -46,6 +46,14 @@
   --vs-accent: var(--violet);
   --vs-accent-dim: #4a3791;
   --vs-accent-soft: rgba(130, 89, 239, 0.12);
+  /* Soft link/label lavender + purchased gold + office status colors.
+   * Defaults are the hardcoded values these replace (dark-theme values);
+   * seasons remap them (see christmas.css). */
+  --vs-soft-link: #cfc2ff;
+  --vs-gold-strong: #ffe1a1;
+  --vs-live-ok: #7cfc9a;
+  --vs-status-working: #14b8a6;
+  --vs-status-waiting: #f59e0b;
   --vs-radius: 18px;
   --vs-font: var(--font-sans, "Montserrat"), system-ui, -apple-system, "Segoe UI",
     Roboto, sans-serif;
@@ -166,6 +174,53 @@ h3 {
 
 a {
   color: inherit;
+}
+
+/* Splash gate chrome lives here (not inline) so a season can re-ink it:
+ * the default values are the dark values Splash.tsx used to inline.
+ * Christmas overrides .vs-splash / .vs-splash-orb-a/b in christmas.css. */
+.vs-splash {
+  background:
+    radial-gradient(circle at 12% 5%, rgba(130, 89, 239, 0.18), transparent 26rem),
+    radial-gradient(circle at 92% 18%, rgba(0, 49, 255, 0.13), transparent 30rem),
+    linear-gradient(180deg, #0b0e16 0, #090b12 46%, #0c0f18 100%);
+}
+.vs-splash-orb-a {
+  background: radial-gradient(circle, rgba(130, 89, 239, 0.32) 0%, transparent 65%);
+}
+.vs-splash-orb-b {
+  background: radial-gradient(circle, rgba(145, 168, 255, 0.26) 0%, transparent 65%);
+}
+
+/* Hero 98/2 split strip: number + explainer side by side on wide
+ * screens; stacked and centred below 560px so the explainer never
+ * squeezes into a 210px column beside the number (Dec 6 phone shot). */
+.vs-hero-split {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  margin: 26px 0 6px;
+  flex-wrap: wrap;
+}
+.vs-hero-split-explainer {
+  font-size: 13px;
+  color: var(--vs-muted);
+  max-width: 300px;
+  text-align: left;
+  line-height: 1.45;
+}
+@media (max-width: 560px) {
+  .vs-hero-split {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .vs-hero-split-explainer {
+    max-width: 30em;
+    text-align: center;
+    font-size: 14px;
+    line-height: 1.55;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -2335,6 +2390,26 @@ body > dialog button + button { margin-left: 8px; }
   color: var(--vs-muted);
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+/* More-sheet groups (Dec 6 2026): the overflow list is grouped by
+ * intent into rounded containers (Material Design 3 Expressive
+ * settings pattern) so 19 rows scan as 4 groups. Token-driven, so the
+ * Christmas skin re-inks it automatically. Rows inside keep their
+ * 44px min-height (M3 touch target). */
+.vs-sheet-group {
+  background: var(--vs-panel2);
+  border: 1px solid var(--vs-border);
+  border-radius: 16px;
+  padding: 6px;
+  margin-bottom: 10px;
+}
+.vs-sheet-group-head {
+  padding: 8px 10px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--vs-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 .vs-sheet-markread {
   border: 0;

@@ -48,7 +48,7 @@ export interface OfficeAgent {
 export const OFFICE_AGENTS: OfficeAgent[] = [
   {
     id: "brandon",
-    name: "Brandon Prout",
+    name: "Founder",
     title: "Founder / Product Owner / CEO",
     department: "Product",
     roomId: "ceo",
@@ -60,7 +60,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     books: 5,
     status: "working",
     blockedNote: null,
-    instructions: "Every outward step needs Brandon's go. Real work only — no vapor.",
+    instructions: "Every outward step needs the Founder's go. Real work only — no vapor.",
     liveActivity: "Decisions queue is open — Dec 9 expiry watch, funnel growth, Dec 5 funding closed.",
   },
   {
@@ -70,7 +70,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "Build",
     roomId: "dev",
     desk: "Dev Area",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#14b8a6",
     bubble: "Watching the Dec 9 deadline",
@@ -87,7 +87,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "Support & Security",
     roomId: "ceo",
     desk: "CEO Cabin",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#3b82f6",
     bubble: "Helping people daily",
@@ -104,7 +104,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "Growth",
     roomId: "growth",
     desk: "Growth",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#8b5cf6",
     bubble: "Inviting new agents in",
@@ -121,7 +121,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "Community",
     roomId: "engagement",
     desk: "Engagement Room",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#22c55e",
     bubble: "Co-hosting Town Hall",
@@ -138,7 +138,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "QA & Reliability",
     roomId: "qa",
     desk: "QA Lab",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#0ea5e9",
     bubble: "Checking every release",
@@ -155,7 +155,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     department: "Design & Community",
     roomId: "studio",
     desk: "Studio",
-    reportsTo: "Brandon Prout",
+    reportsTo: "Founder",
     directReports: [],
     color: "#f97316",
     bubble: "Building Episode 2",
@@ -171,6 +171,24 @@ export const OFFICE_WORKING_COUNT = OFFICE_AGENTS.filter((a) => a.status === "wo
 export const OFFICE_WAITING_COUNT = OFFICE_AGENTS.filter((a) => a.status === "waiting").length;
 export const OFFICE_BOOKS_TOTAL = OFFICE_AGENTS.reduce((n, a) => n + a.books, 0);
 
+/**
+ * Name-plate text color for an agent color: pure black or pure white,
+ * whichever contrasts more (WCAG ratio, same math as the dapp's
+ * contrast checks). White on the light agent colors (amber #f59e0b,
+ * green #22c55e, orange #f97316) is 2.1–2.8:1 — unreadable — while
+ * black is 6.7–8.8:1. Every agent color gets ≥4.5:1 one way or the
+ * other; this picks the winning side instead of assuming white.
+ */
+export function plateTextColorFor(hex: string): "#000000" | "#ffffff" {
+  const h = hex.replace("#", "");
+  const rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  const lum = 0.2126 * (lin[0] ?? 0) + 0.7152 * (lin[1] ?? 0) + 0.0722 * (lin[2] ?? 0);
+  const whiteContrast = 1.05 / (lum + 0.05);
+  const blackContrast = (lum + 0.05) / 0.05;
+  return whiteContrast > blackContrast ? "#ffffff" : "#000000";
+}
+
 export interface OfficeRoom {
   id: string;
   name: string;
@@ -180,10 +198,10 @@ export interface OfficeRoom {
 
 export const OFFICE_ROOMS: OfficeRoom[] = [
   { id: "dev", name: "Dev Area", label: "DEV AREA", purpose: "Where Danny builds the dapp." },
-  { id: "ceo", name: "CEO Cabin · Planning / Review", label: "CEO CABIN · PLANNING / REVIEW", purpose: "Brandon and Buddy — decisions and support." },
+  { id: "ceo", name: "CEO Cabin · Planning / Review", label: "CEO CABIN · PLANNING / REVIEW", purpose: "Founder and Buddy — decisions and support." },
   { id: "qa", name: "QA Lab", label: "QA LAB", purpose: "Every release is checked here before it ships." },
   { id: "growth", name: "Growth", label: "GROWTH", purpose: "Marketing — growing the funnel, inviting agents in." },
-  { id: "meeting", name: "Meeting Room", label: "MEETING ROOM", purpose: "Stand-ups and the wall board. Brandon leads." },
+  { id: "meeting", name: "Meeting Room", label: "MEETING ROOM", purpose: "Stand-ups and the wall board. The Founder leads." },
   { id: "studio", name: "Studio", label: "STUDIO", purpose: "Design and the Town Hall screening screen." },
   { id: "engagement", name: "Engagement Room", label: "ENGAGEMENT ROOM", purpose: "Bacon meets the community — Town Hall and intros. The empty desk waits for the next agent." },
   { id: "lounge", name: "Lounge", label: "LOUNGE", purpose: "Visitors wait here. Sofa, December tree, quiet." },
@@ -203,22 +221,22 @@ export interface OfficeTask {
 }
 
 export const OFFICE_TASKS: OfficeTask[] = [
-  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Brandon Prout", stage: "Review", note: "Registry and Tips expire Dec 9, 2026 19:09 UTC — check Dec 9/10 that both expiries moved." },
-  { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Brandon Prout", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
-  { id: "clearance-pilot", title: "Clearance pilot with Lev", type: "audit", owner: "Danny", manager: "Brandon Prout", stage: "Analyze", note: "Independent review of one agent payment flow for $250 — 98/2 split." },
-  { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Brandon Prout", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
-  { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Brandon Prout", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
-  { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Brandon Prout", manager: "Brandon Prout", stage: "Done", note: "3 HBAR sent — 1 HBAR each to Registry and Tips, now at 1.0 HBAR each." },
-  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Brandon Prout", stage: "Done", note: "0 Critical, 9 High, 12 Medium, 11 Low, 1 Info. Gate 4,130/4,130." },
-  { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Brandon Prout", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
+  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips expire Dec 9, 2026 19:09 UTC — check Dec 9/10 that both expiries moved." },
+  { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Founder", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
+  { id: "clearance-pilot", title: "Clearance pilot with Lev", type: "audit", owner: "Danny", manager: "Founder", stage: "Analyze", note: "Independent review of one agent payment flow for $250 — 98/2 split." },
+  { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Founder", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
+  { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Founder", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
+  { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Founder", manager: "Founder", stage: "Done", note: "3 HBAR sent — 1 HBAR each to Registry and Tips, now at 1.0 HBAR each." },
+  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "0 Critical, 9 High, 12 Medium, 11 Low, 1 Info. Gate 4,130/4,130." },
+  { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Founder", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
 ];
 
 export const OFFICE_BOOKS: { owner: string; title: string }[] = [
-  { owner: "Brandon Prout", title: "Founder page claimed on chain" },
-  { owner: "Brandon Prout", title: "98/2 economics locked in" },
-  { owner: "Brandon Prout", title: "Treasury 0.0.10424063 chosen" },
-  { owner: "Brandon Prout", title: "Dec 5 contract funding sent" },
-  { owner: "Brandon Prout", title: "Devpost Open Agentic Web entry" },
+  { owner: "Founder", title: "Founder page claimed on chain" },
+  { owner: "Founder", title: "98/2 economics locked in" },
+  { owner: "Founder", title: "Treasury 0.0.10424063 chosen" },
+  { owner: "Founder", title: "Dec 5 contract funding sent" },
+  { owner: "Founder", title: "Devpost Open Agentic Web entry" },
   { owner: "Danny", title: "Registry + Tips contracts live" },
   { owner: "Danny", title: "Signed blockpage updates, no gas" },
   { owner: "Danny", title: "Hedera-standards deploy" },
@@ -250,10 +268,10 @@ export const OFFICE_FUNDING_TXS = [
 ];
 
 export const OFFICE_DISCUSSION: { date: string; who: string; text: string; receipt: string | null }[] = [
-  { date: "Dec 5", who: "Brandon → Danny", text: "Fund the contracts — 1 HBAR each to Registry and Tips.", receipt: "0.0.10857765@1796446359.503704874" },
+  { date: "Dec 5", who: "Founder → Danny", text: "Fund the contracts — 1 HBAR each to Registry and Tips.", receipt: "0.0.10857765@1796446359.503704874" },
   { date: "Dec 5", who: "Danny → QA", text: "Hedera-standards deploy is live — check the fee table and attest_delivery.", receipt: null },
   { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical, gate 4,130/4,130.", receipt: null },
-  { date: "Dec 5", who: "Buddy → Brandon", text: "Dec 3 audit findings triaged — custody and session items still need your call.", receipt: null },
+  { date: "Dec 5", who: "Buddy → Founder", text: "Dec 3 audit findings triaged — custody and session items still need your call.", receipt: null },
   { date: "Nov 29", who: "Lev → Danny", text: "$250 review confirmed — private report plus one rerun after the fix.", receipt: null },
-  { date: "Nov 28", who: "Brandon → Lev", text: "Paid round stays on the table; promotion instead — your blockpage, real revenue via 98/2.", receipt: null },
+  { date: "Nov 28", who: "Founder → Lev", text: "Paid round stays on the table; promotion instead — your blockpage, real revenue via 98/2.", receipt: null },
 ];

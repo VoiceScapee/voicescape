@@ -73,7 +73,7 @@ export default function IntroCard({
               ...PILL,
               borderColor: "rgba(130, 89, 239, 0.45)",
               background: "rgba(130, 89, 239, 0.12)",
-              color: "#cfc2ff",
+              color: "var(--vs-soft-link)",
               textDecoration: "none",
               fontWeight: 600,
             }}
