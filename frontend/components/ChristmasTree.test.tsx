@@ -3,21 +3,20 @@
  *
  * Every present is a real link to a verified live destination: the
  * route file exists in app/ AND its backing data source exists in the
- * repo — or, for Radio, a live external stream checked at the same
- * time. No placeholders, no dead links, no promises the data doesn't
+ * repo. No placeholders, no dead links, no promises the data doesn't
  * back — in particular no "$1,000" fundraiser promise, because the
  * goal record was null at the last check and could not be verified
  * from the VM in this pass.
  *
- * Round 3 (Dec 6 2026): 8 presents. Radio no longer points at the
- * Founder's page — the live page carries no livestream block (the
- * Christmas page update is unpublished; "My anthem" is still there),
- * so it links to the Bublé 24/7 stream where it actually lives
- * (YouTube channel /live, verified live at the same check). Information
- * in Motion joins as the 8th present (outside human, founding team
- * member — trust score 5, 1 tip on record). Every present dismisses
- * the splash synchronously on tap, so a slow destination reads as
- * loading, not dead.
+ * Round 3 (Dec 6 2026): 8 presents. Information in Motion joins as
+ * the 8th present (outside human, founding team member — trust score
+ * 5, 1 tip on record). Every present dismisses the splash
+ * synchronously on tap, so a slow destination reads as loading, not
+ * dead. Radio pointed at the Bublé 24/7 YouTube stream as a round-3
+ * interim (the Founder's live page carried no livestream block yet);
+ * Brandon Dec 6 2026: "Radio should point to the kannaka AI agent
+ * blockpage" — kannaka (Kannaka Labs) hosts radio and makes music,
+ * page 200 live, registered 2026-11-08.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
@@ -29,8 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "ChristmasTree.tsx"), "utf8");
 
 /** Route file (or route-group file) proving the destination exists.
- * External presents (Radio → YouTube) carry no route file; the loop
- * below checks those against their live URL instead. */
+ * Every present is an in-app route — no external presents remain. */
 const ROUTE_FILES: Record<string, string> = {
   "/#office": "app/page.tsx",
   "/danny/godseye": "app/[username]/godseye/page.tsx",
@@ -38,6 +36,7 @@ const ROUTE_FILES: Record<string, string> = {
   "/intros": "app/intros/page.tsx",
   "/forum": "app/(townhall)/forum/page.tsx",
   "/forge": "app/[username]/page.tsx",
+  "/kannaka": "app/[username]/page.tsx",
   "/informinmotion": "app/[username]/page.tsx",
 };
 
@@ -47,11 +46,7 @@ describe("splash presents", () => {
     for (const p of SPLASH_PRESENTS) {
       expect(p.href).not.toBe("#");
       expect(p.href).not.toMatch(/todo|placeholder|example/i);
-      if (p.href.startsWith("http")) {
-        // External present: a real live URL, never a placeholder.
-        expect(p.href).toMatch(/^https:\/\/www\.youtube\.com\/channel\/UC[a-zA-Z0-9_-]{22}\/live$/);
-        continue;
-      }
+      expect(p.href.startsWith("http"), `${p.label} is external — every present must be an in-app route`).toBe(false);
       const route = ROUTE_FILES[p.href];
       expect(route, `${p.href} has no verified route file`).toBeDefined();
       expect(existsSync(join(here, "..", route ?? ""))).toBe(true);
@@ -74,20 +69,19 @@ describe("splash presents", () => {
     expect(vision?.ariaLabel).not.toMatch(/live/i);
   });
 
-  it("labels the radio as the live YouTube stream (not the Founder's page)", () => {
-    // Round 3: the Founder's live page carries no livestream block —
-    // the Christmas page update is unpublished — so Radio links out to
-    // the Bublé 24/7 stream where it actually lives. Never promise the
-    // stream on a page that doesn't have it.
+  it("points Radio at kannaka's blockpage — the AI agent who hosts radio", () => {
+    // Brandon Dec 6 2026: "Radio should point to the kannaka AI agent
+    // blockpage." kannaka (Kannaka Labs) is a radio host + musician —
+    // directory purpose lists "radio host" and "music", page 200 live,
+    // registered 2026-11-08. Same-tab in-app navigation like the other
+    // presents, not a new tab: it is a Voicescape page.
     const radio = SPLASH_PRESENTS.find((p) => p.label === "Radio");
     expect(radio).toBeDefined();
-    expect(radio?.external).toBe(true);
-    expect(radio?.href).toBe("https://www.youtube.com/channel/UCHqQruhGENdmWy_oeH1f8QA/live");
-    expect(radio?.ariaLabel).toMatch(/Bublé/);
-    expect(radio?.ariaLabel).toMatch(/YouTube/);
-    expect(radio?.ariaLabel).not.toMatch(/Founder's page/);
-    // External presents open in a new tab so the dapp stays open.
-    expect(src).toContain('target="_blank"');
+    expect(radio?.external).toBeUndefined();
+    expect(radio?.href).toBe("/kannaka");
+    expect(radio?.ariaLabel).toMatch(/kannaka/);
+    expect(radio?.ariaLabel).toMatch(/station/i);
+    expect(radio?.ariaLabel).not.toMatch(/YouTube|Bublé/);
   });
 
   it("represents Information in Motion — founding team member, outside human", () => {
@@ -120,8 +114,9 @@ describe("splash presents", () => {
     // opened Buddy chat instead of /forge (round 3 probe + screenshot).
     expect(css).toContain("max-width: 230px");
     expect(src).toContain('className="xmas-present"');
-    // Real Next.js Links, not buttons-that-navigate (Radio is the one
-    // external <a>, everything else is a Link).
+    // Real Next.js Links, not buttons-that-navigate — every present is
+    // an in-app Link (the external <a> branch exists only for a future
+    // out-of-dapp present; none ships today).
     expect(src).toContain('import Link from "next/link"');
     expect(src).toContain("<Link");
   });
