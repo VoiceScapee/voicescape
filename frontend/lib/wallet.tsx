@@ -714,6 +714,73 @@ export function getHederaPairing(): { hc: DAppConnector; accountId: string } | n
   return { hc: _connector, accountId: hcAccountId };
 }
 
+/**
+ * `wc:` deep-link URI for the LIVE Hedera session's pairing, or null when
+ * the session can't be resolved. Exported for tests.
+ *
+ * The URI is rebuilt from the session the wallet already approved:
+ * signer → session topic → pairing topic → the pairing symKey from the
+ * client's keychain (keyed by topic, loaded from storage when the
+ * SignClient starts). No new pairing is created, so the wallet opens
+ * onto the existing session instead of a fresh pairing prompt.
+ */
+export function buildWalletDeepLinkUri(connector: DAppConnector, accountId: string): string | null {
+  try {
+    const client = connector.walletConnectClient;
+    if (!client) return null;
+    const signer = connector.signers?.find((s) => {
+      try {
+        return s.getAccountId().toString() === accountId;
+      } catch {
+        return false;
+      }
+    });
+    const sessionTopic = signer?.topic;
+    if (!sessionTopic) return null;
+    const session = client.session.get(sessionTopic);
+    const pairingTopic = session?.pairingTopic;
+    if (typeof pairingTopic !== "string" || !pairingTopic) return null;
+    let symKey: string | null = null;
+    try {
+      const raw = client.core.crypto.keychain.get(pairingTopic);
+      if (typeof raw === "string" && raw) symKey = raw;
+    } catch {
+      return null;
+    }
+    if (!symKey) return null;
+    return `wc:${pairingTopic}@2?symKey=${symKey}&relay-protocol=irn`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Open the wallet app for a pending sign request on the live session.
+ *
+ * Why this exists (Dec 6 2026, Pixel video): a `hedera_signMessage`
+ * request travels over the WalletConnect relay and relies on the
+ * wallet's background subscription + push notification to surface.
+ * On Brandon's Pixel that never happened — three sign attempts timed
+ * out at 30s with HashPack never appearing on screen, while pairing
+ * (which DOES deep-link the wallet app via openDeepLinkPairing) worked
+ * every time. Navigating to the session's own `wc:` URI opens the
+ * wallet app the same way pairing does, so the pending approval is on
+ * screen instead of waiting on a push that may never arrive. A
+ * custom-scheme navigation does not unload the page, so the request
+ * (already sent) keeps waiting and resolves normally when approved.
+ *
+ * Mobile only: desktop has no wallet app to open. Returns false when
+ * no live session/pairing resolves — the caller falls back to the plain
+ * "check your wallet" wait, exactly today's behavior.
+ */
+export function openWalletForSignRequest(connector: DAppConnector, accountId: string): boolean {
+  if (typeof window === "undefined" || !isMobileUserAgent()) return false;
+  const uri = buildWalletDeepLinkUri(connector, accountId);
+  if (!uri) return false;
+  window.location.href = uri;
+  return true;
+}
+
 /** Stamp the current pairing as just approved. Call at every pairing site. */
 function markPairedNow(): void {
   hcPairedAtMs = Date.now();

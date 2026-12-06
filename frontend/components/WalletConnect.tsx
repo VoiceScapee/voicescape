@@ -55,8 +55,15 @@ function hasEvmProvider(): boolean {
  * Elapsed-time + cancel for the wallet sign-in poll. The Hedera login
  * watches the mirror for up to 2 minutes; without this the user stares at
  * "Check your wallet…" with no sense of progress and no way out.
+ *
+ * `onOpenWallet` (mobile only): the sign request is sent over the relay
+ * and the wallet's push may never surface it — Dec 6 2026, three timed-out
+ * attempts on Brandon's Pixel with HashPack never appearing. The button
+ * deep-links the wallet app onto the live session so the pending approval
+ * is on screen. The sign flow also fires it automatically when the
+ * request is sent; this is the on-demand fallback.
  */
-function SignInProgress({ startedAt, onCancel }: { startedAt: number; onCancel: () => void }) {
+function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: number; onCancel: () => void; onOpenWallet?: () => void }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -66,6 +73,15 @@ function SignInProgress({ startedAt, onCancel }: { startedAt: number; onCancel: 
   return (
     <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
       Waiting for your wallet approval… {secs}s elapsed.
+      {onOpenWallet ? (
+        <button
+          onClick={onOpenWallet}
+          className="vs-btn vs-btn-ghost"
+          style={{ padding: "4px 10px", fontSize: 12, marginLeft: 8 }}
+        >
+          Open wallet to approve
+        </button>
+      ) : null}
       <button
         onClick={onCancel}
         className="vs-btn vs-btn-ghost"
@@ -448,6 +464,7 @@ export function WalletConnect() {
               <SignInProgress
                 startedAt={signInStartedAt as number}
                 onCancel={() => session?.cancelSignIn()}
+                onOpenWallet={isMobileUserAgent() ? () => session?.openWalletApp() : undefined}
               />
             ) : (
               <div

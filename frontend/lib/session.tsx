@@ -38,7 +38,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { friendlyWalletError, getHederaPairing, isPairingCancelled, isStaleConnectionError, PairingCancelledError, useWallet, WALLET_ADAPTERS, type WalletAdapterId } from "./wallet";
+import { friendlyWalletError, getHederaPairing, isMobileUserAgent, isPairingCancelled, isStaleConnectionError, openWalletForSignRequest, PairingCancelledError, useWallet, WALLET_ADAPTERS, type WalletAdapterId } from "./wallet";
 import { getActiveChain } from "./chains";
 import { setAuthHeaderProvider } from "./auth-client";
 import { reportError } from "./report-error";
@@ -127,6 +127,13 @@ export interface SessionContextValue {
    * returns to "connected", not an error state.
    */
   cancelSignIn: () => void;
+  /**
+   * Open the wallet app for a pending sign request (mobile only) — the
+   * manual "Open wallet to approve" button while signing. No-op when no
+   * live Hedera pairing exists or the platform isn't mobile. Never
+   * throws; a failed deep link just leaves the plain wait in place.
+   */
+  openWalletApp: () => void;
   /**
    * Wall-clock ms when the current sign-in attempt started, or null when
    * not signing. UIs render elapsed-time copy from this ("42s elapsed").
@@ -220,6 +227,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [signInStartedAt, setSignInStartedAt] = useState<number | null>(null);
   const cancelSignIn = useCallback(() => {
     signInCancelRef.current?.();
+  }, []);
+  /**
+   * Manual deep link for a pending sign request (the "Open wallet to
+   * approve" button while signing). Same helper the sign flow fires
+   * automatically on mobile — this one is the on-demand fallback when
+   * the automatic open didn't land or the user dismissed the wallet.
+   * Never throws; a missing pairing just does nothing.
+   */
+  const openWalletApp = useCallback(() => {
+    const pairing = getHederaPairing();
+    if (!pairing) return;
+    openWalletForSignRequest(pairing.hc, pairing.accountId);
   }, []);
   /**
    * Fresh read of the session that never goes stale inside effects. The
@@ -361,6 +380,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * in-app browser can't load the app at all since the Dec 3 framing
    * headers, so the hang case is unreachable on the supported path
    * (Chrome + WalletConnect → HashPack app).
+   *
+   * Dec 6 2026 (Pixel video): the request CAN hang on the supported
+   * path too — pairing worked every time, but the sign request never
+   * surfaced in HashPack: no push, no app-switch, three attempts timed
+   * out at 30s. Pairing deep-links the wallet app (openDeepLinkPairing);
+   * the sign request never did — it relied on the wallet's background
+   * relay subscription. The fix mirrors pairing: when the request is
+   * sent on mobile, the live session's `wc:` URI is opened so the
+   * approval is on screen, plus an "Open wallet to approve" button
+   * while signing. The timeout copy now says the approval may still be
+   * waiting in the wallet app.
    */
   const signHederaLoginMessage = useCallback(
     async (
@@ -389,11 +419,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        // Send first, then deep-link the wallet app (mobile only): the
+        // request is already in flight over the relay, and opening the
+        // session's `wc:` URI puts the pending approval on screen
+        // instead of waiting on a push that may never arrive (Dec 6
+        // 2026). Fire-and-forget — the link never blocks or rejects
+        // the sign. The navigation does not unload the page.
+        const signPromise = connector.signMessage({ signerAccountId: `hedera:mainnet:${accountId}`, message });
+        if (isMobileUserAgent()) {
+          openWalletForSignRequest(pairing.hc, accountId);
+        }
         const result = (await Promise.race([
-          connector.signMessage({ signerAccountId: `hedera:mainnet:${accountId}`, message }),
+          signPromise,
           new Promise<never>((_, reject) => {
             timer = setTimeout(
-              () => reject(new Error("Your wallet didn't answer the sign request — try again.")),
+              () => reject(new Error("No answer from your wallet yet — open the wallet app to check for a pending approval, then try again.")),
               SIGN_MESSAGE_TIMEOUT_MS,
             );
           }),
@@ -871,13 +911,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       signInWithCode,
       signOutCode,
       cancelSignIn,
+      openWalletApp,
       signInStartedAt,
       signOut,
       authHeader,
       token,
       requireSession,
     }),
-    [status, effectiveSession, codeSession, signer, account, error, signIn, signInWithCode, signOutCode, cancelSignIn, signInStartedAt, signOut, authHeader, token, requireSession],
+    [status, effectiveSession, codeSession, signer, account, error, signIn, signInWithCode, signOutCode, cancelSignIn, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
