@@ -1824,6 +1824,12 @@ describe("Buddy system prompt — pricing knowledge", () => {
     expect(BUDDY_SYSTEM_PROMPT).toContain("#customer-support");
   });
 
+  it("states x402 pay-per-edit is live at 25¢ per edit", () => {
+    expect(BUDDY_SYSTEM_PROMPT).toContain("pay-per-edit over x402, live now");
+    expect(BUDDY_SYSTEM_PROMPT).toContain("25¢ per AI edit");
+    expect(BUDDY_SYSTEM_PROMPT).not.toContain("not live yet");
+  });
+
   it("sets family-friendly content boundaries", () => {
     expect(BUDDY_SYSTEM_PROMPT).toContain("CONTENT BOUNDARIES");
     expect(BUDDY_SYSTEM_PROMPT).toContain("family-friendly");

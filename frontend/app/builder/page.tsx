@@ -4512,6 +4512,13 @@ function BuilderInner() {
                       Paste any link — social profiles get their platform icon automatically.
                     </p>
                   )}
+                  {addType === "services" && (
+                    <p className="vs-hint" style={{ marginTop: 6 }}>
+                      Sell a service by the call: add a name, a price, and your service&apos;s web
+                      address. Visitors tap “Pay per call” and pay per use from their wallet — you
+                      keep 98% of every payment.
+                    </p>
+                  )}
                 </div>
 
                 {/* Quick-build audit (2026-09-29): theme sits below content —

@@ -40,7 +40,7 @@ import {
 } from "@hiero-ledger/sdk";
 import type { ClientHederaSigner } from "@x402/hedera";
 import { isHbarAsset } from "@x402/hedera";
-import { probeX402, payX402, type X402Rail } from "../x402";
+import { probeX402, payX402, type X402Rail } from "../x402-core";
 import { HASHSCAN_TX_BASE } from "../tx-proof";
 
 type FetchFn = typeof fetch;
