@@ -57,8 +57,12 @@ describe("wallet sign-in loop — a stored session is never wiped on mismatch", 
       "A different wallet connected — the old session belongs to someone else.",
     );
     expect(sessionSrc).toContain("NEVER wiped here");
+    // Combined deploy (Dec 6): the claim-code credential authenticates
+    // alongside the wallet session — a stored wallet session still means
+    // authenticated whatever the wallet reports (bearer-token semantics),
+    // and a code session alone authenticates too.
     expect(sessionSrc).toContain(
-      'setStatus(stored ? "authenticated" : account ? "connected" : "anonymous")',
+      'stored || codeOk ? "authenticated" : account ? "connected" : "anonymous"',
     );
   });
 
