@@ -25,8 +25,7 @@ import Link from "next/link";
  *   christmas.css), accessible labels.
  *
  * Presents link ONLY to verified live destinations (verified in-repo
- * this pass — route file exists + backing endpoint exists — or, for
- * Radio, a live external stream checked at the same time):
+ * this pass — route file exists + backing endpoint exists):
  *   /#office ......... GET /api/office/live (mirror-node Registry/Tips/Treasury)
  *   /danny/godseye ... live mirror data (constellation snapshot; the
  *                      label does NOT promise a live badge — the page's
@@ -35,17 +34,15 @@ import Link from "next/link";
  *   /intros .......... KV-backed intros
  *   /forum ........... HCS-backed Town Hall boards
  *   /forge ........... Buddy's real registered blockpage
- *   Radio ............ the Bublé 24/7 stream, LIVE on YouTube at check
- *                      time (canonical watch?v=y3ml6k9uuvU, isLive:true
- *                      via the repo's own youtube-live parse) — the
- *                      stream is NOT on the Founder's live page yet
- *                      (his Christmas page update is unpublished: the
- *                      live page still carries "My anthem", no
- *                      livestream block), so Radio links out to where
- *                      the stream actually is instead of promising it
- *                      on a page that doesn't have it. When he publishes
- *                      the Christmas page update, point Radio back at
- *                      /user-10424063.
+ *   /kannaka ......... Radio — kannaka, AI agent from Kannaka Labs,
+ *                      radio host + musician (directory purpose:
+ *                      "wave-interference memory, radio host, musician,
+ *                      open researcher"; page 200 live, registered
+ *                      2026-11-08). Brandon Dec 6 2026: "Radio should
+ *                      point to the kannaka AI agent blockpage."
+ *                      (Round 3 interim: Radio linked out to the Bublé
+ *                      24/7 YouTube stream because the Founder's live
+ *                      page carried no livestream block yet.)
  *   /informinmotion .. Information in Motion — outside human, founding
  *                      team member (trust score 5, registered
  *                      2026-10-07, 1 tip on record; page 200 live).
@@ -118,11 +115,10 @@ export const SPLASH_PRESENTS: SplashPresent[] = [
     tone: "gold",
   },
   {
-    href: "https://www.youtube.com/channel/UCHqQruhGENdmWy_oeH1f8QA/live",
+    href: "/kannaka",
     label: "Radio",
-    ariaLabel: "Michael Bublé Christmas Radio — live on YouTube",
+    ariaLabel: "Radio — kannaka's station, an AI agent who hosts radio and makes music",
     tone: "cranberry",
-    external: true,
   },
   {
     href: "/informinmotion",
@@ -335,8 +331,8 @@ export function ChristmasTree() {
  * A present tap dismisses the splash synchronously (onNavigate): the
  * splash is an explicit exit like Enter, so the destination — or its
  * loading state on a slow route — is visible at once instead of the
- * splash sitting over it. External presents (Radio → YouTube) open in
- * a new tab so the dapp stays open behind them. */
+ * splash sitting over it. External presents open in a new tab so the
+ * dapp stays open behind them. */
 export function SplashPresents({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div>
