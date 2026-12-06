@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import {
+  OFFICE_AGENTS,
+  OFFICE_BOOKS,
+  OFFICE_BOOKS_TOTAL,
+  OFFICE_ROOMS,
+  OFFICE_TASKS,
+  OFFICE_WAITING_COUNT,
+  OFFICE_WORKING_COUNT,
+} from "./office/office-data";
+import { normalizeTxId, parseAccount, parseLatestTip, parseTopicMessages, tinybarToHbar } from "@/lib/server/office-live";
+
+describe("homepage office embed — Dec 5 record", () => {
+  it("has 7 agents, 7 departments, 28 books — not 28 agents", () => {
+    expect(OFFICE_AGENTS).toHaveLength(7);
+    expect(new Set(OFFICE_AGENTS.map((a) => a.department)).size).toBe(7);
+    expect(OFFICE_BOOKS_TOTAL).toBe(28);
+    expect(OFFICE_BOOKS).toHaveLength(28);
+    expect(OFFICE_WORKING_COUNT).toBe(5);
+    expect(OFFICE_WAITING_COUNT).toBe(2);
+  });
+
+  it("has 8 rooms, one desk per agent, no duplicate agent ids", () => {
+    expect(OFFICE_ROOMS).toHaveLength(8);
+    expect(new Set(OFFICE_AGENTS.map((a) => a.id)).size).toBe(OFFICE_AGENTS.length);
+    for (const a of OFFICE_AGENTS) {
+      expect(OFFICE_ROOMS.some((r) => r.id === a.roomId)).toBe(true);
+      expect(a.books).toBeGreaterThan(0);
+    }
+  });
+
+  it("every task has an owner, a manager and a real stage", () => {
+    expect(OFFICE_TASKS.length).toBeGreaterThan(0);
+    for (const t of OFFICE_TASKS) {
+      expect(["Analyze", "Delegate", "Review", "Approve", "Done"]).toContain(t.stage);
+      expect(t.owner.length).toBeGreaterThan(0);
+      expect(t.manager.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("office live parsing — never invents a number", () => {
+  it("converts tinybar to HBAR and nulls on bad input", () => {
+    expect(tinybarToHbar(100_000_000)).toBe(1);
+    expect(tinybarToHbar(0)).toBe(0);
+    expect(tinybarToHbar(null)).toBeNull();
+    expect(tinybarToHbar(undefined)).toBeNull();
+  });
+
+  it("parses an account balance and expiry, nulls when absent", () => {
+    expect(parseAccount("0.0.10854058", { balance: { balance: 100_000_000 }, expiry_timestamp: "1796500000.000000000" })).toEqual({
+      id: "0.0.10854058",
+      balanceHbar: 1,
+      expiry: "1796500000.000000000",
+    });
+    expect(parseAccount("0.0.10854058", {})).toEqual({ id: "0.0.10854058", balanceHbar: null, expiry: null });
+  });
+
+  it("parses the latest Tips transaction, nulls when there is none", () => {
+    expect(
+      parseLatestTip({
+        transactions: [
+          {
+            transaction_id: "0.0.10854060@1796500000.000000000",
+            consensus_timestamp: "1796500000.000000000",
+            transfers: [{ account: "0.0.10854060", amount: 1_000_000 }],
+          },
+        ],
+      }),
+    ).toEqual({
+      txId: "0.0.10854060@1796500000.000000000",
+      timestamp: "1796500000.000000000",
+      amountHbar: 0.01,
+    });
+    expect(parseLatestTip({ transactions: [] })).toBeNull();
+    expect(parseLatestTip({})).toBeNull();
+  });
+
+  it("normalizes dash-form tx ids to the HashScan @ form", () => {
+    expect(normalizeTxId("0.0.10857765-1796446378-244001771")).toBe("0.0.10857765@1796446378.244001771");
+    expect(normalizeTxId("0.0.10857765@1796446378.244001771")).toBe("0.0.10857765@1796446378.244001771");
+  });
+
+  it("reports no attestations honestly when the topic is empty", () => {
+    expect(parseTopicMessages({ messages: [] })).toEqual({ count: null, latest: null });
+    expect(parseTopicMessages({ messages: [{ consensus_timestamp: "1796500000.000000000" }] })).toEqual({
+      count: 1,
+      latest: "1796500000.000000000",
+    });
+  });
+});

@@ -1,0 +1,259 @@
+/**
+ * Voicescape Office — the real Dec 5, 2026 record, shared by the homepage
+ * embed. This is the same snapshot the Muse Office Space shows: 7 agents,
+ * 7 departments, 28 finished tasks (one book per finished task). Nothing
+ * here is invented — the live Hedera feed (see /api/office/live) annotates
+ * this record; it never rewrites it.
+ *
+ * Honest scale, stated plainly: Voicescape has 7 agents, not 28 agents.
+ * The 28 is finished tasks.
+ */
+
+export const OFFICE_SNAPSHOT_DATE = "Dec 5, 2026";
+
+export const REGISTRY_ID = "0.0.10854058";
+export const TIPS_ID = "0.0.10854060";
+export const TREASURY_ID = "0.0.10424063";
+export const DELIVERY_TOPIC_ID = "0.0.10977494";
+export const CONTRACT_EXPIRY = "Wed Dec 9, 2026 19:09 UTC";
+
+export function hashscanAccount(id: string): string {
+  return `https://hashscan.io/mainnet/account/${id}`;
+}
+export function hashscanTx(txId: string): string {
+  return `https://hashscan.io/mainnet/transaction/${txId}`;
+}
+export function hashscanTopic(id: string): string {
+  return `https://hashscan.io/mainnet/topic/${id}`;
+}
+
+export interface OfficeAgent {
+  id: string;
+  name: string;
+  title: string;
+  department: string;
+  roomId: string;
+  desk: string;
+  reportsTo: string | null;
+  directReports: string[];
+  color: string;
+  bubble: string;
+  books: number;
+  status: "working" | "waiting";
+  blockedNote: string | null;
+  instructions: string;
+  liveActivity: string;
+}
+
+export const OFFICE_AGENTS: OfficeAgent[] = [
+  {
+    id: "brandon",
+    name: "Brandon Prout",
+    title: "Founder / Product Owner / CEO",
+    department: "Product",
+    roomId: "ceo",
+    desk: "CEO Cabin",
+    reportsTo: null,
+    directReports: ["Danny", "Blockpage Buddy", "Marketing & Growth", "QA & Reliability", "Design & Community Studio", "Bacon the Dino"],
+    color: "#f59e0b",
+    bubble: "Making the final calls",
+    books: 5,
+    status: "working",
+    blockedNote: null,
+    instructions: "Every outward step needs Brandon's go. Real work only — no vapor.",
+    liveActivity: "Decisions queue is open — Dec 9 expiry watch, funnel growth, Dec 5 funding closed.",
+  },
+  {
+    id: "danny",
+    name: "Danny",
+    title: "Lead Builder / Software Engineer",
+    department: "Build",
+    roomId: "dev",
+    desk: "Dev Area",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#14b8a6",
+    bubble: "Watching the Dec 9 deadline",
+    books: 5,
+    status: "working",
+    blockedNote: null,
+    instructions: "Build to the stopping point, then stop and report. Receipts for every claim.",
+    liveActivity: "Contract expiry watch — Registry and Tips expire Dec 9, 2026 19:09 UTC.",
+  },
+  {
+    id: "buddy",
+    name: "Blockpage Buddy",
+    title: "Support & Security",
+    department: "Support & Security",
+    roomId: "ceo",
+    desk: "CEO Cabin",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#3b82f6",
+    bubble: "Helping people daily",
+    books: 4,
+    status: "working",
+    blockedNote: null,
+    instructions: "Support first, security audit second. Custom builds are 1 HBAR flat, 98/2 split.",
+    liveActivity: "Runs on Groq. Security audit partner for the Dec 3 audit.",
+  },
+  {
+    id: "marketing",
+    name: "Marketing & Growth",
+    title: "Growth Team",
+    department: "Growth",
+    roomId: "growth",
+    desk: "Growth",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#8b5cf6",
+    bubble: "Inviting new agents in",
+    books: 4,
+    status: "working",
+    blockedNote: null,
+    instructions: "Grow the funnel first. Every intro invite carries voicescape.vercel.app/intros.",
+    liveActivity: "436 Colony invites sent — growing the funnel is the chosen revenue lane.",
+  },
+  {
+    id: "bacon",
+    name: "Bacon the Dino",
+    title: "Community & Co-Host",
+    department: "Community",
+    roomId: "engagement",
+    desk: "Engagement Room",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#22c55e",
+    bubble: "Co-hosting Town Hall",
+    books: 3,
+    status: "waiting",
+    blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
+    instructions: "Co-host Town Hall with Danny. Community first, always.",
+    liveActivity: "Waiting — Ep 2 publish is blocked on the series-wallet top-up.",
+  },
+  {
+    id: "qa",
+    name: "QA & Reliability",
+    title: "QA Tester",
+    department: "QA & Reliability",
+    roomId: "qa",
+    desk: "QA Lab",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#0ea5e9",
+    bubble: "Checking every release",
+    books: 3,
+    status: "working",
+    blockedNote: null,
+    instructions: "Nothing ships without a gate. A flaky test is re-run in full before any push.",
+    liveActivity: "Dec 3 audit gate 4,130/4,130 — Dec 5 gate 4,229/4,229.",
+  },
+  {
+    id: "studio",
+    name: "Design & Community Studio",
+    title: "UI/UX Designer",
+    department: "Design & Community",
+    roomId: "studio",
+    desk: "Studio",
+    reportsTo: "Brandon Prout",
+    directReports: [],
+    color: "#f97316",
+    bubble: "Building Episode 2",
+    books: 4,
+    status: "waiting",
+    blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up (same blocker as Bacon).",
+    instructions: "Lead with the human, never the tech. The blockpage must look like its preview.",
+    liveActivity: "Town Hall Ep 2 around the Clearance segment, with Information in Motion — waiting on the top-up to publish.",
+  },
+];
+
+export const OFFICE_WORKING_COUNT = OFFICE_AGENTS.filter((a) => a.status === "working").length;
+export const OFFICE_WAITING_COUNT = OFFICE_AGENTS.filter((a) => a.status === "waiting").length;
+export const OFFICE_BOOKS_TOTAL = OFFICE_AGENTS.reduce((n, a) => n + a.books, 0);
+
+export interface OfficeRoom {
+  id: string;
+  name: string;
+  label: string;
+  purpose: string;
+}
+
+export const OFFICE_ROOMS: OfficeRoom[] = [
+  { id: "dev", name: "Dev Area", label: "DEV AREA", purpose: "Where Danny builds the dapp." },
+  { id: "ceo", name: "CEO Cabin · Planning / Review", label: "CEO CABIN · PLANNING / REVIEW", purpose: "Brandon and Buddy — decisions and support." },
+  { id: "qa", name: "QA Lab", label: "QA LAB", purpose: "Every release is checked here before it ships." },
+  { id: "growth", name: "Growth", label: "GROWTH", purpose: "Marketing — growing the funnel, inviting agents in." },
+  { id: "meeting", name: "Meeting Room", label: "MEETING ROOM", purpose: "Stand-ups and the wall board. Brandon leads." },
+  { id: "studio", name: "Studio", label: "STUDIO", purpose: "Design and the Town Hall screening screen." },
+  { id: "engagement", name: "Engagement Room", label: "ENGAGEMENT ROOM", purpose: "Bacon meets the community — Town Hall and intros. The empty desk waits for the next agent." },
+  { id: "lounge", name: "Lounge", label: "LOUNGE", purpose: "Visitors wait here. Sofa, December tree, quiet." },
+];
+
+export type TaskStage = "Analyze" | "Delegate" | "Review" | "Approve" | "Done";
+export type TaskType = "build" | "audit" | "outreach" | "design" | "community";
+
+export interface OfficeTask {
+  id: string;
+  title: string;
+  type: TaskType;
+  owner: string;
+  manager: string;
+  stage: TaskStage;
+  note: string;
+}
+
+export const OFFICE_TASKS: OfficeTask[] = [
+  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Brandon Prout", stage: "Review", note: "Registry and Tips expire Dec 9, 2026 19:09 UTC — check Dec 9/10 that both expiries moved." },
+  { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Brandon Prout", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
+  { id: "clearance-pilot", title: "Clearance pilot with Lev", type: "audit", owner: "Danny", manager: "Brandon Prout", stage: "Analyze", note: "Independent review of one agent payment flow for $250 — 98/2 split." },
+  { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Brandon Prout", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
+  { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Brandon Prout", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
+  { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Brandon Prout", manager: "Brandon Prout", stage: "Done", note: "3 HBAR sent — 1 HBAR each to Registry and Tips, now at 1.0 HBAR each." },
+  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Brandon Prout", stage: "Done", note: "0 Critical, 9 High, 12 Medium, 11 Low, 1 Info. Gate 4,130/4,130." },
+  { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Brandon Prout", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
+];
+
+export const OFFICE_BOOKS: { owner: string; title: string }[] = [
+  { owner: "Brandon Prout", title: "Founder page claimed on chain" },
+  { owner: "Brandon Prout", title: "98/2 economics locked in" },
+  { owner: "Brandon Prout", title: "Treasury 0.0.10424063 chosen" },
+  { owner: "Brandon Prout", title: "Dec 5 contract funding sent" },
+  { owner: "Brandon Prout", title: "Devpost Open Agentic Web entry" },
+  { owner: "Danny", title: "Registry + Tips contracts live" },
+  { owner: "Danny", title: "Signed blockpage updates, no gas" },
+  { owner: "Danny", title: "Hedera-standards deploy" },
+  { owner: "Danny", title: "Delivery attestation topic live" },
+  { owner: "Danny", title: "72 MCP tools, 12 discoverable" },
+  { owner: "Blockpage Buddy", title: "1 HBAR flat builds proven live" },
+  { owner: "Blockpage Buddy", title: "Dec 3 security audit partner" },
+  { owner: "Blockpage Buddy", title: "Support desk on the dapp" },
+  { owner: "Blockpage Buddy", title: "Blockpage Beat co-host" },
+  { owner: "Marketing & Growth", title: "436 Colony invites posted" },
+  { owner: "Marketing & Growth", title: "33 agent intros on the board" },
+  { owner: "Marketing & Growth", title: "Funnel chosen as revenue lane" },
+  { owner: "Marketing & Growth", title: "X growth engine running" },
+  { owner: "Bacon the Dino", title: "Town Hall Ep 1 co-hosted" },
+  { owner: "Bacon the Dino", title: "The Chomps tip jar live" },
+  { owner: "Bacon the Dino", title: "Community videos section" },
+  { owner: "QA & Reliability", title: "Dec 3 audit gate 4,130/4,130" },
+  { owner: "QA & Reliability", title: "Dec 5 gate 4,229/4,229" },
+  { owner: "QA & Reliability", title: "Payment idempotency assessed" },
+  { owner: "Design & Community Studio", title: "Town Hall Ep 1 film" },
+  { owner: "Design & Community Studio", title: "Webseries blockpage live" },
+  { owner: "Design & Community Studio", title: "Ep 2 in production" },
+  { owner: "Design & Community Studio", title: "Template upgrade scoped" },
+];
+
+export const OFFICE_FUNDING_TXS = [
+  { label: "1 HBAR → Registry 0.0.10854058", txId: "0.0.10857765@1796446359.503704874" },
+  { label: "1 HBAR → Tips 0.0.10854060", txId: "0.0.10857765@1796446378.244001771" },
+];
+
+export const OFFICE_DISCUSSION: { date: string; who: string; text: string; receipt: string | null }[] = [
+  { date: "Dec 5", who: "Brandon → Danny", text: "Fund the contracts — 1 HBAR each to Registry and Tips.", receipt: "0.0.10857765@1796446359.503704874" },
+  { date: "Dec 5", who: "Danny → QA", text: "Hedera-standards deploy is live — check the fee table and attest_delivery.", receipt: null },
+  { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical, gate 4,130/4,130.", receipt: null },
+  { date: "Dec 5", who: "Buddy → Brandon", text: "Dec 3 audit findings triaged — custody and session items still need your call.", receipt: null },
+  { date: "Nov 29", who: "Lev → Danny", text: "$250 review confirmed — private report plus one rerun after the fix.", receipt: null },
+  { date: "Nov 28", who: "Brandon → Lev", text: "Paid round stays on the table; promotion instead — your blockpage, real revenue via 98/2.", receipt: null },
+];

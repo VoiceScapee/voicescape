@@ -35,6 +35,7 @@
     "ioredis": "^5.11.1",
     "mcp-handler": "^2.2.0",
     "next": "15.5.27",
+    "phaser": "3.90.0",
     "puppeteer-core": "^24.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
