@@ -30,7 +30,7 @@ export default async function AgentsPage() {
   const freshEnough =
     cached !== null && Date.now() - cached.storedAt < DIRECTORY_CACHE_RETAIN_MS;
   const initialDirectory = freshEnough
-    ? { agents: cached.dir.agents, count: cached.dir.count }
+    ? { agents: cached.dir.agents, count: cached.dir.count, honesty: cached.dir.honesty }
     : null;
 
   const origin = siteUrl();

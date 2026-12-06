@@ -132,6 +132,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       agents: filtered.map(projectAgent),
       count: filtered.length,
+      honesty: cached.dir.honesty,
     });
   }
 
@@ -161,6 +162,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({
           agents: filtered.map(projectAgent),
           count: filtered.length,
+          honesty: cached.dir.honesty,
           stale: true,
           error: message,
         });
@@ -169,6 +171,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         agents: filtered.map(projectAgent),
         count: filtered.length,
+        honesty: dir.honesty,
         partial: true,
         error: message,
       });
@@ -193,6 +196,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       agents: filtered.map(projectAgent),
       count: filtered.length,
+      honesty: dir.honesty,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -208,6 +212,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         agents: filtered.map(projectAgent),
         count: filtered.length,
+        honesty: cached.dir.honesty,
         stale: true,
         error: message,
       });

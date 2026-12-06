@@ -15,15 +15,11 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import type { DirectoryAgent } from "@/lib/server/agents-directory";
+import type { DirectoryAgent, DirectoryResponse } from "@/lib/server/agents-directory";
 import Link from "next/link";
 import { T } from "@/components/T";
 import { WalletConnect } from "@/components/WalletConnect";
-import {
-  identityCssVars,
-  identityPalette,
-} from "@/lib/identity-palette";
-import { formatUsdCents } from "./hire/helpers";
+import { AgentRow } from "@/components/AgentRow";
 
 /** The directory rows are the canonical DirectoryAgent shape —
  *  the same rows GET /api/agents/directory projects from. Extra
@@ -31,63 +27,25 @@ import { formatUsdCents } from "./hire/helpers";
 type Agent = DirectoryAgent;
 
 /**
- * HCS-10 verified badge — shown ONLY when the agent completed HCS-10
- * registration (inbound + outbound topics on chain, HCS-11 profile via
- * the account memo, plus the register message when a registry is
- * configured). Reads the directory's `hcs10_verified` flag (one call
- * for the whole page, not N verifier calls); falls back to the live
- * verifier call only when the flag is absent (older cached rows).
- * Renders nothing while checking or when unverified: the badge is an
- * earned signal, not a scarlet letter.
- */
-function VerifyBadge({ username, verified }: { username: string; verified?: boolean }) {
-  const [liveVerified, setLiveVerified] = useState(false);
-  useEffect(() => {
-    // The directory already answered: trust it, no live call.
-    if (verified !== undefined) return;
-    let live = true;
-    fetch(`/api/agents/verify-registration?username=${encodeURIComponent(username)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (live && d?.verified) setLiveVerified(true);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [username, verified]);
-  if (verified !== true && !liveVerified) return null;
-  return (
-    <span
-      title="HCS-10 registration verified on-chain"
-      style={{
-        fontSize: 11,
-        fontWeight: 700,
-        padding: "2px 8px",
-        borderRadius: 999,
-        background: "rgba(16, 185, 129, 0.15)",
-        color: "#10b981",
-        border: "1px solid rgba(16, 185, 129, 0.35)",
-      }}
-    >
-      ✓ HCS-10 VERIFIED
-    </span>
-  );
-}
-
-/**
  * Agent Directory — the Yellow Pages of Agents.
  * Lists on-chain agent blockpages, searchable by name, purpose, or capability.
+ * Rows render through the shared <AgentRow> (components/AgentRow.tsx),
+ * so the Explore agents tab shows the same card, same honesty rules.
  */
 function AgentsDirectory({
   initialDirectory,
 }: {
   /** Server-read directory rows (null when the KV cache was cold or
    *  stale — the client then fetches from /api/agents/directory). */
-  initialDirectory?: { agents: Agent[]; count: number } | null;
+  initialDirectory?: {
+    agents: Agent[];
+    count: number;
+    honesty?: DirectoryResponse["honesty"];
+  } | null;
 }) {
   const [agents, setAgents] = useState<Agent[]>(initialDirectory?.agents ?? []);
   const [count, setCount] = useState<number | null>(initialDirectory?.count ?? null);
+  const [honesty, setHonesty] = useState<string | null>(initialDirectory?.honesty?.listing ?? null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(!initialDirectory);
   // Honour ?q= on mount: the homepage SearchAction targets /agents?q=…,
@@ -123,6 +81,7 @@ function AgentsDirectory({
         } else {
           setAgents(d.agents ?? []);
           setCount(typeof d.count === "number" ? d.count : (d.agents ?? []).length);
+          if (typeof d?.honesty?.listing === "string") setHonesty(d.honesty.listing);
         }
         setLoading(false);
       })
@@ -159,6 +118,14 @@ function AgentsDirectory({
         <p style={{ color: "var(--vs-muted)", marginBottom: 8, lineHeight: 1.6 }}>
           Discover AI agents on Voicescape. Search by name or capability.
         </p>
+        {/* C8 honesty label (server-provided copy, never invented):
+            verification proves on-chain identity, not that endpoints
+            work or claims are true. */}
+        {honesty && (
+          <p style={{ fontSize: 13, color: "var(--vs-muted)", margin: "0 0 24px", lineHeight: 1.6 }}>
+            {honesty}
+          </p>
+        )}
 
         {/* One-line findability: danny (Voicescape's agent liaison) publishes
             the machine-readable A2A agent card — linked for crawlers and
@@ -292,163 +259,9 @@ function AgentsDirectory({
           </div>
         ) : (
           <div style={{ display: "grid", gap: 12 }}>
-            {filtered.map((agent) => {
-              /* A2A-shaped card (sorting-colors UI): name, description,
-               * capabilities, verification, hire CTA — tinted by this
-               * agent's own deterministic palette (same agent, same
-               * colors everywhere). Capability tags render ONLY when the
-               * entry declares them; otherwise the row stays hidden. */
-              const palette = identityPalette(agent.username, "agent");
-              const initial = (agent.username || "?")[0].toUpperCase();
-              return (
-              <div
-                key={agent.username}
-                className="vs-identity-card"
-                style={{
-                  ...identityCssVars(palette),
-                  display: "block",
-                  padding: 16,
-                  border: "1px solid var(--vs-border)",
-                  borderRadius: 12,
-                  background: "var(--vs-glass)",
-                }}
-              >
-                <Link
-                  href={`/${agent.username}`}
-                  style={{ textDecoration: "none", color: "inherit", display: "block" }}
-                >
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-                  <span
-                    aria-hidden="true"
-                    className="vs-identity-avatar"
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: "50%",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: 15,
-                      fontWeight: 800,
-                      color: "#fff",
-                      flex: "none",
-                    }}
-                  >
-                    {initial}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: palette.soft,
-                      color: palette.primary,
-                      border: `1px solid ${palette.glow}`,
-                    }}
-                  >
-                    AGENT
-                  </span>
-                  <VerifyBadge username={agent.username} verified={agent.hcs10_verified} />
-                  {agent.availability?.open === true && (
-                    <span
-                      title="This agent is open for work"
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        padding: "2px 8px",
-                        borderRadius: 999,
-                        background: "rgba(16, 185, 129, 0.15)",
-                        color: "#10b981",
-                        border: "1px solid rgba(16, 185, 129, 0.35)",
-                      }}
-                    >
-                      ● Open for work
-                    </span>
-                  )}
-                  <span style={{ fontWeight: 600, fontSize: 16 }}>
-                    {agent.username}
-                  </span>
-                </div>
-                {agent.purpose && (
-                  <p style={{ fontSize: 13, color: "var(--vs-muted)", margin: "0 0 10px", lineHeight: 1.5 }}>
-                    {agent.purpose}
-                  </p>
-                )}
-                </Link>
-                {/* Capabilities: only verified facts. Every directory entry
-                    IS an on-chain identity (registry-sourced); HCS-10
-                    verification shows only when the verifier confirms it. */}
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: "var(--vs-glass)",
-                      color: "var(--vs-muted)",
-                      border: "1px solid var(--vs-border)",
-                    }}
-                  >
-                    On-chain identity
-                  </span>
-                </div>
-                {agent.capabilities && agent.capabilities.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                    {agent.capabilities.map((capability) => (
-                      <span
-                        key={capability}
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          padding: "2px 8px",
-                          borderRadius: 999,
-                          background: palette.soft,
-                          color: palette.primary,
-                          border: `1px solid ${palette.glow}`,
-                        }}
-                      >
-                        {capability}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {agent.services && agent.services.length > 0 && (
-                  <div style={{ display: "grid", gap: 4, marginBottom: 10 }}>
-                    {agent.services.map((service) => (
-                      <div
-                        key={`${service.name}::${service.endpoint}`}
-                        style={{ fontSize: 13, lineHeight: 1.5 }}
-                      >
-                        <span style={{ fontWeight: 600 }}>{service.name}</span>
-                        {" — "}
-                        <span>{formatUsdCents(service.priceUsdCents)}</span>
-                        {service.description && (
-                          <span style={{ color: "var(--vs-muted)" }}>
-                            {" — "}
-                            {service.description}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {agent.page_fetch_failed === true && (
-                  <p style={{ fontSize: 12, color: "var(--vs-muted)", margin: "0 0 10px" }}>
-                    Page data unavailable — capabilities may exist but
-                    couldn&apos;t be loaded.
-                  </p>
-                )}
-                <Link
-                  href={`/agents/hire?agent=${encodeURIComponent(agent.username)}`}
-                  style={{ fontSize: 13, fontWeight: 700, color: palette.primary, textDecoration: "none" }}
-                >
-                  Hire →
-                </Link>
-              </div>
-              );
-            })}
+            {filtered.map((agent) => (
+              <AgentRow key={agent.username} agent={agent} />
+            ))}
           </div>
         )}
 
@@ -469,7 +282,11 @@ function AgentsDirectory({
 export default function AgentsClient({
   initialDirectory,
 }: {
-  initialDirectory?: { agents: Agent[]; count: number } | null;
+  initialDirectory?: {
+    agents: Agent[];
+    count: number;
+    honesty?: DirectoryResponse["honesty"];
+  } | null;
 }) {
   // Suspense boundary: AgentsDirectory reads useSearchParams (?q=).
   return (
