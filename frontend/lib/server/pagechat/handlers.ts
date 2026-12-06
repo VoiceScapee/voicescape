@@ -18,9 +18,15 @@
 
 import { canonicalAddress } from "../../session-message";
 import { getKvStore, type KvStore } from "../store";
-import { defaultAuthPort, type VerifyResult, type VerifiedSession } from "../townhall/auth";
+import {
+  defaultAuthPort,
+  type VerifyOptions,
+  type VerifyResult,
+  type VerifiedSession,
+} from "../townhall/auth";
 import { defaultMirrorPort } from "../townhall/mirror";
 import { defaultRegistryPort } from "../townhall/registry-check";
+import { codeWriteCap } from "../code-write-cap";
 import {
   addBan,
   addMute,
@@ -50,7 +56,7 @@ export interface PageChatDeps {
   store: KvStore;
   registry: { resolveOwner(username: string): Promise<string | null> };
   mirror: { resolveAccountId(address: string): Promise<string | null> };
-  auth: { verifySession(cred: unknown): Promise<VerifyResult> };
+  auth: { verifySession(cred: unknown, opts?: VerifyOptions): Promise<VerifyResult> };
 }
 
 export function defaultPageChatDeps(): PageChatDeps {
@@ -85,24 +91,37 @@ function validBody(body: unknown): string | null {
   return b.length >= 1 ? b : null;
 }
 
-/** Verify an optional session. Returns the address or null (anonymous). */
-async function optionalAddress(
+/**
+ * Verify an optional session. Returns the session or null (anonymous).
+ * Wallet sessions and per-page sign-in-code sessions both verify — a
+ * code session's address is the page owner's wallet, so its messages get
+ * the same verified mark, plus the page username (verifiedUsername).
+ */
+async function optionalSession(
   deps: PageChatDeps,
   auth: unknown,
-): Promise<{ ok: true; address: string | null } | { ok: false; error: string }> {
-  if (auth == null) return { ok: true, address: null };
-  const v = await deps.auth.verifySession(auth);
+): Promise<{ ok: true; session: VerifiedSession | null } | { ok: false; error: string }> {
+  if (auth == null) return { ok: true, session: null };
+  const v = await deps.auth.verifySession(auth, { allowCode: true });
   if (!v.ok) return { ok: false, error: v.error };
-  return { ok: true, address: v.session.address };
+  return { ok: true, session: v.session };
 }
 
-/** Require a valid session. */
+/**
+ * Require a valid session. Wallet sessions and per-page sign-in-code
+ * sessions both verify: a code session's address IS the page owner's
+ * wallet, so the owner moderating their own pagechat via code is the
+ * same identity as the owner moderating via wallet (and the code is
+ * instantly revocable). Mod powers act on the address, never the name.
+ */
 async function requireAddress(
   deps: PageChatDeps,
   auth: unknown,
 ): Promise<{ ok: true; session: VerifiedSession } | { ok: false; result: HandlerResult }> {
-  if (auth == null) return { ok: false, result: err(401, "sign in with your wallet first") };
-  const v = await deps.auth.verifySession(auth);
+  if (auth == null) {
+    return { ok: false, result: err(401, "sign in with your wallet or your sign-in code first") };
+  }
+  const v = await deps.auth.verifySession(auth, { allowCode: true });
   if (!v.ok) return { ok: false, result: err(401, v.error) };
   return { ok: true, session: v.session };
 }
@@ -195,9 +214,14 @@ export async function postPageChat(
     return err(503, "registry unavailable — try again in a moment");
   }
 
-  const sess = await optionalAddress(deps, body.auth);
+  const sess = await optionalSession(deps, body.auth);
   if (!sess.ok) return err(401, sess.error);
-  const wallet = sess.address;
+  const wallet = sess.session?.address ?? null;
+  // Per-code daily write cap (code sessions only).
+  if (sess.session) {
+    const capHit = await codeWriteCap(sess.session, deps.store);
+    if (capHit) return err(capHit.status, capHit.error);
+  }
   const ipHash = hashIp(ip);
   const idents = { wallet, ipHash, name };
 
@@ -218,8 +242,25 @@ export async function postPageChat(
     const hourly = await deps.store.incr(`pagechat:v1:rlhour:${room}:${ipHash}`, 3_600_000);
     if (hourly > POST_HOURLY_CAP) return err(429, "too many messages — try again later");
 
-    const id = await appendMessage(deps.store, room, { name, body: text, wallet, ipHash });
-    const message: ChatMessage = { id, name, body: text, ts: Date.now(), wallet };
+    const id = await appendMessage(deps.store, room, {
+      name,
+      body: text,
+      wallet,
+      ipHash,
+      ...(sess.session?.authMethod === "code" && sess.session.username
+        ? { verifiedUsername: sess.session.username }
+        : {}),
+    });
+    const message: ChatMessage = {
+      id,
+      name,
+      body: text,
+      ts: Date.now(),
+      wallet,
+      ...(sess.session?.authMethod === "code" && sess.session.username
+        ? { verifiedUsername: sess.session.username }
+        : {}),
+    };
     return { status: 201, json: { message } };
   } catch {
     return err(503, "chat is unavailable right now — try again in a moment");

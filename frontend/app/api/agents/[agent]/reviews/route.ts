@@ -10,6 +10,7 @@ import { mirrorBaseUrl } from "@/lib/server/townhall/topics";
 import { canonicalAddress } from "@/lib/session-message";
 import { isValidUsername } from "@/lib/identity";
 import { resolveUsernameForOwner } from "@/lib/registry-reverse";
+import { codeWriteCap } from "@/lib/server/code-write-cap";
 import {
   addReview,
   claimReviewTx,
@@ -97,7 +98,9 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "invalid JSON body" }, { status: 400 });
   }
 
-  // Auth: signed wallet session. 401 without.
+  // Auth: signed wallet session or a per-page sign-in-code session
+  // (KV-backed write; the review itself is bound by the proof-of-payment
+  // Tips tx below, which is a wallet transaction). 401 without.
   const cred = sessionCredentialFrom(req);
   if (!cred) {
     return NextResponse.json(
@@ -105,7 +108,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       { status: 401 },
     );
   }
-  const authRes = await defaultAuthPort().verifySession(cred);
+  const authRes = await defaultAuthPort().verifySession(cred, { allowCode: true });
   if (!authRes.ok) {
     return NextResponse.json({ error: authRes.error }, { status: 401 });
   }
@@ -115,6 +118,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!input.ok) {
     return NextResponse.json({ error: input.error }, { status: 400 });
   }
+
+  // Per-code daily write cap (code sessions only).
+  const capHit = await codeWriteCap(authRes.session);
+  if (capHit) return NextResponse.json({ error: capHit.error }, { status: capHit.status });
 
   // The reviewed page must exist on-chain; resolve its owner.
   let owner: string | null;

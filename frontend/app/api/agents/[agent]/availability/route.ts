@@ -6,6 +6,7 @@ import { getKvStore } from "@/lib/server/store";
 import { createReadOnlySender } from "@/lib/tx";
 import { getActiveChain } from "@/lib/chains";
 import { getRegistryAddress } from "@/lib/contracts";
+import { codeWriteCap } from "@/lib/server/code-write-cap";
 import {
   clearAvailabilityCore,
   setAvailabilityCore,
@@ -40,9 +41,20 @@ function realDeps(): AvailabilityDeps {
     verifySession: async (cred: unknown) => {
       // Agent tokens are accepted here and scoped to their own username
       // inside authorizeOwner — this is an explicit allowlist opt-in.
-      const res = await defaultAuthPort().verifySession(cred, { allowAgent: true });
+      // Per-page sign-in-code sessions are accepted too (KV-backed
+      // profile write, no chain action) — same opt-in shape.
+      const res = await defaultAuthPort().verifySession(cred, {
+        allowAgent: true,
+        allowCode: true,
+      });
       return res.ok
-        ? { ok: true as const, address: res.session.address, agent: res.session.agent?.username }
+        ? {
+            ok: true as const,
+            address: res.session.address,
+            agent: res.session.agent?.username,
+            authMethod: res.session.authMethod,
+            username: res.session.username,
+          }
         : { ok: false as const, error: res.error };
     },
     resolvePage: async (username: string) => {
@@ -113,6 +125,16 @@ async function preflight(
       ),
     };
   }
+
+  // Per-code daily write cap (code sessions only — wallet sessions are
+  // already bound by the per-wallet quota above).
+  const capHit = await codeWriteCap(verified);
+  if (capHit) {
+    return {
+      response: NextResponse.json({ error: capHit.error }, { status: capHit.status }),
+    };
+  }
+
   return { address: verified.address, agent: verified.agent, cred };
 }
 

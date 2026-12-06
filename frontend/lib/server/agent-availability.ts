@@ -109,7 +109,21 @@ export interface AvailabilityDeps {
   verifySession: (
     cred: unknown,
   ) => Promise<
-    | { ok: true; address: string; agent?: string }
+    | {
+        ok: true;
+        address: string;
+        agent?: string;
+        /**
+         * How the session authenticated. "code" = a per-page sign-in-code
+         * session (allowed here: KV-backed profile write, no chain
+         * action). Absent/"wallet" = a wallet session. The route's
+         * preflight enforces the per-code daily write cap from these
+         * fields.
+         */
+        authMethod?: "wallet" | "code";
+        /** Page username — code sessions only. */
+        username?: string;
+      }
     | { ok: false; error: string }
   >;
   /**

@@ -3,6 +3,7 @@ import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
 import { defaultAuthPort } from "@/lib/server/townhall/auth";
 import { defaultRegistryPort } from "@/lib/server/townhall/registry-check";
 import { upvoteWorkshopReport } from "@/lib/server/agent-workshop";
+import { codeWriteCap } from "@/lib/server/code-write-cap";
 
 export const runtime = "nodejs";
 
@@ -22,8 +23,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const b = (body ?? {}) as { username?: unknown };
   const cred = sessionCredentialFrom(req);
   if (!cred) return NextResponse.json({ error: "Sign in with your wallet to upvote." }, { status: 401 });
-  const verified = await defaultAuthPort().verifySession(cred);
+  // Wallet session or per-page sign-in-code session (KV-backed write).
+  const verified = await defaultAuthPort().verifySession(cred, { allowCode: true });
   if (!verified.ok) return NextResponse.json({ error: verified.error }, { status: 401 });
+
+  // Per-code daily write cap (code sessions only).
+  const capHit = await codeWriteCap(verified.session);
+  if (capHit) return NextResponse.json({ error: capHit.error }, { status: capHit.status });
 
   const name = typeof b.username === "string" ? b.username.trim().toLowerCase() : "";
   let voter: string;

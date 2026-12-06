@@ -24,7 +24,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ room
   const room = (await params).room;
   if (room === BUILDERS_ROOM_ID) {
     const cred = sessionCredentialFrom(req);
-    const verified = typeof cred === "string" ? await verifySessionToken(cred) : null;
+    // Read-only gate: a per-page sign-in-code session may read the room
+    // (its address is the page owner's wallet, so the badge check still
+    // binds). Posting goes through the Town Hall handlers, which reject
+    // codes.
+    const verified =
+      typeof cred === "string"
+        ? await verifySessionToken(cred, Date.now(), undefined, { allowCode: true })
+        : null;
     if (!verified || !verified.ok) {
       return NextResponse.json(
         { error: verified && !verified.ok ? verified.error : "missing session: sign in with your wallet" },

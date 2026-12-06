@@ -43,6 +43,16 @@ export function hashIp(ip: string): string {
   return createHash("sha256").update(`polls|${ip}`).digest("hex").slice(0, 32);
 }
 
+/**
+ * One-way page-identity fingerprint for sign-in-code votes: one vote per
+ * page, not per IP. Domain-separated from hashIp, so an identity hash can
+ * never collide with an IP hash. The username is the page's own name —
+ * the token already proves ownership of it.
+ */
+export function hashPageIdentity(username: string): string {
+  return createHash("sha256").update(`polls|page:${username.toLowerCase()}`).digest("hex").slice(0, 32);
+}
+
 function parseState(raw: string | null): PollState | null {
   if (!raw) return null;
   try {
@@ -119,8 +129,13 @@ export type VoteOutcome =
 
 /**
  * Record a vote. The first vote defines the ballot (options stored);
- * later votes must match the stored options exactly. One vote per IP:
- * a second vote from the same IP is rejected with its original choice.
+ * later votes must match the stored options exactly. One vote per voter:
+ * a second vote from the same voter is rejected with its original choice.
+ *
+ * `voterHashes` is one hash for an anonymous vote (the IP hash) or
+ * several for an identity vote (the page-identity hash AND the IP hash,
+ * so one person can't vote twice by switching between signed-in and
+ * anonymous). A repeat from ANY of the hashes is rejected.
  */
 export async function recordVote(
   store: KvStore,
@@ -128,18 +143,21 @@ export async function recordVote(
   pollId: string,
   options: string[],
   optionIndex: number,
-  voterHash: string,
+  voterHashes: string | string[],
 ): Promise<VoteOutcome> {
+  const hashes = Array.isArray(voterHashes) ? voterHashes : [voterHashes];
   return withPollLock(store, page, pollId, async () => {
     const existing = parseState(await store.get(kPoll(page, pollId)));
     if (existing) {
-      const prior = existing.voters.find((v) => v.startsWith(`${voterHash}:`));
-      if (prior) {
-        const idx = Number(prior.slice(voterHash.length + 1));
-        return {
-          status: "already-voted",
-          votedOption: Number.isInteger(idx) ? idx : 0,
-        };
+      for (const voterHash of hashes) {
+        const prior = existing.voters.find((v) => v.startsWith(`${voterHash}:`));
+        if (prior) {
+          const idx = Number(prior.slice(voterHash.length + 1));
+          return {
+            status: "already-voted",
+            votedOption: Number.isInteger(idx) ? idx : 0,
+          };
+        }
       }
       if (
         existing.options.length !== options.length ||
@@ -148,14 +166,14 @@ export async function recordVote(
         return { status: "options-mismatch" };
       }
       existing.counts[optionIndex] += 1;
-      existing.voters.push(`${voterHash}:${optionIndex}`);
+      for (const voterHash of hashes) existing.voters.push(`${voterHash}:${optionIndex}`);
       await store.set(kPoll(page, pollId), JSON.stringify(existing), POLL_TTL_MS);
       return { status: "ok", results: toResults(existing) };
     }
     const state: PollState = {
       options: [...options],
       counts: options.map((_, i) => (i === optionIndex ? 1 : 0)),
-      voters: [`${voterHash}:${optionIndex}`],
+      voters: hashes.map((h) => `${h}:${optionIndex}`),
       total: 0,
     };
     await store.set(kPoll(page, pollId), JSON.stringify(state), POLL_TTL_MS);

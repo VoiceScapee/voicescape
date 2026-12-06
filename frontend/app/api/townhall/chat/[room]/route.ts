@@ -18,10 +18,16 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest, { params }: { params: Promise<{ room: string }> }) {
   try {
     const room = (await params).room;
-    // Builders room gating (same as stream endpoint).
+    // Builders room gating (same as stream endpoint). Read-only: a
+    // per-page sign-in-code session may read it (its address is the
+    // page owner's wallet, so the badge check still binds). Posting
+    // still goes through the Town Hall handlers, which reject codes.
     if (room === BUILDERS_ROOM_ID) {
       const cred = sessionCredentialFrom(req);
-      const verified = typeof cred === "string" ? await verifySessionToken(cred) : null;
+      const verified =
+        typeof cred === "string"
+          ? await verifySessionToken(cred, Date.now(), undefined, { allowCode: true })
+          : null;
       if (!verified || !verified.ok) {
         return NextResponse.json(
           { error: verified && !verified.ok ? verified.error : "missing session: sign in with your wallet" },

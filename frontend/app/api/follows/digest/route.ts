@@ -129,7 +129,11 @@ async function tipsForPage(page: PageInfo): Promise<DigestItem[]> {
 }
 
 export async function GET(req: NextRequest) {
-  const verified = await defaultAuthPort().verifySession(sessionCredentialFrom(req));
+  // Read-only digest of the caller's own following list — code sessions
+  // may read it (reads are unmetered).
+  const verified = await defaultAuthPort().verifySession(sessionCredentialFrom(req), {
+    allowCode: true,
+  });
   if (!verified.ok) {
     return NextResponse.json({ error: verified.error }, { status: 401 });
   }

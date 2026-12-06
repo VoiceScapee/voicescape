@@ -19,6 +19,8 @@ interface GuestCommentView {
   body: string;
   parentId: number | null;
   ts: number;
+  /** Present when the commenter proved they own this page username. */
+  verifiedUsername?: string;
 }
 
 export default function GuestComments({
@@ -128,8 +130,16 @@ export default function GuestComments({
   const renderComment = (c: GuestCommentView, depth: number) => (
     <article key={c.id} className={`pv-guest-card${depth > 0 ? " pv-guest-reply" : ""}`}>
       <div className="pv-guest-meta">
-        <span className="pv-guest-name">{c.name}</span>
-        <span className="pv-guest-badge">Guest</span>
+        <span className="pv-guest-name">
+          {c.name}
+          {c.verifiedUsername ? (
+            <span className="pv-guest-verified" title="Verified page owner">
+              {" "}
+              ✓
+            </span>
+          ) : null}
+        </span>
+        <span className="pv-guest-badge">{c.verifiedUsername ? "Owner" : "Guest"}</span>
         <span className="pv-guest-date vs-mono">{new Date(c.ts).toLocaleString()}</span>
       </div>
       <p>{c.body}</p>

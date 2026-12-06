@@ -25,6 +25,12 @@ export interface ChatMessage {
   ts: number;
   /** Canonical 0x wallet when the author chatted with a session, else null. */
   wallet: string | null;
+  /**
+   * Present when the author chatted with a per-page sign-in-code session:
+   * the page username the code belongs to. The message is provably from
+   * that page's owner (the code's address is the owner's wallet).
+   */
+  verifiedUsername?: string;
 }
 
 interface StoredMessage extends ChatMessage {
@@ -124,7 +130,13 @@ export async function getMessageById(
 export async function appendMessage(
   store: KvStore,
   room: string,
-  msg: { name: string; body: string; wallet: string | null; ipHash: string },
+  msg: {
+    name: string;
+    body: string;
+    wallet: string | null;
+    ipHash: string;
+    verifiedUsername?: string;
+  },
 ): Promise<number> {
   const id = await store.incr(kSeq(room), META_TTL_MS);
   const stored: StoredMessage = { id, ts: Date.now(), ...msg };

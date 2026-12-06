@@ -74,6 +74,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { getActiveChain } from "../../chains";
 import { getKvStore, type KvStore } from "../store";
+import { getCodeSessionVersion, getUserSigninCodeRecord } from "../user-signin-codes";
 import { mirrorBaseUrl } from "./topics";
 import { toMirrorTxId } from "../../tx-confirm";
 import {
@@ -96,6 +97,28 @@ export interface VerifiedSession {
   nonce: string;
   expiresAtMs: number;
   /**
+   * How this session authenticated. Absent/"wallet" = a wallet signature
+   * (the normal path). "code" = a per-page sign-in code (see
+   * ../user-signin-codes.ts): the session acts as the page's identity,
+   * never as a wallet — it cannot sign, move money, change page content,
+   * or touch Town Hall. Routes must treat a code session as a weaker
+   * credential: the auth port REJECTS code tokens unless the caller
+   * passes { allowCode: true } (fail-closed default, same shape as
+   * allowAgent).
+   */
+  authMethod?: "wallet" | "code";
+  /**
+   * Present ONLY on code sessions: the page username the code belongs to
+   * (lowercase). The session's address is the page owner's wallet.
+   */
+  username?: string;
+  /**
+   * Present ONLY on code sessions: the code credential version at mint
+   * time. Rotation/revocation bumps the stored version, which kills
+   * tokens minted from the old code.
+   */
+  codeVer?: number;
+  /**
    * Present ONLY when the credential was a scoped agent token (v2).
    * The agent may act solely as this username — never as the wallet's
    * human page, never as a mod, never on admin paths. Absent for full
@@ -114,6 +137,17 @@ export interface VerifyOptions {
    * gets without changes. Only explicitly allowlisted routes opt in.
    */
   allowAgent?: boolean;
+  /**
+   * When true, per-page sign-in-code sessions are accepted and returned
+   * with `session.authMethod === "code"` + `session.username` set. When
+   * false/omitted (the default), code tokens are REJECTED — this is the
+   * fail-closed default every existing route gets without changes. Only
+   * explicitly allowlisted routes opt in (DMs, follows, reviews,
+   * workshop replies/upvotes, guest comments / polls / pagechat identity,
+   * Buddy chat metering, profile actions). Town Hall, tips, page content,
+   * publishing, minting, admin, and agent-inbox routes never opt in.
+   */
+  allowCode?: boolean;
 }
 
 export type VerifyResult =
@@ -238,14 +272,27 @@ export interface SessionTokenClaims {
   /** Expiry, ms epoch (10-year structural backstop — sessions end at sign-out, not by time). */
   exp: number;
   /**
-   * Revocation generation. Must match the wallet's current generation in
-   * the shared store (`sessver:<address>`); POST /api/auth/logout bumps
-   * it and instantly kills every outstanding token. Absent on tokens
-   * minted before generations existed — verification treats missing as 0,
-   * and a missing store key also means 0, so old tokens keep working
-   * until their exp runs out.
+   * Revocation generation. For wallet tokens: must match the wallet's
+   * current generation in the shared store (`sessver:<address>`); POST
+   * /api/auth/logout bumps it and instantly kills every outstanding
+   * token. For code tokens: the page's code-session generation
+   * (`user-code:sessver:<username>`); POST /api/auth/code/logout bumps
+   * it. Absent on tokens minted before generations existed — verification
+   * treats missing as 0, and a missing store key also means 0, so old
+   * tokens keep working until their exp runs out.
    */
   ver: number;
+  /**
+   * Present ONLY on code sessions: the literal "code". Absent = wallet
+   * session. A code token's `addr` is the page owner's wallet; `username`
+   * is the page the code belongs to; `codeVer` is the code credential
+   * version at mint time (rotation/revocation kills older versions).
+   */
+  authMethod?: "code";
+  /** Page username (lowercase) — code sessions only. */
+  username?: string;
+  /** Code credential version at mint — code sessions only. */
+  codeVer?: number;
 }
 
 /** Session version keys outlive the longest token they can invalidate. */
@@ -303,14 +350,31 @@ function b64urlDecode(s: string): string {
  *
  * `version` is the wallet's current generation (see getSessionVersion);
  * it defaults to 0, which matches a wallet that never signed out.
+ *
+ * `extra` mints a code session instead: pass { authMethod: "code",
+ * username, codeVer } — the token's `ver` is then the page's
+ * code-session generation (see getCodeSessionVersion in
+ * ../user-signin-codes.ts), NOT the wallet generation, so signing out
+ * of the wallet never kills a code session and vice versa.
  */
 export function issueSessionToken(
   session: { address: string; chainId: number; nonce: string; expiresAtMs: number },
   nowMs: number = Date.now(),
   version: number = 0,
+  extra?: { authMethod?: "code"; username?: string; codeVer?: number },
 ): string {
   if (!Number.isSafeInteger(version) || version < 0) {
     throw new Error("issueSessionToken: bad version");
+  }
+  if (extra?.authMethod === "code") {
+    if (
+      typeof extra.username !== "string" ||
+      !/^[a-z0-9_-]{3,32}$/.test(extra.username) ||
+      !Number.isSafeInteger(extra.codeVer) ||
+      (extra.codeVer as number) < 1
+    ) {
+      throw new Error("issueSessionToken: bad code session claims");
+    }
   }
   const claims: SessionTokenClaims = {
     v: 1,
@@ -320,6 +384,9 @@ export function issueSessionToken(
     iat: nowMs,
     exp: session.expiresAtMs,
     ver: version,
+    ...(extra?.authMethod === "code"
+      ? { authMethod: "code" as const, username: extra.username as string, codeVer: extra.codeVer as number }
+      : {}),
   };
   const body = b64urlEncode(JSON.stringify(claims));
   const sig = createHmac("sha256", getSessionSecret()).update(body).digest("base64url");
@@ -336,11 +403,19 @@ export function issueSessionToken(
  * a missing store key counts as 0, so old tokens keep working until their
  * exp runs out. Fail closed when the store is unreachable — a session
  * must never verify on HMAC alone once revocation exists.
+ *
+ * Code sessions (claims.authMethod === "code") take a separate branch:
+ * they are REJECTED unless opts.allowCode is true (fail-closed default —
+ * only explicitly allowlisted routes opt in), and their revocation is
+ * checked against the code record + code-session generation in
+ * ../user-signin-codes.ts, never against the wallet generation — signing
+ * out of the wallet must not kill a code session, and vice versa.
  */
 export async function verifySessionToken(
   token: string,
   nowMs: number = Date.now(),
   store?: KvStore,
+  opts?: { allowCode?: boolean },
 ): Promise<VerifyResult> {
   if (typeof token !== "string" || !token) return { ok: false, error: "missing session: sign in with your wallet" };
   const dot = token.lastIndexOf(".");
@@ -383,6 +458,68 @@ export async function verifySessionToken(
   // at issuance, but the token must be independently bounded — a token
   // whose lifetime exceeds the backstop is rejected no matter who signed it.
   if (claims.exp - claims.iat > SESSION_TTL_MS + CLOCK_SKEW_MS) {
+    return { ok: false, error: "malformed session token" };
+  }
+  // Code sessions branch here — before the wallet-generation check below,
+  // which must never apply to them (their `ver` is a code-session
+  // generation, not a wallet generation).
+  if (claims.authMethod === "code") {
+    if (!opts?.allowCode) {
+      return { ok: false, error: "code sessions are not accepted here" };
+    }
+    if (
+      typeof claims.username !== "string" ||
+      !/^[a-z0-9_-]{3,32}$/.test(claims.username) ||
+      !Number.isSafeInteger(claims.codeVer) ||
+      (claims.codeVer as number) < 1
+    ) {
+      return { ok: false, error: "malformed session token" };
+    }
+    // Revocation check 1: the code record must exist, be live, and match
+    // the token's version + owner address. Rotation/revocation deletes or
+    // bumps the record, so an old token fails here. Fail closed on a store
+    // error — a code session must never verify on HMAC alone.
+    let record;
+    try {
+      record = await getUserSigninCodeRecord(claims.username, store);
+    } catch {
+      return { ok: false, error: "session verification unavailable", code: "unavailable" };
+    }
+    if (
+      !record ||
+      record.version !== claims.codeVer ||
+      record.ownerAddress !== claims.addr
+    ) {
+      return {
+        ok: false,
+        error: "sign-in code revoked — sign in with your wallet to make a new one",
+      };
+    }
+    // Revocation check 2: the token's code-session generation must match
+    // the page's current generation. POST /api/auth/code/logout bumps it.
+    const tokenVer =
+      typeof claims.ver === "number" && Number.isSafeInteger(claims.ver) && claims.ver >= 0 ? claims.ver : 0;
+    const currentCodeVer = await getCodeSessionVersion(claims.username, store);
+    if (currentCodeVer < 0) {
+      return { ok: false, error: "session verification unavailable", code: "unavailable" };
+    }
+    if (currentCodeVer !== tokenVer) {
+      return { ok: false, error: "session revoked — sign in again" };
+    }
+    return {
+      ok: true,
+      session: {
+        address: claims.addr,
+        chainId: claims.chainId,
+        nonce: claims.nonce,
+        expiresAtMs: claims.exp,
+        authMethod: "code",
+        username: claims.username,
+        codeVer: claims.codeVer,
+      },
+    };
+  }
+  if (claims.authMethod !== undefined) {
     return { ok: false, error: "malformed session token" };
   }
   // Revocation check: the token's generation must match the wallet's
@@ -1042,10 +1179,14 @@ export class RealAuthPort implements AuthPort {
   }
 
   /**
-   * Verify a session credential. Three shapes:
-   *  - string, v1: a session token (the per-request path) — HMAC +
+   * Verify a session credential. Four shapes:
+   *  - string, v1, wallet: a session token (the per-request path) — HMAC +
    *    backstop expiry + the KV revocation-generation check (sign-out
    *    kills tokens via the generation bump).
+   *  - string, v1, code: a per-page sign-in-code session token — accepted
+   *    ONLY when opts.allowCode is true (fail-closed default). Verified
+   *    via HMAC + expiry + the code record + code-session generation
+   *    checks in verifySessionToken.
    *  - string, v2: a scoped agent token — accepted ONLY when
    *    opts.allowAgent is true (fail-closed default: every existing route
    *    rejects agent tokens without changes). Verified via HMAC + expiry
@@ -1062,7 +1203,7 @@ export class RealAuthPort implements AuthPort {
         }
         return verifyAgentToken(cred, { nowMs, chainId: this.chainIdFn() });
       }
-      const r = await verifySessionToken(cred, nowMs);
+      const r = await verifySessionToken(cred, nowMs, undefined, { allowCode: opts.allowCode });
       if (!r.ok) return r;
       // Bind the token to the active chain: a token minted for one chain
       // must not authenticate writes on another.

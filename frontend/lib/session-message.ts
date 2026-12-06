@@ -328,6 +328,18 @@ export interface StoredSession {
   chainId: number;
   adapterId: string;
   expiresAtMs: number;
+  /**
+   * Present ONLY on sign-in-code sessions: the page username the code
+   * belongs to. Absent = wallet session.
+   */
+  username?: string;
+  /**
+   * How this session authenticated. Absent/"wallet" = wallet signature.
+   * "code" = a per-page sign-in code — the session acts as the page's
+   * identity, never as a wallet. Code sessions live under their own
+   * localStorage key (vs-code-session-v1), never vs-session-v1.
+   */
+  authMethod?: "wallet" | "code";
 }
 
 /**
@@ -341,6 +353,8 @@ export function createSession(args: {
   chainId: number;
   adapterId: string;
   expiresAtMs: number;
+  username?: string;
+  authMethod?: "wallet" | "code";
 }): StoredSession {
   if (!args.token || typeof args.token !== "string") {
     throw new Error("Cannot create a session without a token.");
@@ -354,6 +368,8 @@ export function createSession(args: {
     chainId: args.chainId,
     adapterId: args.adapterId,
     expiresAtMs: args.expiresAtMs,
+    ...(args.username ? { username: args.username.toLowerCase() } : {}),
+    ...(args.authMethod === "code" ? { authMethod: "code" as const } : {}),
   };
 }
 
