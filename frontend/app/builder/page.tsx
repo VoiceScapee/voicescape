@@ -2074,6 +2074,7 @@ function VibecodeChat({
     "reviews",
     "booking",
     "livestream",
+    "office",
     "chat",
     "heartbeat",
     "tabs",
