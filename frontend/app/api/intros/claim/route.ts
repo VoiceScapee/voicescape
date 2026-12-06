@@ -2,7 +2,7 @@
  * POST /api/intros/claim — link an agent intro to a registered blockpage.
  *
  * Body: { claim_code: string } with either
- *   (a) x-vs-session auth (the 7-day wallet session token, HMAC-verified
+ *   (a) x-vs-session auth (the wallet session token, HMAC-verified
  *       server-side), or
  *   (b) { package_id: string } — the short id of the claim package that
  *       produced the registration, sent right after on-chain confirmation

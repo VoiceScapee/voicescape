@@ -20,12 +20,13 @@ import {
   isPairingCancelled,
   OPEN_WALLET_CONNECT_EVENT,
   resolveInAppHeaderState,
+  resolveReconnectAdapterId,
   shouldSuggestWalletInstall,
   useWallet,
   WALLET_ADAPTERS,
   type WalletAdapterId,
 } from "@/lib/wallet";
-import { useSession } from "@/lib/session";
+import { getStoredWalletSession, useSession } from "@/lib/session";
 import { getActiveChain } from "@/lib/chains";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { recordConversionEvent } from "@/lib/metrics";
@@ -136,6 +137,17 @@ export function WalletConnect() {
     setShowNoWalletHelp(false);
     try {
       if (session) {
+        // Pair-only reconnect (Dec 6 2026 wallet-persist fix): when a
+        // valid stored session already exists, reconnecting the wallet
+        // must NOT mint a fresh login transaction — pairing is free,
+        // re-signing costs a network fee every time. Pair only; the
+        // stored bearer token already authenticates. Sign in only when
+        // there is no session to reuse. (signIn() itself has the same
+        // guard as belt-and-braces.)
+        if (getStoredWalletSession()) {
+          await connect(adapterId);
+          return;
+        }
         try {
           await session.signIn(adapterId);
         } catch {
@@ -147,6 +159,23 @@ export function WalletConnect() {
     } catch (e) {
       // A dismissed pairing modal is a deliberate cancel — the button
       // already reset quietly inside connect()/signIn; nothing to show.
+      if (!isPairingCancelled(e)) throw e;
+    }
+  }
+
+  /**
+   * Explicit pair-only reconnect (Dec 6 2026 wallet-persist fix): the
+   * path-2 equivalent of the in-app retry button. Re-pairs the wallet
+   * the stored session was issued with — free, no signature, no fee —
+   * and never calls signIn(). Used by the "Reconnect wallet" buttons
+   * below. A dismissed pairing modal is a quiet cancel.
+   */
+  async function handleReconnectWallet() {
+    const stored = getStoredWalletSession();
+    const adapterId = resolveReconnectAdapterId(stored?.adapterId ?? null);
+    try {
+      await connect(adapterId);
+    } catch (e) {
       if (!isPairingCancelled(e)) throw e;
     }
   }
@@ -310,7 +339,10 @@ export function WalletConnect() {
   }
 
   // Signed in from a previous visit, wallet not connected yet: the session
-  // still authenticates API calls. Offer sign-out, not a second sign-in.
+  // still authenticates API calls. Offer sign-out, not a second sign-in —
+  // and a free pair-only "Reconnect wallet" for the dead-pairing case
+  // (Dec 6 2026 wallet-persist fix): the wallet is only needed for new
+  // signatures, and re-pairing it must never re-charge a sign-in.
   if (isAuthenticated && session?.session) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-end" }}>
@@ -330,12 +362,24 @@ export function WalletConnect() {
           {shortAccount(session.session.address)} ✓
         </span>
         <button
+          onClick={() => void handleReconnectWallet()}
+          disabled={isConnecting}
+          className="vs-btn vs-btn-ghost"
+          style={{ padding: "6px 14px", fontSize: 13 }}
+          title="Reconnect your wallet — free, no new signature needed. You're already signed in."
+        >
+          Reconnect wallet
+        </button>
+        <button
           onClick={() => session?.signOut()}
           className="vs-btn vs-btn-ghost"
           style={{ padding: "6px 14px", fontSize: 13 }}
         >
           {t("wallet.signOut")}
         </button>
+        </div>
+        <div style={{ fontSize: 11.5, color: "var(--vs-muted)", maxWidth: 300, textAlign: "right" }}>
+          You&apos;re still signed in — reconnecting the wallet is free and needs no new signature.
         </div>
         {signInError && (
           <div
@@ -413,8 +457,8 @@ export function WalletConnect() {
                   width: "100%",
                 }}
               >
-                This proves you own the wallet — 1 tinybar to yourself, not a payment.
-                Sign once — you&apos;re signed in for 7 days.
+                This proves you own the wallet — just a signature, no transaction, no fee.
+                Sign once — you stay signed in until you sign out. Reconnecting your wallet later is free.
               </div>
             )}
           </>
@@ -493,12 +537,35 @@ export function WalletConnect() {
     );
   }
 
+  // Anonymous, path 2: a valid stored session means the user is already
+  // signed in and only the pairing is gone (or the provider hasn't
+  // restored yet) — offer the free pair-only reconnect up front instead
+  // of funnelling them into a fresh paid sign-in. The picker stays
+  // available below for a first-ever sign-in or a wallet switch.
+  const storedSession = getStoredWalletSession();
+
   return (
-    <div ref={wrapRef} style={{ position: "relative" }}>
+    <div ref={wrapRef} style={{ position: "relative", display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end" }}>
+      {storedSession && (
+        <>
+          <button
+            onClick={() => void handleReconnectWallet()}
+            disabled={isConnecting || signing}
+            className="vs-btn vs-btn-primary"
+            style={{ padding: "12px 22px", fontSize: 14 }}
+            title="Reconnect your wallet — free, no new signature needed. You're already signed in."
+          >
+            {isConnecting ? t("wallet.connecting") : "Reconnect wallet"}
+          </button>
+          <div style={{ fontSize: 11.5, color: "var(--vs-muted)", maxWidth: 240, textAlign: "right" }}>
+            You&apos;re still signed in — this just reconnects your wallet. No new signature, no fee.
+          </div>
+        </>
+      )}
       <button
         onClick={() => setShowOptions((s) => !s)}
         disabled={isConnecting || signing}
-        className="vs-btn vs-btn-primary"
+        className={`vs-btn ${storedSession ? "vs-btn-ghost" : "vs-btn-primary"}`}
         style={{ padding: "12px 22px", fontSize: 14 }}
       >
         {isConnecting ? t("wallet.connecting") : signing ? t("wallet.checkWallet") : t("wallet.signInWithWallet")}

@@ -97,7 +97,7 @@ const ANON_LEDGER_PREFIX = "buddy:chat:anon:";
 const PAY_USED_PREFIX = "buddy:dapp:payused:";
 // Ledger mutation lock (same shape as the agentkit's withSessionLock).
 const LOCK_PREFIX = "buddy:lock:";
-const CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, matches the app session
+const CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days — its own window, not the app session (which lasts until sign-out)
 const LOCK_TTL_MS = 15_000;
 const LOCK_SPIN_MS = 5_000;
 
@@ -672,7 +672,7 @@ export async function noteChatMessage(
 // never touch payments; the username scope means a brand-new build (new
 // username) gets its own 2 previews.
 const PREVIEW_PREFIX = "buddy:preview:";
-const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, matches the app session
+const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days — its own window, not the app session (which lasts until sign-out)
 
 function previewKeyFor(identity: ChatIdentity, username: string): string {
   const who =

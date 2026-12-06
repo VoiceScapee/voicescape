@@ -8,10 +8,12 @@
  *
  * Honest limitation, stated where it matters: `hedera_signMessage` is
  * unreliable in HashPack's dapp browser — the prompt sometimes never
- * appears and the request hangs (see lib/session.tsx, which is why
- * sign-in uses a 1-tinybar self-transfer instead). Signing here races
- * against a 30-second timeout and throws a typed error, so the builder
- * can fall back to the on-chain updatePage path instead of hanging.
+ * appears and the request hangs. Signing here races against a 30-second
+ * timeout and throws a typed error, so the builder can fall back to the
+ * on-chain updatePage path instead of hanging. Sign-in uses the same
+ * free message path (lib/session.tsx) — the old 1-tinybar VSLOGIN
+ * self-transfer login was cut Dec 6 2026 because it charged a fee on
+ * every sign-in.
  *
  * This module is client-only (uses the wallet connector + fetch). The
  * message format itself lives in lib/signed-page-update-message.ts and

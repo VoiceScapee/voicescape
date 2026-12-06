@@ -97,6 +97,149 @@ function useReferralCapture() {
 
 import { firstStackFrame } from "@/lib/client-error-frame";
 import { reportError } from "@/lib/report-error";
+import { useSessionOptional } from "@/lib/session";
+import {
+  APP_UPDATE_CHECK_INTERVAL_MS,
+  extractBuildId,
+  isNewerBuildAvailable,
+  readCurrentBuildId,
+  shouldCheckForUpdate,
+} from "@/lib/app-update";
+
+/**
+ * App-update check (Dec 6 2026 wallet-persist fix, Investigator B).
+ *
+ * A tab opened before a deploy and resumed from memory keeps running the
+ * OLD bundle — no-store HTML and hashed chunks never reach it, and the
+ * old bundle's auto-sign loop can keep charging re-signs after the fix
+ * shipped. This hook notices the newer deploy and offers a reload.
+ *
+ * - Checks once shortly after mount, then on every return to the
+ *   foreground (visibilitychange) and on bfcache restores (pageshow),
+ *   throttled to APP_UPDATE_CHECK_INTERVAL_MS.
+ * - Compares the running bundle's build id (RSC flight payload's
+ *   `"b"` field, see lib/app-update) against a fresh no-store fetch
+ *   of the current page's HTML. Unknown ids on either side = no banner
+ *   (dev, offline, unexpected document).
+ * - NEVER auto-reloads: the banner offers "Reload now" on an explicit
+ *   tap only, so a sign-in or publish in flight is never interrupted.
+ *   A reload re-reads localStorage, so it cannot sign the user out.
+ * - The banner is suppressed while a sign-in is in flight, and has no
+ *   animation (reduced-motion safe by construction).
+ * - Silent on any failure: the next foreground return retries.
+ */
+function AppUpdateBanner() {
+  const session = useSessionOptional();
+  const [latestBuildId, setLatestBuildId] = React.useState<string | null>(null);
+  const [dismissedBuildId, setDismissedBuildId] = React.useState<string | null>(null);
+  const lastCheckRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (typeof document === "undefined" || document.hidden) return;
+      const now = Date.now();
+      if (!shouldCheckForUpdate(now, lastCheckRef.current, APP_UPDATE_CHECK_INTERVAL_MS)) return;
+      lastCheckRef.current = now;
+      const current = readCurrentBuildId();
+      if (!current) return;
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 10_000);
+        let res: Response;
+        try {
+          res = await fetch(window.location.href, {
+            cache: "no-store",
+            headers: { accept: "text/html" },
+            signal: ctrl.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        if (cancelled || !res.ok) return;
+        const html = await res.text();
+        const latest = extractBuildId(html);
+        if (!cancelled && isNewerBuildAvailable(current, latest)) {
+          setLatestBuildId(latest);
+        }
+      } catch {
+        /* offline / aborted / unexpected — silent; next return retries */
+      }
+    };
+    // A tab that loaded just before a deploy should learn about it
+    // without waiting for a background/foreground cycle.
+    const initial = setTimeout(() => {
+      void check();
+    }, 5_000);
+    const onVisible = () => {
+      if (!document.hidden) void check();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      // bfcache restores resume the old bundle in place — exactly the
+      // stale-tab case this exists for.
+      if (e.persisted || !document.hidden) void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      cancelled = true;
+      clearTimeout(initial);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
+
+  // No newer build, dismissed for this build, or a sign-in is in flight
+  // (never interrupt the wallet prompt with a reload offer).
+  if (!latestBuildId || latestBuildId === dismissedBuildId) return null;
+  if (session?.status === "signing") return null;
+  return (
+    <div
+      role="status"
+      style={{
+        position: "fixed",
+        left: 12,
+        right: 12,
+        bottom: 76,
+        zIndex: 9998,
+        maxWidth: 480,
+        margin: "0 auto",
+        padding: "12px 14px",
+        borderRadius: 12,
+        border: "1px solid var(--vs-border)",
+        background: "var(--vs-panel)",
+        boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+        display: "flex",
+        gap: 12,
+        alignItems: "center",
+        justifyContent: "space-between",
+        fontSize: 14,
+      }}
+    >
+      <span style={{ minWidth: 0 }}>
+        A newer version of Voicescape is available. Reload to get the latest fixes.
+      </span>
+      <span style={{ display: "inline-flex", gap: 8, flexShrink: 0 }}>
+        <button
+          type="button"
+          className="vs-btn vs-btn-primary"
+          style={{ padding: "8px 14px", fontSize: 13 }}
+          onClick={() => window.location.reload()}
+        >
+          Reload now
+        </button>
+        <button
+          type="button"
+          className="vs-btn vs-btn-ghost"
+          style={{ padding: "8px 14px", fontSize: 13 }}
+          onClick={() => setDismissedBuildId(latestBuildId)}
+        >
+          Later
+        </button>
+      </span>
+    </div>
+  );
+}
 
 /**
  * Privacy-first client error reporting.
@@ -191,6 +334,7 @@ export function RootProviders({ children }: { children: React.ReactNode }) {
       <SessionProvider>
         <LanguageProvider>
           <OfflineBanner />
+          <AppUpdateBanner />
           {children}
         </LanguageProvider>
       </SessionProvider>

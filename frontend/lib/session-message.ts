@@ -267,7 +267,36 @@ export function longZeroToAccountId(evmAddress: string): string | null {
   }
 }
 
-/** Client-side EVM signature check: recovered address must match. */
+/**
+ * Decide whether an in-flight sign-in may reuse the stored session instead
+ * of minting a fresh login credential (Dec 6 2026 wallet-persist fix).
+ *
+ * A stored wallet session is a bearer token: re-signing while one is live
+ * burns a Hedera login transaction fee (~$0.0001) for nothing. Reuse it
+ * when it is present, for this chain, and unexpired — and when no wallet
+ * is connected yet, or the connected wallet is the same address the
+ * session was issued for (canonical 0x comparison, so a wallet reporting
+ * its alias form still matches). A connected wallet for a DIFFERENT
+ * address must NOT reuse the old session: the user is switching accounts
+ * and the fresh sign-in is the real one.
+ *
+ * Pure and unit-tested; the signIn() entry point calls it first.
+ */
+export function shouldReuseStoredSession(args: {
+  stored: StoredSession | null;
+  chainId: number;
+  connectedAccount: string | null;
+  nowMs?: number;
+}): boolean {
+  const { stored, chainId, connectedAccount } = args;
+  if (!stored) return false;
+  if (stored.chainId !== chainId) return false;
+  if (!stored.expiresAtMs || stored.expiresAtMs <= (args.nowMs ?? Date.now())) return false;
+  if (!connectedAccount) return true;
+  const connectedCanonical = canonicalAddress(connectedAccount);
+  if (!connectedCanonical) return false;
+  return connectedCanonical === stored.address.toLowerCase();
+}
 export function verifyEvmSignature(message: string, signature: string, expectedAddress: string): boolean {
   try {
     const recovered = ethers.verifyMessage(message, signature);
