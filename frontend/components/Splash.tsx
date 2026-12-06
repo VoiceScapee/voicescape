@@ -52,16 +52,27 @@ export default function Splash() {
   if (entered) return null;
 
   const handleEnter = () => {
+    dismissSplash();
+    // Splash unmounts on the next paint; then glide to the content.
+    requestAnimationFrame(() => {
+      document.getElementById("enter")?.scrollIntoView({ behavior: "smooth" });
+    });
+  };
+
+  // A present tap is an explicit exit exactly like Enter: mark the
+  // splash entered and unmount it synchronously, so the destination —
+  // or its loading state on a slow route — is visible at once. Round 3
+  // diagnosis: without this, the /#office anchor scrolls behind the
+  // overlay and slow routes (Vision / Buddy / Radio, ~6s of server
+  // fetching) read as dead taps. Presents must NOT scroll to #enter —
+  // the link's own navigation (or the anchor scroll) owns that.
+  const dismissSplash = () => {
     try {
       localStorage.setItem(ENTERED_KEY, "1");
     } catch {
       // localStorage unavailable — splash just shows again next load
     }
     setEntered(true);
-    // Splash unmounts on the next paint; then glide to the content.
-    requestAnimationFrame(() => {
-      document.getElementById("enter")?.scrollIntoView({ behavior: "smooth" });
-    });
   };
 
   // Golden-age Christmas (Dec 6 2026 round 2): in season the splash
@@ -215,7 +226,7 @@ export default function Splash() {
             type="button"
             onClick={handleEnter}
             className="vs-btn vs-btn-primary vs-anim-cta-glow"
-            style={{ fontSize: 18, padding: "15px 36px", cursor: "pointer" }}
+            style={{ fontSize: 19, padding: "16px 40px", cursor: "pointer" }}
           >
             <T k="splash.enter" />
             <IconArrowRight size={20} />
@@ -242,7 +253,7 @@ export default function Splash() {
               <ChristmasTree />
             </div>
             <div className="vs-anim-fade-up" style={{ ...stagger(3), width: "100%" }}>
-              <SplashPresents />
+              <SplashPresents onNavigate={dismissSplash} />
             </div>
           </>
         )}

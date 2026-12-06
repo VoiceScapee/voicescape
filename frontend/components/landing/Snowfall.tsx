@@ -14,14 +14,15 @@ import type { CSSProperties } from "react";
  *
  * Deterministic by design: flake positions, sizes, durations and delays
  * derive from the index (no random values → no hydration mismatch, the
- * same sky on every load). 22 flakes in 3 depth tiers; slow enough to
- * read as snowfall, sparse enough to stay out of the way on a 375px
- * phone. Pure decoration: aria-hidden, and the layer is display: none
- * unless html[data-season="christmas"] (christmas.css) — sovereign
+ * same sky on every load). 30 flakes in 3 depth tiers (round 3: 22 →
+ * 30, denser for the grand splash); slow enough to read as snowfall,
+ * sparse enough to stay out of the way on a 375px phone. Pure
+ * decoration: aria-hidden, and the layer is display: none unless
+ * html[data-season="christmas"] (christmas.css) — sovereign
  * blockpages never see it.
  */
 
-const FLAKE_COUNT = 22;
+const FLAKE_COUNT = 30;
 
 function flakeStyle(i: number): CSSProperties {
   const tier = i % 3; // 0 far (small/slow), 1 mid, 2 near (large/faster)
