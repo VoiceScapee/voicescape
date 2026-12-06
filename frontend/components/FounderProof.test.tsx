@@ -51,8 +51,11 @@ describe("FounderProof", () => {
   });
 
   it("never renders an HCS-10 mark", () => {
-    expect(src).not.toContain("HCS-10");
-    expect(src).not.toContain("hcs10");
+    // The header comment names the mark only to say it does not apply —
+    // the rendered output must carry no trace of it.
+    expect(src).not.toContain("HCS-10 VERIFIED");
+    expect(src).not.toContain("hcs10Verified");
+    expect(src).not.toMatch(/>\s*✓\s*HCS-10/);
   });
 
   it("is mounted in PageRenderer right after the hero, founder-gated", () => {
