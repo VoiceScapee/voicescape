@@ -38,7 +38,7 @@ const GATHER_TIMEOUT_MS = 10_000;
  * with a fractional part); the client needs ISO. An already-ISO value
  * passes through unchanged.
  */
-export function toIsoRegisteredAt(registeredAt: string | null): string | null {
+function toIsoRegisteredAt(registeredAt: string | null): string | null {
   if (!registeredAt) return null;
   if (/^\d+(\.\d+)?$/.test(registeredAt.trim())) {
     const secs = Number(registeredAt.split(".")[0]);

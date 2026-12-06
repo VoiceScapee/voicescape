@@ -25,10 +25,11 @@ vi.mock("@/lib/server/townhall/votes", () => ({ aggregateRepVotes: vi.fn() }));
 vi.mock("@/lib/server/townhall/topics", () => ({ getTopicId: vi.fn() }));
 vi.mock("@/lib/server/townhall/hcs", () => ({ defaultHcsPort: vi.fn() }));
 
-import { GET, toIsoRegisteredAt } from "./route";
+import { GET } from "./route";
 
 const USERNAME = "user-10424063";
-const REGISTERED_AT = "2026-09-11T19:34:00.000Z";
+const REGISTERED_AT = "1789155251.346772104";
+const REGISTERED_AT_ISO = "2026-09-11T19:34:11.000Z";
 
 const SCORE = {
   score: 42,
@@ -77,7 +78,7 @@ describe("GET /api/pages/:username/trust", () => {
     const body = await res.json();
     expect(body).toMatchObject({
       username: USERNAME,
-      registeredAt: REGISTERED_AT,
+      registeredAt: REGISTERED_AT_ISO,
       score: 42,
       beta: true,
     });
@@ -115,20 +116,5 @@ describe("GET /api/pages/:username/trust", () => {
     const res = await call("!!");
     expect(res.status).toBe(404);
     expect(vi.mocked(computeTrustScore)).not.toHaveBeenCalled();
-  });
-});
-
-describe("toIsoRegisteredAt", () => {
-  it("converts a Hedera consensus timestamp (seconds) to ISO", () => {
-    expect(toIsoRegisteredAt("1789155251.346772104")).toBe("2026-09-11T19:34:11.000Z");
-  });
-
-  it("passes an ISO value through unchanged", () => {
-    expect(toIsoRegisteredAt("2026-09-11T19:34:00.000Z")).toBe("2026-09-11T19:34:00.000Z");
-  });
-
-  it("returns null for null and garbage", () => {
-    expect(toIsoRegisteredAt(null)).toBeNull();
-    expect(toIsoRegisteredAt("not-a-date")).toBeNull();
   });
 });
