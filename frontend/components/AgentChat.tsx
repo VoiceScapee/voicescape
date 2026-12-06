@@ -1146,7 +1146,12 @@ export default function AgentChat() {
             ...(fabPos
               ? { left: fabPos.x, top: fabPos.y }
               // Clear the iPhone home indicator; no-op on Android.
-              : { right: FAB_DEFAULT_GAP, bottom: `calc(${FAB_DEFAULT_GAP}px + env(safe-area-inset-bottom))` }),
+              // --vs-fab-bottom (nav simplification, Dec 5 2026): the
+              // mobile bottom bar lifts the default rest position
+              // above the bar (body.vs-has-bar sets it); inline
+              // styles can't be overridden by the sheet, so the
+              // offset rides a CSS variable instead.
+              : { right: FAB_DEFAULT_GAP, bottom: `calc(var(--vs-fab-bottom, ${FAB_DEFAULT_GAP}px) + env(safe-area-inset-bottom))` }),
             zIndex: 60,
             width: FAB_SIZE,
             height: FAB_SIZE,

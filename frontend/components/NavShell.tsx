@@ -396,7 +396,17 @@ export default function NavShell() {
             )}
             <span
               className="vs-pulse-badge-wrap"
-              style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                minWidth: 0,
+                // Never shrink below content: the Atlas badge is 171px
+                // even pinned, and a squeezed wrap lets it overflow the
+                // row (375px home measured 460px before this). The logo
+                // spacer absorbs the shrink instead.
+                flexShrink: 0,
+              }}
             >
               <NetworkPulse />
               {isHome ? (
@@ -422,7 +432,7 @@ export default function NavShell() {
                   on desktop; on phones it moves into the More sheet
                   (vs-topbar-wallet hides <768px) so the 375px row stays
                   logo + pulse + avatar. */}
-              <span className="vs-topbar-wallet" style={{ display: "inline-flex", alignItems: "center" }}>
+              <span className="vs-topbar-wallet">
                 <WalletConnect />
               </span>
               <AvatarEntry account={account} compact />

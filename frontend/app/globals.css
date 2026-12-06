@@ -513,7 +513,13 @@ a {
 }
 
 /* Atlas badge artwork: 20px tall normally, 16px below 480px (M1 — same
-   artwork, narrower, so the navbar row fits small phones). */
+   artwork, narrower, so the navbar row fits small phones).
+   Nav simplification (Dec 5 2026): the badge SVG is 285×20, so even at
+   16px it renders ~228px wide and the 375px row (pulse + badge +
+   avatar) overflowed to 460px — measured live, pre-existing on master
+   (the M1 ~349px measurement predates the current wide badge). At
+   ≤480px the artwork drops to 12px (~171px) so the row fits 375px
+   with the avatar; the badge stays visible, never hidden. */
 .vs-atlas-badge img {
   height: 20px;
   width: auto;
@@ -521,7 +527,12 @@ a {
 
 @media (max-width: 480px) {
   .vs-atlas-badge img {
-    height: 16px;
+    height: 12px;
+    /* Pin the width too (285/20 aspect × 12px = 171px): an unloaded
+       badge renders its alt text at ~249px wide and blows the 375px
+       row out to 460px. With the width pinned, a slow or blocked
+       badge can never widen the row; loaded, the size is identical. */
+    width: 171px;
   }
 }
 
@@ -2065,6 +2076,15 @@ body > dialog button + button { margin-left: 8px; }
 /* destinations, same order, same icons.                               */
 /* ------------------------------------------------------------------ */
 
+/* Top-bar wallet wrapper: inline-flex on desktop; the mobile media
+   query below hides it (wallet moves into the More sheet). The rule
+   lives in the sheet, not inline — an inline display would beat the
+   media query. */
+.vs-topbar-wallet {
+  display: inline-flex;
+  align-items: center;
+}
+
 /* Avatar entry to Your page (C4): a circular initial, gradient like
    the brand — never a stock photo, never a guessed face. */
 .vs-avatar-entry {
@@ -2157,6 +2177,9 @@ body > dialog button + button { margin-left: 8px; }
   /* Room for the fixed bar so it never covers footer content. */
   body.vs-has-bar {
     padding-bottom: calc(66px + env(safe-area-inset-bottom));
+    /* Lift the Buddy chat FAB above the bar (AgentChat reads this
+       variable; its inline bottom can't be overridden by the sheet). */
+    --vs-fab-bottom: 84px;
   }
   /* The wallet (with its bell) moves into the More sheet on phones. */
   .vs-topbar-wallet {
