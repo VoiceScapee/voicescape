@@ -36,6 +36,35 @@ export function getRegistryAddress(): string | undefined {
   );
 }
 
+/**
+ * Registry contract id in the "0.0.N" form the mirror node wants.
+ * The write paths need the EVM form (getRegistryAddress); the mirror
+ * read paths need this. A custom EVM address has no derivable Hedera
+ * id, so the known mainnet id is the fallback — the history chain is
+ * mainnet-only by design.
+ */
+export function getRegistryMirrorId(): string {
+  const addr = process.env.NEXT_PUBLIC_REGISTRY_ADDRESS?.trim();
+  if (addr && /^0\.0\.\d+$/.test(addr)) return addr;
+  return MAINNET_REGISTRY_ID;
+}
+
+/**
+ * Any known form of the Registry address (its "0.0.N" id or its EVM
+ * address) → the "0.0.N" the mirror wants. Unknown forms pass through
+ * unchanged. The Registry's real EVM address is NOT a long-zero
+ * address, so it cannot be decoded by arithmetic — this table is the
+ * only correct mapping for it.
+ */
+export function registryAddressToMirrorId(address: string): string {
+  const trimmed = address.trim();
+  if (/^\d+\.\d+\.\d+$/.test(trimmed)) return trimmed;
+  if (trimmed.toLowerCase() === MAINNET_REGISTRY_EVM.toLowerCase()) {
+    return MAINNET_REGISTRY_ID;
+  }
+  return trimmed;
+}
+
 export function getTipsAddress(): string | undefined {
   return normalizeContractAddress(
     process.env.NEXT_PUBLIC_TIPS_ADDRESS,

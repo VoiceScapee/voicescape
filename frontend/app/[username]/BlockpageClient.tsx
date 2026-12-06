@@ -98,6 +98,8 @@ import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
 import DeliveryReceipts from "@/components/DeliveryReceipts";
+import PageHistory from "@/components/PageHistory";
+import type { HistoryVersionView } from "@/lib/server/page-history";
 
 type LoadState =
   | { status: "loading" }
@@ -114,6 +116,23 @@ type LoadState =
        * content the visitor didn't see.
        */
       signedUpdate: SignedUpdateSummary | null;
+      /**
+       * Old-version view (?v=): the history version being shown, or
+       * null on the live page. When set, the page is read-only —
+       * no tipping, no service pay, no guestbook posts, no voice
+       * widget — and the banner replaces the SignedUpdateMark.
+       */
+      oldVersion?: HistoryVersionView | null;
+    }
+  | {
+      status: "old-version-unrenderable";
+      meta: RegistryMeta;
+      /**
+       * The version exists (receipt verified) but its CID could not
+       * be fetched right now — the visitor gets the receipt and an
+       * honest line, never the current version silently substituted.
+       */
+      oldVersion: HistoryVersionView;
     };
 
 const TIP_PRESETS_USD = ["0.10", "1", "5", "10", "25"];
@@ -1396,6 +1415,77 @@ function JustPublishedBanner({ username }: { username: string }) {
 /* Public page                                                         */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Old-version banner (page history, ?v=): tells the visitor plainly
+ * they are looking at a past version, when it is from (labelled by
+ * source — signed date for a signed version, consensus date for an
+ * on-chain one), and that it is read-only. Links back to the current
+ * version and to the version's receipt.
+ */
+function OldVersionBanner({
+  username,
+  version,
+}: {
+  username: string;
+  version: HistoryVersionView;
+}) {
+  const signedMs = version.kind === "signed" ? Date.parse(version.issuedAt) : NaN;
+  const dateLabel =
+    version.kind === "signed"
+      ? Number.isNaN(signedMs)
+        ? "Signed version"
+        : `Signed ${new Date(signedMs).toLocaleDateString(undefined, {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          })}`
+      : new Date(version.consensusAtMs).toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        });
+  return (
+    <div
+      role="note"
+      style={{
+        maxWidth: 860,
+        margin: "12px auto 0",
+        padding: "12px 18px",
+        background: "var(--vs-surface, #fef3c7)",
+        border: "1px solid var(--vs-border, #f59e0b)",
+        borderRadius: 10,
+        fontSize: 14,
+        lineHeight: 1.5,
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+      }}
+    >
+      <strong>You&apos;re viewing an old version of this page</strong>
+      <span>
+        {dateLabel} · {version.summary}
+      </span>
+      <span>
+        This version is read-only — tips, purchases and comments are off.
+        The page may have changed since.
+      </span>
+      <span style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+        <a href={`/${username}`}>← Back to the current version</a>
+        {version.receipt?.hashscanUrl && (
+          <a href={version.receipt.hashscanUrl} target="_blank" rel="noreferrer">
+            HashScan ↗
+          </a>
+        )}
+        {version.receipt?.mirrorUrl && (
+          <a href={version.receipt.mirrorUrl} target="_blank" rel="noreferrer">
+            Mirror node ↗
+          </a>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function PublicPageInner({
   username,
   initialPage,
@@ -1438,10 +1528,16 @@ function PublicPageInner({
   let autoGoal = false;
   let widgetId: string | null = null;
   let invocationId: string | null = null;
+  // Old-version view: /<username>?v=<nonce|tx> shows one past version
+  // read-only. The server component's initialPage is the CURRENT page,
+  // so the fast path below must not fire when ?v= is present.
+  let vParam: string | null = null;
   try {
     const sp = useSearchParams();
     autoTip = sp.get("tip") === "1";
     autoGoal = sp.get("goal") === "1";
+    const rawV = sp.get("v");
+    if (rawV && rawV.length <= 128) vParam = rawV;
     // Widget open-link delivery beacon (yuigui's suggestion): the MCP Apps
     // widget appends ?wid= to open-link URLs. Firing this beacon proves the
     // round trip completed — an issued wid with no visit is the cheap tell
@@ -1459,8 +1555,9 @@ function PublicPageInner({
     autoGoal = false;
   }
   useEffect(() => {
-    if (autoTip) setTipTarget(username);
-  }, [autoTip]);
+    // No auto-tip on an old version — it is read-only.
+    if (autoTip && !vParam) setTipTarget(username);
+  }, [autoTip, vParam]);
   const widBeaconFired = useRef(false);
   useEffect(() => {
     if (!widgetId || widBeaconFired.current) return;
@@ -1579,8 +1676,10 @@ function PublicPageInner({
     // Server already resolved this page: render it and skip the
     // client resolve entirely (no /api/resolve call, no "Resolving…"
     // flash). Re-syncs on client-side navigation to another blockpage,
-    // whose server component passes a fresh initialPage.
-    if (initialPage) {
+    // whose server component passes a fresh initialPage. The fast path
+    // must NOT fire for an old-version view — initialPage is the
+    // CURRENT page, and ?v= asks for a past one.
+    if (initialPage && !vParam) {
       setState({
         status: "ready",
         page: initialPage.page,
@@ -1623,6 +1722,58 @@ function PublicPageInner({
           return;
         }
         const resolved = await res.json();
+        const meta: RegistryMeta = {
+          owner: resolved.owner,
+          ownerType: resolved.ownerType === 1 ? "agent" : "human",
+          // /api/resolve carries the assessment (Clearance F2); anything
+          // else is unverified by default — never present the label as
+          // a verified fact.
+          ownerTypeVerified: resolved.owner_type_verified === true,
+          operator: resolved.operator,
+          purpose: resolved.purpose,
+        };
+        if (vParam) {
+          // Old-version view (?v=): meta only from /api/resolve — the
+          // version's own CID from the history route, never the
+          // current page. Fetched client-side via the multi-gateway
+          // helper, on demand — never through loadBlockpage's 5 s SSR
+          // budget. An unrenderable version shows its receipt and an
+          // honest line, never the current version substituted.
+          const vRes = await fetch(
+            `/api/pages/${encodeURIComponent(username)}/history?v=${encodeURIComponent(vParam)}`,
+            { cache: "no-store", signal: ctrl.signal },
+          );
+          if (vRes.status === 404) {
+            if (!cancelled) {
+              setState({
+                status: "error",
+                message:
+                  "That version doesn't exist — the page may have been updated since, or the link is wrong.",
+              });
+            }
+            return;
+          }
+          if (!vRes.ok) throw new Error("The version history couldn't be reached — check your connection and try again.");
+          const vData = await vRes.json();
+          const version = vData.version as HistoryVersionView;
+          let parsed: VoicescapePage | null = null;
+          try {
+            const json = await fetchPageJson(version.cid);
+            const p: unknown = JSON.parse(json);
+            if (!isValidPage(p)) throw new Error("Page JSON does not match the schema.");
+            parsed = p;
+          } catch {
+            parsed = null;
+          }
+          if (!cancelled) {
+            if (parsed) {
+              setState({ status: "ready", page: parsed, meta, signedUpdate: null, oldVersion: version });
+            } else {
+              setState({ status: "old-version-unrenderable", meta, oldVersion: version });
+            }
+          }
+          return;
+        }
         // Signed off-chain update: serve the signed CID when one is
         // stored AND its base CID still equals the on-chain pointer.
         // FALLBACK (Decision 1): if the signed CID's content is
@@ -1653,16 +1804,6 @@ function PublicPageInner({
           parsed = await fetchOne(resolved.ipfsHash);
           servedSigned = null;
         }
-        const meta: RegistryMeta = {
-          owner: resolved.owner,
-          ownerType: resolved.ownerType === 1 ? "agent" : "human",
-          // /api/resolve carries the assessment (Clearance F2); anything
-          // else is unverified by default — never present the label as
-          // a verified fact.
-          ownerTypeVerified: resolved.owner_type_verified === true,
-          operator: resolved.operator,
-          purpose: resolved.purpose,
-        };
         if (!cancelled)
           setState({ status: "ready", page: parsed, meta, signedUpdate: servedSigned });
       } catch (e) {
@@ -1685,7 +1826,8 @@ function PublicPageInner({
     return () => {
       cancelled = true;
     };
-  }, [username, initialPage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username, initialPage, vParam]);
 
   // HCS-10 verification for agent pages (Phase 1 Step 3): one call to
   // the read-only verifier, only once the page resolved as an agent
@@ -1744,11 +1886,45 @@ function PublicPageInner({
           <button type="button" className="pv-state-link" onClick={() => window.location.reload()}>
             Try again
           </button>
-          <a className="pv-state-link" href="/builder">
-            Go to the builder
-          </a>
+          {vParam ? (
+            <a className="pv-state-link" href={`/${username}`}>
+              Back to the current version
+            </a>
+          ) : (
+            <a className="pv-state-link" href="/builder">
+              Go to the builder
+            </a>
+          )}
         </div>
       </div>
+    );
+  }
+
+  if (state.status === "old-version-unrenderable") {
+    // The version exists (receipt verified above) but its CID could not
+    // be fetched right now — honest line + receipt, never the current
+    // version silently substituted.
+    return (
+      <>
+        <OldVersionBanner username={username} version={state.oldVersion} />
+        <div className="pv-state">
+          <div className="pv-state-code">!</div>
+          <h1>This version couldn&apos;t be fetched right now</h1>
+          <p>
+            The version exists — its receipt is above — but the page content
+            couldn&apos;t be loaded at the moment. Try again later, or go back
+            to the current version.
+          </p>
+          <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
+            <button type="button" className="pv-state-link" onClick={() => window.location.reload()}>
+              Try again
+            </button>
+            <a className="pv-state-link" href={`/${username}`}>
+              Back to the current version
+            </a>
+          </div>
+        </div>
+      </>
     );
   }
 
@@ -1766,7 +1942,7 @@ function PublicPageInner({
           hides itself when the reputation API is down. */}
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 18px 0" }}>
         <ReputationBadge username={username} />
-        {state.signedUpdate ? <SignedUpdateMark summary={state.signedUpdate} /> : null}
+        {state.signedUpdate && !state.oldVersion ? <SignedUpdateMark summary={state.signedUpdate} /> : null}
         {state.meta.ownerType === "agent" && hcs10Verified === true ? (
           <span
             title="HCS-10 registration verified on-chain — identity, topics and profile confirmed from the mirror node (not community votes)"
@@ -1785,24 +1961,31 @@ function PublicPageInner({
           </span>
         ) : null}
       </div>
+      {state.oldVersion ? <OldVersionBanner username={username} version={state.oldVersion} /> : null}
       <PageRenderer
         page={state.page}
         meta={state.meta}
-        tipInteractive
-        onTip={(recipient) =>
-          setTipTarget((prev) => (prev === (recipient ?? username) ? null : (recipient ?? username)))
+        tipInteractive={!state.oldVersion}
+        onTip={
+          state.oldVersion
+            ? undefined
+            : (recipient) =>
+                setTipTarget((prev) => (prev === (recipient ?? username) ? null : (recipient ?? username)))
         }
         tipPaused={goalReached}
-        onPayService={setService}
+        onPayService={state.oldVersion ? undefined : setService}
         // Canonical identity: the route username, which only renders after
         // /api/resolve confirms the on-chain registration. The Founder badge
         // is gated on this — never on the IPFS page JSON.
         canonicalUsername={username}
+        // Old-version view: read-only — tip-jar interaction, the bottom
+        // tip CTA, service pay buttons and the guestbook form all off.
+        readOnly={Boolean(state.oldVersion)}
       />
       {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
           mic button answers page questions from this page's live blocks,
           with the page username as context. No second widget here. */}
-      {tipTarget !== null && (
+      {tipTarget !== null && !state.oldVersion && (
         <TipBox
           username={tipTarget}
           // The page's funding goal (paused state + target) applies only
@@ -1812,11 +1995,12 @@ function PublicPageInner({
           onClose={() => setTipTarget(null)}
         />
       )}
-      {service && <ServicePayModal service={service} onClose={() => setService(null)} />}
+      {service && !state.oldVersion && <ServicePayModal service={service} onClose={() => setService(null)} />}
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "0 18px 72px" }}>
         {/* Verified delivery attestations (E2): renders only when the
             seller has a step-2-confirmed receipt — nothing otherwise. */}
         <DeliveryReceipts username={username} />
+        <PageHistory username={username} />
         {/* danny's blockpage shows the liaison's live A2A agent card, fetched
             from /.well-known/agent.json — the same document machines read.
             danny-only: no other agent publishes a card on this domain. */}
@@ -1857,7 +2041,7 @@ function PublicPageInner({
             </a>
           </div>
         )}
-        <CommentWall username={username} owner={state.meta.owner} />
+        <CommentWall username={username} owner={state.meta.owner} readOnly={Boolean(state.oldVersion)} />
       </div>
     </>
   );

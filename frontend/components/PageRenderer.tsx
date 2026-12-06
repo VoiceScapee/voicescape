@@ -74,6 +74,13 @@ interface RendererProps {
    * on a live page.
    */
   preview?: boolean;
+  /**
+   * Old-version view (page history): the rendered page is a past version,
+   * not the live page. Tip-jar interaction, the bottom tip CTA, service
+   * pay buttons and the guestbook form are all off — a visitor must not
+   * tip, buy from, or comment on a version that is not the page.
+   */
+  readOnly?: boolean;
 }
 
 export type ServiceItem = Extract<Block, { type: "services" }>["items"][number];
@@ -523,6 +530,7 @@ function TabsBlock({
   tipPaused,
   tipOwner,
   preview,
+  readOnly,
 }: {
   tabs: { label: string; blocks: Block[] }[];
   onPayService?: (s: ServiceItem) => void;
@@ -533,6 +541,8 @@ function TabsBlock({
   tipPaused?: boolean;
   tipOwner?: string | null;
   preview?: boolean;
+  /** Old-version view: guestbook form off inside tabs too. */
+  readOnly?: boolean;
 }) {
   const [active, setActive] = useState(0);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -597,6 +607,7 @@ function TabsBlock({
                 tipPaused={tipPaused}
                 tipOwner={tipOwner}
                 preview={preview}
+                readOnly={readOnly}
               />
             ))}
         </div>
@@ -616,6 +627,7 @@ function BlockView({
   tipPaused,
   tipOwner,
   preview,
+  readOnly,
 }: {
   block: Block;
   onPayService?: (s: ServiceItem) => void;
@@ -633,6 +645,8 @@ function BlockView({
   tipOwner?: string | null;
   /** Builder preview flag (forwarded to blocks that need it). */
   preview?: boolean;
+  /** Old-version view: the guestbook form is off. */
+  readOnly?: boolean;
 }) {
   switch (block.type) {
     case "hero": {
@@ -727,7 +741,14 @@ function BlockView({
     case "video":
       return <VideoBlock block={block} />;
     case "guestComments":
-      return <GuestComments page={tipName} thread={block.thread} title={block.title} />;
+      return (
+        <GuestComments
+          page={tipName}
+          thread={block.thread}
+          title={block.title}
+          readOnly={readOnly}
+        />
+      );
     case "poll":
       return (
         <PollBlock
@@ -937,6 +958,7 @@ function BlockView({
           tipPaused={tipPaused}
           tipOwner={tipOwner}
           preview={preview}
+          readOnly={readOnly}
         />
       );
     default:
@@ -1167,8 +1189,13 @@ function AgentBanner({ meta }: { meta: RegistryMeta }) {
   );
 }
 
-export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview }: RendererProps) {
+export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview, readOnly }: RendererProps) {
   const { theme } = page;
+  // Read-only (old version): interaction off everywhere — the tip jar,
+  // service pay buttons and the guestbook form all go quiet. The parent
+  // also withholds onTip/onPayService, so nothing can open the tip flow.
+  const effectiveTipInteractive = tipInteractive && !readOnly;
+  const effectiveOnPayService = readOnly ? undefined : onPayService;
   // Builder stepped flow (2026-10-18): when the page carries a seeded theme
   // variant, it overrides bg/accent/font plus radius/spacing/gradient-angle
   // vars. --pv-fg always stays on the base theme (readability).
@@ -1250,14 +1277,15 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
           <section key={i} data-pv-block={block.type} style={{ scrollMarginTop: 16 }}>
           <BlockView
             block={block}
-            onPayService={onPayService}
+            onPayService={effectiveOnPayService}
             isFounder={isFounder}
             tipName={canonicalUsername ?? page.username}
-            tipInteractive={tipInteractive}
+            tipInteractive={effectiveTipInteractive}
             onTip={onTip}
             tipPaused={tipPaused}
             tipOwner={meta?.owner ?? null}
             preview={preview}
+            readOnly={readOnly}
             profileTrackIndex={
               block.type === "music" &&
               page.profileSong &&
@@ -1269,7 +1297,7 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
           </section>
         ))}
 
-        {tipInteractive && (
+        {effectiveTipInteractive && (
           <div className="pv-tip-cta">
             {tipPaused ? (
               <button type="button" className="pv-tip-cta-btn" disabled aria-disabled="true" title="This fundraiser reached its goal">
