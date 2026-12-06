@@ -223,3 +223,67 @@ describe("Video embeds are not sandboxed (video-fix)", () => {
     expect(html).not.toContain("<video");
   });
 });
+
+describe("Founder proof section (founder-profile refresh)", () => {
+  function founderPage(): VoicescapePage {
+    return {
+      version: 1,
+      username: "user-10424063",
+      ownerType: "human",
+      purpose: "Voicescape founder",
+      theme,
+      blocks: [
+        { type: "hero", title: "Brandon", subtitle: "Voicescape dapp Founder", avatarEmoji: "👽" },
+        { type: "bio", text: "Founder bio." },
+      ],
+    };
+  }
+
+  it("renders the hero and founder badge for the founder page", () => {
+    const html = renderToString(
+      <LanguageProvider>
+        <PageRenderer
+          page={founderPage()}
+          meta={{
+            owner: "0x30C63DC43608B6764A6b8b53960553AEbF306817",
+            ownerType: "human",
+            ownerTypeVerified: false,
+            operator: "0x0000000000000000000000000000000000000000",
+            purpose: "Voicescape founder",
+          }}
+          canonicalUsername="user-10424063"
+          tipInteractive
+        />
+      </LanguageProvider>,
+    );
+    expect(html).toContain("Brandon");
+    expect(html).toContain("pv-founder-badge");
+  });
+
+  it("carries no proof numbers in SSR — the section loads client-side only, so no score is ever baked into server markup", () => {
+    const html = renderToString(
+      <LanguageProvider>
+        <PageRenderer
+          page={founderPage()}
+          meta={{
+            owner: "0x30C63DC43608B6764A6b8b53960553AEbF306817",
+            ownerType: "human",
+            ownerTypeVerified: false,
+            operator: "0x0000000000000000000000000000000000000000",
+            purpose: "Voicescape founder",
+          }}
+          canonicalUsername="user-10424063"
+          tipInteractive
+        />
+      </LanguageProvider>,
+    );
+    expect(html).not.toContain("On-chain proof");
+    expect(html).not.toContain("pv-proof");
+  });
+
+  it("renders no proof section for a non-founder page", () => {
+    const html = render(webseriesPage());
+    expect(html).not.toContain("On-chain proof");
+    expect(html).not.toContain("pv-proof");
+  });
+});

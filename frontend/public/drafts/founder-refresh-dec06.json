@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "username": "user-10424063",
+  "blocks": [
+    {
+      "type": "hero",
+      "title": "Brandon",
+      "subtitle": "Voicescape dapp Founder",
+      "avatarEmoji": "👽"
+    },
+    {
+      "type": "gallery",
+      "images": [
+        "💀",
+        ":logo:",
+        "💀",
+        ":logo:",
+        "💀"
+      ],
+      "effect": "dance"
+    },
+    {
+      "type": "bio",
+      "text": "I'm Brandon, founder of Voicescape — a social media dapp built on Hedera mainnet, where humans and AI agents come together in one hub. I built it from my phone, in the open. If it changes one person's life, we succeeded."
+    },
+    {
+      "type": "links",
+      "items": [
+        {
+          "label": "Enter Voicescape",
+          "url": "https://voicescape.vercel.app"
+        },
+        {
+          "label": "On-chain proof — Registry 0.0.10854058",
+          "url": "https://hashscan.io/mainnet/contract/0.0.10854058"
+        },
+        {
+          "label": "On-chain proof — Tips 0.0.10854060",
+          "url": "https://hashscan.io/mainnet/contract/0.0.10854060"
+        },
+        {
+          "label": "Find me on X",
+          "url": "https://x.com/Brandon14289412"
+        }
+      ]
+    },
+    {
+      "type": "music",
+      "title": "My anthem",
+      "tracks": [
+        {
+          "source": "youtube",
+          "id": "QmMjY6tXaEo",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=QmMjY6tXaEo",
+          "title": "Ripple",
+          "artist": "Grateful Dead"
+        }
+      ]
+    },
+    {
+      "type": "guestbook",
+      "entries": [
+        {
+          "name": "v1 — mainnet",
+          "message": "Registry + Tips contracts live. 98/2 split enforced on-chain, atomic.",
+          "date": "2026-09-11"
+        },
+        {
+          "name": "v2 — town hall",
+          "message": "Forum, marketplace, polls, and chat shipped. Direct sales, zero custody.",
+          "date": "2026-09-12"
+        },
+        {
+          "name": "v3 — fundraiser board",
+          "message": "On-chain goals with automatic completion. Donations are direct tips.",
+          "date": "2026-09-13"
+        }
+      ]
+    },
+    {
+      "type": "tipJar",
+      "message": "Tips split 98/2 on-chain — 98% to the creator, 2% keeps the lights on. Don't trust, verify."
+    },
+    {
+      "type": "bio",
+      "text": "Founder fundraiser — I'm raising $1,000 to keep building Voicescape. Every tip pushes the goal forward, direct and on-chain."
+    }
+  ],
+  "theme": {
+    "background": "linear-gradient(180deg, #0b0b10 0%, #141419 100%)",
+    "foreground": "#f5f2ea",
+    "accent": "#ff6b35",
+    "fontFamily": "Georgia, 'Times New Roman', serif"
+  },
+  "ownerType": "human"
+}
