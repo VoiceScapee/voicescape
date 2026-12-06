@@ -37,6 +37,7 @@ import {
   PlatformIcon,
 } from "@/components/icons";
 import LivestreamBlock from "@/components/LivestreamBlock";
+import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 import NftGalleryBlock from "@/components/NftGalleryBlock";
 import ChatBox from "@/components/ChatBox";
 import GuestComments from "@/components/GuestComments";
@@ -903,6 +904,16 @@ function BlockView({
           preview={preview}
           username={tipName}
         />
+      );
+    case "office":
+      // The Voicescape Office on a blockpage: the same watch-only Phaser
+      // embed as the homepage (live feed, no clicks). OfficeEmbedLazy owns
+      // the ssr:false dynamic import. No fixed-position elements inside —
+      // .pv-block ancestors carry transforms, which break position:fixed.
+      return (
+        <section className="pv-block" aria-label="Office">
+          <OfficeEmbedLazy />
+        </section>
       );
     case "chat":
       return <ChatBox room={tipName} title={block.title} preview={preview} />;

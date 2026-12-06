@@ -111,6 +111,12 @@ export type Block =
    */
   | { type: "livestream"; platform: "twitch" | "youtube"; channel: string; title?: string }
   /**
+   * The Voicescape Office on a blockpage: the same watch-only Phaser
+   * office as the homepage embed (live mirror-node feed, December tree
+   * in the Lounge). Fixed content — no config fields; optional title.
+   */
+  | { type: "office"; title?: string }
+  /**
    * Blockchain Heartbeat (builder module #14): the page's live chain
    * connection. Hairline EKG trace + status dot + micro-mono readout;
    * each real settled tip on the page wallet draws one violet/mint spike.
@@ -272,6 +278,7 @@ export const BLOCK_TYPES = [
   "reviews",
   "booking",
   "livestream",
+  "office",
   "chat",
   "heartbeat",
   "tabs",
@@ -328,6 +335,7 @@ export const PICKER_LABELS: Partial<Record<BlockType, string>> = {
   video: "🎬 Video",
   guestComments: "💬 Guest comments",
   poll: "📊 Poll",
+  office: "🏢 Office",
 };
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -387,6 +395,8 @@ export function createDefaultBlock(type: BlockType, username = ""): Block {
       };
     case "livestream":
       return { type: "livestream", platform: "twitch", channel: "" };
+    case "office":
+      return { type: "office" };
     case "chat":
       return { type: "chat", title: "Chat" };
     case "heartbeat":
@@ -444,6 +454,11 @@ export function isValidPage(input: unknown): input is VoicescapePage {
     if (type === "chat") {
       const cb = b as Record<string, unknown>;
       if (cb.title !== undefined && typeof cb.title !== "string") return false;
+    }
+    // Office blocks: fixed content, optional title only.
+    if (type === "office") {
+      const ob = b as Record<string, unknown>;
+      if (ob.title !== undefined && typeof ob.title !== "string") return false;
     }
     // Tip jars: optional recipient username (a guest jar), 3–32 chars.
     if (type === "tipJar") {
@@ -673,6 +688,14 @@ export function normalizeBlockForRender(input: unknown): Block | null {
       const title = str(b.title);
       if (title !== undefined) ls.title = title;
       return ls as unknown as Block;
+    }
+    case "office": {
+      // Fixed content (the same office as the homepage embed) — keep the
+      // optional title, drop anything else so junk can't ride along.
+      const of: Record<string, unknown> = { type: "office" };
+      const title = str(b.title);
+      if (title !== undefined) of.title = title;
+      return of as unknown as Block;
     }
     case "chat": {
       const ch: Record<string, unknown> = { type: "chat" };
