@@ -32,9 +32,14 @@ describe("splash scroll behavior", () => {
     expect(splash).not.toContain("IconChevronDown");
   });
 
-  it("dismisses only on explicit Enter — no auto-dismiss timer", () => {
+  it("dismisses only on explicit user action — Enter or a present tap, no auto-dismiss timer", () => {
     expect(splash).toContain("vs_splash_entered");
     expect(splash).toContain("setEntered(true)");
+    // Round 3: a present tap is an explicit exit exactly like Enter —
+    // the splash lifts synchronously so the destination (or its loading
+    // state on a slow route) is visible at once.
+    expect(splash).toContain("dismissSplash");
+    expect(splash).toContain("onNavigate={dismissSplash}");
     expect(splash).not.toContain("setTimeout");
     expect(splash).not.toContain("setInterval");
   });

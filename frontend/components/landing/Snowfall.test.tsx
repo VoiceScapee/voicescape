@@ -10,8 +10,8 @@ const src = readFileSync(new URL("./Snowfall.tsx", import.meta.url), "utf8");
 const layout = readFileSync(new URL("../../app/layout.tsx", import.meta.url), "utf8");
 
 describe("Snowfall — deterministic Christmas snow (Dec 6 2026)", () => {
-  it("renders 22 flakes, positions derived from the index, never random", () => {
-    expect(src).toContain("FLAKE_COUNT = 22");
+  it("renders 30 flakes, positions derived from the index, never random", () => {
+    expect(src).toContain("FLAKE_COUNT = 30");
     expect(src).not.toContain("Math.random");
     expect(src).toContain("i % 3");
     expect(src).toContain("animationDuration");

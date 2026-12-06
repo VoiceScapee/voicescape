@@ -107,8 +107,9 @@ html[data-season="christmas"] body::after {
  * the dark values; Christmas overrides them here. */
 html[data-season="christmas"] .vs-splash {
   background:
-    radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.14), transparent 26rem),
-    radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.14), transparent 30rem),
+    radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.16), transparent 26rem),
+    radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.18), transparent 30rem),
+    radial-gradient(circle at 50% 100%, rgba(140, 36, 52, 0.1), transparent 22rem),
     linear-gradient(180deg, #f7efdd 0, #faf1de 46%, #f6ead2 100%);
 }
 html[data-season="christmas"] .vs-splash-orb-a {
@@ -410,34 +411,47 @@ html[data-season="christmas"][data-season-page="agents"] body::before {
  * Antique gold appears here as ornament/border only; present labels
  * are deep-pine body text (12.40:1 on cream). */
 
-/* Great Vibes greeting line on the splash. */
+/* Great Vibes greeting line on the splash — round 3: bigger and
+ * bolder, with a candle-glow halo so it stands out on the cream. */
 html[data-season="christmas"] .xmas-script {
   font-family: var(--font-xmas-script, cursive);
-  font-size: clamp(2rem, 8vw, 2.6rem);
+  font-size: clamp(2.4rem, 10vw, 3.2rem);
   line-height: 1.15;
   font-weight: 400;
   color: #8c2434;
+  text-shadow: 0 2px 22px rgba(255, 217, 122, 0.85), 0 1px 0 rgba(140, 36, 52, 0.25);
   margin: 0;
 }
 
 /* Playfair Display caption above the presents row. */
 html[data-season="christmas"] .xmas-presents-caption {
   font-family: var(--font-xmas-display, serif);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
   color: #8c2434;
   margin: 0 0 2px;
 }
 
-/* Presents row: 7 gifts across, each a real link. */
+/* Presents row: 8 gifts across two rows of four (round 3 — 8 × 44px
+ * cannot fit one row at 375px, and the row must never squeeze the tap
+ * targets below 44px). The 230px cap forces exactly four per row:
+ * row 1 is 189px wide, row 2 is 220px (Town Hall / In Motion labels
+ * run wider than 44px) — a fifth never fits. Four per row also keeps
+ * the rightmost present clear of the Buddy FAB, which sits fixed at
+ * the bottom-right (x 301–357 at 375px): row 2's right edge lands
+ * ≈297px. Verified by elementFromPoint probe (round 3): with a
+ * 6+2 wrap the Buddy present's center sat under the FAB and the tap
+ * opened Buddy chat instead of /forge. */
 html[data-season="christmas"] .xmas-presents {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 4px;
+  row-gap: 6px;
   width: 100%;
-  max-width: 380px;
+  max-width: 230px;
   margin: 0 auto;
 }
 html[data-season="christmas"] .xmas-present {
@@ -454,8 +468,8 @@ html[data-season="christmas"] .xmas-present {
   color: #17301f;
 }
 html[data-season="christmas"] .xmas-present-label {
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1.15;
   color: #17301f;
   text-align: center;
@@ -469,7 +483,7 @@ html[data-season="christmas"] .xmas-present:focus-visible {
   background: rgba(201, 162, 75, 0.18);
 }
 
-/* Tree-light twinkle: grouped g1/g2/g3 stagger (Michelle Barker's
+/* Tree-light twinkle: grouped g1–g4 stagger (Michelle Barker's
  * grouped-light pattern, reimplemented) so the lights breathe in
  * turn instead of flashing in unison. Warm-white only, never
  * multicolor. Static under prefers-reduced-motion. */
@@ -481,6 +495,9 @@ html[data-season="christmas"] .xmas-tree-g2 {
 }
 html[data-season="christmas"] .xmas-tree-g3 {
   animation-delay: -1.8s;
+}
+html[data-season="christmas"] .xmas-tree-g4 {
+  animation-delay: -2.7s;
 }
 @keyframes xmasTreeTwinkle {
   0%,
