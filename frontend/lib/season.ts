@@ -16,7 +16,65 @@
  *   owner-theme vars and inline styles, so a season can never restyle it.
  */
 
-export const ACTIVE_SEASON = "october";
+export const ACTIVE_SEASON = "christmas";
+
+/**
+ * Christmas runs from deploy until this date (Brandon's pick, Dec 6
+ * 2026: Jan 1, 2027 — the common American off-ramp). After it,
+ * seasonForPath() returns "none" and the shell reverts to the default
+ * theme automatically — no deploy, no human flip. October had no end
+ * date and stayed live ~8 weeks into December; this is the fix for
+ * that class of bug. The whole interactive layer reads the same
+ * constant, so the intents, chip, starfield and office ornaments die
+ * with the skin.
+ */
+export const SEASON_END = "2027-01-01";
+
+/**
+ * Facts the intelligent UI speaks about the season. Single source of
+ * truth: the seasonal intents, the greeting chip and the page-voice
+ * answers all read this — never a second hardcoded copy. If Brandon
+ * changes the stream, one constant changes and every seasonal answer
+ * follows. `streamChannel` is the Bublé 24/7 livestream (Christmas
+ * blockpage build); the intents check it live before navigating.
+ */
+export const SEASON_FACTS = {
+  name: "christmas",
+  endDate: SEASON_END,
+  streamPage: "/user-10424063",
+  streamChannel: "UCHqQruhGENdmWy_oeH1f8QA",
+  officeAnchor: "/#office",
+} as const;
+
+/**
+ * Is the season live on the given date (visitor's local date; defaults
+ * to now)? Active through SEASON_END itself, off the day after. The
+ * `now` parameter exists so tests can check both directions without
+ * mocking the clock.
+ */
+export function isSeasonActive(now: Date = new Date()): boolean {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}` <= SEASON_END;
+}
+
+const MONTHS_EN = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const MONTHS_ES = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
+
+/** "January 1, 2027" / "1 de enero de 2027" — the date the seasonal
+ * answers speak. Deterministic (no ICU/locale variance). */
+export function formatSeasonEndDate(lang: string): string {
+  const [y, m, d] = SEASON_END.split("-").map(Number);
+  if (lang === "es") return `${d} de ${MONTHS_ES[(m ?? 1) - 1]} de ${y}`;
+  return `${MONTHS_EN[(m ?? 1) - 1]} ${d}, ${y}`;
+}
 
 export type SeasonPage =
   | "home"
@@ -79,10 +137,16 @@ const SOVEREIGN_PREFIX = /^\/(p|t|c|v|embed)\//;
 
 /**
  * The season to apply for a pathname: the active season when the page is
- * in the rollout list, otherwise "none" (default theme). Keeps the rollout
- * line-by-line — a page only re-skins after its mockup is approved.
+ * in the rollout list AND the season is still live, otherwise "none"
+ * (default theme). Keeps the rollout line-by-line — a page only re-skins
+ * after its mockup is approved — and auto-reverts after SEASON_END.
+ * The `now` parameter exists so tests can check both directions without
+ * mocking the clock. Runs client-side in SeasonalTheme's effect (the
+ * visitor's local date); the server renders no season attribute either
+ * way, so there is no SSR/hydration issue.
  */
-export function seasonForPath(pathname: string): string {
+export function seasonForPath(pathname: string, now?: Date): string {
+  if (!isSeasonActive(now)) return "none";
   const page = seasonPageForPath(pathname);
   return SEASON_ROLLOUT.includes(page) ? ACTIVE_SEASON : "none";
 }

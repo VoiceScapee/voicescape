@@ -1,0 +1,200 @@
+/* Voicescape seasonal skin: Christmas.
+ *
+ * Scoped under html[data-season="christmas"] — every rule here only applies
+ * when the SeasonalTheme component has set the data attribute. Token
+ * overrides inherit through the DOM, so shell pages re-skin automatically.
+ * Design: "evergreen melting into cranberry, then into violet" — a cold
+ * night, warm windows, pine and gold. No snow dump, no copy changes.
+ *
+ * SOVEREIGNTY RULE (do not weaken): user blockpages render inside
+ * [data-sovereign] (PageRenderer root). The guard at the bottom re-pins
+ * every brand token to its default there, and blockpage visuals come from
+ * --pv-* owner-theme vars + inline styles anyway. A season must never
+ * restyle a user's page.
+ *
+ * Per-page motifs: html[data-season-page="<page>"] layers one decorative
+ * SVG behind the content (body::before, z-index -1, no emojis anywhere).
+ * Interactive layer: the home starfield (ChristmasStarfield.tsx) renders
+ * REAL agent/page stars over this sky on home only; the CSS starfield
+ * below is the static sky every other page gets.
+ */
+
+html[data-season="christmas"] {
+  /* Seasonal token remap: evergreen primary melting into cranberry, then violet. */
+  --bg: #0a100d;
+  --bg2: #0d1512;
+  --panel: #101c15;
+  --panel2: #14231b;
+  --violet: #2fae6a;
+  --mint: #ffd166;
+  --amber: #ffca72;
+  --gradient: linear-gradient(118deg, #1e7a4e 0%, #8c2434 44%, #4f46e5 100%);
+  --vs-accent: #2fae6a;
+  --vs-accent-dim: #14532d;
+  --vs-accent-soft: rgba(47, 174, 106, 0.12);
+
+  /* Shared seasonal sky: starfield + warm window glow + pine dusk. */
+  --xmas-sky:
+    radial-gradient(circle 1.5px at 6% 9%, rgba(255, 255, 255, 0.9), transparent 70%),
+    radial-gradient(circle 1px at 18% 4%, rgba(255, 255, 255, 0.7), transparent 70%),
+    radial-gradient(circle 2px at 31% 12%, rgba(255, 255, 255, 0.85), transparent 70%),
+    radial-gradient(circle 1px at 44% 6%, rgba(255, 255, 255, 0.6), transparent 70%),
+    radial-gradient(circle 1.5px at 57% 11%, rgba(255, 255, 255, 0.8), transparent 70%),
+    radial-gradient(circle 1px at 69% 5%, rgba(255, 255, 255, 0.65), transparent 70%),
+    radial-gradient(circle 2px at 82% 10%, rgba(255, 255, 255, 0.85), transparent 70%),
+    radial-gradient(circle 1px at 93% 7%, rgba(255, 255, 255, 0.7), transparent 70%),
+    radial-gradient(circle at 12% 95%, rgba(255, 209, 102, 0.14), transparent 26rem),
+    radial-gradient(circle at 88% 92%, rgba(255, 209, 102, 0.1), transparent 30rem),
+    linear-gradient(180deg, #0d1512 0, #0a100d 46%, #0c1210 100%);
+}
+
+html[data-season="christmas"] body {
+  background: #0d1512;
+}
+
+html[data-season="christmas"] body::before {
+  background: var(--xmas-sky);
+}
+
+/* Candlelight-glow pulse on primary CTAs (seasonal treatment of the
+ * existing vs-anim-cta-glow idea, scoped to Christmas). */
+html[data-season="christmas"] .vs-btn-primary {
+  box-shadow: 0 8px 28px rgba(255, 209, 102, 0.35);
+  animation: xmasCtaGlow 3.2s ease-in-out infinite;
+}
+html[data-season="christmas"] .vs-btn-primary:hover {
+  box-shadow: 0 12px 34px rgba(255, 209, 102, 0.5);
+}
+@keyframes xmasCtaGlow {
+  0%,
+  100% {
+    box-shadow: 0 8px 28px rgba(255, 209, 102, 0.35);
+  }
+  50% {
+    box-shadow: 0 8px 38px rgba(255, 209, 102, 0.58);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-season="christmas"] .vs-btn-primary {
+    animation: none;
+  }
+}
+
+/* Active-pill ring follows the season (October left the hardcoded violet
+ * ring in globals.css untouched; Christmas overrides it in its own file). */
+html[data-season="christmas"] .vs-dest.is-active .vs-dest-icon {
+  box-shadow: inset 0 0 0 1px rgba(47, 174, 106, 0.35);
+}
+
+/* Interactive home starfield: real-agent stars twinkle gently. Static
+ * under prefers-reduced-motion — the stars are links, the twinkle is not
+ * the content. */
+html[data-season="christmas"] .xmas-star {
+  animation: xmasTwinkle 3.4s ease-in-out infinite;
+}
+@keyframes xmasTwinkle {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-season="christmas"] .xmas-star {
+    animation: none;
+  }
+}
+
+/* ---- Per-page motifs ------------------------------------------------ */
+
+html[data-season="christmas"][data-season-page="home"] body::before,
+html[data-season="christmas"][data-season-page="marketplace"] body::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 100'%3E%3Cg%3E%3Cpath d='M60 96 L40 66 L52 66 L44 48 L56 48 L60 30 L64 48 L76 48 L68 66 L80 66 Z' fill='%232fae6a' opacity='0.16'/%3E%3Ccircle cx='56' cy='58' r='3' fill='%23ffd166' opacity='0.55'/%3E%3Ccircle cx='66' cy='72' r='3' fill='%23ffd166' opacity='0.45'/%3E%3Cpath d='M400 96 L384 70 L394 70 L388 56 L398 56 L400 42 L402 56 L412 56 L406 70 L416 70 Z' fill='%232fae6a' opacity='0.13'/%3E%3Ccircle cx='396' cy='64' r='3' fill='%23ffd166' opacity='0.5'/%3E%3C/g%3E%3C/svg%3E")
+      left bottom / 460px 100px repeat-x,
+    var(--xmas-sky);
+}
+
+html[data-season="christmas"][data-season-page="discover"] body::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 120'%3E%3Cg fill='%23ffd166' opacity='0.35'%3E%3Cpath d='M150 8 L160 52 L206 62 L160 72 L150 114 L140 72 L94 62 L140 52 Z'/%3E%3C/g%3E%3C/svg%3E")
+      right 4% top 110px / 300px 120px no-repeat,
+    var(--xmas-sky);
+}
+
+html[data-season="christmas"][data-season-page="townhall"] body::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 140'%3E%3Cg%3E%3Cpath d='M40 140 V70 L150 20 L260 70 V140 Z' fill='%2314231b' opacity='0.55'/%3E%3Cpath d='M40 70 L150 20 L260 70 L250 78 L150 32 L50 78 Z' fill='%23ffffff' opacity='0.5'/%3E%3Crect x='135' y='100' width='30' height='40' fill='%23ffd166' opacity='0.22'/%3E%3Ccircle cx='150' cy='120' r='6' fill='%232fae6a' opacity='0.85'/%3E%3Crect x='70' y='85' width='22' height='22' fill='%23ffd166' opacity='0.18'/%3E%3Crect x='208' y='85' width='22' height='22' fill='%23ffd166' opacity='0.18'/%3E%3C/g%3E%3C/svg%3E")
+      center bottom / 300px 140px no-repeat,
+    var(--xmas-sky);
+}
+
+html[data-season="christmas"][data-season-page="voice"] body::before {
+  background:
+    radial-gradient(
+      ellipse 240px 130px at 50% 100%,
+      rgba(255, 209, 102, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 160px 90px at 50% 100%,
+      rgba(47, 174, 106, 0.16),
+      transparent 70%
+    ),
+    var(--xmas-sky);
+}
+
+html[data-season="christmas"][data-season-page="agents"] body::before {
+  background:
+    radial-gradient(
+      circle 90px at 12% 78%,
+      rgba(255, 209, 102, 0.13),
+      transparent 70%
+    ),
+    var(--xmas-sky);
+}
+
+/* ---- Sovereignty guard -------------------------------------------------
+ * Inside a user blockpage, every brand token is re-pinned to its default.
+ * --vs-* aliases derive from these base names, so they follow automatically.
+ * If you add a new base token to :root in globals.css, mirror it here.
+ */
+html[data-season="christmas"] [data-sovereign] {
+  --bg: #090b12;
+  --bg2: #0b0e16;
+  --panel: #11151d;
+  --panel2: #161b27;
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #fff;
+  --muted: #9b9b9d;
+  --violet: #8259ef;
+  --mint: #91a8ff;
+  --amber: #ffca72;
+  --blue: #2d84eb;
+  --azure: #0031ff;
+  --indigo: #4f46e5;
+  --gradient: linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%);
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
+  --vs-accent: #8259ef;
+  --vs-accent-dim: #4a3791;
+  --vs-accent-soft: rgba(130, 89, 239, 0.12);
+  /* Fixed Hedera brand tokens (sorting-colors UI): mirrored with
+   * IDENTICAL values per the guard rule. They are never remapped by the
+   * season — brand devices and identity palettes stay Hedera-true and
+   * deterministic year-round, inside sovereign pages too. */
+  --vs-hedera-black: #000000;
+  --vs-hedera-white: #ffffff;
+  --vs-hedera-charcoal: #11151d;
+  --vs-hedera-smoke: #9b9b9d;
+  --vs-hedera-ultraviolet: #8259ef;
+  --vs-hedera-azure: #0031ff;
+  --vs-hedera-cobalt: #2d84eb;
+  --vs-hedera-indigo: #00156e;
+  --vs-hedera-violet: #4f46e5;
+  --vs-hedera-gradient: linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%);
+}
+html[data-season="christmas"] [data-sovereign] .vs-btn-primary {
+  animation: none;
+}

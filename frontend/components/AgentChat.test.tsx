@@ -228,4 +228,31 @@ describe("AgentChat", () => {
     expect(widgetSrc).toContain('aria-label="Close Blockpage Buddy chat"');
     expect(widgetSrc).toContain("setOpen(false)");
   });
+
+  it("shows one seasonal greeting chip while Christmas is active, and no other seasonal copy", () => {
+    // Rank 3 (Christmas, Dec 6 2026): the chip posts its label, which the
+    // local navigate matcher routes to the `christmas` intent — $0, no
+    // paywall hit. It renders only while the season is active.
+    expect(widgetSrc).toContain('label: "What\'s new for Christmas?"');
+    expect(widgetSrc).toContain("isSeasonActive()");
+    expect(widgetSrc).toContain("SEASONAL_CHIP");
+    // Buddy gets NO Christmas prompts (Brandon, Dec 6 08:45): no seasonal
+    // system note anywhere in the widget, and the widget never mentions
+    // the season to /api/agent/chat.
+    expect(widgetSrc).not.toContain("seasonal note");
+    expect(widgetSrc).not.toContain("SEASON_NOTE");
+  });
+
+  it("checks the Christmas stream live before navigating to it (honest degradation)", () => {
+    // Rank 1: the stream intents fetch the dapp's own /api/youtube-live
+    // check (same pattern as find-agent) and navigate only when live —
+    // a link to a page with no live stream is a broken promise in spirit.
+    expect(widgetSrc).toContain('id === "christmas-music"');
+    expect(widgetSrc).toContain('id === "christmas-office"');
+    expect(widgetSrc).toContain("/api/youtube-live?channel=");
+    expect(widgetSrc).toContain("SEASON_FACTS.streamChannel");
+    expect(widgetSrc).toContain("SEASON_FACTS.streamPage");
+    expect(widgetSrc).toContain("SEASON_FACTS.officeAnchor");
+    expect(widgetSrc).toContain("couldn't confirm whether the Christmas music is live");
+  });
 });

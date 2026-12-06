@@ -12,6 +12,7 @@ import { Headlines } from "@/components/landing/Headlines";
 import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { FreshBlockpages } from "@/components/landing/FreshBlockpages";
+import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 
 
@@ -97,6 +98,11 @@ export default function LandingPage() {
       <Splash />
       <OnboardingTrigger />
       <main id="enter">
+        {/* Christmas starfield (seasonal): real-agent stars behind the
+            hero sky. Renders nothing after SEASON_END or when the
+            directory read fails — the static CSS sky remains. */}
+        <ChristmasStarfield />
+
         {/* Nav simplification (Dec 5 2026): the root layout's NavShell
             owns the top bar now (logo hidden + Atlas badge on home, via
             the pathname — same as this Navbar's hideLogo/atlasBadge). */}

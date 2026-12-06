@@ -18,6 +18,7 @@
  */
 
 import { LANGS, type Lang } from "@/lib/i18n/dictionaries";
+import { isSeasonActive } from "@/lib/season";
 
 const LANG_CODES = new Set<string>(LANGS.map((l) => l.code));
 
@@ -47,7 +48,13 @@ export const INTENTS: IntentDef[] = [
   {
     id: "livestream",
     needs: ["livestream"],
-    pattern: /\blive\b|stream|en vivo|directo|transmisi[oó]n/,
+    // "christmas|navidad" catch (Dec 6 2026): after the Christmas
+    // blockpage build removes the "My anthem" music block, "play the
+    // Christmas music" can no longer match the music intent (its
+    // needs: ["music"] is unmet) — the livestream intent must catch it
+    // deterministically instead of falling to the AI fallback.
+    // "navideñ" covers navideña/navideño; "navidad" is a different stem.
+    pattern: /\blive\b|stream|en vivo|directo|transmisi[oó]n|christmas|navidad|navideñ/,
     scrollTo: "livestream",
   },
   {
@@ -132,7 +139,11 @@ export type DappIntentId =
   | "nav-home"
   | "nav-explore"
   | "nav-agents"
-  | "find-agent";
+  | "find-agent"
+  | "christmas"
+  | "christmas-music"
+  | "christmas-office"
+  | "christmas-end";
 
 export interface DappIntentDef {
   id: DappIntentId;
@@ -140,9 +151,44 @@ export interface DappIntentDef {
   pattern: RegExp;
   /** Navigate intents execute locally (router), never via a backend. */
   navigate?: boolean;
+  /** Seasonal intents exist only while the season is active — the
+   * matcher skips them after SEASON_END (see matchDappIntent). */
+  seasonal?: boolean;
 }
 
 export const DAPP_INTENTS: DappIntentDef[] = [
+  // Seasonal intents FIRST — most specific. "play the Christmas music"
+  // contains "christmas" (the generic seasonal catch-all) and "when
+  // does Christmas end" contains it too; the specific ones must win.
+  // They are gated on the season (matchDappIntent skips them after
+  // SEASON_END), so they never fire outside Christmas.
+  {
+    id: "christmas-music",
+    pattern:
+      /christmas music|christmas songs?|música de navidad|música navideña|pon .*navideñ|villancicos?/,
+    navigate: true,
+    seasonal: true,
+  },
+  {
+    id: "christmas-office",
+    pattern:
+      /\btake me to (the )?office\b|go to (the )?office\b|show me the office\b|ll[eé]vame a la oficina\b|ir a la oficina\b|mu[eé]strame la oficina\b/,
+    navigate: true,
+    seasonal: true,
+  },
+  {
+    id: "christmas-end",
+    pattern:
+      /when does christmas end|when is christmas over|cuándo termina (la )?navidad|cuándo acaba (la )?navidad/,
+    seasonal: true,
+  },
+  {
+    id: "christmas",
+    pattern:
+      /what's new for christmas|show me christmas|christmas theme|christmas|navidad|qué hay de nuevo en navidad/,
+    navigate: true,
+    seasonal: true,
+  },
   // Navigate intents FIRST — most specific. "take me to Agents" contains
   // "agent" (the generic agents intent) and "find an agent who…" contains
   // it too; checked later they would swallow the navigation.
@@ -211,10 +257,16 @@ export const DAPP_INTENTS: DappIntentDef[] = [
   },
 ];
 
-/** First dapp intent whose keywords match the transcript. */
-export function matchDappIntent(transcript: string): DappIntentDef | null {
+/** First dapp intent whose keywords match the transcript. Seasonal
+ * intents are skipped once the season is over — after SEASON_END the
+ * matcher falls through to the normal capability reply, which is
+ * honest: it simply stops offering Christmas. The `now` parameter
+ * exists so tests can check both directions without mocking the clock. */
+export function matchDappIntent(transcript: string, now?: Date): DappIntentDef | null {
   const lower = transcript.toLowerCase();
+  const seasonalOn = isSeasonActive(now);
   for (const intent of DAPP_INTENTS) {
+    if (intent.seasonal && !seasonalOn) continue;
     if (intent.pattern.test(lower)) return intent;
   }
   return null;
@@ -226,8 +278,8 @@ export function matchDappIntent(transcript: string): DappIntentDef | null {
  * FIRST on every message — voice or typed — and executes locally.
  * Anything else is not navigation, whatever it contains.
  */
-export function matchNavigateIntent(transcript: string): DappIntentDef | null {
-  const found = matchDappIntent(transcript);
+export function matchNavigateIntent(transcript: string, now?: Date): DappIntentDef | null {
+  const found = matchDappIntent(transcript, now);
   return found?.navigate === true ? found : null;
 }
 

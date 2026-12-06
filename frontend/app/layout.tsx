@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Montserrat, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import "./(townhall)/townhall.css";
-import "./seasons/october.css";
+import "./seasons/christmas.css";
 import { RootProviders } from "./providers";
 import { Analytics } from "@vercel/analytics/next";
 import { siteUrl } from "@/lib/seo";

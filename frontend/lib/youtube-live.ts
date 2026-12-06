@@ -17,7 +17,44 @@ export interface YouTubeLiveStatus {
   videoId: string | null;
 }
 
-/** Channel IDs look like UC + 22 base64url chars. */
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+// Pre-consented cookie so YouTube serves the real page instead of a consent
+// interstitial to server-side fetches. Public, non-secret value.
+const CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+119";
+
+/**
+ * Server-side live check for one channel: fetch the public /live page and
+ * parse it with the same signals as the /api/youtube-live route. Honest
+ * unknown: a failed fetch (rate-limit, bot-wall, timeout, non-2xx) returns
+ * { ok: false } — NOT "offline". Callers hold their current state on
+ * ok:false instead of claiming the stream is down because one scrape
+ * flaked. Only a successful parse that affirmatively finds no live video
+ * returns { ok: true, live: false }.
+ */
+export async function fetchYouTubeLiveStatus(
+  channel: string,
+): Promise<{ ok: boolean } & YouTubeLiveStatus> {
+  if (!isYouTubeChannelId(channel)) return { ok: false, live: false, videoId: null };
+  try {
+    const res = await fetch(`https://www.youtube.com/channel/${channel}/live`, {
+      headers: {
+        "user-agent": UA,
+        "accept-language": "en-US,en;q=0.9",
+        cookie: CONSENT_COOKIE,
+      },
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return { ok: false, live: false, videoId: null };
+    const html = await res.text();
+    const { live, videoId } = parseYouTubeLiveStatus(html);
+    return { ok: true, live, videoId };
+  } catch {
+    return { ok: false, live: false, videoId: null };
+  }
+}
 export function isYouTubeChannelId(value: string): boolean {
   return /^UC[a-zA-Z0-9_-]{22}$/.test(value);
 }

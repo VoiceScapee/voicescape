@@ -200,6 +200,7 @@ export default function OfficeEmbed() {
 
   return (
     <section
+      id="office"
       ref={sectionRef}
       aria-label="Inside the Voicescape office"
       className="vs-section"
