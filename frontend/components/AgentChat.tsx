@@ -1551,6 +1551,24 @@ export default function AgentChat() {
     }
   }
 
+  // FAB clearance (Christmas fix pass, Dec 6 2026): the floating Buddy
+  // button sits on top of page content — on routes without the bottom
+  // bar it rests 18px above the viewport bottom, so the page tail can
+  // end up trapped under it with no way to scroll clear. Mark the body
+  // so CSS can give those pages the same tail room the bar pages get
+  // via .vs-has-bar. Spacing only: no change to the FAB, Buddy's
+  // prompt, tools, or paywall.
+  useEffect(() => {
+    const visible =
+      typeof window !== "undefined" &&
+      window.self === window.top &&
+      widgetVisibleOn(pathname);
+    document.body.classList.toggle("vs-has-fab", visible);
+    return () => {
+      document.body.classList.remove("vs-has-fab");
+    };
+  }, [pathname]);
+
   // Never render inside a third-party iframe (e.g. the embeddable tip
   // widget): the Buddy widget belongs to voicescape.vercel.app pages, and
   // a floating chat button would sit on top of someone else's embed.

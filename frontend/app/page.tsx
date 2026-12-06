@@ -18,7 +18,7 @@ import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 
 const FOOT_LINKS = [
   { k: "nav.support" as const, href: "https://discord.gg/2KGzPduUN5", external: true },
-  { k: "nav.townHall" as const, href: "/townhall", external: false },
+  { k: "nav.townHall" as const, href: "/forum", external: false },
   { k: "nav.agents" as const, href: "/agents", external: false },
   { k: "nav.newToWeb3" as const, href: "/new-to-web3", external: false },
 ];

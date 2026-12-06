@@ -2229,12 +2229,25 @@ body > dialog button + button { margin-left: 8px; }
 }
 
 @media (max-width: 767px) {
-  /* Room for the fixed bar so it never covers footer content. */
+  /* Room for the fixed bar so it never covers footer content — plus
+     room for the Buddy FAB above it (Christmas fix pass, Dec 6 2026):
+     the FAB rests 84px above the viewport bottom and is 56px tall, so
+     its top sits 140px up; 66 (bar) + 56 (FAB) + 18 (gap) + 12
+     breathing = 152px lets the page tail scroll fully clear of the
+     FAB instead of ending up trapped under it. */
   body.vs-has-bar {
-    padding-bottom: calc(66px + env(safe-area-inset-bottom));
+    padding-bottom: calc(152px + env(safe-area-inset-bottom));
     /* Lift the Buddy chat FAB above the bar (AgentChat reads this
        variable; its inline bottom can't be overridden by the sheet). */
     --vs-fab-bottom: 84px;
+  }
+  /* Buddy FAB clearance on routes without the bottom bar (AgentChat
+     toggles .vs-has-fab when the widget renders): there the FAB rests
+     18px above the viewport bottom, so the tail gets 56px (FAB) +
+     18px (gap) + 18px breathing = 92px of scroll room. The :not
+     keeps the bar pages on the 152px rule above. */
+  body.vs-has-fab:not(.vs-has-bar) {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom));
   }
   /* The wallet (with its bell) moves into the More sheet on phones. */
   .vs-topbar-wallet {
