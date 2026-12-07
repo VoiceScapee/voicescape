@@ -39,6 +39,15 @@ Edited files. Each one has a line near its top saying that it was changed:
   stray Enter cannot confirm an action. Closing the dialog puts focus back where it was.
 - `index.js` tells visitors that only actions that cannot be undone ask first, when the
   site offers `website_*` tools.
+- `remote.js` times out peer fetches. `fetchManifest` and `fetchText` used to be plain
+  `await fetch(url)` with no timeout, so a hung peer connection never resolved — the
+  desk sat on "Contacting …" for five minutes with no answer, no error and no receipt
+  (take-2 recording, Dec 7: P3→Atlas and hackathon→Deadline Desk both stalled). Every
+  peer fetch now aborts after `REMOTE_FETCH_TIMEOUT_MS` (15 seconds — the same budget
+  the runtime already uses for page fetches and coded tools) and throws a
+  `PEER_FETCH_TIMEOUT` error naming the exact URL, which the runner surfaces to the
+  model as a plain tool error so the desk answers the visitor and records a receipt
+  with outcome "failed" instead of hanging.
 
 Protocol name: `nsdeploy`. Use it for `<protocol_name>` in `agent-manifest.json`. It
 names the discovery files, such as `.well-known/nsdeploy.json`, that nsdeploy's tools read.

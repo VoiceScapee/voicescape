@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { ActionRegistry } from "../runtime/actions.js";
 import { AgentNetwork, validateNetwork } from "../runtime/kernel.js";
+import { fetchManifest, fetchText, REMOTE_FETCH_TIMEOUT_MS } from "../runtime/remote.js";
 import { buildToolTable, dispatchToolCall, runAgent } from "../runtime/runner.js";
 import { TraceBus } from "../runtime/trace.js";
 import { StubDocument } from "./stub_document.mjs";
@@ -1731,6 +1732,87 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * A hung peer fetch fails fast with a plain timeout error — never a silent
+   * hang. Dec 7 take-2 recording: P3→Atlas and hackathon→Deadline Desk both
+   * stalled five minutes because fetchManifest/fetchText had no timeout. The
+   * error carries code PEER_FETCH_TIMEOUT and the exact fetch URL, so the
+   * runner surfaces it to the model as a plain tool error and the desk can
+   * answer the visitor and record a receipt with outcome "failed".
+   */
+  static async testPeerFetchTimesOut() {
+    assert.equal(REMOTE_FETCH_TIMEOUT_MS, 15000, "the peer fetch budget is 15 seconds.");
+    const liveFetch = globalThis.fetch;
+    try {
+      // A fetch that never answers, modelled on a real one: it rejects with
+      // AbortError when its signal aborts.
+      let seenSignal = null;
+      globalThis.fetch = (url, opts) => {
+        seenSignal = opts?.signal;
+        return new Promise((_, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            const err = new Error("The operation was aborted.");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      };
+      const started = Date.now();
+      await assert.rejects(
+        () => fetchManifest("https://agent-atlas-phi.vercel.app", { timeoutMs: 25 }),
+        (err) => {
+          assert.equal(err.code, "PEER_FETCH_TIMEOUT");
+          assert.equal(err.url, "https://agent-atlas-phi.vercel.app/agent-manifest.json");
+          assert.match(err.message, /Peer didn't answer in 25 milliseconds/);
+          assert.match(err.message, /GET https:\/\/agent-atlas-phi\.vercel\.app\/agent-manifest\.json/);
+          return true;
+        },
+      );
+      assert.ok(Date.now() - started < 5000, "a hung manifest fetch fails in milliseconds, not after a hang.");
+      assert.equal(seenSignal?.aborted, true, "the hung fetch itself is aborted.");
+
+      // fetchText fails the same way.
+      await assert.rejects(
+        () => fetchText("https://agent-atlas-phi.vercel.app/agent_atlas.network.json", { timeoutMs: 25 }),
+        (err) => {
+          assert.equal(err.code, "PEER_FETCH_TIMEOUT");
+          assert.match(err.message, /Peer didn't answer in 25 milliseconds/);
+          return true;
+        },
+      );
+
+      // Headers arrive but the body never does: still a timeout, not a hang.
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        json: async () => new Promise(() => {}),
+        text: async () => new Promise(() => {}),
+      });
+      await assert.rejects(
+        () => fetchText("https://agent-atlas-phi.vercel.app/agent_atlas.network.json", { timeoutMs: 25 }),
+        (err) => err.code === "PEER_FETCH_TIMEOUT",
+      );
+
+      // A fast peer still answers normally, and a non-timeout HTTP error keeps
+      // its original message — the timeout only fires when nothing answers.
+      globalThis.fetch = async () => response({ brand: "Agent Atlas", networks: [{ name: "agent_atlas" }] });
+      const fast = await fetchManifest("https://agent-atlas-phi.vercel.app", { timeoutMs: 100 });
+      assert.equal(fast.manifest.brand, "Agent Atlas");
+      assert.equal(fast.url, "https://agent-atlas-phi.vercel.app/agent-manifest.json");
+      globalThis.fetch = async () => response({ error: "not found" }, 404);
+      await assert.rejects(
+        () => fetchManifest("https://agent-atlas-phi.vercel.app", { timeoutMs: 100 }),
+        (err) => {
+          assert.equal(err.code, undefined);
+          assert.match(err.message, /manifest fetch 404/);
+          return true;
+        },
+      );
+    } finally {
+      globalThis.fetch = liveFetch;
+    }
+  }
+
+  /**
    * The escalation tool only formats a pasteable summary for the humans in
    * Discord #ai-pilot-test — it posts nothing anywhere.
    */
@@ -1804,6 +1886,7 @@ test("Atlas is wired as a peer and Deadline Desk stays listed", AgentifiedSiteTe
 test("all 79 peers are wired (allowed_peers, imports, instructions)", AgentifiedSiteTest.testAllPeersWiredAsPeers);
 test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
 test("a hand-off receipt records the request, the raw response, and the outcome", AgentifiedSiteTest.testHandoffReceiptRecordsAndRetrieves);
+test("a hung peer fetch fails in milliseconds with a plain timeout error", AgentifiedSiteTest.testPeerFetchTimesOut);
 test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);
 test("hub instructions cover receipts, escalation, HCS-10, and the A2A card", AgentifiedSiteTest.testHubInstructionsCoverReceiptsEscalationAndHcs10);
 test("front agent reads page state through a website tool", AgentifiedSiteTest.testReadActionRunsAsTool);
