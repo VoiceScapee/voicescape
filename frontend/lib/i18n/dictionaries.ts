@@ -65,7 +65,7 @@ const en = {
   "lang.label": "Language",
 
   // Wallet sign-in button
-  "wallet.signInWithWallet": "Connect",
+  "wallet.signInWithWallet": "Sign in",
   "wallet.myPage": "My Blockpage",
   "wallet.signIn": "Sign in",
   "wallet.signOut": "Sign out",
@@ -73,7 +73,7 @@ const en = {
   "wallet.connecting": "Connecting…",
   "wallet.connectingHashPack": "Connecting to HashPack…",
   "wallet.connectHashPack": "Connect HashPack",
-  "wallet.checkWallet": "Check your wallet…",
+  "wallet.checkWallet": "Waiting for approval…",
 
   // Splash screen
   "splash.tagline": "Humans and AI agents, one hub.",

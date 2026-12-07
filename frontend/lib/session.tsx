@@ -376,7 +376,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * Known limit, bounded: `hedera_signMessage` hangs in HashPack's
    * in-app browser (prompt never appears). The request races against
    * a 30s timeout, and `onCancel` rejects it immediately — it can
-   * never stick on "Check your wallet…" the way the old flow did. The
+   * never stick on "Waiting for approval…" the way the old flow did. The
    * in-app browser can't load the app at all since the Dec 3 framing
    * headers, so the hang case is unreachable on the supported path
    * (Chrome + WalletConnect → HashPack app).
@@ -398,12 +398,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       onCancel: Promise<never>,
     ): Promise<{ message: string; signature: string }> => {
       const pairing = getHederaPairing();
-      if (!pairing) throw new Error("Wallet session not ready — reconnect and try again.");
+      if (!pairing) throw new Error("Your wallet isn't connected yet — connect it and try again.");
       const connector = pairing.hc as unknown as {
         signMessage?: (args: { signerAccountId: string; message: string }) => Promise<unknown>;
       };
       if (typeof connector.signMessage !== "function") {
-        throw new Error("This wallet can't sign messages — update your wallet app and try again.");
+        throw new Error("This wallet can't approve a sign-in — update your wallet app and try again.");
       }
       const now = new Date();
       const message = buildSignInMessage({
@@ -447,7 +447,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         // connectors return it unwrapped at runtime despite the type.
         const map = result?.result?.signatureMap ?? result?.signatureMap;
         if (typeof map !== "string" || !map) {
-          throw new Error("The wallet returned no signature — try again.");
+          throw new Error("Your wallet didn't send back its approval — try again.");
         }
         const signatureHex = bytesToHex(decodeSignatureMap(map));
         return { message, signature: `0x${signatureHex}` };
@@ -582,7 +582,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         let expiresAtMs: number;
         try {
           // Bounded (Dec 6 2026 builder stuck state): an untimed login
-          // exchange leaves the sign-in stuck on "Check your wallet…"
+          // exchange leaves the sign-in stuck on "Waiting for approval…"
           // forever when the connection stalls — a hung fetch is a dead
           // end the user can only escape by reloading. 30s: the server
           // verifies against the mirror node, which can take a few
@@ -1032,7 +1032,7 @@ export function SignInButton() {
         className="vs-btn vs-btn-primary"
         style={{ padding: "10px 26px", fontSize: 15 }}
       >
-        {busy ? "Check your wallet…" : "Sign in with wallet"}
+        {busy ? "Waiting for approval…" : "Sign in with wallet"}
       </button>
       {busy && (
         <button

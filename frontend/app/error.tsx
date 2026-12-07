@@ -26,10 +26,10 @@ export default function Error({
   return (
     <div style={{ maxWidth: 560, margin: "0 auto", padding: "72px 20px", textAlign: "center" }}>
       <div style={{ fontSize: 44, marginBottom: 12 }}>😕</div>
-      <h1 style={{ margin: "0 0 8px" }}>Something broke on this page</h1>
+      <h1 style={{ margin: "0 0 8px" }}>This page didn&apos;t load</h1>
       <p className="th-muted" style={{ marginTop: 0 }}>
-        The page hit an unexpected error. Your wallet and your blockpage are
-        fine — this is on our side, and we&apos;ve logged it so we can fix it.
+        Something went wrong on our side — not with your wallet or your
+        page. We&apos;ve logged it so we can fix it.
       </p>
       <div style={{ display: "flex", gap: 12, justifyContent: "center", marginTop: 20, flexWrap: "wrap" }}>
         <button type="button" className="vs-btn vs-btn-primary" onClick={reset}>
