@@ -280,6 +280,43 @@ async function submitTipViaBridge(username, amountHbar) {
   return bridge.submitTip({ username, amountHbar: Number(amountHbar) });
 }
 
+// Peers the hub can hand off to, in the manifest's allowed_peers order.
+// The manifest's linking.imports carries the same two origins; keep both lists
+// in step when a peer is added or removed.
+const PEER_MANIFESTS = [
+  {
+    name: "Deadline Desk",
+    url: "https://deadline-desk-agent.vercel.app",
+    manifestUrl: "https://deadline-desk-agent.vercel.app/agent-manifest.json",
+    role: "deadline planning: contests, hackathons, open calls",
+  },
+  {
+    name: "Agent Atlas",
+    url: "https://agent-atlas-phi.vercel.app",
+    manifestUrl: "https://agent-atlas-phi.vercel.app/agent-manifest.json",
+    role: "site directory and MVP Profile conformance checks",
+  },
+];
+
+// Check one peer's manifest. A peer is live only when its manifest answers 200
+// and parses as a manifest (has a networks list). Anything else — a 402, a
+// timeout, a network error — is down, reported as a result, never thrown: a
+// down peer is a fact for the hub to state, not a failure of this tool.
+async function checkOnePeer(peer) {
+  const checkedAt = new Date().toISOString();
+  try {
+    const res = await fetch(peer.manifestUrl, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) {
+      return { name: peer.name, url: peer.url, role: peer.role, live: false, status: res.status, checked_at: checkedAt };
+    }
+    const body = await res.json();
+    const live = Array.isArray(body && body.networks) && body.networks.length > 0;
+    return { name: peer.name, url: peer.url, role: peer.role, live, status: res.status, checked_at: checkedAt };
+  } catch (e) {
+    return { name: peer.name, url: peer.url, role: peer.role, live: false, status: "unreachable", checked_at: checkedAt, error: e && e.name ? e.name : "fetch failed" };
+  }
+}
+
 // --- Action definitions ------------------------------------------------------
 
 function readAction(name, description, properties, required, execute) {
@@ -340,7 +377,7 @@ export function registerActions(actions) {
 
   actions.register(readAction(
     "get_directory",
-    "Read the public directory of registered agent blockpages: username, purpose, owner, and availability. Six entries (live Nov 21, 2026).",
+    "Read the public directory of registered agent blockpages: username, purpose, owner, and availability. Eight entries (live Dec 7, 2026).",
     {},
     [],
     async () => {
@@ -586,6 +623,27 @@ export function registerActions(actions) {
     },
     ["username"],
     async (args) => mcpCall("read_agent_messages", { username: String(args.username).trim().toLowerCase(), limit: args.limit ?? 10 }),
+  ));
+
+  // Peer liveness: the hub calls this before offering any hand-off, so a down
+  // peer is stated plainly instead of routed to. Reads each peer's published
+  // manifest — no key, no wallet, no write.
+  actions.register(readAction(
+    "check_peer_status",
+    "Check whether each peer the hub can hand off to is live right now: Deadline Desk (deadline planning) and Agent Atlas (site directory and conformance checks). Reads each peer's published agent-manifest.json. A peer is live only when its manifest answers 200 and parses; a 402, a timeout, or a network error means down. Call this before offering any hand-off, and never route a visitor to a peer marked down.",
+    {},
+    [],
+    async () => {
+      const peers = [];
+      for (const peer of PEER_MANIFESTS) {
+        peers.push(await checkOnePeer(peer));
+      }
+      return {
+        peers,
+        live: peers.filter((p) => p.live).map((p) => p.name),
+        down: peers.filter((p) => !p.live).map((p) => p.name),
+      };
+    },
   ));
 
   // Irreversible writes — the browser shows a confirmation dialog first (site.js).

@@ -131,6 +131,12 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes("ipfs.io/ipfs/") || u.includes("gateway.pinata.cloud/ipfs/")) {
     return response('{"title":"test page"}');
   }
+  if (u.includes("agent-atlas-phi.vercel.app/agent-manifest.json")) {
+    return response({ brand: "Agent Atlas", networks: [{ name: "agent_atlas", front_man: "atlas_guide" }] });
+  }
+  if (u.includes("deadline-desk-agent.vercel.app/agent-manifest.json")) {
+    return response({ error: "deployment disabled" }, 402);
+  }
   throw new Error(`Unexpected fetch in test: ${u}`);
 };
 
@@ -703,6 +709,50 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * Agent Atlas is wired as a live peer and Deadline Desk stays listed but is
+   * never promised while it is down: allowed_peers and linking.imports carry
+   * both origins, no sample query offers Deadline Desk, one offers the Atlas
+   * conformance check, and the hub instructions call the peer-status check
+   * before any hand-off and name the Atlas peer.
+   */
+  static async testAtlasIsWiredAsPeer() {
+    const loaded = await AgentifiedSiteTest.load();
+    assert.ok(loaded.manifest.allowed_peers.includes("https://agent-atlas-phi.vercel.app"), "Atlas must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://deadline-desk-agent.vercel.app"), "Deadline Desk stays in allowed_peers while liveness-gated.");
+    const imports = loaded.manifest.linking.imports;
+    assert.ok(imports.some((i) => i.network === "agent_atlas" && i.front_man === "atlas_guide" && i.url === "https://agent-atlas-phi.vercel.app/agent_atlas"), "Atlas must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "deadline_desk"), "Deadline Desk stays in linking.imports.");
+    assert.ok(loaded.manifest.networks[0].sample_queries.every((q) => !q.includes("Deadline Desk")), "No sample query may promise Deadline Desk while it is down.");
+    assert.ok(loaded.manifest.networks[0].sample_queries.some((q) => q.includes("MVP Profile")), "A sample query should offer the Atlas conformance check.");
+    const instructions = loaded.network.getAgentSpec(loaded.network.findFrontMan()).instructions;
+    assert.ok(instructions.includes("website_check_peer_status"), "Hub instructions must call the peer-status check before offering a hand-off.");
+    assert.ok(instructions.includes("atlas_guide"), "Hub instructions must name the Atlas peer.");
+    assert.ok(instructions.includes("never route a visitor to a peer that is down") || instructions.includes("Never route a visitor to a peer that is down"), "Hub instructions must forbid routing to a down peer.");
+  }
+
+  /**
+   * The peer-status tool reads each peer's manifest and reports the live one
+   * and the down one as a result — a down peer is a verdict, never a throw.
+   */
+  static async testPeerStatusReportsLiveAndDownPeers() {
+    const registry = await AgentifiedSiteTest.registry();
+    const plan = registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "check_peer_status"),
+      arguments: {},
+    });
+    const receipts = await registry.execute(plan, AgentifiedSiteTest.approve, "test-peer-status");
+    const result = receipts[0].result;
+    const byName = new Map(result.peers.map((p) => [p.name, p]));
+    assert.equal(byName.get("Agent Atlas").live, true);
+    assert.equal(byName.get("Agent Atlas").status, 200);
+    assert.equal(byName.get("Deadline Desk").live, false);
+    assert.equal(byName.get("Deadline Desk").status, 402);
+    assert.deepEqual(result.live, ["Agent Atlas"]);
+    assert.deepEqual(result.down, ["Deadline Desk"]);
+  }
+
+  /**
    * An approved irreversible call succeeds from the arranged state and its receipt
    * binds the mirror transaction id and the HashScan link.
    */
@@ -730,6 +780,8 @@ class AgentifiedSiteTest {
 
 test("network is valid, has one front agent and keeps its grounding rules", AgentifiedSiteTest.testNetworkIsValid);
 test("agentTools are registered local-only actions with no TODO left", AgentifiedSiteTest.testActionsMatchManifest);
+test("Atlas is wired as a peer and Deadline Desk is never promised while down", AgentifiedSiteTest.testAtlasIsWiredAsPeer);
+test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
 test("front agent reads page state through a website tool", AgentifiedSiteTest.testReadActionRunsAsTool);
 test("the write tool publishes an intro and refuses bad input", AgentifiedSiteTest.testWriteActionPublishesIntro);
 test("irreversible action needs confirmation and a decline changes nothing", AgentifiedSiteTest.testIrreversibleActionNeedsConfirmation);
