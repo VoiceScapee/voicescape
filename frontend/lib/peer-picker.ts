@@ -234,11 +234,12 @@ async function fetchPeerManifest(
  * and most peers live at a path under their origin where the origin root
  * has no manifest (404) — fetching the origin would report a live peer as
  * down, and a pick stored as an origin URL would never validate against
- * the desk's peer list. Each import's manifest is fetched: live only on
- * 200 with a networks list, exactly the rule website_check_peer_status
- * uses. A peer whose manifest does not answer is returned as down, never
- * thrown — a down peer is a fact for the picker to show, not a failure
- * of the list.
+ * the desk's peer list. Each import's manifest is fetched in parallel,
+ * like website_check_peer_status, so one slow peer does not hold up the
+ * list: live only on 200 with a networks list, exactly the rule
+ * website_check_peer_status uses. A peer whose manifest does not answer
+ * is returned as down, never thrown — a down peer is a fact for the
+ * picker to show, not a failure of the list.
  *
  * @throws when the site's own manifest cannot be read at all — then there
  * is no peer list to show, and the caller says so plainly.
@@ -268,10 +269,9 @@ export async function fetchPeerDesks(
     )
     .filter((u): u is string => typeof u === "string")
     .filter((u) => peerOrigin(u) !== null && peerOrigin(u) !== selfOrigin);
-  const desks: PeerDesk[] = [];
-  for (const url of urls) {
-    desks.push(await fetchPeerManifest(fetcher, url));
-  }
+  const desks = await Promise.all(
+    urls.map((url) => fetchPeerManifest(fetcher, url)),
+  );
   return desks;
 }
 
