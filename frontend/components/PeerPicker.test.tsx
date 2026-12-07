@@ -76,6 +76,22 @@ describe("PeerPickerCards", () => {
     );
   });
 
+  it("puts the desk name on its own line, above the blurb", () => {
+    const html = render(null);
+    // The name and blurb are spans: without display:block they render
+    // inline and run together ("Agent AtlasAsk Atlas to…"). Both must be
+    // block so the name sits on its own line and the blurb below it.
+    expect(html).toMatch(
+      /<span style="display:block;font-size:16px;font-weight:700[^"]*">Deadline Desk Assistant<\/span>/,
+    );
+    expect(html).toMatch(
+      /<span style="display:block;font-size:14.5px[^"]*">Find open prize contests/,
+    );
+    expect(html).toMatch(
+      /<span style="display:block;font-size:16px;font-weight:700[^"]*">Let the desk decide<\/span>/,
+    );
+  });
+
   it("shows a down desk as down — never a button, never offered", () => {
     const html = render(null);
     expect(html).toContain("Agent Atlas");
