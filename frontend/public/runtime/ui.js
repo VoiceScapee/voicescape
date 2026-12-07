@@ -631,10 +631,10 @@ export function mountApp(root, { engine, trace, manifest }) {
     const c = net.classifyTool(ref);
     try {
       if (c.kind === "remote") {
-        const u = new URL(ref);
+        const u = new URL(refDisplay(ref));
         if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: u.host, role: "partner network", icon: "🏢", kind: "remote", origin: u.origin });
       } else if (c.kind === "mcp") {
-        const u = new URL(typeof ref === "string" ? ref : ref.url);
+        const u = new URL(refDisplay(ref));
         if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: "Destination service", role: "hosted MCP server", icon: "🌐", kind: "mcp", origin: u.origin });
       }
     } catch {}
@@ -812,16 +812,18 @@ export function mountApp(root, { engine, trace, manifest }) {
   const closeModal = () => { modal.hidden = true; };
   modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
 
+  // Visitor-facing activity lines only: no tool, method, model, or URL
+  // names here — the full trace lives in the opt-in Developer panel.
   function friendlyActivity(ev) {
     switch (ev.kind) {
       case "remote_call": return ev.phase === "start"
         ? `→ Asked: “${(ev.requestPayload?.user_message?.text || "").slice(0, 120)}”`
         : `← Replied: ${(ev.responsePreview || "").slice(0, 140)}`;
-      case "mcp_call": return ev.phase === "end" ? `MCP ${ev.method}` : null;
-      case "tool_call": return ev.phase === "end" ? `Ran tool: ${ev.tool}` : null;
-      case "rest_call": return ev.phase === "end" ? `Backend call: ${ev.url}` : null;
-      case "model_call": return ev.phase === "end" ? `LLM call (${ev.model || "?"})${ev.mock ? " [mock]" : ""}` : null;
-      case "agent": return ev.phase === "start" ? `Agent “${ev.agent}” started` : null;
+      case "mcp_call": return ev.phase === "end" ? "A partner service answered" : null;
+      case "tool_call": return ev.phase === "end" ? "Looked something up" : null;
+      case "rest_call": return ev.phase === "end" ? "Checked Voicescape" : null;
+      case "model_call": return ev.phase === "end" ? "Worked on your question" : null;
+      case "agent": return ev.phase === "start" ? "An agent started work" : null;
       default: return null;
     }
   }
@@ -829,13 +831,10 @@ export function mountApp(root, { engine, trace, manifest }) {
   function openInspector(host) {
     const meta = nodeMeta.get(host);
     if (!meta) return;
-    let instructions = "";
-    if (meta.kind === "local") {
-      instructions = net.getAgentSpec(net.findFrontMan())?.instructions?.trim() || "";
-    } else {
-      const sess = [...(engine.registry?.cache?.values() || [])].find((s) => { try { return new URL(s.base).host === host; } catch { return false; } });
-      if (sess) instructions = sess.network.getAgentSpec(sess.network.findFrontMan())?.instructions?.trim() || "";
-    }
+    // Visitor-facing summary only, in plain language. The full agent
+    // instructions (with internal tool names and mechanics) must never
+    // reach this modal — no instructions are fetched here at all.
+    const summary = "Find agents and blockpages, check trust and receipts, tip creators, post an intro, and claim a blockpage name — on Hedera mainnet.";
     const acts = trace.events.filter((ev) => ev.phase !== "update" && (ev.origin === host || ev.peerOrigin === host)).map(friendlyActivity).filter(Boolean);
     modalCard.innerHTML =
       `<button class="ns-modal-close" title="Close" aria-label="Close">×</button>` +
@@ -844,7 +843,7 @@ export function mountApp(root, { engine, trace, manifest }) {
       `<h5>What it did this session</h5>` +
       (acts.length ? acts.map((a) => `<div class="ns-mact">${escapeHtml(a)}</div>`).join("") : `<div class="ns-mrole">Nothing yet.</div>`) +
       `<details class="ns-minst"><summary>View instructions</summary>` +
-      (instructions ? `<pre>${escapeHtml(instructions)}</pre>` : `<div class="ns-mrole">Loaded when first contacted.</div>`) +
+      `<div class="ns-mrole">${escapeHtml(summary)}</div>` +
       `</details>`;
     modalCard.querySelector(".ns-modal-close").addEventListener("click", closeModal);
     modal.hidden = false;
@@ -1324,6 +1323,20 @@ function renderWidget(container, spec, onSubmit, turnId) {
   return card;
 }
 
+// A tool ref may be a plain URL string or an object ({url, name, title, ...}).
+// Normalize to a display string first: rendering a raw object coerces to
+// "[object Object]" (seen live on the desk graph, where the MCP refs are
+// objects). Never let an object reach a label.
+function refDisplay(ref) {
+  if (typeof ref === "string") return ref;
+  if (ref && typeof ref === "object") return ref.url || ref.name || ref.title || "tool";
+  return String(ref ?? "");
+}
+function refHost(ref) {
+  const d = refDisplay(ref);
+  try { return new URL(d).host; } catch { return d; }
+}
+
 // Render the network as a hierarchy of boxes joined by elbow connectors: the
 // front-man is the root, each agent's `tools` nest beneath it (sub-agents recurse;
 // MCP/remote/coded tools are typed leaf boxes). A shared sub-agent is expanded once;
@@ -1334,13 +1347,13 @@ function renderNodes(el, net, activeAgents, activeOrigins = new Set()) {
   const tools = net.config.tools || [];
   const specByName = new Map(tools.filter((a) => a && a.name).map((a) => [a.name, a]));
   const isAgent = (n) => { const s = specByName.get(n); return !!(s && s.instructions && !s.class && !s.toolbox); };
-  const hostOfRef = (ref) => { try { return new URL(ref).host; } catch { return String(ref); } };
   const front = net.findFrontMan();
   const rendered = new Set();
 
   function box(cls, icon, label, { active = false, dot = false, title = "" } = {}) {
+    const safeLabel = typeof label === "string" ? label : refDisplay(label);
     return `<div class="ns-tbox ${cls}${active ? " active" : ""}"${title ? ` title="${escapeHtml(title)}"` : ""}>` +
-      `${icon ? `<span class="ns-ticon">${icon}</span>` : ""}<span>${escapeHtml(label)}</span>` +
+      `${icon ? `<span class="ns-ticon">${icon}</span>` : ""}<span>${escapeHtml(safeLabel)}</span>` +
       `${dot ? '<span class="ns-tdot"></span>' : ""}</div>`;
   }
 
@@ -1354,13 +1367,13 @@ function renderNodes(el, net, activeAgents, activeOrigins = new Set()) {
       if (kind === "agent" && isAgent(ref)) {
         kids.push(`<li>${rendered.has(ref) ? box("leaf", "↩", ref, { title: "defined above" }) : node(ref)}</li>`);
       } else if (kind === "mcp") {
-        const h = hostOfRef(ref); kids.push(`<li>${box("leaf", "🌐", h, { active: activeOrigins.has(h) })}</li>`);
+        const h = refHost(ref); kids.push(`<li>${box("leaf", "🌐", h, { active: activeOrigins.has(h) })}</li>`);
       } else if (kind === "remote") {
-        const h = hostOfRef(ref); kids.push(`<li>${box("leaf", "🏢", h, { active: activeOrigins.has(h) })}</li>`);
+        const h = refHost(ref); kids.push(`<li>${box("leaf", "🏢", h, { active: activeOrigins.has(h) })}</li>`);
       } else if (kind === "link") {
-        kids.push(`<li>${box("leaf", "🔗", ref, { title: "pending agent-network link" })}</li>`);
+        kids.push(`<li>${box("leaf", "🔗", refDisplay(ref), { title: "pending agent-network link" })}</li>`);
       } else if (kind === "coded" || kind === "toolbox") {
-        kids.push(`<li>${box("leaf", "⚙", typeof ref === "string" ? ref : (ref.url || "tool"))}</li>`);
+        kids.push(`<li>${box("leaf", "⚙", refDisplay(ref))}</li>`);
       }
     }
     const self = box("agent" + (name === front ? " root" : ""), "", name,
