@@ -430,6 +430,31 @@ export function plateTextColorFor(hex: string): "#000000" | "#ffffff" {
   return whiteContrast > blackContrast ? "#ffffff" : "#000000";
 }
 
+/**
+ * Legend for the red "?" blocked badge (Dec 7 2026 phone fix). The
+ * embed is watch-only — the badge cannot be tapped — so the
+ * explanation rides in the host's status bar instead. One line when
+ * every blocked agent shares the same blocker (both current blocks
+ * are the Ep 2 publish wait — the "(same blocker as …)" suffix is
+ * stripped before de-duping); a generic line if blockers ever differ.
+ * Null when nothing is blocked, so the host shows no legend at all.
+ */
+export function blockedLegendText(): string | null {
+  const notes = OFFICE_AGENTS.filter((a) => a.blockedNote !== null).map((a) => a.blockedNote as string);
+  if (notes.length === 0) return null;
+  const cleaned = notes.map((n) =>
+    n
+      .replace(/\s*\([^)]*same blocker[^)]*\)\.?$/i, "")
+      .trim()
+      // The strip eats the note's trailing period with the suffix —
+      // re-pin exactly one, so the two notes de-dupe.
+      .replace(/\.?$/, "."),
+  );
+  const unique = [...new Set(cleaned)];
+  if (unique.length === 1) return `Red ? = waiting on a real blocker — ${unique[0]}`;
+  return "Red ? = waiting on a real blocker — see the agent's desk.";
+}
+
 export interface OfficeRoom {
   id: string;
   name: string;

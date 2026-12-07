@@ -128,6 +128,124 @@ describe("office Christmas dressing (Dec 6 2026 round 2)", () => {
   });
 });
 
+describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () => {
+  it("runs a separate portrait tour that frames labels, not bare points", () => {
+    expect(scene).toContain("PORTRAIT_STOPS");
+    expect(scene).toContain("DESKTOP_STOPS");
+    expect(scene).toContain("frameStop(");
+    expect(scene).toContain("stopRect(");
+    expect(scene).toContain("frameForRect(");
+    expect(scene).toContain("labelBoundsFor(");
+    // Every portrait stop frames something: a focus list of agents or
+    // an explicit world box. The whole-building and Members'-Floor
+    // overview stops do not exist on phones — 13 figures render too
+    // small to read there.
+    expect(scene).toContain('focus: ["brandon", "buddy"]');
+    // One stop per joiner downstairs: the joiners stand 180px apart
+    // while their bubbles run ~200px wide, so a group stop piles
+    // neighbours' labels over the focused figure's text (Dec 7
+    // screenshots: "First agent page, bui", "Checking..." over
+    // "First human Buddy bui"). No group stop survives on phones.
+    expect(scene).toContain('focus: ["echo"]');
+    expect(scene).toContain('focus: ["ash-rook"]');
+    expect(scene).toContain('focus: ["clearance-run-agent"]');
+    expect(scene).toContain('focus: ["flaukowski"]');
+    expect(scene).toContain('focus: ["kannaka"]');
+    expect(scene).toContain('focus: ["voicescape-webseries"]');
+    expect(scene).not.toContain('focus: ["echo", "ash-rook", "clearance-run-agent"]');
+    expect(scene).not.toContain('focus: ["flaukowski", "kannaka"]');
+    expect(scene).toContain("box: { x: 665, y: 824, w: 606, h: 231 }"); // Lounge tree + roster wall
+    expect(scene).toContain("box: { x: 45, y: 565, w: 210, h: 110 }"); // Wall board
+    expect(scene).toContain("box: { x: 440, y: 1510, w: 400, h: 50 }"); // Bookshelf
+    // The box stops carry a focus for label visibility only: the
+    // Lounge keeps Information in Motion's labels (his studio is
+    // right above the wall); the board and bookshelf show no figure
+    // labels, so the Members' Floor bubbles the tall portrait view
+    // catches below the frame cannot pile onto each other.
+    expect(scene).toContain('box: { x: 665, y: 824, w: 606, h: 231 }, focus: ["informinmotion"]');
+    expect(scene).toContain('box: { x: 45, y: 565, w: 210, h: 110 }, focus: []');
+    expect(scene).toContain('box: { x: 440, y: 1510, w: 400, h: 50 }, focus: []');
+    const portrait = scene.slice(scene.indexOf("const PORTRAIT_STOPS"));
+    expect(portrait).not.toContain("Whole building");
+    expect(portrait).not.toContain("Members' Floor overview");
+  });
+
+  it("keeps the desktop tour exactly as before (same stops, same zoom rule)", () => {
+    expect(scene).toContain("const DESKTOP_STOPS");
+    expect(scene).toContain("{ x: 640, y: 780, ms: 7000 }"); // Whole building
+    expect(scene).toContain("{ x: 640, y: 1330, ms: 6000 }"); // Members' Floor overview
+    expect(scene).toContain("cam.zoomTo(Math.max(this.closeZoom(), this.fitZoom() * 1.7), 900)");
+    expect(scene).toContain("cam.zoomTo(this.fitZoom(), 900)");
+  });
+
+  it("opens phones on the Founder + Buddy pair, framed — not the old (960, 350) centre", () => {
+    expect(scene).toContain('focus: ["brandon", "buddy"]');
+    expect(scene).toMatch(/private setupCamera\(\): void \{[\s\S]*?focus: \["brandon", "buddy"\]/);
+    // The old centre survives only as the fallback when the pair
+    // cannot resolve.
+    expect(scene).toContain("this.centerOnWorld(960, 350)");
+  });
+
+  it("clamps every bubble, plate, badge and room label inside the viewport, every frame", () => {
+    expect(scene).toContain("clampLabels()");
+    expect(scene).toContain("clampables");
+    expect(scene).toContain("plate: Phaser.GameObjects.Text");
+    expect(scene).toContain("badge: Phaser.GameObjects.Text | null");
+    // Only partly-visible labels move; off-screen-at-home labels are
+    // parked at home.
+    expect(scene).toContain("if (home.right < view.left || home.left > view.right");
+    expect(scene).toContain("c.obj.setPosition(c.homeX, c.homeY);");
+    expect(scene).toContain("c.obj.setPosition(c.homeX + dx, c.homeY + dy)");
+    // The delta is computed from the HOME bounds, never the current
+    // position: nudging from the current position oscillates — the
+    // label snaps back home (clipped) the frame after it was nudged
+    // inside, and flickers every frame. (Caught live Dec 7: the
+    // CEO CABIN label sat clipped at home until a manual clamp
+    // call moved it.)
+    expect(scene).toContain("cur.x + (c.homeX - c.obj.x)");
+  });
+
+  it("hides non-focus figures' labels on portrait stops, so neighbours' bubbles cannot cover the focused text", () => {
+    expect(scene).toContain("setStopFocus(");
+    expect(scene).toContain("this.setStopFocus(portrait ? s.focus : undefined)");
+    // Desktop stops carry no focus list, so everything stays visible
+    // there, exactly as before.
+    expect(scene).toContain("const show = !focus || focus.includes(s.agent.id);");
+    expect(scene).toContain("label.setVisible(false);");
+    // The clamp skips hidden labels.
+    expect(scene).toContain("if (!c.obj.active || !c.obj.visible) continue;");
+    // The opening view shows stop-01's labels, so nothing pops out
+    // of view when the tour starts.
+    expect(scene).toMatch(/private setupCamera\(\): void \{[\s\S]*?this\.setStopFocus\(\["brandon", "buddy"\]\)/);
+    // A real on-chain announcement is always shown, even when the
+    // tour is on another figure's stop.
+    expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.bubble\.setVisible\(true\)/);
+    expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.plate\.setVisible\(true\)/);
+  });
+
+  it("moves the lounge tree off the roster wall and the wreath off the portraits", () => {
+    expect(scene).toContain("this.drawTree(1200, 1055, 0.8)");
+    expect(scene).not.toContain("this.drawTree(1170, 1000, 1.15)");
+    expect(scene).toContain("this.drawWreath(700, 1035)");
+    expect(scene).not.toContain("this.drawWreath(700, 852)");
+    // The meeting-room tree does not move.
+    expect(scene).toContain("this.drawTree(585, 745, 0.8)");
+  });
+
+  it("explains the red ? in the host status bar (watch-only: no tap)", () => {
+    expect(scene).toContain("blockedLegendText");
+    expect(embed).toContain("blockedLegendText");
+    expect(embed).toContain("blockedLegend");
+    // No input is added to the scene to explain the badge.
+    expect(scene).toContain("this.input.enabled = false");
+    // The title-bar live label wraps on phones instead of running
+    // off the edge: it was cut at "06:2x P" on 375px (Dec 7
+    // screenshots) because it was whiteSpace nowrap. Only the short
+    // engine title keeps nowrap (with ellipsis).
+    expect(embed).not.toMatch(/liveOk \? "var\(--vs-live-ok\)" : "var\(--vs-status-waiting\)", whiteSpace: "nowrap"/);
+  });
+});
+
 describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () => {
   it("grows the world to two floors with the Members' Floor below the ground floor", () => {
     expect(scene).toContain("const WORLD_H = 1560;");

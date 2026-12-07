@@ -38,6 +38,7 @@ import {
   OFFICE_SNAPSHOT_DATE,
   OFFICE_WAITING_COUNT,
   OFFICE_WORKING_COUNT,
+  blockedLegendText,
   hashscanAccount,
   hashscanTx,
   REGISTRY_ID,
@@ -271,6 +272,11 @@ export default function OfficeEmbed() {
   }, [scene]);
 
   const liveOk = live?.live === true;
+  // Red "?" legend (Dec 7 2026 phone fix): the badge marks a real
+  // blocker, but the embed is watch-only — it cannot be tapped — so
+  // the explanation rides here in the status bar instead. Null when
+  // nothing is blocked, so no legend shows at all.
+  const blockedLegend = blockedLegendText();
   const liveLabel = live
     ? liveOk
       ? `Live on Hedera mainnet · updated ${fmtTime(live.checkedAt)}`
@@ -338,7 +344,7 @@ export default function OfficeEmbed() {
           </span>
           <span
             className="vs-mono"
-            style={{ marginLeft: "auto", fontSize: 12, color: liveOk ? "var(--vs-live-ok)" : "var(--vs-status-waiting)", whiteSpace: "nowrap" }}
+            style={{ marginLeft: "auto", fontSize: 12, color: liveOk ? "var(--vs-live-ok)" : "var(--vs-status-waiting)" }}
             aria-live="polite"
           >
             <span aria-hidden="true">{liveOk ? "● " : "○ "}</span>
@@ -397,6 +403,7 @@ export default function OfficeEmbed() {
             {OFFICE_AGENTS.length} agents · <span style={{ color: "var(--vs-status-working)" }}>●</span> Working {OFFICE_WORKING_COUNT} ·{" "}
             <span style={{ color: "var(--vs-status-waiting)" }}>●</span> Waiting {OFFICE_WAITING_COUNT} · Roster {OFFICE_SNAPSHOT_DATE}
           </span>
+          {blockedLegend && <span style={{ color: "var(--vs-status-waiting)" }}>{blockedLegend}</span>}
           {liveOk && live && (
             <span>
               Registry{" "}

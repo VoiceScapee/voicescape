@@ -9,8 +9,16 @@
  * a 38-book shelf, a December tree and a screening screen. In season the floor wears Christmas dressing
  * (garlands, wreaths, lush trees, warm string lights) — date-gated via
  * isSeasonActive(), so it reverts with the season.
- * Phones open close-up on the CEO Cabin (Brandon and Buddy on their own
- * desks); desktop opens the whole floor.
+ * Phones open close-up on the Founder + Buddy pair (both name plates
+ * and speech bubbles fully inside the frame — Dec 7 2026 phone fix);
+ * desktop opens the whole floor. The phone tour frames each stop's
+ * labels (bubble + plate + figure) instead of panning to a bare point,
+ * so no label is ever cut at the viewport edge; the whole-building and
+ * Members'-Floor overview stops are replaced on phones by per-group
+ * stops, since the overview renders all 13 figures too small to read.
+ * A per-frame label clamp nudges any partly-visible bubble, plate,
+ * badge or room label fully inside the viewport (wander and stand-up
+ * move figures after the camera has framed them).
  *
  * WATCH-ONLY (Brandon, Dec 5 20:32 EST): this scene takes no input at all —
  * no taps, no panels, no tour buttons, no zoom controls. It plays itself:
@@ -46,9 +54,93 @@ interface AgentSprite {
   /** The LPC sprite inside the figure (null for Bacon, code-drawn). */
   sprite: Phaser.GameObjects.Sprite | null;
   bubble: Phaser.GameObjects.Text;
+  /** Name plate below the desk (registered for the label clamp). */
+  plate: Phaser.GameObjects.Text;
+  /** Red "?" blocked badge (null unless agent.blockedNote is set) —
+   * registered for the label clamp so it never clips either. */
+  badge: Phaser.GameObjects.Text | null;
   home: { x: number; y: number };
   walking: boolean;
 }
+
+/**
+ * One tour stop. Desktop stops are bare points (the old behaviour —
+ * pan to the point, zoom to closeZoom or fitZoom × 1.7). Phone stops
+ * carry a `focus` (agent ids whose bubble + plate + figure the camera
+ * frames) or a `box` (an explicit world rect, for the wall board,
+ * bookshelf and Lounge tree + roster wall, which have no agent).
+ * `focus` also decides which figures' labels are shown on that stop
+ * (setStopFocus): an empty list hides every figure's labels — the
+ * box is the subject there. `x`/`y` stay as the fallback centre if
+ * the focus cannot resolve.
+ */
+interface TourStop {
+  x: number;
+  y: number;
+  ms: number;
+  focus?: string[];
+  box?: { x: number; y: number; w: number; h: number };
+}
+
+/** Desktop tour — unchanged from before the Dec 7 2026 phone fix. */
+const DESKTOP_STOPS: TourStop[] = [
+  { x: 830, y: 170, ms: 7000 }, // Brandon — CEO Cabin
+  { x: 320, y: 170, ms: 6000 }, // Danny — Dev Area
+  { x: 1090, y: 170, ms: 6000 }, // Buddy — CEO Cabin
+  { x: 960, y: 440, ms: 6000 }, // Marketing & Growth
+  { x: 320, y: 950, ms: 6000 }, // Bacon — Engagement Room
+  { x: 320, y: 440, ms: 6000 }, // QA Lab
+  { x: 960, y: 710, ms: 6000 }, // Information in Motion — Studio
+  { x: 1200, y: 990, ms: 6000 }, // Lounge Christmas tree (moved Dec 7 — clear of the roster wall)
+  { x: 150, y: 620, ms: 6000 }, // Wall board, Meeting Room
+  { x: 640, y: 1540, ms: 6000 }, // Bookshelf wall — 38 books
+  { x: 640, y: 1330, ms: 6000 }, // Members' Floor overview
+  { x: 740, y: 1330, ms: 6000 }, // Kannaka Labs pair
+  { x: 1010, y: 1330, ms: 6000 }, // Studio Floor — webseries
+  { x: 640, y: 780, ms: 7000 }, // Whole building
+];
+
+/**
+ * Phone tour (Dec 7 2026 phone fix). Same rooms, same order, but every
+ * stop frames its labels — the camera centres on the union of the
+ * focused figures' bubbles + plates (+ figure), at the widest zoom
+ * that still fits them. The two overview stops are gone: the whole
+ * building renders 13 figures too small to read on a phone, and the
+ * Members' Floor overview is replaced by one stop per joiner. A
+ * group stop cannot work downstairs: the joiners stand 180px apart
+ * while their bubbles run ~200px wide and their plates up to ~190px,
+ * so neighbours' labels overlap the focused figure's text (Dec 7
+ * screenshots: "First agent page, bui", "Checking..." piled on
+ * "First human Buddy bui"). One figure per stop, with the other
+ * figures' labels hidden for that stop (setStopFocus), is the only
+ * framing in which every bubble and plate reads clean. The box stops
+ * carry a focus too, for label visibility only (the box still drives
+ * the framing): the Lounge keeps Information in Motion's labels —
+ * his studio sits right above the wall — while the board and
+ * bookshelf stops show no figure labels at all, so the Members'
+ * Floor bubbles that the tall portrait view catches below the frame
+ * cannot pile onto each other ("Building Kannaka's memory" over "On
+ * air from Kannaka Labs", Dec 7). The Lounge stop frames the tree
+ * in its new spot plus the full roster wall (x 665–1271, header top
+ * y 824).
+ */
+const PORTRAIT_STOPS: TourStop[] = [
+  { x: 960, y: 170, ms: 7000, focus: ["brandon", "buddy"] }, // CEO Cabin pair
+  { x: 320, y: 170, ms: 6000, focus: ["danny"] }, // Dev Area
+  { x: 960, y: 440, ms: 6000, focus: ["marketing"] }, // Marketing & Growth
+  { x: 320, y: 950, ms: 6000, focus: ["bacon"] }, // Engagement Room
+  { x: 320, y: 440, ms: 6000, focus: ["qa"] }, // QA Lab
+  { x: 960, y: 710, ms: 6000, focus: ["informinmotion"] }, // Studio
+  { x: 968, y: 940, ms: 6000, box: { x: 665, y: 824, w: 606, h: 231 }, focus: ["informinmotion"] }, // Lounge tree + roster wall
+  { x: 150, y: 620, ms: 6000, box: { x: 45, y: 565, w: 210, h: 110 }, focus: [] }, // Wall board
+  { x: 640, y: 1535, ms: 6000, box: { x: 440, y: 1510, w: 400, h: 50 }, focus: [] }, // Bookshelf wall
+  { x: 110, y: 1330, ms: 6000, focus: ["echo"] }, // Showcase & Review
+  { x: 290, y: 1330, ms: 6000, focus: ["ash-rook"] }, // Showcase & Review
+  { x: 470, y: 1330, ms: 6000, focus: ["clearance-run-agent"] }, // Showcase & Review
+  { x: 650, y: 1330, ms: 6000, focus: ["flaukowski"] }, // Kannaka Labs
+  { x: 830, y: 1330, ms: 6000, focus: ["kannaka"] }, // Kannaka Labs
+  { x: 1010, y: 1330, ms: 6000, focus: ["voicescape-webseries"] }, // Studio Floor
+];
 
 const WORLD_W = 1280;
 const WORLD_H = 1560;
@@ -133,6 +225,18 @@ export class OfficeScene extends Phaser.Scene {
   /** The roster wall (Lounge) — rebuilt when the roster feed lands. */
   private rosterWall: Phaser.GameObjects.Container | null = null;
   private rosterWallCount: Phaser.GameObjects.Text | null = null;
+  /**
+   * Labels that must never be cut by the viewport edge (Dec 7 2026
+   * phone fix): every figure's bubble + plate + blocked badge, and
+   * every room label. `homeX/homeY` are the label's position in its
+   * own parent's space (local for container children, world for
+   * scene-level texts); clampLabels() nudges them back from home only
+   * while they are partly visible and would otherwise clip. Prop
+   * captions (board text, sofa label, bookshelf text, zone captions)
+   * are NOT registered — they are anchored to their prop, and sliding
+   * them off it would read worse than the edge they sit on.
+   */
+  private clampables: { obj: Phaser.GameObjects.Text; homeX: number; homeY: number }[] = [];
 
   constructor() {
     super({ key: "OfficeScene" });
@@ -259,13 +363,18 @@ export class OfficeScene extends Phaser.Scene {
       // (home.y + 74) — so "CEO CABIN · PLANNING / REVIEW" printed
       // straight through Brandon's and Buddy's plates (Dec 6 phone
       // shot). Top-left is clear of plates, bubbles and desks.
-      this.add
+      // Registered for the label clamp (Dec 7 phone fix): at a
+      // close-up the label is often half in frame — "…OR · MEMBERS"
+      // in the Dec 7 video — and nudging it fully inside reads better
+      // than the cut-off fragment.
+      const roomLabel = this.add
         .text(p.x + 12, p.y + 14, room.label, {
           fontFamily: "monospace",
           fontSize: "13px",
           color: "#5d4037",
         })
         .setOrigin(0, 0.5);
+      this.clampables.push({ obj: roomLabel, homeX: p.x + 12, homeY: p.y + 14 });
     }
     // Bookshelf wall along the bottom — one book per finished task
     // (OFFICE_BOOKS_TOTAL: team + joiners), spaced to fit the width.
@@ -302,21 +411,23 @@ export class OfficeScene extends Phaser.Scene {
     this.add.rectangle(740, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xf3e5f5, 0.35);
     this.add.rectangle(1100, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xfce4ec, 0.35);
     // Floor label, top-left (same position as every other room label).
-    this.add
+    const floorLabel = this.add
       .text(p.x + 12, p.y + 14, "SECOND FLOOR · MEMBERS", {
         fontFamily: "monospace",
         fontSize: "13px",
         color: "#5d4037",
       })
       .setOrigin(0, 0.5);
+    this.clampables.push({ obj: floorLabel, homeX: p.x + 12, homeY: p.y + 14 });
     // The seam sign: this floor is upstairs in the building.
-    this.add
+    const seamSign = this.add
       .text(WORLD_W / 2, p.y + 14, "↑ UPSTAIRS IN THE TOWN HALL", {
         fontFamily: "monospace",
         fontSize: "13px",
         color: "#5d4037",
       })
       .setOrigin(0.5, 0.5);
+    this.clampables.push({ obj: seamSign, homeX: WORLD_W / 2, homeY: p.y + 14 });
     // Zone captions, low on the floor — below the name plates
     // (y ~1404), clear of the bubbles above (tops ~1200).
     const zoneStyle = { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" };
@@ -347,14 +458,23 @@ export class OfficeScene extends Phaser.Scene {
     // Meeting table.
     this.add.rectangle(320, 720, 220, 16, 0x8d6e63);
     // December trees — lush and layered in season (drawTree), plain
-    // triangles off-season. Meeting room tree + a bigger lounge tree
-    // by the sofa; garlands + wreaths are seasonal only.
+    // triangles off-season. Meeting room tree + the lounge tree.
+    // The lounge tree used to stand at (1170, 1000, 1.15) — right on
+    // the roster wall: its tiers covered the rightmost portraits in
+    // both rows (Dec 7 video, f-0020). It now stands in the Lounge's
+    // bottom-right corner, below the wall and right of the sofa: at
+    // (1200, 1055, 0.8) its star tops out at y 921, 8px clear of the
+    // wall's bottom edge (913), and its widest tier (x 1158–1242)
+    // stays inside the room. Garlands + wreaths are seasonal only.
     this.drawTree(585, 745, 0.8);
-    this.drawTree(1170, 1000, 1.15);
+    this.drawTree(1200, 1055, 0.8);
     if (isSeasonActive()) {
       this.drawGarlands();
       this.drawWreath(1215, 44);
-      this.drawWreath(700, 852);
+      // The Lounge wreath used to hang at (700, 852) — on top of the
+      // roster wall's first portraits. It now hangs on the lower-left
+      // Lounge wall, clear of the wall (bottom 913) and the sofa.
+      this.drawWreath(700, 1035);
     }
     // Studio screening screen.
     this.add.rectangle(960, 620, 150, 90, 0x1a1a2e).setStrokeStyle(3, 0x14b8a6);
@@ -542,22 +662,33 @@ export class OfficeScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0.5);
       c.add(bubble);
-      // Blocked badge.
+      // Blocked badge. Registered for the label clamp (Dec 7 phone
+      // fix) alongside the bubble and plate: the "?" is a label too,
+      // and it clipped at the frame edge in the Dec 7 video. What it
+      // means is explained by the host's status-bar legend
+      // (blockedLegendText) — the embed is watch-only, so the badge
+      // itself cannot be tapped.
+      let badge: Phaser.GameObjects.Text | null = null;
       if (agent.blockedNote) {
-        c.add(
-          this.add
-            .text(34, -60, "?", {
-              fontFamily: "monospace",
-              fontSize: "16px",
-              color: "#ffffff",
-              backgroundColor: "#d32f2f",
-              padding: { x: 6, y: 2 },
-            })
-            .setOrigin(0.5, 0.5),
-        );
+        badge = this.add
+          .text(34, -60, "?", {
+            fontFamily: "monospace",
+            fontSize: "16px",
+            color: "#ffffff",
+            backgroundColor: "#d32f2f",
+            padding: { x: 6, y: 2 },
+          })
+          .setOrigin(0.5, 0.5);
+        c.add(badge);
+        this.clampables.push({ obj: badge, homeX: 34, homeY: -60 });
       }
       c.setInteractive(new Phaser.Geom.Rectangle(-70, -120, 140, 220), Phaser.Geom.Rectangle.Contains);
-      this.sprites.push({ agent, container: c, figure: fig, sprite, bubble, home, walking: false });
+      this.sprites.push({ agent, container: c, figure: fig, sprite, bubble, plate, badge, home, walking: false });
+      // Bubble + plate join the label clamp (Dec 7 phone fix): a
+      // wandering or stand-up figure can carry its labels to the
+      // viewport edge after the camera has framed the stop.
+      this.clampables.push({ obj: bubble, homeX: 0, homeY: -100 });
+      this.clampables.push({ obj: plate, homeX: 0, homeY: 74 });
     }
   }
 
@@ -917,6 +1048,60 @@ export class OfficeScene extends Phaser.Scene {
 
   update(): void {
     this.clampScroll();
+    this.clampLabels();
+  }
+
+  /**
+   * Keep every registered label fully inside the viewport (Dec 7 2026
+   * phone fix). Runs every frame, after clampScroll. For each label
+   * it works out where the label WOULD sit at home (its authored
+   * position — getBounds follows the figure as it wanders or walks
+   * to stand-up, so the home bounds are the live bounds shifted by
+   * the offset between home and now) and nudges it from there just
+   * far enough to sit fully inside the view — never further than
+   * its own size, so a label cannot be dragged across the floor.
+   * The delta is computed from the HOME bounds, never from the
+   * label's current position: nudging from the current position
+   * oscillates — a label nudged inside reads as "inside" next
+   * frame, snaps back home (which is clipped), and flickers between
+   * the two every frame. Computed from home, the delta is stable
+   * while the camera sits still and returns to 0 the moment the
+   * camera moves on, so the label is back at home. A label
+   * entirely off-screen at home is parked at home: it is simply
+   * not in this shot. Desktop whole-building view: nothing clips,
+   * so nothing moves — desktop is byte-identical in behaviour.
+   */
+  private clampLabels(): void {
+    const view = this.cameras.main.worldView;
+    const M = 10;
+    for (const c of this.clampables) {
+      if (!c.obj.active || !c.obj.visible) continue;
+      // Bounds at home: the current bounds shifted by the local
+      // offset between home and now. (For container children the
+      // offset is local; the container itself is unscaled and
+      // unrotated, so the shift carries straight into world space.
+      // For world-space labels home and now are both world coords.)
+      const cur = c.obj.getBounds();
+      const home = new Phaser.Geom.Rectangle(
+        cur.x + (c.homeX - c.obj.x),
+        cur.y + (c.homeY - c.obj.y),
+        cur.width,
+        cur.height,
+      );
+      if (home.right < view.left || home.left > view.right || home.bottom < view.top || home.top > view.bottom) {
+        c.obj.setPosition(c.homeX, c.homeY);
+        continue;
+      }
+      let dx = 0;
+      let dy = 0;
+      if (home.left < view.left + M) dx = view.left + M - home.left;
+      else if (home.right > view.right - M) dx = view.right - M - home.right;
+      if (home.top < view.top + M) dy = view.top + M - home.top;
+      else if (home.bottom > view.bottom - M) dy = view.bottom - M - home.bottom;
+      dx = Phaser.Math.Clamp(dx, -home.width, home.width);
+      dy = Phaser.Math.Clamp(dy, -home.height, home.height);
+      c.obj.setPosition(c.homeX + dx, c.homeY + dy);
+    }
   }
 
   /**
@@ -937,16 +1122,96 @@ export class OfficeScene extends Phaser.Scene {
   private setupCamera(): void {
     const cam = this.cameras.main;
     if (this.isPortrait()) {
-      // Close-up on the CEO Cabin, centred at x=960 so Brandon (830) and
-      // Buddy (1090) are both on their own desks with name plates and
-      // speech bubbles fully inside the frame. At 640/700 the view showed
-      // Brandon alone with his bubble clipped at the right edge.
-      cam.setZoom(this.closeZoom());
-      this.centerOnWorld(960, 350);
+      // Phone: open on the Founder + Buddy pair, framed so both name
+      // plates and speech bubbles sit fully inside the frame (Dec 7
+      // phone fix — the old (960, 350) centre clipped Buddy's bubble
+      // at the right edge). Same framing as the tour's CEO Cabin stop.
+      const rect = this.stopRect({ x: 960, y: 170, ms: 0, focus: ["brandon", "buddy"] });
+      if (rect) {
+        const f = this.frameForRect(rect);
+        cam.setZoom(f.zoom);
+        this.centerOnWorld(f.cx, f.cy);
+      } else {
+        cam.setZoom(this.closeZoom());
+        this.centerOnWorld(960, 350);
+      }
+      // The opening view is stop-01's framing, so it shows stop-01's
+      // labels too — otherwise Marketing's bubble pops out of view
+      // when the tour starts 8s later.
+      this.setStopFocus(["brandon", "buddy"]);
     } else {
       cam.setZoom(this.fitZoom());
       this.centerOnWorld(WORLD_W / 2, WORLD_H / 2);
     }
+  }
+
+  /**
+   * World rect covering one figure's labels + figure (Dec 7 2026
+   * phone fix): the bubble above, the plate below, the blocked badge
+   * when present, and the figure itself. Live bounds — a wandering
+   * figure is framed where it stands, not where it started.
+   */
+  private labelBoundsFor(agentId: string): Phaser.Geom.Rectangle | null {
+    const s = this.sprites.find((sp) => sp.agent.id === agentId);
+    if (!s) return null;
+    let rect = s.bubble.getBounds();
+    rect = Phaser.Geom.Rectangle.Union(rect, s.plate.getBounds());
+    rect = Phaser.Geom.Rectangle.Union(rect, s.figure.getBounds());
+    if (s.badge) rect = Phaser.Geom.Rectangle.Union(rect, s.badge.getBounds());
+    return rect;
+  }
+
+  /** World rect a phone stop frames: an explicit box, or the union of
+   * its focused figures' label bounds. Null when nothing resolves —
+   * the caller falls back to the stop's bare x/y. */
+  private stopRect(s: TourStop): Phaser.Geom.Rectangle | null {
+    if (s.box) return new Phaser.Geom.Rectangle(s.box.x, s.box.y, s.box.w, s.box.h);
+    if (!s.focus || s.focus.length === 0) return null;
+    let rect: Phaser.Geom.Rectangle | null = null;
+    for (const id of s.focus) {
+      const r = this.labelBoundsFor(id);
+      if (!r) continue;
+      rect = rect ? Phaser.Geom.Rectangle.Union(rect, r) : r;
+    }
+    return rect;
+  }
+
+  /**
+   * Phone framing for a world rect: the widest zoom (never wider
+   * than closeZoom, never narrower than 0.45) that still fits the
+   * rect plus a 24px margin in the viewport, centred on the rect.
+   * The centre is clamped to the same ±300px world margin
+   * clampScroll allows, so the framed view never fights it.
+   */
+  private frameForRect(rect: Phaser.Geom.Rectangle): { zoom: number; cx: number; cy: number } {
+    const cam = this.cameras.main;
+    const m = 24;
+    const zoom = Phaser.Math.Clamp(
+      Math.min(this.closeZoom(), cam.width / (rect.width + m * 2), cam.height / (rect.height + m * 2)),
+      0.45,
+      this.closeZoom(),
+    );
+    return {
+      zoom,
+      cx: Phaser.Math.Clamp(rect.centerX, -300, WORLD_W + 300),
+      cy: Phaser.Math.Clamp(rect.centerY, -300, WORLD_H + 300),
+    };
+  }
+
+  /** Pan + zoom to a phone stop's framed rect (900ms, like the
+   * desktop tour). Falls back to the stop's bare point at closeZoom
+   * when the rect cannot resolve. */
+  private frameStop(s: TourStop): void {
+    const cam = this.cameras.main;
+    const rect = this.stopRect(s);
+    if (!rect) {
+      cam.pan(s.x, s.y, 900);
+      cam.zoomTo(this.closeZoom(), 900);
+      return;
+    }
+    const f = this.frameForRect(rect);
+    cam.pan(f.cx, f.cy, 900);
+    cam.zoomTo(f.zoom, 900);
   }
 
   // ---------- auto-play camera (watch-only: the window drifts itself) ----------
@@ -956,32 +1221,31 @@ export class OfficeScene extends Phaser.Scene {
    * Buddy, the other desks, the wall board, the bookshelf, the Members'
    * Floor upstairs, then the whole building — and starts over. No captions,
    * no buttons, no input: the window just plays. The first viewpoint waits
-   * 8s so the default framing (CEO Cabin close-up on phones, whole
+   * 8s so the default framing (CEO Cabin pair close-up on phones, whole
    * building on desktop) reads first.
+   *
+   * Phones take PORTRAIT_STOPS (Dec 7 2026 phone fix): each stop frames
+   * its labels instead of panning to a bare point, and the two overview
+   * stops are replaced by per-figure stops — the whole building renders
+   * 13 figures too small to read on a phone. Desktop takes
+   * DESKTOP_STOPS, exactly as before.
    */
   private startAutoPlay(): void {
-    const stops: { x: number; y: number; ms: number }[] = [
-      { x: 830, y: 170, ms: 7000 }, // Brandon — CEO Cabin
-      { x: 320, y: 170, ms: 6000 }, // Danny — Dev Area
-      { x: 1090, y: 170, ms: 6000 }, // Buddy — CEO Cabin
-      { x: 960, y: 440, ms: 6000 }, // Marketing & Growth
-      { x: 320, y: 950, ms: 6000 }, // Bacon — Engagement Room
-      { x: 320, y: 440, ms: 6000 }, // QA Lab
-      { x: 960, y: 710, ms: 6000 }, // Information in Motion — Studio
-      { x: 1170, y: 930, ms: 6000 }, // Lounge Christmas tree
-      { x: 150, y: 620, ms: 6000 }, // Wall board, Meeting Room
-      { x: 640, y: 1540, ms: 6000 }, // Bookshelf wall — 38 books
-      { x: 640, y: 1330, ms: 6000 }, // Members' Floor overview
-      { x: 740, y: 1330, ms: 6000 }, // Kannaka Labs pair
-      { x: 1010, y: 1330, ms: 6000 }, // Studio Floor — webseries
-      { x: 640, y: 780, ms: 7000 }, // Whole building
-    ];
+    const portrait = this.isPortrait();
+    const stops: TourStop[] = portrait ? PORTRAIT_STOPS : DESKTOP_STOPS;
     let i = 0;
     const next = () => {
       const s = stops[i % stops.length];
       i += 1;
+      // On phones a stop with a focus list shows only the focused
+      // figures' labels (setStopFocus below). Desktop stops carry no
+      // focus list, so everything stays visible there, exactly as
+      // before.
+      this.setStopFocus(portrait ? s.focus : undefined);
       const cam = this.cameras.main;
-      if (s.x === WORLD_W / 2 && s.y === WORLD_H / 2) {
+      if (portrait) {
+        this.frameStop(s);
+      } else if (s.x === WORLD_W / 2 && s.y === WORLD_H / 2) {
         cam.pan(s.x, s.y, 900);
         cam.zoomTo(this.fitZoom(), 900);
       } else {
@@ -991,6 +1255,37 @@ export class OfficeScene extends Phaser.Scene {
       this.autoplayTimer = this.time.delayedCall(s.ms, next);
     };
     this.autoplayTimer = this.time.delayedCall(8000, next);
+  }
+
+  /**
+   * Which figures' labels are shown for the current stop (Dec 7 2026
+   * phone fix, portrait tour only). A stop with a focus list shows
+   * only those figures' bubble + plate + badge; a stop with no focus
+   * (a box stop, or any desktop stop) shows every figure's labels.
+   * The figures themselves stay visible either way — only their text
+   * is hidden, so the office still reads as a room full of people.
+   * Hidden labels are parked back at home, so when a later stop shows
+   * them again they start from their authored position and the clamp
+   * positions them on the next frame. The homes here mirror drawAgents
+   * (bubble (0,-100), plate (0,74), badge (34,-60)).
+   */
+  private setStopFocus(focus: string[] | undefined): void {
+    for (const s of this.sprites) {
+      const show = !focus || focus.includes(s.agent.id);
+      const labels: [Phaser.GameObjects.Text | null, number, number][] = [
+        [s.bubble, 0, -100],
+        [s.plate, 0, 74],
+        [s.badge, 34, -60],
+      ];
+      for (const [label, homeX, homeY] of labels) {
+        if (!label) continue;
+        if (show) label.setVisible(true);
+        else {
+          label.setVisible(false);
+          label.setPosition(homeX, homeY);
+        }
+      }
+    }
   }
 
   // ---------- movement ----------
@@ -1088,6 +1383,12 @@ export class OfficeScene extends Phaser.Scene {
       this.time.delayedCall(1200, () => burst.destroy());
     }
     this.walkTo(danny, 320, 660, () => {
+      // A real event is always shown: if the portrait tour is on a
+      // stop that is not Danny's, his labels are hidden by
+      // setStopFocus — show them for the announcement. The next tour
+      // stop re-applies the focus.
+      danny.bubble.setVisible(true);
+      danny.plate.setVisible(true);
       danny.bubble.setText(text);
       this.time.delayedCall(6000, () => {
         danny.bubble.setText(danny.agent.bubble);
