@@ -350,7 +350,7 @@ export function friendlyWalletError(e: unknown): string {
     return "This transaction was already submitted — check HashScan before retrying.";
   }
   if (/INVALID_SIGNATURE|INVALID_PAYER_SIGNATURE/i.test(msg)) {
-    return "The wallet's signature was rejected — reconnect your wallet and try again.";
+    return "Your wallet's approval wasn't accepted — reconnect your wallet and try again.";
   }
   // User rejection surfaces variously ("rejected", "declined", "cancelled",
   // WalletConnect 4001).
@@ -366,8 +366,7 @@ export function friendlyWalletError(e: unknown): string {
  * is a fresh pairing, not retrying the same action.
  */
 export const STALE_CONNECTION_COPY =
-  "HashPack didn't respond — the wallet connection went stale. " +
-  "Reconnect your wallet and try again.";
+  "HashPack didn't respond — the connection went quiet. Reconnect your wallet and try again.";
 
 /**
  * Event the in-chat one-tap approval card dispatches when the pairing is
@@ -927,7 +926,7 @@ async function waitForIframeExtension(
  * complete), so the modal would just hang until its timeout.
  */
 export const IN_APP_HANDSHAKE_FAILED_COPY =
-  "We couldn't reach HashPack's built-in connector. Close this page and reopen it from HashPack's dApp browser (the globe icon), then try again — or open this page in your phone's regular browser and use the WalletConnect option there.";
+  "We couldn't reach HashPack from inside this page. Close this page and reopen it from HashPack's dApp browser (the globe icon), then try again — or open this page in your phone's regular browser and use the WalletConnect option there.";
 
 /**
  * Build (but do not init) a DAppConnector for the active chain. Shared by
@@ -1275,7 +1274,7 @@ async function openDeepLinkPairing(
       connector.connect((uri: string) => {
         if (!isValidPairingUri(uri)) {
           throw new Error(
-            "The wallet pairing code failed a safety check. Please try again.",
+            "The sign-in link didn't check out. Please try again.",
           );
         }
         // Hand the full URI to the OS — it opens the wallet app with the
@@ -1284,13 +1283,13 @@ async function openDeepLinkPairing(
         window.location.href = uri;
       }),
       DEEP_LINK_PAIRING_TIMEOUT_MS,
-      "The wallet app did not respond to the pairing request.",
+      "Your wallet app didn't open the sign-in in time. Please try again.",
     );
   } catch (e) {
     // Deep link didn't produce an approval (no wallet app handled the
     // wc: URI, or the user didn't approve in time) — fall back to the
     // QR modal rather than leaving the user hanging.
-    if (e instanceof Error && /did not respond to the pairing request/.test(e.message)) {
+    if (e instanceof Error && /didn't open the sign-in in time/.test(e.message)) {
       return await openPairingModal(connector);
     }
     throw e;
@@ -1333,7 +1332,7 @@ async function openPairingModal(
   modal.openModal = ((opts: { uri: string }) => {
     if (!isValidPairingUri(opts.uri)) {
       throw new Error(
-        "The wallet pairing code failed a safety check. Please try again.",
+        "The sign-in link didn't check out. Please try again.",
       );
     }
     return origOpenModal(opts);
@@ -1390,7 +1389,7 @@ export function decidePairingChannel(opts: {
  * silently resurrect the self-pairing dead end.
  */
 export const IN_APP_MODAL_BLOCKED_COPY =
-  "You're already inside a wallet's built-in browser, so the pairing screen can't open here. Close this page and reopen it from the wallet's dApp browser (the globe icon), then connect again.";
+  "You're already inside your wallet's built-in browser, so the sign-in screen can't open here. Close this page and reopen it from your wallet's dApp browser (the globe icon), then connect again.";
 
 /**
  * Map a pairing-attempt failure to the error the user sees.
@@ -1399,10 +1398,12 @@ export const IN_APP_MODAL_BLOCKED_COPY =
  * usually a transient relay/network hiccup or a rate-limited project ID
  * (Dec 6 2026: the production project ID was verified present,
  * well-formed and unchanged since Sep 10, and the relay reported no
- * incident — the publish itself was the failure). Surface that
- * specifically instead of the generic fallback. Neither message suggests
- * the wallet's built-in browser: our X-Frame-Options/CSP headers block
- * the dapp there, so that advice is a dead end.
+ * incident — the publish itself was the failure). The user-facing copy
+ * stays in plain words — what happened, what to do — and never names
+ * the relay, the pairing, or the project: a human can't act on those.
+ * Neither message suggests the wallet's built-in browser: our
+ * X-Frame-Options/CSP headers block the dapp there, so that advice is
+ * a dead end.
  */
 function mapPairingError(modalErr: unknown): Error {
   // walletRejectionMessage (not String()): the SignClient can reject
@@ -1411,11 +1412,11 @@ function mapPairingError(modalErr: unknown): Error {
   const msg = walletRejectionMessage(modalErr);
   if (/failed to publish/i.test(msg)) {
     return new Error(
-      "The WalletConnect relay rejected the pairing request — usually a brief relay or network hiccup, or the app's WalletConnect project is rate-limited. Please wait a minute and try again.",
+      "Your wallet couldn't connect just now — usually a brief hiccup on our side. Wait a minute and try again.",
     );
   }
   return new Error(
-    `Could not open the wallet pairing screen (${msg}). Please try again in a minute.`,
+    `Couldn't open the sign-in screen (${msg}). Please try again in a minute.`,
   );
 }
 
@@ -1477,14 +1478,14 @@ async function connectHederaWallet(chain: ChainConfig): Promise<string> {
   };
 
   await ensureInitialized(
-    "Wallet pairing timed out while starting. The WalletConnect relay may be unreachable — check your connection and try again.",
+    "Connecting to your wallet timed out. Check your connection and try again.",
   );
 
   // ensureInitialized() returns null when init failed (HashPack #291,
   // unreachable relay, stale storage) — surface the actionable error.
   if (!connector.walletConnectClient) {
     throw new Error(
-      "Wallet pairing failed to start. The WalletConnect project ID may be invalid or the relay unreachable. Try again or use a different wallet.",
+      "Your wallet wouldn't start connecting. Try again, or try a different wallet.",
     );
   }
 
@@ -1580,7 +1581,7 @@ async function connectHederaWallet(chain: ChainConfig): Promise<string> {
   // LAST LINE OF DEFENSE: never open the deep-link modal from inside a
   // wallet's in-app browser. The wc: link is intercepted by the host
   // wallet itself — self-pairing can never complete, and the user hangs
-  // on "Check your wallet…" until the modal timeout (pilot recording,
+  // on "Waiting for approval…" until the modal timeout (pilot recording,
   // 2026-10-03). The channel choice above should already have routed
   // in-app users to the iframe flow; this guard makes the invariant
   // explicit so a future detection regression can't silently resurrect

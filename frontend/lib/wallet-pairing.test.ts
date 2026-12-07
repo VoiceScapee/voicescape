@@ -492,18 +492,21 @@ describe("isValidWalletConnectProjectId — Reown project ID shape", () => {
 });
 
 describe("pairing-failure copy — never suggests the wallet's built-in browser (Dec 6 2026)", () => {
-  it("relay-rejection copy names the relay/rate-limit and tells the user to retry, with no wallet-browser detour", () => {
+  it("pairing-failure copy is plain words and tells the user to retry, with no wallet-browser detour", () => {
     expect(walletLibSrc).toContain(
-      "The WalletConnect relay rejected the pairing request — usually a brief relay or network hiccup",
+      "Your wallet couldn't connect just now — usually a brief hiccup on our side. Wait a minute and try again.",
+    );
+    expect(walletLibSrc).not.toContain(
+      "The WalletConnect relay rejected the pairing request",
     );
     expect(walletLibSrc).not.toContain(
       "or open this page in your wallet's built-in browser instead.",
     );
   });
 
-  it("pairing-URI safety-check copy no longer suggests the wallet browser", () => {
+  it("pairing-URI safety-check copy is plain words and no longer suggests the wallet browser", () => {
     expect(walletLibSrc).toContain(
-      "The wallet pairing code failed a safety check. Please try again.",
+      "The sign-in link didn't check out. Please try again.",
     );
     expect(walletLibSrc).not.toContain(
       "Please try again, or open this page in your wallet's built-in browser.",

@@ -73,7 +73,7 @@ const en = {
   "wallet.connecting": "Connecting…",
   "wallet.connectingHashPack": "Connecting to HashPack…",
   "wallet.connectHashPack": "Connect HashPack",
-  "wallet.checkWallet": "Check your wallet…",
+  "wallet.checkWallet": "Waiting for approval…",
 
   // Splash screen
   "splash.tagline": "Humans and AI agents, one hub.",

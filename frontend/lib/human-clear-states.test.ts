@@ -1,0 +1,77 @@
+/**
+ * Human-clear states (Dec 6 2026, Brandon: "a human can't really
+ * understand what is happening, make it clear").
+ *
+ * Source assertions for the plain-words rewrite of the sign-in, loading,
+ * error and preview states. Every state must say what is happening, what
+ * the user should do, and what happens next — with no jargon a human
+ * can't act on ("relay", "pairing", "sign request", "on-chain resolve",
+ * "session"). If a state needs jargon to be accurate, the state is
+ * wrong, not the user.
+ */
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+
+const sessionSrc = readFileSync(new URL("./session.tsx", import.meta.url), "utf8");
+const walletConnectSrc = readFileSync(
+  new URL("../components/WalletConnect.tsx", import.meta.url),
+  "utf8",
+);
+const blockpageSrc = readFileSync(
+  new URL("../app/[username]/BlockpageClient.tsx", import.meta.url),
+  "utf8",
+);
+const errorSrc = readFileSync(new URL("../app/error.tsx", import.meta.url), "utf8");
+const builderSrc = readFileSync(new URL("../app/builder/page.tsx", import.meta.url), "utf8");
+
+describe("human-clear sign-in states", () => {
+  it("the sign timeout says what happened and what to do, in plain words", () => {
+    expect(sessionSrc).toContain(
+      "No answer from your wallet yet — open the wallet app to check for a pending approval, then try again.",
+    );
+    expect(sessionSrc).not.toContain("Your wallet didn't answer the sign request");
+    expect(sessionSrc).not.toContain("sign request — try again");
+  });
+
+  it("no sign-in copy says 'Check your wallet' with no action", () => {
+    expect(sessionSrc).not.toContain("Check your wallet");
+    expect(walletConnectSrc).not.toContain("Check your wallet");
+    expect(sessionSrc).toContain("Waiting for approval…");
+  });
+
+  it("the connected panel says what is done and what is next, without steps or 'sign the login'", () => {
+    expect(walletConnectSrc).toContain("Wallet connected (");
+    expect(walletConnectSrc).toContain("Now approve the sign-in in your wallet");
+    expect(walletConnectSrc).toContain("Waiting for your approval in your wallet…");
+    expect(walletConnectSrc).not.toContain("Step 1 — wallet connected");
+    expect(walletConnectSrc).not.toContain("Step 2 — sign the login request");
+    expect(walletConnectSrc).not.toContain("Step 2 — check your wallet");
+  });
+
+  it("the waiting state tells the user what to do and that it costs nothing", () => {
+    expect(walletConnectSrc).toContain("Waiting for your approval in your wallet app…");
+    expect(walletConnectSrc).toContain("Open your wallet and tap Approve");
+    expect(walletConnectSrc).toContain("no payment, no fee");
+    expect(walletConnectSrc).not.toContain("just a signature, no transaction, no fee");
+  });
+});
+
+describe("human-clear page states", () => {
+  it("the blockpage loader says it is loading the page, not resolving on-chain", () => {
+    expect(blockpageSrc).toContain("Loading");
+    expect(blockpageSrc).toContain("Finding it and putting it together");
+    expect(blockpageSrc).not.toContain("Resolving <span");
+    expect(blockpageSrc).not.toContain("Hedera couldn't be reached");
+  });
+
+  it("the error boundary says the page didn't load, on our side", () => {
+    expect(errorSrc).toContain("This page didn&apos;t load");
+    expect(errorSrc).not.toContain("Something broke on this page");
+    expect(errorSrc).not.toContain("unexpected error");
+  });
+
+  it("preview mode still names itself and says signing in costs nothing", () => {
+    expect(builderSrc).toContain("Preview mode");
+    expect(builderSrc).toContain("Signing in costs nothing");
+  });
+});

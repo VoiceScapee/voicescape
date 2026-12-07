@@ -4374,7 +4374,7 @@ function BuilderInner() {
         <div className="vb-preview-banner" role="note">
           <div className="vb-preview-banner-text">
             <strong>Preview mode — this blockpage isn&apos;t yours yet.</strong>{" "}
-            <span>Design it freely. Connect your wallet to make it yours, then publish when ready. New to crypto?{" "}
+            <span>Design it freely. Connect your wallet to make it yours, then publish when ready. Signing in costs nothing. New to crypto?{" "}
               <a href="/new-to-web3" style={{ color: "var(--vs-accent)", textDecoration: "underline" }}>
                 Start here →
               </a>

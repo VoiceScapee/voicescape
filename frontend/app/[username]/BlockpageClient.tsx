@@ -1740,7 +1740,7 @@ function PublicPageInner({
           if (!cancelled) {
             setState({
               status: "error",
-              message: "Hedera couldn't be reached — check your connection and try again.",
+              message: "We couldn't reach the network right now — check your connection and try again.",
             });
           }
           return;
@@ -1777,7 +1777,7 @@ function PublicPageInner({
             }
             return;
           }
-          if (!vRes.ok) throw new Error("The version history couldn't be reached — check your connection and try again.");
+          if (!vRes.ok) throw new Error("The page history couldn't be reached — check your connection and try again.");
           const vData = await vRes.json();
           const version = vData.version as HistoryVersionView;
           let parsed: VoicescapePage | null = null;
@@ -1890,7 +1890,10 @@ function PublicPageInner({
         <div className="pv-shimmer-bar" />
         <div className="pv-shimmer-bar" style={{ width: "min(280px, 60vw)" }} />
         <p className="pv-loading-text">
-          Resolving <span className="vs-mono">{username}</span>… on-chain
+          Loading <span className="vs-mono">{username}</span>&apos;s page…
+        </p>
+        <p className="pv-loading-text" style={{ fontSize: 13 }}>
+          Finding it and putting it together — usually just a few seconds.
         </p>
       </div>
     );
@@ -1942,7 +1945,7 @@ function PublicPageInner({
         <OldVersionBanner username={username} version={state.oldVersion} />
         <div className="pv-state">
           <div className="pv-state-code">!</div>
-          <h1>This version couldn&apos;t be fetched right now</h1>
+          <h1>This version couldn&apos;t be loaded right now</h1>
           <p>
             The version exists — its receipt is above — but the page content
             couldn&apos;t be loaded at the moment. Try again later, or go back

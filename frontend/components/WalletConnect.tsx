@@ -54,7 +54,7 @@ function hasEvmProvider(): boolean {
 /**
  * Elapsed-time + cancel for the wallet sign-in poll. The Hedera login
  * watches the mirror for up to 2 minutes; without this the user stares at
- * "Check your wallet…" with no sense of progress and no way out.
+ * "Waiting for approval…" with no sense of progress and no way out.
  *
  * `onOpenWallet` (mobile only): the sign request is sent over the relay
  * and the wallet's push may never surface it — Dec 6 2026, three timed-out
@@ -72,7 +72,7 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: numb
   const secs = Math.max(0, Math.round((now - startedAt) / 1000));
   return (
     <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
-      Waiting for your wallet approval… {secs}s elapsed.
+      Waiting for your approval in your wallet app… {secs}s
       {onOpenWallet ? (
         <button
           onClick={onOpenWallet}
@@ -82,6 +82,9 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: numb
           Open wallet to approve
         </button>
       ) : null}
+      <div style={{ marginTop: 2 }}>
+        Open your wallet and tap Approve — it&apos;s just a yes, no payment, no fee.
+      </div>
       <button
         onClick={onCancel}
         className="vs-btn vs-btn-ghost"
@@ -382,7 +385,7 @@ export function WalletConnect() {
           disabled={isConnecting}
           className="vs-btn vs-btn-ghost"
           style={{ padding: "6px 14px", fontSize: 13 }}
-          title="Reconnect your wallet — free, no new signature needed. You're already signed in."
+          title="Reconnect your wallet — free, no new approval needed. You're already signed in."
         >
           Reconnect wallet
         </button>
@@ -395,7 +398,7 @@ export function WalletConnect() {
         </button>
         </div>
         <div style={{ fontSize: 11.5, color: "var(--vs-muted)", maxWidth: 300, textAlign: "right" }}>
-          You&apos;re still signed in — reconnecting the wallet is free and needs no new signature.
+          You&apos;re still signed in — reconnecting the wallet is free and needs no new approval.
         </div>
         {signInError && (
           <div
@@ -420,11 +423,11 @@ export function WalletConnect() {
         {/* Two-step sequence, always visible: step 1 done, step 2 pending.
             The wallet's signature prompt never arrives as a surprise. */}
         <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
-          <div>✓ Step 1 — wallet connected ({shortAccount(account)})</div>
+          <div>✓ Wallet connected ({shortAccount(account)})</div>
           <div>
             {showProgress
-              ? "Step 2 — check your wallet to sign the login…"
-              : "Step 2 — sign the login request in your wallet"}
+              ? "Waiting for your approval in your wallet…"
+              : "Now approve the sign-in in your wallet"}
           </div>
         </div>
         {myUsername && (
@@ -474,8 +477,8 @@ export function WalletConnect() {
                   width: "100%",
                 }}
               >
-                This proves you own the wallet — just a signature, no transaction, no fee.
-                Sign once — you stay signed in until you sign out. Reconnecting your wallet later is free.
+                This proves the wallet is yours. It&apos;s just a yes — no payment, no fee.
+                Sign once and you stay signed in until you sign out. Reconnecting later is free too.
               </div>
             )}
           </>
@@ -570,7 +573,7 @@ export function WalletConnect() {
             disabled={isConnecting || signing}
             className="vs-btn vs-btn-primary"
             style={{ padding: "12px 22px", fontSize: 14 }}
-            title="Reconnect your wallet — free, no new signature needed. You're already signed in."
+            title="Reconnect your wallet — free, no new approval needed. You're already signed in."
           >
             {isConnecting ? t("wallet.connecting") : "Reconnect wallet"}
           </button>
@@ -610,7 +613,7 @@ export function WalletConnect() {
               </div>
               <div style={{ fontSize: 12.5, color: "var(--vs-muted)", marginBottom: 10 }}>
                 Voicescape signs you in with your wallet — no passwords. No
-                wallet app was found in this browser, so the pairing screen
+                wallet app was found in this browser, so the sign-in screen
                 would just wait forever.
               </div>
               <ExternalLink
