@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
+  blockedLegendText,
   OFFICE_AGENTS,
   OFFICE_BOOKS,
   OFFICE_BOOKS_TOTAL,
@@ -11,6 +12,7 @@ import {
   OFFICE_INTRO_LINKED,
   OFFICE_ROOMS,
   OFFICE_TASKS,
+  OFFICE_WAITING_COUNT,
   plateTextColorFor,
 } from "./office-data";
 
@@ -262,6 +264,25 @@ describe("office intro lists — static fallback for the roster wall (Dec 7 2026
       { handle: "thechomps", blockpage: "/thechomps" },
       { handle: "blockpagebuddy", blockpage: "/forge" },
     ]);
+  });
+});
+
+describe("office blocked-badge legend — red ? explained (Dec 7 2026 phone fix)", () => {
+  it("names the shared Ep 2 blocker once, not once per blocked agent", () => {
+    // Both blocked agents share the one blocker (IIM's note carries
+    // the "(same blocker as Bacon)" suffix); the legend says it once.
+    expect(blockedLegendText()).toBe(
+      "Red ? = waiting on a real blocker — Town Hall Ep 2 publish waits on a series-wallet top-up.",
+    );
+  });
+
+  it("exactly two agents are blocked, both on the Ep 2 publish wait", () => {
+    const blocked = OFFICE_AGENTS.filter((a) => a.blockedNote !== null);
+    expect(blocked.map((a) => a.id).sort()).toEqual(["bacon", "informinmotion"]);
+    for (const a of blocked) {
+      expect(a.blockedNote).toContain("Town Hall Ep 2 publish waits on a series-wallet top-up");
+    }
+    expect(OFFICE_WAITING_COUNT).toBe(2);
   });
 });
 
