@@ -169,12 +169,13 @@ export class AssistantMount {
       // reports every resolved hand-off here), not left to the model:
       // take-3 left zero receipts because the model never called the tool.
       booted.engine.onHandoffReceipt = recordHandoffReceiptAuto;
-      // Without a key the chat cannot answer yet. This is the same test as the
-      // runtime's "API key required" badge in runtime/ui.js.
+      // Without a key the desk still answers from live site data (no-key
+      // mode, runtime/ui.js). This is the same test as the runtime's
+      // quiet "No key — live answers" chip.
       const needsKey = !booted.engine.mockLLM
         && (!booted.engine.byokKey || booted.engine.byokKey === "demo");
       status.textContent = needsKey
-        ? "Assistant needs your LLM API key to answer. Add it in Settings below — it stays in this browser and is never sent to Voicescape. Without a key, the desk can't answer, but the page still works."
+        ? "No key yet? The desk still answers from live site data — ask below. For full chat with a real model, add a free key in the card below (Groq or OpenRouter, 2 minutes). Your key stays in this browser and is never sent to Voicescape."
         : "Assistant connected to this page.";
       if (!needsKey) {
         AssistantMount.greet();

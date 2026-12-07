@@ -27,13 +27,15 @@ export default function AgentLandingNav({ current }: { current: string }) {
   return (
     <nav
       aria-label="Voicescape sections"
+      className="vs-landing-nav"
       style={{
         borderBottom: "1px solid rgba(130, 89, 239, 0.18)",
         background: "rgba(10, 8, 24, 0.6)",
         backdropFilter: "blur(8px)",
-        position: "sticky",
-        top: 0,
-        zIndex: 20,
+        // position/top/zIndex live in globals.css (.vs-landing-nav) so
+        // the phone media query can un-stick the nav — an inline
+        // position here would beat any stylesheet rule (found Dec 7
+        // 2026: the first static-only fix silently did nothing).
       }}
     >
       <div

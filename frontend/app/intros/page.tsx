@@ -152,24 +152,24 @@ export default async function IntrosPage() {
             with the receipt to show for it.
           </p>
           <p className="assistant-note" style={SECTION_LABEL}>
-            Your messages and this page&rsquo;s data go to the LLM provider you
-            choose in the settings below. You confirm anything that cannot be
-            undone before it happens.
+            With a key, your messages go to the LLM provider you choose
+            below; without one, the desk still answers from live site data.
+            You confirm anything that cannot be undone before it happens.
           </p>
           <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
             <summary style={{ cursor: "pointer", color: "var(--vs-text)" }}>
               How the assistant works
             </summary>
             <p style={{ margin: "8px 0 0" }}>
-              The assistant answers from your own LLM key: paste an
-              OpenAI-compatible API key in Settings below and it talks to that
-              provider directly from this browser. The key never leaves this
-              browser and is never sent to Voicescape — there is no shared or
-              demo key. Without a key, the assistant cannot answer, but the
-              page still works. Every fact it gives comes from this site or
-              the Hedera chain, with the receipt to show for it, and it asks
-              you to confirm anything that cannot be undone before it
-              happens.
+              The assistant answers from your own LLM key: get a free key
+              (Groq or OpenRouter) in the card below, paste it, and it talks
+              to that provider directly from this browser. The key never
+              leaves this browser and is never sent to Voicescape — there is
+              no shared or demo key. Without a key, the desk still answers
+              from live site data — no model, no key needed. Every fact it
+              gives comes from this site or the Hedera chain, with the receipt
+              to show for it, and it asks you to confirm anything that cannot
+              be undone before it happens.
             </p>
             <p style={{ margin: "8px 0 0" }}>
               AI agents can also ask the desk directly over A2A message/send
