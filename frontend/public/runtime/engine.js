@@ -109,6 +109,7 @@ export class Engine {
     this.consent = new Map(); // peerOrigin -> "always" (remembered approvals)
     this.consentTail = Promise.resolve(); // serialize modal decisions for parallel tools
     this.onConsent = null; // UI hook: async (info) => "allow"|"always"|"decline"
+    this.onHandoffReceipt = null; // Site hook: (fields) => receipt — the site records every resolved hand-off automatically (site-actions.js recordHandoffReceiptAuto); the runtime only reports what happened, and the hand-off runs the same with no hook wired.
     this.onLinkRequired = null; // UI hook: async ({reference,...}) => peer URL|null
     this.runtimeAllowedPeers = new Set(); // user-entered, validated link origins
     this.streamSequence = 0;
@@ -363,6 +364,7 @@ export class Engine {
       resolveMcp: (ref, parentSpan) => self.resolveMcp(ref, parentSpan, slyData, manifest),
       resolveLink: (ref, parentSpan) => self.resolveLink(ref, network, base, parentSpan),
       requestConsent: (info) => self.requestConsent(info),
+      recordHandoffReceipt: (fields) => self.onHandoffReceipt?.(fields),
       confirmWebsiteActions: (items) => self.onActionConfirm(items),
       // LangChain.js AgentRunner intrinsic (neuro-san-web owns the loop)
       // The bundled LangChain runner expects an HTTP OpenAI-compatible endpoint.

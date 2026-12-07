@@ -28,8 +28,14 @@ Edited files. Each one has a line near its top saying that it was changed:
 - `runner.js` offers each local-only action listed in the manifest's `actions.agentTools`
   as a `website_<name>` tool and runs it through the site's action registry. Actions with
   the `irreversible` effect ask the visitor first. It also adds a `render_cruse` tool for
-  forms and tables in the chat.
-- `engine.js` passes the page's confirmation dialog to `runner.js`.
+  forms and tables in the chat. A remote hand-off (consented, answered, failed, timed
+  out, or declined) also records a receipt automatically through
+  `ctx.recordHandoffReceipt` — the flow records it, never the model, because take-3
+  (Dec 7) left zero receipts when the model never called the receipt tool. The call is
+  best-effort and can never fail the hand-off; with no hook wired the hand-off runs
+  exactly as before.
+- `engine.js` passes the page's confirmation dialog to `runner.js`, and passes the
+  page's `onHandoffReceipt` hook through as `ctx.recordHandoffReceipt`.
 - `cruse.js` accepts CRUSE replies without code fences and merges forms from several
   agents into one. It also tells agents about the `render_cruse` tool.
 - `ui.js` shows a time picker for `format: "time"` fields and option labels from

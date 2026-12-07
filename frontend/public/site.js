@@ -5,7 +5,7 @@
 // Live-URL mode: the actions module is imported by the same URL the page
 // uses (no ?v= query), so reviewDetails() shares one copy of the checks
 // with the actions the runtime loads.
-import { checks } from "./site-actions.js";
+import { checks, recordHandoffReceiptAuto } from "./site-actions.js";
 
 /**
  * Boots the browser runtime in the page's assistant section.
@@ -165,6 +165,10 @@ export class AssistantMount {
       AssistantMount.engine = booted.engine;
       AssistantMount.defaultReview = booted.engine.onActionConfirm;
       booted.engine.onActionConfirm = AssistantMount.review;
+      // Hand-off receipts are recorded automatically by the flow (runner.js
+      // reports every resolved hand-off here), not left to the model:
+      // take-3 left zero receipts because the model never called the tool.
+      booted.engine.onHandoffReceipt = recordHandoffReceiptAuto;
       // Without a key the chat cannot answer yet. This is the same test as the
       // runtime's "API key required" badge in runtime/ui.js.
       const needsKey = !booted.engine.mockLLM

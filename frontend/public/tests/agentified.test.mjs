@@ -877,7 +877,7 @@ globalThis.document = StubDocument.fromHtml(`
 `);
 // Node has no Option, which pages use to build select options.
 globalThis.Option = StubOption;
-const { registerActions } = await import("../site-actions.js");
+const { registerActions, recordHandoffReceiptAuto } = await import("../site-actions.js");
 const { registerActions: registerBridgeActions } = await import("../bridge-actions.js");
 // site.js boots the runtime only in a browser. Here it gives the dialog's words.
 const { AssistantMount } = await import("../site.js");
@@ -973,6 +973,60 @@ class AgentifiedSiteTest {
       resolveRemote: async () => { throw new Error("No remote peer in this test."); },
       requestConsent: async () => "decline",
     };
+  }
+
+  /**
+   * Stub the tab-only receipt store (sessionStorage) and the picker's
+   * cleared-event window, as the peer-pick test does. Receipts are stored
+   * per tab in the browser; node has no sessionStorage, so tests supply
+   * one backed by a Map.
+   *
+   * :return: The backing store and the dispatched event types.
+   */
+  static stubReceiptStore() {
+    const store = new Map();
+    const dispatched = [];
+    globalThis.sessionStorage = {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: (key) => { store.delete(key); },
+    };
+    globalThis.window = {
+      dispatchEvent: (event) => { dispatched.push(event.type); return true; },
+    };
+    return { store, dispatched };
+  }
+
+  static clearReceiptStore() {
+    delete globalThis.sessionStorage;
+    delete globalThis.window;
+  }
+
+  /**
+   * Read the receipts in the stubbed tab store through the existing
+   * get_handoff_receipts read path — the same path the desk shows the
+   * visitor, so a receipt that reads back here is one the desk can show.
+   */
+  static async listReceipts(registry, id) {
+    const listed = await registry.execute(registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "get_handoff_receipts"),
+      arguments: {},
+    }), AgentifiedSiteTest.approve, id);
+    return listed[0].result;
+  }
+
+  /**
+   * A runner context for a remote hand-off, with the consent decision and
+   * the peer session stubbed and the auto-receipt hook wired to the real
+   * recorder — the same wiring site.js does for the live desk.
+   */
+  static remoteContext(loaded, registry, { consent = "allow", resolveRemote } = {}) {
+    const ctx = AgentifiedSiteTest.context(loaded, registry, new ScriptedModel([]));
+    ctx.requestConsent = async () => consent;
+    ctx.resolveRemote = resolveRemote;
+    ctx.recordHandoffReceipt = (fields) => recordHandoffReceiptAuto(fields);
+    return ctx;
   }
 
   /**
@@ -1830,6 +1884,192 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * A completed hand-off auto-records exactly one receipt — in the flow
+   * itself, with no model call anywhere. Take-3 (Dec 7) left zero receipts
+   * after two completed hand-offs because record_handoff_receipt is a model
+   * tool the LLM must choose to call, and it never did. The receipt carries
+   * the pick, the peer, the question, the consent, the outcome, the
+   * timestamps, and the peer's answer — and it reads back through the
+   * existing get_handoff_receipts path, which is what makes the desk's
+   * intro line ("I'll show you the receipt") true.
+   */
+  static async testHandoffAutoRecordsReceipt() {
+    const registry = await AgentifiedSiteTest.registry();
+    const loaded = await AgentifiedSiteTest.load();
+    const { store, dispatched } = AgentifiedSiteTest.stubReceiptStore();
+    try {
+      // The visitor picked Deadline Desk in the picker.
+      store.set("voicescape-peer-pick", JSON.stringify({
+        name: "Deadline Desk",
+        url: "https://deadline-desk-agent.pages.dev",
+        pickedAt: "2026-12-07T00:00:00.000Z",
+      }));
+      const ctx = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        resolveRemote: async () => ({
+          invoke: async () => ({ text: "6 open hackathons: Reddit's Game of the Day, QNX Global, Codegeist 2026, United Hacks V8, Open Agentic Web Challenge, ContextCon." }),
+        }),
+      });
+      const result = await dispatchToolCall(ctx,
+        { kind: "remote", url: "https://deadline-desk-agent.pages.dev/deadline_desk", label: "deadline_desk" },
+        { request: "Find an open hackathon I can still enter." }, null, []);
+      assert.match(result.text, /6 open hackathons/);
+      const list = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-list");
+      assert.equal(list.count, 1, "one completed hand-off must leave exactly one receipt.");
+      const receipt = list.receipts[0];
+      assert.equal(receipt.auto_recorded, true);
+      assert.match(receipt.handoff_id, /^handoff-/);
+      assert.equal(receipt.outcome, "answered_live");
+      assert.equal(receipt.peer, "Deadline Desk");
+      assert.equal(receipt.peer_url, "https://deadline-desk-agent.pages.dev");
+      assert.equal(receipt.request, "Find an open hackathon I can still enter.");
+      assert.match(receipt.peer_response, /6 open hackathons/);
+      assert.equal(receipt.consent, "allowed");
+      assert.equal(receipt.pick, "Deadline Desk");
+      assert.ok(receipt.started_at, "the receipt must carry when the hand-off started.");
+      assert.ok(receipt.recorded_at, "the receipt must carry when it was recorded.");
+      assert.equal(receipt.truncated, false);
+      // The pick is used up by the hand-off, as with a model-recorded receipt.
+      assert.equal(store.get("voicescape-peer-pick"), undefined);
+      assert.ok(dispatched.includes("voicescape:peer-pick-cleared"));
+      // With no pick, the next hand-off records "let the desk decide".
+      const ctx2 = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        resolveRemote: async () => ({
+          invoke: async () => ({ text: "Conformance: 100 — 20 checks passed, 0 failed." }),
+        }),
+      });
+      await dispatchToolCall(ctx2,
+        { kind: "remote", url: "https://agent-atlas-phi.vercel.app/agent_atlas", label: "atlas_guide" },
+        { request: "Check whether my site conforms to the MVP Profile." }, null, []);
+      const list2 = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-list-2");
+      assert.equal(list2.count, 2);
+      assert.equal(list2.receipts[1].pick, "let the desk decide");
+      assert.equal(list2.receipts[1].peer, "Agent Atlas");
+      assert.equal(list2.receipts[1].outcome, "answered_live");
+    } finally {
+      AgentifiedSiteTest.clearReceiptStore();
+    }
+  }
+
+  /**
+   * A timed-out or failed hand-off auto-records a failed receipt — the
+   * timeout fix's design. The hand-off still fails as before (the timeout
+   * error still reaches the model); the receipt is what changes: the
+   * failure leaves a record instead of nothing. A hand-off the visitor
+   * declines is recorded too, with the consent that actually happened.
+   */
+  static async testHandoffTimeoutAutoRecordsFailedReceipt() {
+    const registry = await AgentifiedSiteTest.registry();
+    const loaded = await AgentifiedSiteTest.load();
+    AgentifiedSiteTest.stubReceiptStore();
+    try {
+      // A hung peer fetch: resolveRemote throws the 15s timeout, as the
+      // take-2 hand-offs did.
+      const timeoutError = new Error("Peer didn't answer in 15 seconds (GET https://agent-atlas-phi.vercel.app/agent-manifest.json)");
+      timeoutError.code = "PEER_FETCH_TIMEOUT";
+      const ctx = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        resolveRemote: async () => { throw timeoutError; },
+      });
+      const entry = { kind: "remote", url: "https://agent-atlas-phi.vercel.app/agent_atlas", label: "atlas_guide" };
+      await assert.rejects(
+        dispatchToolCall(ctx, entry, { request: "Check whether my site conforms to the MVP Profile." }, null, []),
+        (err) => err.code === "PEER_FETCH_TIMEOUT",
+      );
+      const timedOut = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-timeout");
+      assert.equal(timedOut.count, 1, "a timed-out hand-off must still leave exactly one receipt.");
+      assert.equal(timedOut.receipts[0].outcome, "failed");
+      assert.match(timedOut.receipts[0].peer_response, /Peer didn't answer in 15 seconds/);
+      assert.equal(timedOut.receipts[0].consent, "allowed");
+      assert.equal(timedOut.receipts[0].auto_recorded, true);
+      assert.equal(timedOut.receipts[0].peer, "Agent Atlas");
+
+      // A peer run that fails inside the session returns an error string,
+      // not a throw — that is a failed hand-off too, and it leaves a receipt.
+      const ctx2 = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        resolveRemote: async () => ({
+          invoke: async () => "Error from agent-atlas-phi.vercel.app: the peer run failed.",
+        }),
+      });
+      const failedResult = await dispatchToolCall(ctx2, entry, { request: "Check whether my site conforms to the MVP Profile." }, null, []);
+      assert.equal(typeof failedResult, "string");
+      assert.match(failedResult, /Error from agent-atlas-phi\.vercel\.app/);
+      const failed = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-failed");
+      assert.equal(failed.count, 2);
+      assert.equal(failed.receipts[1].outcome, "failed");
+      assert.match(failed.receipts[1].peer_response, /the peer run failed/);
+
+      // A declined hand-off is recorded with the consent that happened —
+      // and the peer is never contacted after a decline.
+      const ctx3 = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        consent: "decline",
+        resolveRemote: async () => { throw new Error("must not be contacted after a decline"); },
+      });
+      const declined = await dispatchToolCall(ctx3, entry, { request: "Check whether my site conforms to the MVP Profile." }, null, []);
+      assert.match(declined, /declined to contact/);
+      const all = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-declined");
+      assert.equal(all.count, 3);
+      assert.equal(all.receipts[2].outcome, "declined");
+      assert.equal(all.receipts[2].consent, "declined");
+      assert.match(all.receipts[2].peer_response, /declined to contact/);
+    } finally {
+      AgentifiedSiteTest.clearReceiptStore();
+    }
+  }
+
+  /**
+   * The model still calls record_handoff_receipt for a hand-off — the hub
+   * instructions tell it to — and that must not create a second receipt.
+   * "completed" (model) and "answered_live" (auto) are the same outcome
+   * for dedupe. A genuinely different question is a different hand-off
+   * and still records its own receipt.
+   */
+  static async testModelReceiptCallDoesNotDuplicateAutoReceipt() {
+    const registry = await AgentifiedSiteTest.registry();
+    const loaded = await AgentifiedSiteTest.load();
+    AgentifiedSiteTest.stubReceiptStore();
+    try {
+      const ctx = AgentifiedSiteTest.remoteContext(loaded, registry, {
+        resolveRemote: async () => ({
+          invoke: async () => ({ text: "Conformance: 100 — 20 checks passed, 0 failed." }),
+        }),
+      });
+      await dispatchToolCall(ctx,
+        { kind: "remote", url: "https://agent-atlas-phi.vercel.app/agent_atlas", label: "atlas_guide" },
+        { request: "Check whether my site conforms to the MVP Profile." }, null, []);
+      const before = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-dedupe-before");
+      assert.equal(before.count, 1);
+      const again = await registry.execute(registry.prepare({
+        kind: "action",
+        action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
+        arguments: {
+          peer: "Agent Atlas",
+          peer_url: "https://agent-atlas-phi.vercel.app",
+          request: "Check whether my site conforms to the MVP Profile.",
+          peer_response: "Conformance: 100 — 20 checks passed, 0 failed.",
+          outcome: "completed",
+        },
+      }), AgentifiedSiteTest.approve, "test-auto-receipt-dedupe");
+      assert.equal(again[0].result.receipt_id, before.receipts[0].receipt_id, "the model call must return the auto-recorded receipt, not a new one.");
+      const after = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-dedupe-after");
+      assert.equal(after.count, 1, "one hand-off must leave exactly one receipt even when the model also records it.");
+      await registry.execute(registry.prepare({
+        kind: "action",
+        action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
+        arguments: {
+          peer: "Agent Atlas",
+          peer_url: "https://agent-atlas-phi.vercel.app",
+          request: "Is my site listed in the directory?",
+          peer_response: "Yes — listed as voicescape.",
+          outcome: "completed",
+        },
+      }), AgentifiedSiteTest.approve, "test-auto-receipt-dedupe-other");
+      const distinct = await AgentifiedSiteTest.listReceipts(registry, "test-auto-receipt-dedupe-distinct");
+      assert.equal(distinct.count, 2, "dedupe must never collapse distinct hand-offs.");
+    } finally {
+      AgentifiedSiteTest.clearReceiptStore();
+    }
+  }
+
+  /**
    * A hung peer fetch fails fast with a plain timeout error — never a silent
    * hang. Dec 7 take-2 recording: P3→Atlas and hackathon→Deadline Desk both
    * stalled five minutes because fetchManifest/fetchText had no timeout. The
@@ -1984,6 +2224,9 @@ test("Atlas is wired as a peer and Deadline Desk stays listed", AgentifiedSiteTe
 test("all 79 peers are wired (allowed_peers, imports, instructions)", AgentifiedSiteTest.testAllPeersWiredAsPeers);
 test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
 test("a hand-off receipt records the request, the raw response, and the outcome", AgentifiedSiteTest.testHandoffReceiptRecordsAndRetrieves);
+test("a completed hand-off auto-records exactly one receipt with the pick, peer, and consent", AgentifiedSiteTest.testHandoffAutoRecordsReceipt);
+test("a timed-out or failed hand-off auto-records a failed receipt", AgentifiedSiteTest.testHandoffTimeoutAutoRecordsFailedReceipt);
+test("a model receipt call for the same hand-off does not duplicate the auto-recorded receipt", AgentifiedSiteTest.testModelReceiptCallDoesNotDuplicateAutoReceipt);
 test("a hung peer fetch fails in milliseconds with a plain timeout error", AgentifiedSiteTest.testPeerFetchTimesOut);
 test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);
 test("hub instructions cover receipts, escalation, HCS-10, and the A2A card", AgentifiedSiteTest.testHubInstructionsCoverReceiptsEscalationAndHcs10);

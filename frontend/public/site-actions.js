@@ -874,6 +874,126 @@ export const checks = { checkTip, checkClaim, checkIntro };
 // the same public reads under distinct names for peer agents.
 export { mcpCall, fetchJson, resolvePage };
 
+// --- Hand-off receipts (P5) -------------------------------------------------
+// Every hand-off — completed, declined, failed, or blocked by a down peer —
+// gets a copyable receipt stored in this browser tab only. Receipts are
+// never sent anywhere and no chain transaction is made. Anchoring a receipt
+// on the HCS delivery-attestation topic 0.0.10977494 is a later step, not
+// built here.
+//
+// Two paths write the same store:
+//   * recordHandoffReceiptAuto — the hand-off flow itself (runner.js reports
+//     every hand-off it resolves through engine.onHandoffReceipt). This is
+//     the path that must fire: take-3 (Dec 7) left zero receipts because the
+//     model never called the tool below.
+//   * record_handoff_receipt — the model tool, kept for back-compat. A model
+//     call for a hand-off the flow already recorded returns the existing
+//     receipt instead of a second one (dedupe below): one hand-off, exactly
+//     one receipt.
+const RECEIPT_KEY = "voicescape-handoff-receipts";
+const RECEIPT_MAX_TEXT = 12000;
+const RECEIPT_MAX_COUNT = 20;
+// A model receipt call counts as the same hand-off as an auto-recorded one
+// only when it matches on peer, request, response and equivalent outcome
+// within this window. The model reports the hand-off in the same turn, so
+// minutes are ample; a genuinely repeated question later still records its
+// own receipt.
+const RECEIPT_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+
+function loadReceipts() {
+  try {
+    if (typeof sessionStorage === "undefined") return [];
+    const raw = sessionStorage.getItem(RECEIPT_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveReceipts(list) {
+  try {
+    if (typeof sessionStorage === "undefined") return false;
+    sessionStorage.setItem(RECEIPT_KEY, JSON.stringify(list.slice(-RECEIPT_MAX_COUNT)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function formatReceiptText(receipt) {
+  return [
+    "Voicescape hand-off receipt",
+    `Receipt: ${receipt.receipt_id}`,
+    `Recorded: ${receipt.recorded_at}`,
+    `Peer: ${receipt.peer} (${receipt.peer_url})`,
+    `Outcome: ${receipt.outcome}`,
+    `Request: ${receipt.request}`,
+    `Peer response: ${receipt.peer_response}`,
+    receipt.truncated ? "(Peer response truncated to 12000 characters; the full text was longer.)" : "",
+  ].filter(Boolean).join("\n");
+}
+
+// The model tool's "completed" and the flow's "answered_live" describe the
+// same event — the peer answered. Dedupe treats them as equivalent.
+function receiptOutcomesMatch(modelOutcome, storedOutcome) {
+  if (modelOutcome === storedOutcome) return true;
+  return (modelOutcome === "completed" && storedOutcome === "answered_live")
+    || (modelOutcome === "answered_live" && storedOutcome === "completed");
+}
+
+// Find the auto-recorded receipt for the hand-off the model is reporting,
+// or null when this is a different hand-off (or none was auto-recorded).
+function findAutoReceiptFor(args) {
+  const response = String(args.peer_response).length > RECEIPT_MAX_TEXT
+    ? String(args.peer_response).slice(0, RECEIPT_MAX_TEXT)
+    : String(args.peer_response);
+  const now = Date.now();
+  return loadReceipts().find((r) =>
+    r.auto_recorded
+    && r.peer_url === args.peer_url
+    && r.request === String(args.request)
+    && r.peer_response === response
+    && receiptOutcomesMatch(args.outcome, r.outcome)
+    && r.recorded_at && (now - Date.parse(r.recorded_at)) <= RECEIPT_DEDUPE_WINDOW_MS
+  ) || null;
+}
+
+// Record a hand-off receipt automatically from the hand-off flow itself.
+// Fields come from the runner (peer, peer_url, request, peer_response,
+// consent, outcome, started_at, handoff_id) and record exactly what
+// happened — never invented content. The peer name resolves to the wired
+// name when the URL names a wired peer (the runner passes the agent name,
+// e.g. "deadline_desk"). The visitor's pick is read here, at hand-off
+// time, and used up the same way the model tool uses it up. Best-effort
+// throughout: a storage failure must never fail the hand-off.
+export function recordHandoffReceiptAuto(fields) {
+  const peerUrl = String(fields?.peer_url || "");
+  const known = PEER_MANIFESTS.find((p) => p.url === peerUrl);
+  const pick = readPeerPick();
+  const truncated = String(fields?.peer_response ?? "").length > RECEIPT_MAX_TEXT;
+  const receipt = {
+    receipt_id: `rcpt-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`,
+    handoff_id: fields?.handoff_id || null,
+    auto_recorded: true,
+    pick: pick ? pick.name : "let the desk decide",
+    peer: known ? known.name : String(fields?.peer || ""),
+    peer_url: peerUrl,
+    request: String(fields?.request ?? ""),
+    peer_response: truncated ? String(fields.peer_response).slice(0, RECEIPT_MAX_TEXT) : String(fields?.peer_response ?? ""),
+    consent: fields?.consent || "allowed",
+    outcome: fields?.outcome || "failed",
+    started_at: fields?.started_at || null,
+    recorded_at: new Date().toISOString(),
+    truncated,
+  };
+  const stored = saveReceipts([...loadReceipts(), receipt]);
+  // The pick applied to this hand-off, so it is used up: the picker
+  // resets to "let the desk decide" for the visitor's next question.
+  clearPeerPick();
+  return { ...receipt, stored };
+}
+
 export function registerActions(actions) {
   // Reads.
   actions.register(readAction(
@@ -1166,48 +1286,10 @@ export function registerActions(actions) {
     },
   ));
 
-  // Hand-off receipts (P5): every hand-off — completed, declined, failed, or
-  // blocked by a down peer — gets a copyable receipt stored in this browser
-  // tab only. Receipts are never sent anywhere and no chain transaction is
-  // made. Anchoring a receipt on the HCS delivery-attestation topic
-  // 0.0.10977494 is a later step, not built here.
-  const RECEIPT_KEY = "voicescape-handoff-receipts";
-  const RECEIPT_MAX_TEXT = 12000;
-  const RECEIPT_MAX_COUNT = 20;
-
-  function loadReceipts() {
-    try {
-      if (typeof sessionStorage === "undefined") return [];
-      const raw = sessionStorage.getItem(RECEIPT_KEY);
-      const list = raw ? JSON.parse(raw) : [];
-      return Array.isArray(list) ? list : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function saveReceipts(list) {
-    try {
-      if (typeof sessionStorage === "undefined") return false;
-      sessionStorage.setItem(RECEIPT_KEY, JSON.stringify(list.slice(-RECEIPT_MAX_COUNT)));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function formatReceiptText(receipt) {
-    return [
-      "Voicescape hand-off receipt",
-      `Receipt: ${receipt.receipt_id}`,
-      `Recorded: ${receipt.recorded_at}`,
-      `Peer: ${receipt.peer} (${receipt.peer_url})`,
-      `Outcome: ${receipt.outcome}`,
-      `Request: ${receipt.request}`,
-      `Peer response: ${receipt.peer_response}`,
-      receipt.truncated ? "(Peer response truncated to 12000 characters; the full text was longer.)" : "",
-    ].filter(Boolean).join("\n");
-  }
+  // Hand-off receipts (P5): the store, the auto-recorder and the dedupe live
+  // at module level above registerActions, shared by the model tool below
+  // and the flow's recordHandoffReceiptAuto. Same tab-only store, cap 20,
+  // 12000-char truncation, no server, no chain transaction.
 
   actions.register(readAction(
     "record_handoff_receipt",
@@ -1221,6 +1303,20 @@ export function registerActions(actions) {
     },
     ["peer", "peer_url", "request", "peer_response", "outcome"],
     async (args) => {
+      // Dedupe: the hand-off flow already recorded this hand-off
+      // automatically when it resolved. Return that receipt instead of a
+      // second one — one hand-off, exactly one receipt. The pick is still
+      // used up (it already was, by the auto-record).
+      const existing = findAutoReceiptFor(args);
+      if (existing) {
+        clearPeerPick();
+        return {
+          ...existing,
+          stored: true,
+          copy_text: formatReceiptText(existing),
+          note: "This hand-off was already recorded automatically when it completed; the existing receipt is returned, not a duplicate. Saved in this browser tab only; closing the tab clears it.",
+        };
+      }
       const truncated = String(args.peer_response).length > RECEIPT_MAX_TEXT;
       const receipt = {
         receipt_id: `rcpt-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`,

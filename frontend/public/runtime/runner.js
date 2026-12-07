@@ -414,6 +414,34 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
   if (entry.kind === "remote") {
     const requestText = argsToText(args);
     const host = hostOfUrl(entry.url);
+    // Auto-receipt: every hand-off the flow resolves gets a receipt here, in
+    // the flow itself — never left to the model. Take-3 (Dec 7) left zero
+    // receipts after two completed hand-offs because record_handoff_receipt
+    // is a model tool the LLM must choose to call, and it never did. The
+    // recorder is the site's hook on ctx (engine.onHandoffReceipt); when no
+    // hook is wired the hand-off still runs exactly as before. Recording is
+    // best-effort and can never fail the hand-off. peer_url is the peer base
+    // — the agent address minus its network segment, the same URL the picker
+    // and the peer-status tool use as the peer's identity.
+    const handoffId = `handoff-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`;
+    const startedAt = new Date().toISOString();
+    let peerUrl = host;
+    try { peerUrl = new URL("./", entry.url).href.replace(/\/$/, ""); } catch { /* host fallback */ }
+    const recordAuto = async (fields) => {
+      try {
+        await ctx.recordHandoffReceipt?.({
+          handoff_id: handoffId,
+          peer: entry.label || host,
+          peer_url: peerUrl,
+          request: requestText,
+          started_at: startedAt,
+          ...fields,
+        });
+      } catch {
+        // Recording a receipt must never fail the hand-off.
+      }
+    };
+    let consent = "not_required";
     if (requiresThirdPartyApproval(entry.url, ctx.baseOrigin)) {
       // The third-party peer has not been fetched yet, so consent genuinely
       // precedes contact. A network published by this same site stays local.
@@ -425,9 +453,11 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
         kind: "network", peerLabel: entry.label || host, peerOrigin: host, requestText, est,
       });
       if (decision === "decline") {
+        await recordAuto({ consent: "declined", outcome: "declined", peer_response: `The visitor declined to contact ${host}.` });
         ctx.trace.note("consent", { parent: parentSpan, origin: ctx.displayOrigin, peerOrigin: host, decision: "declined" });
         return `The user declined to contact ${host}. Proceed without it and note that to the user.`;
       }
+      consent = "allowed";
     }
     const parsed = parseExternalAgent(entry.url, ctx.baseOrigin);
     const budgetReason = consumeRemoteBudget(ctx.composition, `${parsed.origin}::${parsed.agentName}`);
@@ -446,6 +476,9 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
       if (err?.code === "COMPOSITION_CYCLE" || err?.code === "COMPOSITION_DEPTH") {
         return `Skipped ${entry.label || host}: that network is already in this request's call chain. Continue with available results and do not retry it.`;
       }
+      // The fetch failed — including the 15s PEER_FETCH_TIMEOUT: the
+      // hand-off was attempted and failed, so it leaves a failed receipt.
+      await recordAuto({ consent, outcome: "failed", peer_response: err?.message || String(err) });
       throw err;
     }
     const downstreamSly = filterSlyData(ctx.slyData, allowedDownstreamSly(ctx.network.getAgentSpec(ctx.frontMan)) || []);
@@ -454,7 +487,20 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
       sly_data: downstreamSly,
       chat_filter: { chat_filter_type: "MINIMAL" },
     };
-    const result = await session.invoke(request, { parentSpan, chain, composition: ctx.composition });
+    let result;
+    try {
+      result = await session.invoke(request, { parentSpan, chain, composition: ctx.composition });
+    } catch (err) {
+      await recordAuto({ consent, outcome: "failed", peer_response: err?.message || String(err) });
+      throw err;
+    }
+    // Session.invoke returns a string only when the peer run itself failed;
+    // a completed hand-off returns the parsed agent response object.
+    const failed = typeof result === "string";
+    const answerText = failed
+      ? result
+      : (typeof result?.text === "string" ? result.text : JSON.stringify(result ?? ""));
+    await recordAuto({ consent, outcome: failed ? "failed" : "answered_live", peer_response: answerText });
     for (const ref of proposalRefs(result)) ctx.allowedActionRefs?.add(ref);
     return result;
   }
