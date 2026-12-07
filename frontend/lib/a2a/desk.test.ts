@@ -159,10 +159,28 @@ describe("answerDesk — directory and trust", () => {
     expect(one.text).not.toMatch(/\/danny/);
   });
 
-  it("reads a trust score live from /api/agents", async () => {
+  it("reads a trust score live from /api/agents (object shape, not [object Object])", async () => {
     const fetchFn = stubFetch((url) => {
       if (url.includes("/api/agents"))
-        return jsonResponse({ agents: [{ username: "danny", trust: 19 }] });
+        return jsonResponse({
+          agents: [
+            {
+              username: "danny",
+              trust: {
+                score: 19,
+                beta: false,
+                basis: "on-chain",
+                components: {
+                  payments: { txCount: 5, uniquePayers: 2 },
+                  reviews: { count: 0, avg: null },
+                  votes: { up: 0, down: 0 },
+                  tenure: { days: 84 },
+                },
+                computedAt: "2026-12-07T00:00:00.000Z",
+              },
+            },
+          ],
+        });
       return null;
     });
     const a = await answerDesk("what is danny's trust score?", {
@@ -170,7 +188,9 @@ describe("answerDesk — directory and trust", () => {
       origin: "https://example.test",
     });
     expect(a.outcome).toBe("answered_live");
-    expect(a.text).toMatch(/19/);
+    expect(a.text).toMatch(/trust score: 19/);
+    expect(a.text).toMatch(/5 txs from 2 payers/);
+    expect(a.text).not.toMatch(/\[object Object\]/);
   });
 
   it("says the site's directory (not the mirror node) failed when /api/agents does not answer", async () => {

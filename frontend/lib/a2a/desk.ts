@@ -209,7 +209,44 @@ async function trustText(fetchFn: FetchFn, origin: string, username: string): Pr
     (a) => typeof a?.username === "string" && a.username.toLowerCase() === username,
   );
   if (!agent) return `"${username}" is not in the public directory, so there is no trust score to read.`;
-  return `"${username}" trust score: ${agent.trust ?? "null"} (0-100, null when there is not enough data). Read live from GET /api/agents.`;
+  const trust = agent.trust as
+    | number
+    | {
+        score?: unknown;
+        beta?: unknown;
+        basis?: unknown;
+        components?: {
+          payments?: { txCount?: unknown; uniquePayers?: unknown };
+          reviews?: { count?: unknown; avg?: unknown };
+          votes?: { up?: unknown; down?: unknown };
+          tenure?: { days?: unknown };
+        };
+        computedAt?: unknown;
+      }
+    | null
+    | undefined;
+  if (trust === null || trust === undefined) {
+    return `"${username}" trust score: null (0-100, null when there is not enough data). Read live from GET /api/agents.`;
+  }
+  if (typeof trust === "number") {
+    return `"${username}" trust score: ${trust} (0-100). Read live from GET /api/agents.`;
+  }
+  if (typeof trust === "object") {
+    const c = trust.components ?? {};
+    const pay = c.payments ?? {};
+    const rev = c.reviews ?? {};
+    const votes = c.votes ?? {};
+    const tenure = c.tenure ?? {};
+    return (
+      `"${username}" trust score: ${String(trust.score ?? "null")} (0-100` +
+      `${trust.beta ? ", beta" : ""}, basis: ${String(trust.basis ?? "unknown")}, computed ${String(trust.computedAt ?? "unknown")}). ` +
+      `Components — payments: ${String(pay.txCount ?? "?")} txs from ${String(pay.uniquePayers ?? "?")} payers; ` +
+      `reviews: ${String(rev.count ?? "?")} (avg ${String(rev.avg ?? "—")}); ` +
+      `votes: ${String(votes.up ?? "?")} up / ${String(votes.down ?? "?")} down; ` +
+      `tenure: ${String(tenure.days ?? "?")} days. Read live from GET /api/agents.`
+    );
+  }
+  return `"${username}" trust score: ${String(trust)}. Read live from GET /api/agents.`;
 }
 
 async function directoryText(
