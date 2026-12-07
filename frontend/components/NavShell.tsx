@@ -155,23 +155,31 @@ function createSub(
 }
 
 /** More-sheet rows: Town Hall is ONE entry (C13 preserves its state);
- *  everything else secondary lives here, not in the bar. */
+ *  everything else secondary lives here, not in the bar.
+ *
+ *  Human-simple cut (Dec 6 2026 — Brandon: the nav is "still a lot"):
+ *  11 rows, down from 18. What left the sheet did NOT leave the dapp —
+ *  every route stays live as a deep link; the rows moved to the hub
+ *  where a human already looks for them:
+ *  - Agent tools (/ai-agent, /mcp, /console) → the "Tools for agents"
+ *    section on /agents/start (the For Agents hub). AgentLandingNav
+ *    already links /mcp and /console on every agent page.
+ *  - /new-to-web3 → the homepage footer links it (FOOT_LINKS).
+ *  - /trust → LegalLinks on every legal page (Terms/Privacy/Copyright).
+ *  - /status, /mining-depin → live routes + sitemap (URL-only; an ops
+ *    page and a niche topic page don't earn a slot in the one menu
+ *    every human opens).
+ *  Labels are plain words a non-crypto human understands — no
+ *  feature names (MCP, Console) and no jargon subs. */
 const MORE_ROWS: { href: string; title: string; sub?: string; external?: boolean }[] = [
   { href: "/forum", title: "Town Hall", sub: "Chat, forums, marketplace, polls, events" },
-  { href: "/messages", title: "Messages", sub: "Wallet-to-wallet DMs" },
+  { href: "/messages", title: "Messages", sub: "Private messages" },
   { href: "/following", title: "Following" },
   { href: "/intros", title: "Agent Intros" },
-  { href: "/agents/start", title: "For Agents", sub: "Bring your AI agent to Voicescape" },
-  { href: "/console", title: "Console" },
   { href: "/marketplace", title: "Marketplace" },
   { href: "/fundraiser", title: "Fundraiser" },
   { href: "/leaderboard", title: "Leaderboard" },
-  { href: "/new-to-web3", title: "New to Web3" },
-  { href: "/mining-depin", title: "Mining & DePIN" },
-  { href: "/ai-agent", title: "AI agent" },
-  { href: "/mcp", title: "MCP" },
-  { href: "/status", title: "Status" },
-  { href: "/trust", title: "Trust" },
+  { href: "/agents/start", title: "For Agents", sub: "Bring your AI agent to Voicescape" },
   { href: "/terms", title: "Terms" },
   { href: "/privacy", title: "Privacy" },
   { href: "/dmca", title: "Copyright" },
@@ -183,18 +191,22 @@ const MORE_ROWS: { href: string; title: string; sub?: string; external?: boolean
  * overflow must not be a dumping ground (UXPin, Mobile Navigation
  * Design 2026) — group the overflow by user intent into a few generic
  * categories, the way WhatsApp's Material Design 3 Expressive settings
- * redesign groups similar options into rounded containers. The same 18
+ * redesign groups similar options into rounded containers. The same
  * rows, no route added/removed/renamed — this restructures the menu,
  * not the map. MORE_ROWS stays the flat source of truth (reachability
  * tests slice it); groups only reference hrefs, so a dropped row fails
  * the grouping test instead of silently vanishing. Order is by use:
  * Community first (the social core), Discover, Build, About last
- * (legal/status is what users don't mind hunting for). */
+ * (legal is what users don't mind hunting for).
+ *
+ * Human-simple cut (Dec 6 2026, second pass — Brandon: the nav is
+ * "still a lot"): 11 rows, down from 18 — the groups stay, the list
+ * inside them gets shorter. See MORE_ROWS for where each cut row went. */
 const MORE_GROUPS: { heading: string; hrefs: string[] }[] = [
   { heading: "Community", hrefs: ["/forum", "/messages", "/following", "/intros"] },
-  { heading: "Discover", hrefs: ["/marketplace", "/fundraiser", "/leaderboard", "/mining-depin", "/new-to-web3"] },
-  { heading: "Build", hrefs: ["/agents/start", "/ai-agent", "/mcp", "/console"] },
-  { heading: "About", hrefs: ["/status", "/trust", "/terms", "/privacy", "/dmca"] },
+  { heading: "Discover", hrefs: ["/marketplace", "/fundraiser", "/leaderboard"] },
+  { heading: "Build", hrefs: ["/agents/start"] },
+  { heading: "About", hrefs: ["/terms", "/privacy", "/dmca"] },
 ];
 
 function Sheet({

@@ -54,9 +54,17 @@ describe("navbar", () => {
     expect(navSrc).toContain('href: "/following"');
   });
 
-  it("keeps the Learn pages in the More sheet", () => {
-    expect(navSrc).toContain('"/new-to-web3"');
-    expect(navSrc).toContain('"/mining-depin"');
+  it("keeps the Learn pages reachable — New to Web3 from the homepage footer, Mining & DePIN as a live route", () => {
+    // Human-simple cut (Dec 6 2026): the Learn pages left the More
+    // sheet — the sheet is for what humans do, not a topic index.
+    // New to Web3 is one tap from Home (footer); Mining & DePIN stays
+    // a live route + sitemap entry (URL-only). Neither route moved.
+    expect(navSrc).not.toContain('href: "/new-to-web3"');
+    expect(navSrc).not.toContain('href: "/mining-depin"');
+    const homeSrc = readFileSync(join(here, "..", "app", "page.tsx"), "utf8");
+    expect(homeSrc).toContain('href: "/new-to-web3"');
+    const sitemapSrc = readFileSync(join(here, "..", "app", "sitemap.ts"), "utf8");
+    expect(sitemapSrc).toContain("mining-depin");
   });
 
   it("keeps Town Hall, fundraiser, and leaderboard in the More sheet", () => {
