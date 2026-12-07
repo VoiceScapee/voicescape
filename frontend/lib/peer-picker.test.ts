@@ -4,6 +4,7 @@ import {
   fetchPeerDesks,
   groupForPeer,
   groupPeers,
+  peerBaseForImport,
   peerBlurb,
   peerFallbackName,
   peerName,
@@ -90,21 +91,33 @@ afterEach(() => {
 
 describe("fetchPeerDesks", () => {
   // The site manifest the picker reads: linking.imports carries the exact
-  // agent URLs the desk wires — most live at a path under their origin.
-  function siteManifestWith(urls: string[]) {
+  // agent URLs the desk wires — peer base plus the network name as the
+  // last segment. The manifest lives at the peer base.
+  function siteManifestWith(
+    entries: Array<{ url: string; network: string }>,
+  ) {
     return {
       linking: {
-        imports: urls.map((url) => ({ url })),
+        imports: entries.map((e) => ({ url: e.url, network: e.network })),
       },
     };
   }
 
   function siteManifest() {
     return siteManifestWith([
-      "https://deadline-desk-agent.pages.dev",
-      "https://cocvn157.github.io/nanda-seal",
-      "https://agent-atlas-phi.vercel.app",
-      "https://voicescape.vercel.app",
+      {
+        url: "https://deadline-desk-agent.pages.dev/deadline_desk",
+        network: "deadline_desk",
+      },
+      {
+        url: "https://cocvn157.github.io/nanda-seal/nanda_seal_verifier",
+        network: "nanda_seal_verifier",
+      },
+      {
+        url: "https://agent-atlas-phi.vercel.app/agent_atlas",
+        network: "agent_atlas",
+      },
+      { url: "https://voicescape.vercel.app/intros", network: "intros" },
     ]);
   }
 
@@ -161,18 +174,31 @@ describe("fetchPeerDesks", () => {
       expect.objectContaining({}),
     );
     // A subpath peer's manifest is fetched under its own path — never the
-    // origin root above it, which has no manifest at all (404).
+    // origin root above it, which has no manifest at all (404), and never
+    // under the agent address, which is also a 404: the import url is the
+    // peer base plus the network name, and the network segment comes off.
     expect(calls).toContain(
       "https://cocvn157.github.io/nanda-seal/agent-manifest.json",
     );
     expect(calls).not.toContain("https://cocvn157.github.io/agent-manifest.json");
+    expect(calls).not.toContain(
+      "https://cocvn157.github.io/nanda-seal/nanda_seal_verifier/agent-manifest.json",
+    );
+    expect(calls).not.toContain(
+      "https://deadline-desk-agent.pages.dev/deadline_desk/agent-manifest.json",
+    );
   });
 
   it("reports a 402 subpath peer as down, named by its slug", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
         return mockResponse(
-          siteManifestWith(["https://ghea12.github.io/trustdesk"]),
+          siteManifestWith([
+            {
+              url: "https://ghea12.github.io/trustdesk/trustdesk",
+              network: "trustdesk",
+            },
+          ]),
         );
       }
       return mockResponse({ error: "deployment disabled" }, 402);
@@ -191,7 +217,12 @@ describe("fetchPeerDesks", () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
         return mockResponse(
-          siteManifestWith(["https://agent-atlas-phi.vercel.app"]),
+          siteManifestWith([
+            {
+              url: "https://agent-atlas-phi.vercel.app/agent_atlas",
+              network: "agent_atlas",
+            },
+          ]),
         );
       }
       return mockResponse("NOT JSON", 200);
@@ -204,7 +235,12 @@ describe("fetchPeerDesks", () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
         return mockResponse(
-          siteManifestWith(["https://agent-atlas-phi.vercel.app"]),
+          siteManifestWith([
+            {
+              url: "https://agent-atlas-phi.vercel.app/agent_atlas",
+              network: "agent_atlas",
+            },
+          ]),
         );
       }
       return mockResponse({ brand: "Agent Atlas", networks: [] });
@@ -226,6 +262,35 @@ describe("fetchPeerDesks", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     });
     await expect(runDesks(fetcher)).resolves.toEqual([]);
+  });
+});
+
+describe("peerBaseForImport", () => {
+  it("strips the network segment off the agent address", () => {
+    expect(
+      peerBaseForImport({
+        url: "https://deadline-desk-agent.pages.dev/deadline_desk",
+        network: "deadline_desk",
+      }),
+    ).toBe("https://deadline-desk-agent.pages.dev");
+    expect(
+      peerBaseForImport({
+        url: "https://cocvn157.github.io/nanda-seal/nanda_seal_verifier",
+        network: "nanda_seal_verifier",
+      }),
+    ).toBe("https://cocvn157.github.io/nanda-seal");
+  });
+
+  it("leaves the url alone when it is already the peer base", () => {
+    expect(
+      peerBaseForImport({
+        url: "https://agent-atlas-phi.vercel.app",
+        network: "agent_atlas",
+      }),
+    ).toBe("https://agent-atlas-phi.vercel.app");
+    expect(
+      peerBaseForImport({ url: "https://example.com/somewhere" }),
+    ).toBe("https://example.com/somewhere");
   });
 });
 

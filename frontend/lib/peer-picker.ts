@@ -13,9 +13,11 @@
  * origins (73 peer origins + this site), and most peers live at a path
  * under their origin — nanda-seal under cocvn157.github.io, trustdesk
  * under ghea12.github.io — where the origin root has no manifest at all
- * (404). The imports carry the exact agent URL the desk wires, so the
- * picker fetches the same manifest the desk's own liveness check reads,
- * and the pick it stores is the same URL the desk validates it against.
+ * (404). Each import's url is the agent's address (peer base plus the
+ * network name as its last segment), so the picker strips that segment
+ * (peerBaseForImport) and fetches the same manifest the desk's own
+ * liveness check reads — PEER_MANIFESTS carries the same peer base — and
+ * the pick it stores is the same URL the desk validates it against.
  *
  * The pick itself is tab-scoped, like the hand-off receipts: it lives in
  * sessionStorage and never leaves this browser. The desk's model tools read
@@ -180,11 +182,34 @@ function peerOrigin(url: string): string | null {
   }
 }
 
+/**
+ * The peer's base URL from a linking.import entry.
+ *
+ * An import's url is the AGENT's address — the peer base plus one last
+ * segment, the network name (e.g. ".../deadline-desk-agent.pages.dev" +
+ * "/deadline_desk"). The agent manifest lives at the peer base, not under
+ * the agent address (".../deadline_desk/agent-manifest.json" is a 404),
+ * so the network segment comes off. When the url does not end with its
+ * network name, it is used as-is — a future import whose url is already
+ * the peer base still works.
+ */
+export function peerBaseForImport(entry: {
+  url: string;
+  network?: string;
+}): string {
+  const url = entry.url.replace(/\/$/, "");
+  const network = typeof entry.network === "string" ? entry.network : "";
+  if (network && url.endsWith(`/${network}`)) {
+    return url.slice(0, url.length - network.length - 1);
+  }
+  return url;
+}
+
 async function fetchPeerManifest(
   fetcher: typeof fetch,
   url: string,
 ): Promise<PeerDesk> {
-  // url is the peer's exact agent URL (its manifest lives under it), not an
+  // url is the peer's base URL (its manifest lives under it), not an
   // origin: most peers sit at a path (nanda-seal, trustdesk), and the
   // origin root above them has no manifest.
   const manifestUrl = `${url.replace(/\/$/, "")}/agent-manifest.json`;
@@ -230,11 +255,15 @@ async function fetchPeerManifest(
  *
  * Reads linking.imports from the site's own manifest: the exact agent URLs
  * the desk wires (79 today), minus this site itself (Voicescape is not a
- * pickable peer). allowed_peers cannot be the source: it carries origins,
- * and most peers live at a path under their origin where the origin root
- * has no manifest (404) — fetching the origin would report a live peer as
- * down, and a pick stored as an origin URL would never validate against
- * the desk's peer list. Each import's manifest is fetched in parallel,
+ * pickable peer). Each import's url is the agent's address — the peer base
+ * plus the network name as its last segment — so the manifest is fetched
+ * from the peer base (peerBaseForImport), never from the agent address
+ * (404) and never from the origin root (also 404 for a subpath peer).
+ * allowed_peers cannot be the source: it carries origins, and most peers
+ * live at a path under their origin where the origin root has no manifest
+ * (404) — fetching the origin would report a live peer as down, and a
+ * pick stored as an origin URL would never validate against the desk's
+ * peer list. Each import's manifest is fetched in parallel,
  * like website_check_peer_status, so one slow peer does not hold up the
  * list: live only on 200 with a networks list, exactly the rule
  * website_check_peer_status uses. A peer whose manifest does not answer
@@ -264,10 +293,14 @@ export async function fetchPeerDesks(
   const urls = imports
     .map((entry) =>
       entry && typeof entry === "object"
-        ? (entry as { url?: unknown }).url
+        ? entry as { url?: unknown; network?: unknown }
         : undefined,
     )
-    .filter((u): u is string => typeof u === "string")
+    .filter(
+      (e): e is { url: string; network?: string } =>
+        !!e && typeof e.url === "string",
+    )
+    .map((entry) => peerBaseForImport(entry))
     .filter((u) => peerOrigin(u) !== null && peerOrigin(u) !== selfOrigin);
   const desks = await Promise.all(
     urls.map((url) => fetchPeerManifest(fetcher, url)),
