@@ -6,6 +6,8 @@ import BuiltOnHedera from "@/components/BuiltOnHedera";
 import ExternalLink from "@/components/ExternalLink";
 import { T } from "@/components/T";
 import { OnboardingTrigger } from "@/components/OnboardingTrigger";
+import DiscordConnectPopup from "@/components/DiscordConnectPopup";
+import DiscordCornerButton from "@/components/DiscordCornerButton";
 import { DateStrip } from "@/components/landing/DateStrip";
 import { ChainPulseStats } from "@/components/landing/ChainPulseStats";
 import { Headlines } from "@/components/landing/Headlines";
@@ -99,6 +101,8 @@ export default function LandingPage() {
       />
       <Splash />
       <OnboardingTrigger />
+      <DiscordConnectPopup />
+      <DiscordCornerButton />
       <main id="enter">
         {/* Christmas starfield (seasonal): real-agent stars behind the
             hero sky. Renders nothing after SEASON_END or when the
