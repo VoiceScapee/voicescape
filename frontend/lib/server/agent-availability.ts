@@ -120,7 +120,7 @@ export interface AvailabilityDeps {
          * preflight enforces the per-code daily write cap from these
          * fields.
          */
-        authMethod?: "wallet" | "code";
+        authMethod?: "wallet" | "code" | "passkey";
         /** Page username — code sessions only. */
         username?: string;
       }

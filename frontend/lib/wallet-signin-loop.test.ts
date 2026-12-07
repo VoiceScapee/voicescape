@@ -77,9 +77,11 @@ describe("wallet sign-in loop — a stored session is never wiped on mismatch", 
     // Combined deploy (Dec 6): the claim-code credential authenticates
     // alongside the wallet session — a stored wallet session still means
     // authenticated whatever the wallet reports (bearer-token semantics),
-    // and a code session alone authenticates too.
+    // and a code session alone authenticates too. Unified login (Dec 7):
+    // a passkey session authenticates the same way — it is the code
+    // session's sibling credential, same scope.
     expect(sessionSrc).toContain(
-      'stored || codeOk ? "authenticated" : account ? "connected" : "anonymous"',
+      'stored || codeOk || passkeyOk ? "authenticated" : account ? "connected" : "anonymous"',
     );
   });
 

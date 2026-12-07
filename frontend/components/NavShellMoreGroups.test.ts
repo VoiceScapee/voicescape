@@ -14,6 +14,9 @@ import { readFileSync } from "node:fs";
 // footer, /trust to LegalLinks, /status and /mining-depin to URL-only
 // + sitemap. The grouping test pins the new count so a future
 // regroup can't silently re-add rows.
+//
+// Dec 7 2026 (unified login): +1 row — /account joins the Community
+// group, so the count below is 12, not 11.
 
 const src = readFileSync(new URL("./NavShell.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -35,10 +38,10 @@ describe("NavShell — More sheet grouped by intent (Dec 6 2026)", () => {
   });
 
   it("covers every More row exactly once — no route dropped, none duplicated", () => {
-    expect(rowHrefs).toHaveLength(11);
-    expect(groupedHrefs).toHaveLength(11);
+    expect(rowHrefs).toHaveLength(12);
+    expect(groupedHrefs).toHaveLength(12);
     expect([...groupedHrefs].sort()).toEqual([...rowHrefs].sort());
-    expect(new Set(groupedHrefs).size).toBe(11);
+    expect(new Set(groupedHrefs).size).toBe(12);
   });
 
   it("renders groups, not the flat list — the flat map is gone", () => {

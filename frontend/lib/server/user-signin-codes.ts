@@ -1,45 +1,56 @@
 /**
- * user-signin-codes — per-page sign-in codes for published blockpage owners.
+ * user-signin-codes — the unified account credential for Voicescape.
  *
- * The wallet + Hedera contracts exist for exactly two things: building the
- * blockpage (publish) and starting the identity (blockpage / human / agent)
- * + tips jar. After that, the owner signs in with their own unique code —
- * shaped like the agents' intro claim code — and posts/interacts with that.
- * HashPack / the wallet stays the secure backup (recovery), not the daily
- * driver.
+ * One account per handle. The account code is the daily credential for
+ * that handle — issued by the wallet (ownership proof) or at signup for
+ * a handle-only account (no page yet, no wallet yet), and the bootstrap
+ * for the passkey that becomes the permanent daily login (Variant B,
+ * Dec 7 2026). The wallet is the ownership credential + recovery root;
+ * the code never mints, rotates, or revokes itself and never touches
+ * money, content, or chain writes.
  *
  * Security properties (mirroring capability-tokens.ts, which this module
  * is shaped after):
  * - The raw code is shown ONCE at issuance and never stored. KV holds
- *   only the SHA-256 hash. A KV dump yields no usable credential.
- * - One code per page (username), never per wallet. A wallet owning three
- *   pages gets three codes. Issuing a new code ROTATES (kills the old one)
- *   — there is never a second live code for the same page.
+ *   only the salted SHA-256 hash. A KV dump yields no usable credential.
+ *   (Pre-salt records verify with the legacy unsalted hash — see
+ *   hashCode — so the 16 existing page codes keep working.)
+ * - One code per handle, never per wallet. A wallet owning three pages
+ *   gets three codes. Issuing a new code ROTATES (kills the old one)
+ *   — there is never a second live code for the same handle.
  * - Validation is fail-closed: unknown / revoked / wrong-format codes are
  *   rejected, and comparison is constant-time.
  * - Codes do NOT expire by default (same reasoning Brandon accepted for
- *   capability tokens 2026-10-09: expiry locked testers out). The controls
- *   are instant revocation, per-code daily write caps, the failed-login
- *   lockout, and the audit trail. An idle code lapses after ~366 days.
+ *   capability tokens 2026-10-09: expiry locked testers out). The
+ *   controls are instant revocation, per-code daily write caps, the
+ *   failed-login lockout, the per-username failure budget, and the audit
+ *   trail. An idle code lapses after ~366 days. Sessions are bounded
+ *   separately (30 days sliding / 90-day absolute for code sessions,
+ *   90 days sliding for passkey sessions — see the session lifetimes).
  * - A code is a bearer credential — a password, not a key. It can NEVER
  *   sign a transaction, move money, change page content, publish a page,
  *   or mint another credential. Those stay wallet-only, enforced at the
  *   routes (see the auth port's fail-closed `allowCode` default).
- * - The code binds to the PAGE (username), not to a device or IP. Phone
- *   users change devices and IPs constantly; device/IP binding would lock
- *   out legitimate users.
- * - Recovery: lose the code → sign in with the wallet → issue a new one.
- *   Lose both the code and wallet access → locked out of code sign-in.
- *   The dapp cannot recover either: it never holds the wallet key and it
- *   never stores the code.
+ * - The code binds to the HANDLE, not to a device or IP. Phone users
+ *   change devices and IPs constantly; device/IP binding would lock out
+ *   legitimate users. A handle with no page yet is the same account as
+ *   the page it later becomes — publishing binds the page, it does not
+ *   replace the account or its code.
+ * - Recovery: lose the code → sign in with the wallet → issue a new one,
+ *   or use a recovery code (forced rotation, §5.3). Lose the code, the
+ *   wallet, the recovery codes, and every passkey → locked out. The
+ *   handle stays reserved forever. The dapp cannot recover either: it
+ *   never holds the wallet key and it never stores the code.
  *
- * What a code unlocks (Option B — Brandon, 2026-12-06): DMs, follows,
+ * What a code session unlocks (full social scope, §8): DMs, follows,
  * reviews, workshop replies/upvotes, guest comments / polls / pagechat
- * with attributed identity, Buddy chat metering, profile actions. Town
- * Hall stays WALLET-ONLY: code sessions are explicitly rejected on every
- * Town Hall write path (see handlers.ts requireSession). Tips, page
- * content updates (on-chain or signed off-chain), publishing, and minting
- * codes/tokens are wallet-only, always.
+ * with attributed identity, Buddy chat metering (free leg), profile
+ * actions, and — when they ship — feed posts, replies, reactions, and
+ * comments (P1.4). Town Hall stays WALLET-ONLY: code sessions are
+ * explicitly rejected on every Town Hall write path (see handlers.ts
+ * requireSession). Tips, page content updates (on-chain or signed
+ * off-chain), publishing, and minting codes/tokens are wallet-only,
+ * always. A passkey session has exactly the code session's scope.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
@@ -63,23 +74,63 @@ export const USER_SIGNIN_CODE_DAILY_CAP_FALLBACK = 50;
 /** Env override for the per-code daily write cap (0 = deny all code writes). */
 export const USER_SIGNIN_CODE_DAILY_CAP_ENV = "USER_SIGNIN_CODE_DAILY_CAP";
 
+/** Code-session lifetime: 30 days sliding (refresh on activity). */
+export const CODE_SESSION_TTL_MS = 30 * 24 * 3_600_000;
+/** Code-session absolute cap: 90 days from first issue, then re-enter the code. */
+export const CODE_SESSION_ABSOLUTE_TTL_MS = 90 * 24 * 3_600_000;
+/** Passkey-session lifetime: 90 days sliding, no absolute cap while in use. */
+export const PASSKEY_SESSION_TTL_MS = 90 * 24 * 3_600_000;
+
+/**
+ * Per-username failure budget (§9): this many failed code logins for one
+ * handle in the window locks that handle's code login for
+ * USERNAME_LOGIN_LOCK_MS. The per-code lockout is per presented code
+ * value — a distributed guesser can spread attempts across IPs against
+ * one handle, so the budget is per handle regardless of source IP.
+ * Wallet sign-in is a different credential and is unaffected.
+ */
+export const USERNAME_LOGIN_FAIL_MAX_ATTEMPTS = 20;
+/** Rolling window for the per-username failure budget. */
+export const USERNAME_LOGIN_FAIL_WINDOW_MS = 60 * 60 * 1000;
+/** How long a handle's code login stays locked after the budget is spent. */
+export const USERNAME_LOGIN_LOCK_MS = 15 * 60 * 1000;
+
 const KEY_BY_HASH = "user-code:by-hash:";
 const KEY_BY_USERNAME = "user-code:by-username:";
 const KEY_SESSION_VERSION = "user-code:sessver:";
 const KEY_LOCKOUT = "user-code:lockout:";
 const KEY_AUDIT = "user-code:audit:";
+const KEY_LOGIN_FAIL_USERNAME = "user-code:login-fail:";
+const KEY_LOGIN_FAIL_LOCK = "user-code:login-fail-lock:";
+/** Account-wide session generation — "sign out everywhere" bumps this. */
+const KEY_ACCT_SESSION_VERSION = "acct:sessver:";
+/** Account metadata record (createdAt, walletBoundAt, lastRecoveryUse). */
+const KEY_ACCT_META = "acct:meta:";
 /** Max audit entries kept per code (oldest dropped). */
 const AUDIT_CAP = 50;
 
 export interface UserSigninCodeRecord {
   /** Public handle (16 hex chars). Safe to log. */
   codeId: string;
-  /** The page this code signs into (lowercase username). */
+  /** The handle this code signs into (lowercase username). */
   username: string;
-  /** Canonical 0x wallet address of the issuing owner (lowercase). */
-  ownerAddress: string;
-  /** SHA-256 hex of the normalized code. Never the code itself. */
+  /**
+   * Canonical 0x wallet address of the issuing owner (lowercase), or
+   * null until a wallet binds to the account. A handle-only account has
+   * no owner wallet yet; its session identity address is the derived
+   * handle address (see accountIdentityAddress).
+   */
+  ownerAddress: string | null;
+  /** SHA-256 hex of the code (salted — see `salt`). Never the code itself. */
   codeHash: string;
+  /**
+   * Per-code salt (32 hex chars, stored alongside the hash). The hash is
+   * SHA-256(salt + normalized-code). Absent on pre-salt records, which
+   * verify with the legacy unsalted hash so existing codes keep working.
+   */
+  salt?: string;
+  /** "page" when the handle is a registered on-chain page, else "handle". */
+  kind: "handle" | "page";
   /** Credential version: 1 at first issue, +1 on every rotation. */
   version: number;
   createdAt: number;
@@ -101,8 +152,43 @@ export interface UserSigninCodeAuditEntry {
   detail: string;
 }
 
-function hashCode(normalized: string): string {
-  return createHash("sha256").update(normalized, "utf8").digest("hex");
+/**
+ * Hash a normalized code. New records are salted: SHA-256(salt + code).
+ * Pass no salt for the legacy unsalted hash — only for verifying
+ * pre-salt records, never for minting.
+ */
+function hashCode(normalized: string, salt?: string): string {
+  return createHash("sha256")
+    .update(salt ? salt + normalized : normalized, "utf8")
+    .digest("hex");
+}
+
+/** Fresh per-code salt (16 random bytes, hex). Stored alongside the hash. */
+function generateCodeSalt(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/**
+ * The session identity address for an account: the owner's wallet when
+ * one is bound, else a deterministic address derived from the handle
+ * (SHA-256("voicescape-handle:<handle>") truncated to 20 bytes).
+ *
+ * The derived address is NOT a wallet — no key exists for it and it can
+ * never sign. It exists because the KV-backed write routes (follows,
+ * DMs, reviews…) key identity on the session address, and a handle-only
+ * account has no wallet address to key on. One handle → one address, so
+ * a handle-only account's follows, DMs, and quotas bind to it exactly
+ * like a wallet-bound account's bind to its owner wallet. When a wallet
+ * later binds, the identity address becomes the wallet — tokens minted
+ * before the bind stop verifying (their address no longer matches) and
+ * the user signs in again with the code, once.
+ */
+export function accountIdentityAddress(username: string, ownerAddress: string | null): string {
+  if (ownerAddress) return ownerAddress.toLowerCase();
+  return (
+    "0x" +
+    createHash("sha256").update(`voicescape-handle:${username.toLowerCase()}`, "utf8").digest("hex").slice(0, 40)
+  );
 }
 
 /**
@@ -162,30 +248,6 @@ function canonicalOwnerAddress(address: string): string | null {
 
 function ttlFor(): number {
   return USER_SIGNIN_CODE_IDLE_TTL_MS;
-}
-
-async function readRecordByHash(
-  codeHash: string,
-  store: KvStore,
-): Promise<UserSigninCodeRecord | null> {
-  let raw: string | null;
-  try {
-    raw = await store.get(KEY_BY_HASH + codeHash);
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as UserSigninCodeRecord;
-    if (typeof parsed?.username !== "string" || typeof parsed?.codeHash !== "string") return null;
-    // Constant-time compare of the hashes (both 64-hex → 32 bytes).
-    const a = Buffer.from(codeHash, "hex");
-    const b = Buffer.from(parsed.codeHash, "hex");
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 async function readRecordByUsername(
@@ -265,33 +327,43 @@ export async function readUserSigninCodeAudit(
 }
 
 /**
- * Mint (or rotate) the sign-in code for a page. Callers must have verified
- * the caller's wallet session owns the username on-chain before calling —
- * this function trusts its inputs. Returns the raw code ONCE; it is never
- * retrievable afterwards. When a code already exists for the page, the old
- * hash is deleted and the version bumps — the old code dies everywhere,
- * including tokens minted from it.
+ * Mint (or rotate) the sign-in code for a handle. Callers must have
+ * verified the caller's right to mint before calling — a wallet session
+ * that owns the handle on-chain (page owners), or signup for a
+ * handle-only account (ownerAddress null, kind "handle"). This function
+ * trusts its inputs. Returns the raw code ONCE; it is never retrievable
+ * afterwards. When a code already exists for the handle, the old hash is
+ * deleted and the version bumps — the old code dies everywhere,
+ * including tokens minted from it. Rotation preserves the record's kind
+ * unless opts.kind says otherwise.
  */
 export async function mintUserSigninCode(
   usernameInput: string,
-  ownerAddressInput: string,
+  ownerAddressInput: string | null,
+  opts: { kind?: "handle" | "page" } = {},
   store: KvStore = getKvStore(),
 ): Promise<IssuedUserSigninCode> {
   const username = normalizeUsername(usernameInput);
   if (!username) throw new Error("user-signin-codes: bad username");
-  const ownerAddress = canonicalOwnerAddress(ownerAddressInput);
-  if (!ownerAddress) throw new Error("user-signin-codes: bad owner address");
+  const ownerAddress =
+    ownerAddressInput === null ? null : canonicalOwnerAddress(ownerAddressInput);
+  if (ownerAddressInput !== null && !ownerAddress) {
+    throw new Error("user-signin-codes: bad owner address");
+  }
 
   const existing = await readRecordByUsername(username, store);
   const code = generateUserSigninCode();
   const normalized = normalizeUserSigninCode(code);
   if (!normalized) throw new Error("user-signin-codes: generated an invalid code");
+  const salt = generateCodeSalt();
   const now = Date.now();
   const record: UserSigninCodeRecord = {
     codeId: randomBytes(8).toString("hex"),
     username,
     ownerAddress,
-    codeHash: hashCode(normalized),
+    codeHash: hashCode(normalized, salt),
+    salt,
+    kind: opts.kind ?? existing?.kind ?? (ownerAddress ? "page" : "handle"),
     version: existing ? existing.version + 1 : 1,
     createdAt: now,
     lastUsedAt: null,
@@ -309,6 +381,46 @@ export async function mintUserSigninCode(
       : `code issued for /${username}`,
   }, store);
   return { code, record, rotated: !!existing };
+}
+
+/**
+ * Bind (or re-bind) a wallet to an account: records the owner address
+ * and, when the handle is a registered page, its kind. The code does
+ * NOT change — publishing binds the page to the existing account (§2
+ * defect 6). Tokens minted before the bind stop verifying (their
+ * identity address no longer matches) — the user signs in again with
+ * the code, once. Returns false when the handle has no account.
+ */
+export async function bindWalletToAccount(
+  usernameInput: string,
+  ownerAddressInput: string,
+  kind: "handle" | "page",
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  const username = normalizeUsername(usernameInput);
+  const ownerAddress = canonicalOwnerAddress(ownerAddressInput);
+  if (!username || !ownerAddress) return false;
+  const record = await readRecordByUsername(username, store);
+  if (!record || record.revokedAt !== null) return false;
+  record.ownerAddress = ownerAddress;
+  record.kind = kind;
+  await writeRecord(record, store);
+  await appendAudit(record.codeId, {
+    ts: Date.now(),
+    action: "wallet-bound",
+    detail: `wallet bound to /${username} (${kind})`,
+  }, store);
+  return true;
+}
+
+/** Append an audit entry to a code's trail (exported for recovery/passkey flows). */
+export async function appendCodeAudit(
+  codeId: string,
+  action: string,
+  detail: string,
+  store: KvStore = getKvStore(),
+): Promise<void> {
+  await appendAudit(codeId, { ts: Date.now(), action, detail }, store);
 }
 
 /**
@@ -341,12 +453,78 @@ async function lockoutCount(codeHash: string, store: KvStore): Promise<number> {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Per-username failure budget (§9)                                    */
+/* ------------------------------------------------------------------ */
+
+/** KV key for a handle's rolling failure count. */
+export function usernameLoginFailKey(username: string): string {
+  return `${KEY_LOGIN_FAIL_USERNAME}${username.toLowerCase()}`;
+}
+
+/** KV key marking a handle's code login as locked. */
+export function usernameLoginLockKey(username: string): string {
+  return `${KEY_LOGIN_FAIL_LOCK}${username.toLowerCase()}`;
+}
+
+/** True when the handle's code login is locked by the failure budget. */
+export async function isUsernameLoginLocked(
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  try {
+    return (await store.get(usernameLoginLockKey(username))) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Validate a presented code for a page. Fail-closed: unknown / revoked /
- * wrong-format codes are rejected with a generic error (no hint about
- * which). Failed attempts count against the presented code — 5 failures
- * lock that code value for 15 minutes. On success, touches lastUsedAt
- * (best-effort) and refreshes the idle TTL.
+ * Record one failed code login for a handle. When the rolling budget is
+ * spent, the handle's code login locks for USERNAME_LOGIN_LOCK_MS.
+ * Returns true when the handle is now locked. Best-effort: a store
+ * failure never blocks the rejection itself.
+ */
+export async function recordUsernameLoginFailure(
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  try {
+    const count = await store.incr(usernameLoginFailKey(username), USERNAME_LOGIN_FAIL_WINDOW_MS);
+    if (count >= USERNAME_LOGIN_FAIL_MAX_ATTEMPTS) {
+      await store.set(usernameLoginLockKey(username), "1", USERNAME_LOGIN_LOCK_MS);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Clear a handle's failure count (on successful login). Best-effort. */
+export async function clearUsernameLoginFailures(
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<void> {
+  try {
+    await store.del(usernameLoginFailKey(username));
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
+ * Validate a presented code for a handle. Fail-closed: unknown / revoked
+ * / wrong-format codes are rejected with a generic error (no hint about
+ * which). Lookup is by handle first, then the presented code is hashed
+ * with the record's salt and compared in constant time — pre-salt
+ * records (no salt stored) verify with the legacy unsalted hash.
+ *
+ * Two budgets stack: the per-presented-code lockout (5 failures → 15-min
+ * lock on that code value) and the per-username budget (20 failures/hour
+ * per handle regardless of source IP → 15-min lock on the handle).
+ * On success, both counters clear and lastUsedAt is touched (best-effort)
+ * with the idle TTL refreshed.
  */
 export async function verifyUserSigninCode(
   usernameInput: string,
@@ -358,31 +536,61 @@ export async function verifyUserSigninCode(
   if (!username || !normalized) {
     return { ok: false, error: "invalid sign-in code" };
   }
-  const codeHash = hashCode(normalized);
-  if ((await lockoutCount(codeHash, store)) >= CODE_LOGIN_LOCKOUT_MAX_ATTEMPTS) {
+  // Per-username budget first: a locked handle fails fast, before any
+  // hash work (and before leaking whether the code value is close).
+  if (await isUsernameLoginLocked(username, store)) {
+    return {
+      ok: false,
+      error: "too many failed sign-in attempts for this handle — try again in 15 minutes",
+      locked: true,
+    };
+  }
+  // Per-presented-code lockout (keyed on the legacy unsalted hash of the
+  // presented value — it is only a counter key, never a credential).
+  const legacyHash = hashCode(normalized);
+  if ((await lockoutCount(legacyHash, store)) >= CODE_LOGIN_LOCKOUT_MAX_ATTEMPTS) {
     return {
       ok: false,
       error: "too many failed sign-in attempts for this code — try again in 15 minutes",
       locked: true,
     };
   }
-  const record = await readRecordByHash(codeHash, store);
-  if (!record || record.username !== username || record.revokedAt !== null) {
-    // Failed attempt — count it (best-effort; a store failure must not
-    // turn into a successful login, and the lockout is advisory).
+  const record = await readRecordByUsername(username, store);
+  const expected = record ? hashCode(normalized, record.salt) : null;
+  const ok =
+    !!record &&
+    record.revokedAt === null &&
+    expected !== null &&
+    (() => {
+      const a = Buffer.from(expected, "hex");
+      const b = Buffer.from(record.codeHash, "hex");
+      return a.length === b.length && timingSafeEqual(a, b);
+    })();
+  if (!ok) {
+    // Failed attempt — count it against both budgets (best-effort; a
+    // store failure must not turn into a successful login, and the
+    // lockout accounting is advisory).
     try {
-      await store.incr(KEY_LOCKOUT + codeHash, CODE_LOGIN_LOCKOUT_MS);
+      await store.incr(KEY_LOCKOUT + legacyHash, CODE_LOGIN_LOCKOUT_MS);
     } catch {
       /* lockout accounting never blocks the rejection */
     }
-    return { ok: false, error: "invalid sign-in code" };
+    const nowLocked = await recordUsernameLoginFailure(username, store);
+    return {
+      ok: false,
+      error: nowLocked
+        ? "too many failed sign-in attempts for this handle — try again in 15 minutes"
+        : "invalid sign-in code",
+      locked: nowLocked || undefined,
+    };
   }
-  // Success: clear any lockout counter for this code value and touch usage.
+  // Success: clear both counters and touch usage.
   try {
-    await store.del(KEY_LOCKOUT + codeHash);
+    await store.del(KEY_LOCKOUT + legacyHash);
   } catch {
     /* best-effort */
   }
+  await clearUsernameLoginFailures(username, store);
   try {
     record.lastUsedAt = Date.now();
     await writeRecord(record, store);
@@ -462,8 +670,109 @@ export async function bumpCodeSessionVersion(
 }
 
 /* ------------------------------------------------------------------ */
-/* Per-code daily write cap                                            */
+/* Account metadata + account-wide session generation                  */
 /* ------------------------------------------------------------------ */
+
+export interface AccountMeta {
+  createdAt: number;
+  /** ms epoch when a wallet first bound to the account, or null. */
+  walletBoundAt: number | null;
+  /** ms epoch of the last recovery-code use, or null. */
+  lastRecoveryUse: number | null;
+  /** True when the handle has a posted intro linked to the account. */
+  introLinked: boolean;
+}
+
+/** KV key for an account's metadata record. */
+export function accountMetaKey(username: string): string {
+  return `${KEY_ACCT_META}${username.toLowerCase()}`;
+}
+
+/** Read an account's metadata. Null when the account has none yet. */
+export async function getAccountMeta(
+  usernameInput: string,
+  store: KvStore = getKvStore(),
+): Promise<AccountMeta | null> {
+  const username = normalizeUsername(usernameInput);
+  if (!username) return null;
+  try {
+    const raw = await store.get(accountMetaKey(username));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AccountMeta>;
+    if (typeof parsed?.createdAt !== "number") return null;
+    return {
+      createdAt: parsed.createdAt,
+      walletBoundAt: typeof parsed.walletBoundAt === "number" ? parsed.walletBoundAt : null,
+      lastRecoveryUse: typeof parsed.lastRecoveryUse === "number" ? parsed.lastRecoveryUse : null,
+      introLinked: parsed.introLinked === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Create or patch an account's metadata (best-effort merge). */
+export async function setAccountMeta(
+  usernameInput: string,
+  patch: Partial<AccountMeta>,
+  store: KvStore = getKvStore(),
+): Promise<AccountMeta | null> {
+  const username = normalizeUsername(usernameInput);
+  if (!username) return null;
+  const existing = (await getAccountMeta(username, store)) ?? {
+    createdAt: Date.now(),
+    walletBoundAt: null,
+    lastRecoveryUse: null,
+    introLinked: false,
+  };
+  const next: AccountMeta = { ...existing, ...patch };
+  try {
+    await store.set(accountMetaKey(username), JSON.stringify(next), USER_SIGNIN_CODE_IDLE_TTL_MS);
+  } catch {
+    return null;
+  }
+  return next;
+}
+
+/** KV key holding the account-wide session generation. */
+export function accountSessionVersionKey(username: string): string {
+  return `${KEY_ACCT_SESSION_VERSION}${username.toLowerCase()}`;
+}
+
+/**
+ * Read the account-wide session generation. Missing key = 0 (never
+ * signed out everywhere). Returns -1 when the store is unreachable —
+ * callers must treat -1 as "cannot prove validity" and fail closed.
+ */
+export async function getAccountSessionVersion(
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<number> {
+  let raw: string | null;
+  try {
+    raw = await store.get(accountSessionVersionKey(username));
+  } catch {
+    return -1;
+  }
+  if (raw == null) return 0;
+  const n = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+}
+
+/**
+ * "Sign out everywhere": bump the account-wide generation, instantly
+ * invalidating every code/passkey token for the account on all devices.
+ * Code/passkey tokens carry this generation as `acctVer`; verification
+ * rejects any token whose `acctVer` no longer matches. Wallet tokens
+ * are killed separately by bumping the wallet generation (see the
+ * sign-out-everywhere route). Returns the new generation.
+ */
+export async function bumpAccountSessionVersion(
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<number> {
+  return store.incr(accountSessionVersionKey(username), USER_SIGNIN_CODE_IDLE_TTL_MS);
+}
 
 /** Daily write cap for code sessions (env-tunable, 0 = deny all). */
 export function codeWriteCapLimit(): number {
@@ -483,8 +792,9 @@ export async function consumeCodeWriteCap(
   return createQuotaStore(store).consume("user-code-writes", username.toLowerCase(), codeWriteCapLimit());
 }
 
-/** Test helper: clear all user-sign-in-code state (shared-store prefix). */
+/** Test helper: clear all user-sign-in-code + account state (shared-store prefixes). */
 export async function clearUserSigninCodes(store: KvStore = getKvStore()): Promise<void> {
   await store.clearPrefix("user-code:");
+  await store.clearPrefix("acct:");
   await store.clearPrefix("vs:quota:user-code-writes:");
 }

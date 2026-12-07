@@ -43,7 +43,7 @@ export const runtime = "nodejs";
  */
 async function getSession(req: NextRequest): Promise<{
   address: string;
-  authMethod?: "wallet" | "code";
+  authMethod?: "wallet" | "code" | "passkey";
   username?: string;
 } | null> {
   const cred = sessionCredentialFrom(req);

@@ -3468,8 +3468,11 @@ function PublishPanel({
           </div>
           {/* Sign-in code, offered right after the on-chain publish
               completes: the owner can now sign in and post without the
-              wallet. Content updates stay wallet-only. */}
-          <SigninCodeCard username={pendingPage} />
+              wallet. Content updates stay wallet-only. autoIssue mints
+              the code once here and shows it once (rotating when one
+              already exists — the screen says it replaces the old code),
+              instead of a second, separate code step. */}
+          <SigninCodeCard username={pendingPage} autoIssue />
         </div>
       )}
 

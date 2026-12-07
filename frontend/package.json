@@ -23,6 +23,8 @@
     "@reown/appkit-common": "^1.8.23",
     "@reown/appkit-controllers": "^1.8.23",
     "@reown/walletkit": "^1.5.6",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "@sparticuz/chromium": "^141.0.0",
     "@vercel/analytics": "^2.0.1",
     "@walletconnect/modal": "^2.7.0",

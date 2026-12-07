@@ -7,7 +7,12 @@
 import { describe, it, expect } from "vitest";
 import type { KvStore } from "./store";
 import {
+  accountIdentityAddress,
+  bindWalletToAccount,
+  bumpAccountSessionVersion,
   generateUserSigninCode,
+  getAccountMeta,
+  getAccountSessionVersion,
   normalizeUserSigninCode,
   looksLikeSeedPhrase,
   mintUserSigninCode,
@@ -17,7 +22,10 @@ import {
   getCodeSessionVersion,
   bumpCodeSessionVersion,
   consumeCodeWriteCap,
+  setAccountMeta,
+  isUsernameLoginLocked,
   CODE_LOGIN_LOCKOUT_MAX_ATTEMPTS,
+  USERNAME_LOGIN_FAIL_MAX_ATTEMPTS,
   USER_SIGNIN_CODE_ALPHABET,
 } from "./user-signin-codes";
 
@@ -98,6 +106,7 @@ describe("user-signin-codes", () => {
     const { code, record, rotated } = await mintUserSigninCode(
       "danny",
       "0x0000000000000000000000000000000000000001",
+      {},
       store,
     );
     expect(rotated).toBe(false);
@@ -127,8 +136,8 @@ describe("user-signin-codes", () => {
 
   it("issuing a second code rotates: the old code dies, version bumps", async () => {
     const store = fakeStore();
-    const first = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", store);
-    const second = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", store);
+    const first = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", {}, store);
+    const second = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", {}, store);
     expect(second.rotated).toBe(true);
     expect(second.record.version).toBe(2);
     expect((await verifyUserSigninCode("danny", first.code, store)).ok).toBe(false);
@@ -140,7 +149,7 @@ describe("user-signin-codes", () => {
 
   it("revocation kills the code immediately", async () => {
     const store = fakeStore();
-    const { code } = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", store);
+    const { code } = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", {}, store);
     expect((await verifyUserSigninCode("danny", code, store)).ok).toBe(true);
     expect(await revokeUserSigninCode("danny", store)).toBe(true);
     expect((await verifyUserSigninCode("danny", code, store)).ok).toBe(false);
@@ -150,7 +159,7 @@ describe("user-signin-codes", () => {
 
   it("locks a presented code value after 5 failed attempts for 15 minutes", async () => {
     const store = fakeStore();
-    const { code } = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", store);
+    const { code } = await mintUserSigninCode("danny", "0x0000000000000000000000000000000000000001", {}, store);
     const wrong = generateUserSigninCode();
     expect(wrong).not.toBe(code);
     for (let i = 0; i < CODE_LOGIN_LOCKOUT_MAX_ATTEMPTS; i++) {
@@ -189,9 +198,112 @@ describe("user-signin-codes", () => {
   it("rejects bad usernames and owner addresses at mint time", async () => {
     const store = fakeStore();
     await expect(
-      mintUserSigninCode("DANNY!", "0x0000000000000000000000000000000000000001", store),
+      mintUserSigninCode("DANNY!", "0x0000000000000000000000000000000000000001", {}, store),
     ).rejects.toThrow();
-    await expect(mintUserSigninCode("danny", "not-an-address", store)).rejects.toThrow();
-    await expect(mintUserSigninCode("danny", "0.0.123", store)).rejects.toThrow();
+    await expect(mintUserSigninCode("danny", "not-an-address", {}, store)).rejects.toThrow();
+    await expect(mintUserSigninCode("danny", "0.0.123", {}, store)).rejects.toThrow();
+  });
+
+  it("mints a handle-only account with no wallet, and the code verifies", async () => {
+    const store = fakeStore();
+    const { code, record } = await mintUserSigninCode("solo", null, { kind: "handle" }, store);
+    expect(record.ownerAddress).toBeNull();
+    expect(record.kind).toBe("handle");
+    expect(record.version).toBe(1);
+    const verified = await verifyUserSigninCode("solo", code, store);
+    expect(verified.ok).toBe(true);
+    // The identity address for a handle-only account is deterministic
+    // (no key exists for it) and stable across reads.
+    const a = accountIdentityAddress("solo", null);
+    expect(a).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(a).toBe(accountIdentityAddress("solo", null));
+    expect(a).not.toBe(accountIdentityAddress("other", null));
+    // A wallet owner resolves to its own address.
+    expect(
+      accountIdentityAddress("danny", "0x0000000000000000000000000000000000000001"),
+    ).toBe("0x0000000000000000000000000000000000000001");
+  });
+
+  it("stores salted hashes: the stored hash is not the unsalted hash", async () => {
+    const store = fakeStore();
+    const { createHash } = await import("node:crypto");
+    const { code, record } = await mintUserSigninCode(
+      "danny",
+      "0x0000000000000000000000000000000000000001",
+      {},
+      store,
+    );
+    expect(record.salt).toMatch(/^[0-9a-f]{32}$/);
+    expect(record.codeHash).toMatch(/^[0-9a-f]{64}$/);
+    const normalized = normalizeUserSigninCode(code);
+    const legacy = createHash("sha256").update(normalized ?? "", "utf8").digest("hex");
+    expect(record.codeHash).not.toBe(legacy);
+    // And the salted record still verifies.
+    expect((await verifyUserSigninCode("danny", code, store)).ok).toBe(true);
+  });
+
+  it("per-username failure budget: 20 failures lock the handle, a success clears it", async () => {
+    const store = fakeStore();
+    const { code } = await mintUserSigninCode(
+      "budget",
+      "0x0000000000000000000000000000000000000001",
+      {},
+      store,
+    );
+    expect(await isUsernameLoginLocked("budget", store)).toBe(false);
+    // Distinct wrong values each time (all from the code alphabet — no
+    // I, L, O, 0, or 1, so they normalize), so the per-code lockout (5
+    // per value) never fires — only the per-username budget (20/hour) counts.
+    const letters = "ABCDEFGHJKMNPQRSTUVWXYZ";
+    for (let i = 0; i < USERNAME_LOGIN_FAIL_MAX_ATTEMPTS - 1; i++) {
+      const wrong = `BBBB-BBBB-BBBB-${letters[i]}234`;
+      const r = await verifyUserSigninCode("budget", wrong, store);
+      expect(r.ok).toBe(false);
+      expect((r as { locked?: boolean }).locked).toBeUndefined();
+    }
+    const last = await verifyUserSigninCode("budget", "BBBB-BBBB-BBBB-9999", store);
+    expect(last.ok).toBe(false);
+    expect((last as { locked?: boolean }).locked).toBe(true);
+    expect(await isUsernameLoginLocked("budget", store)).toBe(true);
+    // While locked, even the CORRECT code is refused.
+    const correct = await verifyUserSigninCode("budget", code, store);
+    expect(correct.ok).toBe(false);
+    expect((correct as { locked?: boolean }).locked).toBe(true);
+    // A different handle is unaffected.
+    expect(await isUsernameLoginLocked("other", store)).toBe(false);
+  });
+
+  it("bindWalletToAccount records the owner and keeps the code working", async () => {
+    const store = fakeStore();
+    const { code } = await mintUserSigninCode("solo", null, { kind: "handle" }, store);
+    const wallet = "0x00000000000000000000000000000000000000a1";
+    expect(await bindWalletToAccount("solo", wallet, "page", store)).toBe(true);
+    const record = await getUserSigninCodeRecord("solo", store);
+    expect(record?.ownerAddress).toBe(wallet);
+    expect(record?.kind).toBe("page");
+    expect(accountIdentityAddress("solo", record?.ownerAddress ?? null)).toBe(wallet);
+    // The same code still verifies after the bind.
+    expect((await verifyUserSigninCode("solo", code, store)).ok).toBe(true);
+    // Unknown handles can't bind.
+    expect(await bindWalletToAccount("nobody", wallet, "page", store)).toBe(false);
+  });
+
+  it("account-wide session generation starts at 0 and bumps on sign-out-everywhere", async () => {
+    const store = fakeStore();
+    expect(await getAccountSessionVersion("danny", store)).toBe(0);
+    expect(await bumpAccountSessionVersion("danny", store)).toBe(1);
+    expect(await getAccountSessionVersion("danny", store)).toBe(1);
+  });
+
+  it("account metadata round-trips and defaults nulls", async () => {
+    const store = fakeStore();
+    expect(await getAccountMeta("danny", store)).toBeNull();
+    const meta = await setAccountMeta("danny", { walletBoundAt: 123 }, store);
+    expect(meta?.createdAt).toBeGreaterThan(0);
+    expect(meta?.walletBoundAt).toBe(123);
+    expect(meta?.lastRecoveryUse).toBeNull();
+    expect(meta?.introLinked).toBe(false);
+    const reread = await getAccountMeta("danny", store);
+    expect(reread?.walletBoundAt).toBe(123);
   });
 });

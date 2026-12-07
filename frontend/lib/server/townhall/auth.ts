@@ -74,7 +74,14 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { getActiveChain } from "../../chains";
 import { getKvStore, type KvStore } from "../store";
-import { getCodeSessionVersion, getUserSigninCodeRecord } from "../user-signin-codes";
+import {
+  accountIdentityAddress,
+  CODE_SESSION_ABSOLUTE_TTL_MS,
+  getAccountSessionVersion,
+  getCodeSessionVersion,
+  getUserSigninCodeRecord,
+} from "../user-signin-codes";
+import { getPasskeyCredential, getPasskeySessionVersion } from "../account-passkeys";
 import { mirrorBaseUrl } from "./topics";
 import { toMirrorTxId } from "../../tx-confirm";
 import {
@@ -98,18 +105,21 @@ export interface VerifiedSession {
   expiresAtMs: number;
   /**
    * How this session authenticated. Absent/"wallet" = a wallet signature
-   * (the normal path). "code" = a per-page sign-in code (see
-   * ../user-signin-codes.ts): the session acts as the page's identity,
-   * never as a wallet — it cannot sign, move money, change page content,
-   * or touch Town Hall. Routes must treat a code session as a weaker
-   * credential: the auth port REJECTS code tokens unless the caller
+   * (the normal path). "code" = a per-handle sign-in code (see
+   * ../user-signin-codes.ts); "passkey" = a WebAuthn passkey (see
+   * ../account-passkeys.ts). Code and passkey sessions act as the
+   * handle's identity, never as a wallet — they cannot sign, move money,
+   * change page content, or touch Town Hall. Routes must treat them as a
+   * weaker credential: the auth port REJECTS them unless the caller
    * passes { allowCode: true } (fail-closed default, same shape as
-   * allowAgent).
+   * allowAgent). A passkey session has exactly the code session's scope.
    */
-  authMethod?: "wallet" | "code";
+  authMethod?: "wallet" | "code" | "passkey";
   /**
    * Present ONLY on code sessions: the page username the code belongs to
-   * (lowercase). The session's address is the page owner's wallet.
+   * (lowercase). The session's address is the account identity address
+   * (the page owner's wallet, or the handle-derived address for a
+   * handle-only account — see accountIdentityAddress).
    */
   username?: string;
   /**
@@ -118,6 +128,21 @@ export interface VerifiedSession {
    * tokens minted from the old code.
    */
   codeVer?: number;
+  /**
+   * Present ONLY on passkey sessions: the credential ID the session was
+   * minted from. Removing the credential kills tokens minted from it.
+   */
+  credentialId?: string;
+  /**
+   * Present ONLY on code/passkey sessions: the account-wide session
+   * generation at mint time ("sign out everywhere" kills older tokens).
+   */
+  acctVer?: number;
+  /**
+   * Present ONLY on code sessions: the first-issue ms epoch of the
+   * code session — the 90-day absolute cap runs from here.
+   */
+  iat0?: number;
   /**
    * Present ONLY when the credential was a scoped agent token (v2).
    * The agent may act solely as this username — never as the wallet's
@@ -283,16 +308,29 @@ export interface SessionTokenClaims {
    */
   ver: number;
   /**
-   * Present ONLY on code sessions: the literal "code". Absent = wallet
-   * session. A code token's `addr` is the page owner's wallet; `username`
-   * is the page the code belongs to; `codeVer` is the code credential
-   * version at mint time (rotation/revocation kills older versions).
+   * Present ONLY on code/passkey sessions: the literal "code" or
+   * "passkey". Absent = wallet session. A code token's `addr` is the
+   * account identity address (owner wallet, or the handle-derived
+   * address for a handle-only account); `username` is the handle the
+   * credential belongs to; `codeVer` is the code credential version at
+   * mint time (rotation/revocation kills older versions); `credentialId`
+   * is the passkey credential at mint time (removal kills older tokens);
+   * `acctVer` is the account-wide session generation at mint time
+   * ("sign out everywhere" kills older tokens); `iat0` is the ms epoch
+   * of the code session's first mint (the 90-day absolute cap runs from
+   * here — refresh keeps it, so sliding can never outrun the cap).
    */
-  authMethod?: "code";
-  /** Page username (lowercase) — code sessions only. */
+  authMethod?: "code" | "passkey";
+  /** Handle (lowercase) — code/passkey sessions only. */
   username?: string;
   /** Code credential version at mint — code sessions only. */
   codeVer?: number;
+  /** Passkey credential ID at mint — passkey sessions only. */
+  credentialId?: string;
+  /** Account-wide session generation at mint — code/passkey sessions only. */
+  acctVer?: number;
+  /** First-issue ms epoch — code sessions only (90-day absolute cap). */
+  iat0?: number;
 }
 
 /** Session version keys outlive the longest token they can invalidate. */
@@ -351,17 +389,30 @@ function b64urlDecode(s: string): string {
  * `version` is the wallet's current generation (see getSessionVersion);
  * it defaults to 0, which matches a wallet that never signed out.
  *
- * `extra` mints a code session instead: pass { authMethod: "code",
- * username, codeVer } — the token's `ver` is then the page's
- * code-session generation (see getCodeSessionVersion in
- * ../user-signin-codes.ts), NOT the wallet generation, so signing out
- * of the wallet never kills a code session and vice versa.
+ * `extra` mints a code/passkey session instead: pass { authMethod:
+ * "code" | "passkey", username, codeVer?, credentialId?, acctVer?,
+ * iat0? } — the token's `ver` is then the credential's session
+ * generation (code: the page's code-session generation, see
+ * getCodeSessionVersion in ../user-signin-codes.ts; passkey: the
+ * passkey-session generation, see getPasskeySessionVersion in
+ * ../account-passkeys.ts), NOT the wallet generation, so signing out
+ * of the wallet never kills a code/passkey session and vice versa.
+ * `acctVer` is the account-wide generation ("sign out everywhere").
+ * `iat0` is the code session's first-issue epoch (the 90-day absolute
+ * cap); refresh passes the original iat0 through.
  */
 export function issueSessionToken(
   session: { address: string; chainId: number; nonce: string; expiresAtMs: number },
   nowMs: number = Date.now(),
   version: number = 0,
-  extra?: { authMethod?: "code"; username?: string; codeVer?: number },
+  extra?: {
+    authMethod?: "code" | "passkey";
+    username?: string;
+    codeVer?: number;
+    credentialId?: string;
+    acctVer?: number;
+    iat0?: number;
+  },
 ): string {
   if (!Number.isSafeInteger(version) || version < 0) {
     throw new Error("issueSessionToken: bad version");
@@ -375,6 +426,34 @@ export function issueSessionToken(
     ) {
       throw new Error("issueSessionToken: bad code session claims");
     }
+    if (
+      extra.acctVer !== undefined &&
+      (!Number.isSafeInteger(extra.acctVer) || extra.acctVer < 0)
+    ) {
+      throw new Error("issueSessionToken: bad acctVer");
+    }
+    if (
+      extra.iat0 !== undefined &&
+      (!Number.isSafeInteger(extra.iat0) || extra.iat0 <= 0)
+    ) {
+      throw new Error("issueSessionToken: bad iat0");
+    }
+  }
+  if (extra?.authMethod === "passkey") {
+    if (
+      typeof extra.username !== "string" ||
+      !/^[a-z0-9_-]{3,32}$/.test(extra.username) ||
+      typeof extra.credentialId !== "string" ||
+      !extra.credentialId
+    ) {
+      throw new Error("issueSessionToken: bad passkey session claims");
+    }
+    if (
+      extra.acctVer !== undefined &&
+      (!Number.isSafeInteger(extra.acctVer) || extra.acctVer < 0)
+    ) {
+      throw new Error("issueSessionToken: bad acctVer");
+    }
   }
   const claims: SessionTokenClaims = {
     v: 1,
@@ -385,7 +464,21 @@ export function issueSessionToken(
     exp: session.expiresAtMs,
     ver: version,
     ...(extra?.authMethod === "code"
-      ? { authMethod: "code" as const, username: extra.username as string, codeVer: extra.codeVer as number }
+      ? {
+          authMethod: "code" as const,
+          username: extra.username as string,
+          codeVer: extra.codeVer as number,
+          ...(extra.acctVer !== undefined ? { acctVer: extra.acctVer } : {}),
+          ...(extra.iat0 !== undefined ? { iat0: extra.iat0 } : {}),
+        }
+      : {}),
+    ...(extra?.authMethod === "passkey"
+      ? {
+          authMethod: "passkey" as const,
+          username: extra.username as string,
+          credentialId: extra.credentialId as string,
+          ...(extra.acctVer !== undefined ? { acctVer: extra.acctVer } : {}),
+        }
       : {}),
   };
   const body = b64urlEncode(JSON.stringify(claims));
@@ -476,9 +569,13 @@ export async function verifySessionToken(
       return { ok: false, error: "malformed session token" };
     }
     // Revocation check 1: the code record must exist, be live, and match
-    // the token's version + owner address. Rotation/revocation deletes or
-    // bumps the record, so an old token fails here. Fail closed on a store
-    // error — a code session must never verify on HMAC alone.
+    // the token's version + account identity address. Rotation/revocation
+    // deletes or bumps the record, so an old token fails here. Fail closed
+    // on a store error — a code session must never verify on HMAC alone.
+    // The identity address is the owner wallet for pages and the
+    // handle-derived address for handle-only accounts (see
+    // accountIdentityAddress) — a stolen token cannot be re-pointed at
+    // another handle.
     let record;
     try {
       record = await getUserSigninCodeRecord(claims.username, store);
@@ -488,15 +585,40 @@ export async function verifySessionToken(
     if (
       !record ||
       record.version !== claims.codeVer ||
-      record.ownerAddress !== claims.addr
+      accountIdentityAddress(record.username, record.ownerAddress) !== claims.addr
     ) {
       return {
         ok: false,
-        error: "sign-in code revoked — sign in with your wallet to make a new one",
+        error:
+          record?.kind === "handle"
+            ? "sign-in code revoked — use a recovery code to make a new one"
+            : "sign-in code revoked — sign in with your wallet to make a new one",
       };
     }
-    // Revocation check 2: the token's code-session generation must match
-    // the page's current generation. POST /api/auth/code/logout bumps it.
+    // Revocation check 2: the token's account-wide generation must still
+    // match ("sign out everywhere" bumps it). Tokens minted before
+    // acctVer existed carry none and skip this check.
+    if (typeof claims.acctVer === "number") {
+      const currentAcctVer = await getAccountSessionVersion(claims.username, store);
+      if (currentAcctVer < 0) {
+        return { ok: false, error: "session verification unavailable", code: "unavailable" };
+      }
+      if (currentAcctVer !== claims.acctVer) {
+        return { ok: false, error: "session revoked — sign in again" };
+      }
+    }
+    // Revocation check 3: the 90-day absolute cap. iat0 is the code
+    // session's first-issue epoch; refresh keeps it, so sliding can never
+    // outrun the cap. Tokens minted before iat0 existed carry none and
+    // are unaffected (safer default — flagged in the build report).
+    if (
+      typeof claims.iat0 === "number" &&
+      nowMs > claims.iat0 + CODE_SESSION_ABSOLUTE_TTL_MS
+    ) {
+      return { ok: false, error: "session expired — sign in again" };
+    }
+    // Revocation check 4: the token's code-session generation must match
+    // the handle's current generation. POST /api/auth/code/logout bumps it.
     const tokenVer =
       typeof claims.ver === "number" && Number.isSafeInteger(claims.ver) && claims.ver >= 0 ? claims.ver : 0;
     const currentCodeVer = await getCodeSessionVersion(claims.username, store);
@@ -516,6 +638,83 @@ export async function verifySessionToken(
         authMethod: "code",
         username: claims.username,
         codeVer: claims.codeVer,
+        ...(typeof claims.acctVer === "number" ? { acctVer: claims.acctVer } : {}),
+        ...(typeof claims.iat0 === "number" ? { iat0: claims.iat0 } : {}),
+      },
+    };
+  }
+  // Passkey sessions branch here — same shape as the code branch, same
+  // scope (accepted only where code sessions are), checked against the
+  // live credential instead of the code record. The token's credential
+  // must still be registered; removing the passkey kills its tokens.
+  // Their `ver` is a passkey-session generation, not a wallet one.
+  if (claims.authMethod === "passkey") {
+    if (!opts?.allowCode) {
+      return { ok: false, error: "passkey sessions are not accepted here" };
+    }
+    if (
+      typeof claims.username !== "string" ||
+      !/^[a-z0-9_-]{3,32}$/.test(claims.username) ||
+      typeof claims.credentialId !== "string" ||
+      !claims.credentialId
+    ) {
+      return { ok: false, error: "malformed session token" };
+    }
+    // Revocation check 1: the account record must exist and be live, and
+    // the token's address must be the account identity address.
+    let record;
+    try {
+      record = await getUserSigninCodeRecord(claims.username, store);
+    } catch {
+      return { ok: false, error: "session verification unavailable", code: "unavailable" };
+    }
+    if (!record || accountIdentityAddress(record.username, record.ownerAddress) !== claims.addr) {
+      return { ok: false, error: "passkey session expired — sign in again" };
+    }
+    // Revocation check 2: the credential must still be registered.
+    let credential;
+    try {
+      credential = await getPasskeyCredential(claims.username, claims.credentialId, store);
+    } catch {
+      return { ok: false, error: "session verification unavailable", code: "unavailable" };
+    }
+    if (!credential) {
+      return { ok: false, error: "passkey session expired — sign in again" };
+    }
+    // Revocation check 3: the account-wide generation ("sign out
+    // everywhere"). Tokens minted before acctVer existed skip this.
+    if (typeof claims.acctVer === "number") {
+      const currentAcctVer = await getAccountSessionVersion(claims.username, store);
+      if (currentAcctVer < 0) {
+        return { ok: false, error: "session verification unavailable", code: "unavailable" };
+      }
+      if (currentAcctVer !== claims.acctVer) {
+        return { ok: false, error: "session revoked — sign in again" };
+      }
+    }
+    // Revocation check 4: the token's passkey-session generation must
+    // match the handle's current generation. POST /api/auth/passkeys/logout
+    // bumps it.
+    const tokenVer =
+      typeof claims.ver === "number" && Number.isSafeInteger(claims.ver) && claims.ver >= 0 ? claims.ver : 0;
+    const currentPasskeyVer = await getPasskeySessionVersion(claims.username, store);
+    if (currentPasskeyVer < 0) {
+      return { ok: false, error: "session verification unavailable", code: "unavailable" };
+    }
+    if (currentPasskeyVer !== tokenVer) {
+      return { ok: false, error: "session revoked — sign in again" };
+    }
+    return {
+      ok: true,
+      session: {
+        address: claims.addr,
+        chainId: claims.chainId,
+        nonce: claims.nonce,
+        expiresAtMs: claims.exp,
+        authMethod: "passkey",
+        username: claims.username,
+        credentialId: claims.credentialId,
+        ...(typeof claims.acctVer === "number" ? { acctVer: claims.acctVer } : {}),
       },
     };
   }
