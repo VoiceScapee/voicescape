@@ -1454,6 +1454,10 @@ class AgentifiedSiteTest {
     assert.ok(instructions.includes("website_check_peer_status"), "Hub instructions must call the peer-status check before offering a hand-off.");
     assert.ok(instructions.includes("atlas_guide"), "Hub instructions must name the Atlas peer.");
     assert.ok(instructions.includes("never route a visitor to a peer that is down") || instructions.includes("Never route a visitor to a peer that is down"), "Hub instructions must forbid routing to a down peer.");
+    // The picker's pick flows through the same status tool: the hub
+    // instructions must honor the visitor's pick and name its source.
+    assert.ok(instructions.includes("selected_peer"), "Hub instructions must honor the visitor's peer pick from the picker.");
+    assert.ok(instructions.includes("peer picker"), "Hub instructions must name the peer picker as the pick's source.");
   }
 
   /**
@@ -1678,6 +1682,84 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * The visitor's peer pick flows through the same status tool the desk
+   * already calls, and recording the hand-off receipt uses the pick up:
+   * the picker resets to "let the desk decide" for the next question. A
+   * stale pick for a peer that was never wired is ignored, never trusted.
+   */
+  static async testPeerPickFlowsThroughStatusAndClearsOnReceipt() {
+    const registry = await AgentifiedSiteTest.registry();
+    const store = new Map();
+    const dispatched = [];
+    globalThis.sessionStorage = {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: (key) => { store.delete(key); },
+    };
+    globalThis.window = {
+      dispatchEvent: (event) => { dispatched.push(event.type); return true; },
+    };
+    try {
+      const runStatus = async (id) => {
+        const receipts = await registry.execute(registry.prepare({
+          kind: "action",
+          action: AgentifiedSiteTest.ref(registry, "check_peer_status"),
+          arguments: {},
+        }), AgentifiedSiteTest.approve, id);
+        return receipts[0].result;
+      };
+      // No pick yet: the status tool reports none, and the desk decides.
+      const before = await runStatus("test-peer-pick-before");
+      assert.equal(before.selected_peer, null);
+      assert.deepEqual(before.live, ["Deadline Desk", "Agent Atlas"]);
+      // The visitor picks Deadline Desk in the picker.
+      store.set("voicescape-peer-pick", JSON.stringify({
+        name: "Deadline Desk",
+        url: "https://deadline-desk-agent.pages.dev",
+        pickedAt: "2026-12-07T00:00:00.000Z",
+      }));
+      const picked = await runStatus("test-peer-pick-picked");
+      assert.deepEqual(picked.selected_peer, {
+        name: "Deadline Desk",
+        url: "https://deadline-desk-agent.pages.dev",
+      });
+      assert.deepEqual(picked.live, ["Deadline Desk", "Agent Atlas"]);
+      // A stale pick for a peer that was never wired is ignored, never trusted.
+      store.set("voicescape-peer-pick", JSON.stringify({
+        name: "No Such Desk",
+        url: "https://no-such-desk.example",
+      }));
+      const stale = await runStatus("test-peer-pick-stale");
+      assert.equal(stale.selected_peer, null);
+      // Recording the hand-off receipt uses the pick up: it clears, and the
+      // picker hears about it through the cleared event.
+      store.set("voicescape-peer-pick", JSON.stringify({
+        name: "Agent Atlas",
+        url: "https://agent-atlas-phi.vercel.app",
+        pickedAt: "2026-12-07T00:00:00.000Z",
+      }));
+      await registry.execute(registry.prepare({
+        kind: "action",
+        action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
+        arguments: {
+          peer: "Agent Atlas",
+          peer_url: "https://agent-atlas-phi.vercel.app",
+          request: "Check whether my site conforms to the MVP Profile.",
+          peer_response: "Conformance: 100 — 20 checks passed, 0 failed.",
+          outcome: "completed",
+        },
+      }), AgentifiedSiteTest.approve, "test-peer-pick-receipt");
+      assert.equal(store.get("voicescape-peer-pick"), undefined);
+      assert.ok(dispatched.includes("voicescape:peer-pick-cleared"), "Recording a receipt must tell the picker the pick is used up.");
+      const after = await runStatus("test-peer-pick-after");
+      assert.equal(after.selected_peer, null);
+    } finally {
+      delete globalThis.sessionStorage;
+      delete globalThis.window;
+    }
+  }
+
+  /**
    * A hand-off receipt records the request, the peer's raw response verbatim,
    * and the outcome — including a declined or blocked hand-off — and returns
    * copyable text. Long responses are truncated and marked truncated.
@@ -1897,5 +1979,6 @@ test("the page has no template text left", AgentifiedSiteTest.testAssistantSecti
 test("the dialog shows the real call and changes nothing", AgentifiedSiteTest.testDialogShowsTheRealCall);
 test("only the dialog's confirm button confirms", AgentifiedSiteTest.testDialogAnswers);
 test("a call the site would refuse opens no dialog", AgentifiedSiteTest.testRefusedCallsOpenNoDialog);
+test("the visitor's peer pick flows through peer status and clears on receipt", AgentifiedSiteTest.testPeerPickFlowsThroughStatusAndClearsOnReceipt);
 // This one changes the page for good, so it runs last.
 test("an approved irreversible call binds the mirror receipt", AgentifiedSiteTest.testApprovedIrreversibleCall);

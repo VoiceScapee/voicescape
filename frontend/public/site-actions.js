@@ -775,6 +775,48 @@ const PEER_MANIFESTS = [
   },
 ];
 
+// The visitor's peer pick (PeerPicker on /intros, frontend/lib/peer-picker.ts):
+// which desk the next hand-off should go to. Tab-scoped, like the receipts:
+// it never leaves this browser. Keep the storage key and event name in step
+// with lib/peer-picker.ts — the component and these tools share them.
+const PEER_PICK_KEY = "voicescape-peer-pick";
+const PEER_PICK_CLEARED_EVENT = "voicescape:peer-pick-cleared";
+
+// Read the visitor's pick, or null when the desk should decide. A stored pick
+// only counts when it names a peer this hub actually wires — a stale pick for
+// a peer that was removed is ignored, never trusted.
+function readPeerPick() {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const raw = sessionStorage.getItem(PEER_PICK_KEY);
+    if (!raw) return null;
+    const pick = JSON.parse(raw);
+    if (!pick || typeof pick.name !== "string" || typeof pick.url !== "string") return null;
+    const known = PEER_MANIFESTS.find((p) => p.url === pick.url && p.name === pick.name);
+    return known ? { name: known.name, url: known.url } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Clear the pick (the desk decides again) and tell the picker to reset.
+// Best-effort throughout: a storage or event failure must never fail the
+// caller — the pick is a preference, not a write.
+function clearPeerPick() {
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(PEER_PICK_KEY);
+  } catch {
+    // Storage may be unavailable (private mode); the pick is best-effort.
+  }
+  try {
+    if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+      window.dispatchEvent(new CustomEvent(PEER_PICK_CLEARED_EVENT));
+    }
+  } catch {
+    // Events are best-effort: the stored pick is the source of truth.
+  }
+}
+
 // Check one peer's manifest. A peer is live only when its manifest answers 200
 // and parses as a manifest (has a networks list). Anything else — a 402, a
 // timeout, a network error — is down, reported as a result, never thrown: a
@@ -1107,7 +1149,7 @@ export function registerActions(actions) {
   // manifest — no key, no wallet, no write.
   actions.register(readAction(
     "check_peer_status",
-    "Check whether each peer the hub can hand off to is live right now. Reads each peer's published agent-manifest.json and reports each peer's name, role, and verdict. A peer is live only when its manifest answers 200 and parses; a 402, a timeout, or a network error means down. Call this before offering any hand-off, and never route a visitor to a peer marked down.",
+    "Check whether each peer the hub can hand off to is live right now. Reads each peer's published agent-manifest.json and reports each peer's name, role, and verdict. A peer is live only when its manifest answers 200 and parses; a 402, a timeout, or a network error means down. Call this before offering any hand-off, and never route a visitor to a peer marked down. The result also carries selected_peer when the visitor picked a desk in the peer picker on /intros: offer the hand-off to it when it is in the live list, and say plainly it is down when it is not. With no pick, choose the peer whose job matches the question.",
     {},
     [],
     async () => {
@@ -1116,6 +1158,7 @@ export function registerActions(actions) {
         peers,
         live: peers.filter((p) => p.live).map((p) => p.name),
         down: peers.filter((p) => !p.live).map((p) => p.name),
+        selected_peer: readPeerPick(),
       };
     },
   ));
@@ -1165,7 +1208,7 @@ export function registerActions(actions) {
 
   actions.register(readAction(
     "record_handoff_receipt",
-    "Record a receipt for one hand-off to a peer (Deadline Desk or Agent Atlas): the request sent, the peer's raw response, and the outcome — completed, declined, peer_down, or failed. A receipt is recorded even when nothing was handed off, so a down peer or a declined hand-off leaves a record too. The receipt is stored in this browser tab only and returned as copyable text; nothing is sent anywhere and no transaction is made.",
+    "Record a receipt for one hand-off to a peer (Deadline Desk or Agent Atlas): the request sent, the peer's raw response, and the outcome — completed, declined, peer_down, or failed. A receipt is recorded even when nothing was handed off, so a down peer or a declined hand-off leaves a record too. The receipt is stored in this browser tab only and returned as copyable text; nothing is sent anywhere and no transaction is made. Recording a receipt also uses up the visitor's peer pick for this hand-off, so the picker resets to 'let the desk decide' afterwards.",
     {
       peer: { type: "string", enum: ["Deadline Desk", "Agent Atlas"], description: "Which peer the hand-off was to." },
       peer_url: { type: "string", minLength: 1, maxLength: 200, description: "The peer's site URL, for example https://agent-atlas-phi.vercel.app." },
@@ -1187,6 +1230,9 @@ export function registerActions(actions) {
         truncated,
       };
       const stored = saveReceipts([...loadReceipts(), receipt]);
+      // The pick applied to this hand-off, so it is used up: the picker
+      // resets to "let the desk decide" for the visitor's next question.
+      clearPeerPick();
       return {
         ...receipt,
         stored,
