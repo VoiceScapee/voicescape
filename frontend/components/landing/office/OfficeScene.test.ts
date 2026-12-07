@@ -29,6 +29,35 @@ describe("office smooth rendering (Dec 6 2026 round 2 — pixelArt off)", () => 
   });
 });
 
+describe("office unique looks (Dec 6 2026 — one silhouette + one prop per agent)", () => {
+  it("draws one role prop per agent and a mini-block on Danny's desk", () => {
+    expect(scene).toContain("drawDeskProp(");
+    expect(scene).toContain("drawMiniBlock(");
+    expect(scene).toContain('"mini-block"');
+    expect(scene).toContain('"stamp"');
+    expect(scene).toContain('"console"');
+    expect(scene).toContain('"megaphone"');
+    expect(scene).toContain('"magnifier"');
+    expect(scene).toContain('"clapperboard"');
+    expect(scene).toContain('"mic"');
+    // Danny's block carries his name; the trust mark arrives live.
+    expect(scene).toContain("setDannyTrust(");
+    expect(scene).toContain("dannyBlockTrust");
+    // The Founder's 1.1× scale touches the figure container only —
+    // plates and bubbles stay unscaled.
+    expect(scene).toContain("fig.setScale(agent.spriteScale)");
+    expect(scene).toContain("figure: fig");
+  });
+
+  it("the React host links Danny's blockpage and feeds the live trust score", () => {
+    expect(embed).toContain('href="/danny"');
+    expect(embed).toContain("/api/pages/danny/trust");
+    expect(embed).toContain("setDannyTrust(");
+    // Watch-only holds: no new input, no taps in the canvas.
+    expect(scene).toContain("this.input.enabled = false");
+  });
+});
+
 describe("office Christmas dressing (Dec 6 2026 round 2)", () => {
   it("is date-gated: garlands, wreaths and tree ornaments revert with the season", () => {
     expect(scene).toContain("isSeasonActive()");

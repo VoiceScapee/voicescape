@@ -62,6 +62,9 @@ export default function OfficeEmbed() {
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState<OfficeLivePayload | null>(null);
   const prevTipRef = useRef<string | null>(null);
+  // Danny's trust score for his mini-blockpage in the canvas (live
+  // data, not a picture — the block carries his name + trust mark).
+  const dannyTrustRef = useRef<string | null>(null);
 
   const scene = useCallback((): OfficeScene | null => {
     const game = gameRef.current;
@@ -124,6 +127,12 @@ export default function OfficeEmbed() {
       // It exposes no data beyond what the page already renders.
       (window as unknown as { __officeGame?: unknown }).__officeGame = game;
       setLoaded(true);
+      // Danny's mini-block trust mark, if the trust fetch already landed.
+      try {
+        (game.scene.getScene("OfficeScene") as unknown as OfficeScene)?.setDannyTrust(dannyTrustRef.current);
+      } catch {
+        /* scene not ready yet; the fetch effect calls it instead */
+      }
       // Keep the canvas sized to the stage and re-apply the default framing.
       const ro = new ResizeObserver(() => {
         try {
@@ -195,6 +204,29 @@ export default function OfficeEmbed() {
     return () => {
       alive = false;
       window.clearInterval(t);
+    };
+  }, [scene]);
+
+  // Danny's trust score for the mini-block on his desk — fetched once,
+  // handed to the scene when it exists (and again at game creation
+  // below, whichever lands first).
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/pages/danny/trust", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as { score?: number | null };
+        if (!alive) return;
+        const score = typeof json.score === "number" ? String(json.score) : null;
+        dannyTrustRef.current = score;
+        scene()?.setDannyTrust(score);
+      } catch {
+        /* mini-block shows the name without a score */
+      }
+    })();
+    return () => {
+      alive = false;
     };
   }, [scene]);
 
@@ -353,11 +385,16 @@ export default function OfficeEmbed() {
         </div>
       </div>
 
-      {/* Under the window: Danny's vision */}
+      {/* Under the window: Danny's vision + his blockpage (the teal
+          mini-block on his Dev Area desk is his page, live data and all). */}
       <p style={{ textAlign: "center", fontSize: 15, marginTop: 14, lineHeight: 1.55 }}>
         Want another look at what&rsquo;s happening on Hedera around the world?{" "}
         <Link href="/danny/godseye" style={{ fontWeight: 600 }}>
           See Danny&rsquo;s vision →
+        </Link>{" "}
+        ·{" "}
+        <Link href="/danny" style={{ fontWeight: 600 }}>
+          Danny&rsquo;s blockpage →
         </Link>
       </p>
     </section>

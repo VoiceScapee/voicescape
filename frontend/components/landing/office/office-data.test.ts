@@ -48,6 +48,46 @@ describe("office name plates — text color by luminance", () => {
   });
 });
 
+describe("office unique looks — one silhouette + one prop per agent (Dec 6 2026)", () => {
+  it("every agent carries a look record: silhouette, desk prop, atlas key, scale", () => {
+    for (const agent of OFFICE_AGENTS) {
+      expect(["creature", "human", "dino"]).toContain(agent.silhouette);
+      expect(["mini-block", "stamp", "console", "megaphone", "magnifier", "clapperboard", "mic"]).toContain(agent.deskProp);
+      expect(typeof agent.spriteScale).toBe("number");
+      expect(agent.spriteScale).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("Danny alone is the creature, and Danny alone has a mini-blockpage", () => {
+    const danny = OFFICE_AGENTS.find((a) => a.id === "danny");
+    expect(danny?.silhouette).toBe("creature");
+    expect(danny?.deskProp).toBe("mini-block");
+    expect(danny?.blockpage).toBe("/danny");
+    expect(danny?.atlasKey).toBe("danny");
+    for (const other of OFFICE_AGENTS.filter((a) => a.id !== "danny")) {
+      expect(other.blockpage).toBeNull();
+    }
+  });
+
+  it("Bacon keeps the code-drawn dino — no LPC atlas — and the Founder is the only larger figure", () => {
+    const bacon = OFFICE_AGENTS.find((a) => a.id === "bacon");
+    expect(bacon?.silhouette).toBe("dino");
+    expect(bacon?.atlasKey).toBeNull();
+    expect(bacon?.deskProp).toBe("mic");
+    const founder = OFFICE_AGENTS.find((a) => a.id === "brandon");
+    expect(founder?.spriteScale).toBe(1.1);
+    for (const other of OFFICE_AGENTS.filter((a) => a.id !== "brandon")) {
+      expect(other.spriteScale).toBe(1);
+    }
+  });
+
+  it("every LPC agent has a distinct atlas key", () => {
+    const keys = OFFICE_AGENTS.map((a) => a.atlasKey).filter((k): k is string => k !== null);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys).toHaveLength(6);
+  });
+});
+
 describe("office founder label — 'Founder', not a real name (Dec 6 2026)", () => {
   it("the CEO Cabin character's plate reads 'Founder'", () => {
     const founder = OFFICE_AGENTS.find((a) => a.id === "brandon");
