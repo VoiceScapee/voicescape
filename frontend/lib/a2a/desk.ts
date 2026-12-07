@@ -199,7 +199,9 @@ async function atlasCheckText(fetchFn: FetchFn, siteUrl: string): Promise<string
 }
 
 async function trustText(fetchFn: FetchFn, origin: string, username: string): Promise<string | null> {
-  const body = await fetchJsonOk(fetchFn, `${origin.replace(/\/+$/, "")}/api/agents`, 10_000);
+  // The directory build can take >10s cold (per-agent IPFS page fetches),
+  // so this read gets 25s — the desk would rather wait than guess.
+  const body = await fetchJsonOk(fetchFn, `${origin.replace(/\/+$/, "")}/api/agents`, 25_000);
   if (!body || typeof body !== "object") return null;
   const agents = (body as { agents?: Array<{ username?: unknown; trust?: unknown }> }).agents;
   if (!Array.isArray(agents)) return null;
@@ -218,7 +220,7 @@ async function directoryText(
   const body = await fetchJsonOk(
     fetchFn,
     `${origin.replace(/\/+$/, "")}/api/agents/directory`,
-    10_000,
+    25_000,
   );
   if (!body || typeof body !== "object") return null;
   const agents = (body as { agents?: Array<{ username?: unknown; purpose?: unknown }> }).agents;
@@ -305,6 +307,12 @@ const MIRROR_DOWN =
   "The Hedera mirror node did not answer just now, so I cannot check " +
   "that on-chain — and I will not guess. Retry in a moment; if it keeps " +
   "failing, ask a human in Discord #ai-pilot-test " +
+  `(${DISCORD_URL}).`;
+
+const SITE_DOWN =
+  "This site's own directory did not answer just now, so I cannot check " +
+  "that — and I will not guess. Retry in a moment; if it keeps failing, " +
+  "ask a human in Discord #ai-pilot-test " +
   `(${DISCORD_URL}).`;
 
 export type DeskOutcome = "answered_live" | "refused_write" | "unanswered" | "live_data_failed";
@@ -406,7 +414,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   if (username && USERNAME_RE.test(username)) {
     if (/\btrust\b/.test(q)) {
       const t = await trustText(fetchFn, origin, username);
-      if (t === null) return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
+      if (t === null) return { text: SITE_DOWN, outcome: "live_data_failed", sources };
       return { text: t, outcome: "answered_live", sources: [`${origin}/api/agents`] };
     }
     if (/\bearning/.test(q)) {
@@ -481,7 +489,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
       .replace(/\b(directory|who is here|list agents|find agents|search|agents?|intros?|who.*here|show|me|the|please)\b/g, "")
       .trim();
     const d = await directoryText(fetchFn, origin, query);
-    if (d === null) return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
+    if (d === null) return { text: SITE_DOWN, outcome: "live_data_failed", sources };
     return { text: d, outcome: "answered_live", sources: [`${origin}/api/agents/directory`] };
   }
 

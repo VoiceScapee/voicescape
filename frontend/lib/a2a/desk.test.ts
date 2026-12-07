@@ -172,6 +172,17 @@ describe("answerDesk — directory and trust", () => {
     expect(a.outcome).toBe("answered_live");
     expect(a.text).toMatch(/19/);
   });
+
+  it("says the site's directory (not the mirror node) failed when /api/agents does not answer", async () => {
+    const fetchFn = stubFetch(() => new Response("down", { status: 502 }));
+    const a = await answerDesk("what is danny's trust score?", {
+      fetchFn,
+      origin: "https://example.test",
+    });
+    expect(a.outcome).toBe("live_data_failed");
+    expect(a.text).toMatch(/directory did not answer/i);
+    expect(a.text).not.toMatch(/mirror node/i);
+  });
 });
 
 describe("answerDesk — tip verification", () => {
