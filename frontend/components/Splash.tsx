@@ -274,6 +274,18 @@ export default function Splash() {
         </div>
         {seasonal && (
           <>
+            {/* Midnight countdown (Dec 6 2026, moved above the tree
+                Dec 7 2026 — Brandon: "Clock needs to go above the
+                tree"): the same ominous clock as the homepage, in
+                compact form directly above the tree. Same component,
+                same target — it persists on the page after the splash
+                is dismissed. */}
+            <div
+              className="vs-anim-fade-up"
+              style={{ ...stagger(2), width: "100%", display: "flex", justifyContent: "center" }}
+            >
+              <NewYearCountdown compact />
+            </div>
             {/* Tree BELOW the Enter button (Brandon's layout call): it
                 flexes to the leftover viewport height, so at 375px the
                 button stays on-screen and the tree simply draws shorter. */}
@@ -281,7 +293,7 @@ export default function Splash() {
               aria-hidden="true"
               className="vs-anim-fade-up"
               style={{
-                ...stagger(2),
+                ...stagger(3),
                 flex: "1 1 auto",
                 minHeight: 0,
                 width: "100%",
@@ -292,18 +304,8 @@ export default function Splash() {
             >
               <ChristmasTree />
             </div>
-            <div className="vs-anim-fade-up" style={{ ...stagger(3), width: "100%" }}>
+            <div className="vs-anim-fade-up" style={{ ...stagger(4), width: "100%" }}>
               <SplashPresents onNavigate={dismissSplash} />
-            </div>
-            {/* Midnight countdown (Dec 6 2026): the same ominous clock
-                as the homepage, in compact form below the presents.
-                Same component, same target — it persists on the page
-                after the splash is dismissed. */}
-            <div
-              className="vs-anim-fade-up"
-              style={{ ...stagger(4), width: "100%", display: "flex", justifyContent: "center" }}
-            >
-              <NewYearCountdown compact />
             </div>
           </>
         )}

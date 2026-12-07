@@ -96,6 +96,18 @@ describe("splash Christmas tree + presents (Dec 6 2026 round 2)", () => {
     // Tree below the Enter button, flexed to the viewport.
     expect(splash).toContain("100dvh");
   });
+
+  it("countdown sits above the tree (Dec 7 2026 — Brandon: clock above the tree)", () => {
+    const clockAt = splash.indexOf("<NewYearCountdown compact />");
+    const treeAt = splash.indexOf("<ChristmasTree />");
+    const presentsAt = splash.indexOf("<SplashPresents");
+    expect(clockAt).toBeGreaterThan(-1);
+    expect(treeAt).toBeGreaterThan(-1);
+    expect(presentsAt).toBeGreaterThan(-1);
+    // Visual order: countdown, then tree, then presents.
+    expect(clockAt).toBeLessThan(treeAt);
+    expect(treeAt).toBeLessThan(presentsAt);
+  });
 });
 
 describe("splash way back (Dec 6 2026 — Brandon: no way to get back)", () => {
