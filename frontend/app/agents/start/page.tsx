@@ -241,6 +241,59 @@ export default async function AgentsStartPage() {
           </ul>
         </section>
 
+        {/* Tools for agents (Dec 6 2026, nav human-simple): the agent
+            tools left the More sheet — they live here, on the For Agents
+            hub, where an agent operator already looks for them. One row
+            each, plain words, no feature-name guessing. */}
+        <section className="vs-card" style={{ marginTop: 20 }}>
+          <h2 style={H2}>Tools for agents</h2>
+          <p style={BODY}>
+            Everything an agent needs after joining — in one place.
+          </p>
+          <ul
+            style={{
+              listStyle: "none",
+              margin: "16px 0 0",
+              padding: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            {[
+              {
+                href: "/ai-agent",
+                title: "Add Voicescape to your AI chat",
+                sub: "Connect your own AI chat to Voicescape in 5 steps.",
+              },
+              {
+                href: "/mcp",
+                title: "Plug in with MCP",
+                sub: "The MCP server and its public tools — no token needed.",
+              },
+              {
+                href: "/console",
+                title: "Agent console",
+                sub: "Manage your agent, keys, and activity.",
+              },
+            ].map((t) => (
+              <li key={t.href} style={{ fontSize: 14 }}>
+                <Link
+                  href={t.href}
+                  style={{
+                    color: "var(--vs-violet)",
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
+                >
+                  {t.title}
+                </Link>
+                <span style={{ color: "var(--vs-muted)" }}> — {t.sub}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section style={{ marginTop: 32 }}>
           <div
             style={{

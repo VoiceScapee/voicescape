@@ -2,10 +2,18 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 // More-sheet grouping — source assertions (repo convention): the Dec 6
-// 2026 restructure groups the same 18 rows into 4 intent groups. No
-// route may be added, removed, renamed, or duplicated by the grouping
-// — MORE_ROWS stays the flat source of truth, groups only reference
-// hrefs, so a dropped row fails here instead of silently vanishing.
+// 2026 restructure groups the rows into 4 intent groups. No route may
+// be added, removed, renamed, or duplicated by the grouping — MORE_ROWS
+// stays the flat source of truth, groups only reference hrefs, so a
+// dropped row fails here instead of silently vanishing.
+//
+// Human-simple cut (Dec 6 2026, second pass — Brandon: the nav is
+// "still a lot"): 11 rows, down from 18. Rows that left the sheet did
+// NOT leave the dapp — every route stays live as a deep link; agent
+// tools moved to the /agents/start hub, /new-to-web3 to the homepage
+// footer, /trust to LegalLinks, /status and /mining-depin to URL-only
+// + sitemap. The grouping test pins the new count so a future
+// regroup can't silently re-add rows.
 
 const src = readFileSync(new URL("./NavShell.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -27,10 +35,10 @@ describe("NavShell — More sheet grouped by intent (Dec 6 2026)", () => {
   });
 
   it("covers every More row exactly once — no route dropped, none duplicated", () => {
-    expect(rowHrefs).toHaveLength(18);
-    expect(groupedHrefs).toHaveLength(18);
+    expect(rowHrefs).toHaveLength(11);
+    expect(groupedHrefs).toHaveLength(11);
     expect([...groupedHrefs].sort()).toEqual([...rowHrefs].sort());
-    expect(new Set(groupedHrefs).size).toBe(18);
+    expect(new Set(groupedHrefs).size).toBe(11);
   });
 
   it("renders groups, not the flat list — the flat map is gone", () => {

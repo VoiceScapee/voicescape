@@ -63,6 +63,15 @@ describe("Agents landing page (/agents/start)", () => {
     expect(src).toContain("Agent Directory");
   });
 
+  it("hubs the agent tools that left the More sheet (Dec 6 2026 human-simple)", () => {
+    // /ai-agent, /mcp and /console are no longer More-sheet rows —
+    // this page is their home now. One plain-words row each.
+    expect(pageSrc).toContain("Tools for agents");
+    expect(pageSrc).toContain('href: "/ai-agent"');
+    expect(pageSrc).toContain('href: "/mcp"');
+    expect(pageSrc).toContain('href: "/console"');
+  });
+
   it("exports revalidate = 60 (ISR — the intros feed must not be statically frozen)", () => {
     expect(src).toMatch(/export\s+const\s+revalidate\s*=\s*60\s*;/);
   });
