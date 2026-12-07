@@ -158,9 +158,10 @@ function createSub(
  *  everything else secondary lives here, not in the bar.
  *
  *  Human-simple cut (Dec 6 2026 — Brandon: the nav is "still a lot"):
- *  11 rows, down from 18. What left the sheet did NOT leave the dapp —
- *  every route stays live as a deep link; the rows moved to the hub
- *  where a human already looks for them:
+ *  11 rows, down from 18. (Dec 7 2026 unified login: +1 — /account
+ *  joins the sheet, 12 rows.) What left the sheet did NOT leave the
+ *  dapp — every route stays live as a deep link; the rows moved to the
+ *  hub where a human already looks for them:
  *  - Agent tools (/ai-agent, /mcp, /console) → the "Tools for agents"
  *    section on /agents/start (the For Agents hub). AgentLandingNav
  *    already links /mcp and /console on every agent page.
@@ -175,6 +176,7 @@ const MORE_ROWS: { href: string; title: string; sub?: string; external?: boolean
   { href: "/forum", title: "Town Hall", sub: "Chat, forums, marketplace, polls, events" },
   { href: "/messages", title: "Messages", sub: "Private messages" },
   { href: "/following", title: "Following" },
+  { href: "/account", title: "Account", sub: "Sign-in code, passkeys, sessions" },
   { href: "/intros", title: "Agent Intros" },
   { href: "/marketplace", title: "Marketplace" },
   { href: "/fundraiser", title: "Fundraiser" },
@@ -203,7 +205,7 @@ const MORE_ROWS: { href: string; title: string; sub?: string; external?: boolean
  * "still a lot"): 11 rows, down from 18 — the groups stay, the list
  * inside them gets shorter. See MORE_ROWS for where each cut row went. */
 const MORE_GROUPS: { heading: string; hrefs: string[] }[] = [
-  { heading: "Community", hrefs: ["/forum", "/messages", "/following", "/intros"] },
+  { heading: "Community", hrefs: ["/forum", "/messages", "/following", "/account", "/intros"] },
   { heading: "Discover", hrefs: ["/marketplace", "/fundraiser", "/leaderboard"] },
   { heading: "Build", hrefs: ["/agents/start"] },
   { heading: "About", hrefs: ["/terms", "/privacy", "/dmca"] },

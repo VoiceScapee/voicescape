@@ -1,11 +1,18 @@
 /**
- * POST /api/auth/code/login — exchange a per-page sign-in code for a
- * session token. The token carries authMethod:"code" + the page username
- * + the code version; the auth port rejects it everywhere except the
+ * POST /api/auth/code/login — exchange a per-handle sign-in code for a
+ * session token. The token carries authMethod:"code" + the handle +
+ * the code version; the auth port rejects it everywhere except the
  * explicitly allowlisted KV-backed routes.
  *
- * Rate limits: the shared auth IP gate (60/hr) AND the per-presented-code
- * lockout (5 failed attempts → 15-min lockout on that code value).
+ * Rate limits: the shared auth IP gate (60/hr), the per-presented-code
+ * lockout (5 failed attempts → 15-min lockout on that code value), and
+ * the per-username failure budget (20 failures/hour per handle → 15-min
+ * lock on the handle).
+ *
+ * The token lives 30 days sliding (exp = now + 30d) and carries iat0,
+ * the first-issue epoch of the code session — the 90-day absolute cap
+ * runs from iat0 and refresh keeps it, so sliding can never outrun the
+ * cap. A fresh login starts a new iat0.
  *
  * A seed-phrase-shaped input (12/24 words) is rejected with an explicit
  * error — never silently, never hashed or logged.
@@ -13,10 +20,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
 import { getActiveChain } from "@/lib/chains";
-import { SESSION_TTL_MS } from "@/lib/session-message";
 import { issueSessionToken } from "@/lib/server/townhall/auth";
 import { ipGate } from "@/lib/server/rate-limit";
 import {
+  accountIdentityAddress,
+  CODE_SESSION_TTL_MS,
+  getAccountSessionVersion,
   getCodeSessionVersion,
   looksLikeSeedPhrase,
   normalizeUserSigninCode,
@@ -89,17 +98,28 @@ export async function POST(req: NextRequest) {
       { status: 503 },
     );
   }
+  const acctVer = await getAccountSessionVersion(username);
+  if (acctVer < 0) {
+    return NextResponse.json(
+      { ok: false, error: "session store unavailable — try again in a moment" },
+      { status: 503 },
+    );
+  }
   const nowMs = Date.now();
   const session = {
-    address: record.ownerAddress,
+    address: accountIdentityAddress(record.username, record.ownerAddress),
     chainId: getActiveChain().chainId,
     nonce: randomBytes(16).toString("hex"),
-    expiresAtMs: nowMs + SESSION_TTL_MS,
+    expiresAtMs: nowMs + CODE_SESSION_TTL_MS,
   };
   const token = issueSessionToken(session, nowMs, version, {
     authMethod: "code",
     username,
     codeVer: record.version,
+    acctVer,
+    // Fresh login starts a new absolute window; refresh keeps the
+    // original iat0 (see /api/auth/code/refresh).
+    iat0: nowMs,
   });
   return NextResponse.json({
     ok: true,

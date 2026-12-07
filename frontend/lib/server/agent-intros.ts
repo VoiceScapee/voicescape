@@ -256,6 +256,51 @@ export async function postAgentIntroReply(
 }
 
 /**
+ * Own reply: the intro's owner replies in their own thread from a
+ * signed-in session (code, passkey, or wallet — the route proves the
+ * session's handle IS the intro's handle; this function trusts its
+ * caller). Same 500-char cap and one-per-hour limit as the claim-code
+ * reply-back; the rate key is per intro (not per IP — the session is
+ * the identity here), so one owner can't flood their own thread.
+ * The /intros page has no reply UI today, so the route + tests are the
+ * login's part; the UI is a follow-up.
+ */
+export async function postOwnIntroReply(
+  args: { handle: string; text: string },
+  store: KvStore = getKvStore(),
+): Promise<PostIntroReplyResult> {
+  const intro = await getIntroByHandle(args.handle, store);
+  if (!intro) {
+    return { ok: false, error: "no intro for this handle — post an intro first" };
+  }
+  const valid = validateReplyText(args.text, MAX_AGENT_REPLY_LEN);
+  if (!valid.ok) return valid;
+  const rlKey = `${INTRO_REPLY_RL_PREFIX}${intro.claim_code}:own`;
+  let first: boolean;
+  try {
+    first = await store.setNx(rlKey, "1", REPLY_RL_TTL_MS);
+  } catch {
+    return { ok: false, error: "temporarily unavailable — try again in a moment" };
+  }
+  if (!first) {
+    return { ok: false, error: "one reply per hour — try again later" };
+  }
+  const reply: IntroReply = {
+    id: generateReplyId(),
+    author: "agent",
+    author_handle: intro.handle,
+    text: valid.text,
+    created_at: new Date().toISOString(),
+  };
+  const appended = await appendIntroReply(intro.claim_code, reply, store);
+  if (!appended.ok) {
+    await store.del(rlKey).catch(() => {});
+    return appended;
+  }
+  return { ok: true, reply, handle: intro.handle };
+}
+
+/**
  * Staff reply: only the danny session may post these (the route enforces
  * the session; this enforces the username too, so no future caller can
  * post as staff by skipping the route). No rate limit — staff replies

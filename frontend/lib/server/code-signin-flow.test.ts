@@ -79,7 +79,7 @@ afterEach(() => {
 /** Mint a code session token for a username, the way the login route does. */
 async function loginAsCode(username: string, owner: string): Promise<string> {
   const store = getKvStore();
-  const { code } = await mintUserSigninCode(username, owner, store);
+  const { code } = await mintUserSigninCode(username, owner, {}, store);
   const res = await codeLogin(
     new NextRequest("http://localhost/api/auth/code/login", {
       method: "POST",
@@ -132,7 +132,7 @@ function codeToken(
 describe("POST /api/auth/code/login — the exchange", () => {
   it("exchanges a valid code for a code session token", async () => {
     const owner = "0x00000000000000000000000000000000000000c1";
-    const { code } = await mintUserSigninCode("flowlogin", owner, getKvStore());
+    const { code } = await mintUserSigninCode("flowlogin", owner, {}, getKvStore());
     const res = await codeLogin(
       new NextRequest("http://localhost/api/auth/code/login", {
         method: "POST",
@@ -172,7 +172,7 @@ describe("POST /api/auth/code/login — the exchange", () => {
 
   it("rejects a wrong code with a generic 401", async () => {
     const owner = "0x00000000000000000000000000000000000000c2";
-    await mintUserSigninCode("flowwrong", owner, getKvStore());
+    await mintUserSigninCode("flowwrong", owner, {}, getKvStore());
     const res = await codeLogin(
       new NextRequest("http://localhost/api/auth/code/login", {
         method: "POST",
@@ -210,7 +210,7 @@ describe("POST /api/auth/code/login — the exchange", () => {
 
   it("locks a presented code value after 5 failed attempts (429)", async () => {
     const owner = "0x00000000000000000000000000000000000000c3";
-    const { code } = await mintUserSigninCode("flowlock", owner, getKvStore());
+    const { code } = await mintUserSigninCode("flowlock", owner, {}, getKvStore());
     const wrong = generateUserSigninCode();
     expect(wrong).not.toBe(code);
     for (let i = 0; i < 5; i++) {
@@ -258,11 +258,11 @@ describe("rotation and revocation kill code tokens", () => {
   it("rotation kills tokens minted from the old code", async () => {
     const owner = "0x00000000000000000000000000000000000000c4";
     const store = getKvStore();
-    const first = await mintUserSigninCode("flowrotate", owner, store);
+    const first = await mintUserSigninCode("flowrotate", owner, {}, store);
     const token1 = codeToken("flowrotate", owner, first.record.version, 0);
     expect((await verifySessionToken(token1, NOW, store, { allowCode: true })).ok).toBe(true);
 
-    const second = await mintUserSigninCode("flowrotate", owner, store);
+    const second = await mintUserSigninCode("flowrotate", owner, {}, store);
     expect(second.rotated).toBe(true);
     expect(second.record.version).toBe(2);
     const dead = await verifySessionToken(token1, NOW, store, { allowCode: true });
@@ -276,7 +276,7 @@ describe("rotation and revocation kill code tokens", () => {
   it("revocation kills all tokens minted from the code", async () => {
     const owner = "0x00000000000000000000000000000000000000c5";
     const store = getKvStore();
-    await mintUserSigninCode("flowrevoke", owner, store);
+    await mintUserSigninCode("flowrevoke", owner, {}, store);
     const token = codeToken("flowrevoke", owner, 1, 0);
     expect((await verifySessionToken(token, NOW, store, { allowCode: true })).ok).toBe(true);
     expect(await revokeUserSigninCode("flowrevoke", store)).toBe(true);
@@ -471,7 +471,7 @@ describe("code + wallet sessions coexist (different tokens, different counters)"
   it("killing one never kills the other", async () => {
     const owner = "0x00000000000000000000000000000000000000ca";
     const store = getKvStore();
-    await mintUserSigninCode("flowboth", owner, store);
+    await mintUserSigninCode("flowboth", owner, {}, store);
     const w = walletToken(owner);
     const c = codeToken("flowboth", owner, 1, await getCodeSessionVersion("flowboth", store));
     const port = testAuthPort({

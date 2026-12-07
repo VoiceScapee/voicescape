@@ -42,7 +42,7 @@ export const runtime = "nodejs";
  * enforce the per-code daily write cap.
  */
 async function authedWallet(req: NextRequest): Promise<
-  | { wallet: string; authMethod?: "wallet" | "code"; username?: string }
+  | { wallet: string; authMethod?: "wallet" | "code" | "passkey"; username?: string }
   | NextResponse
 > {
   const verified = await defaultAuthPort().verifySession(sessionCredentialFrom(req), {

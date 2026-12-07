@@ -367,8 +367,12 @@ export interface StoredSession {
    * "code" = a per-page sign-in code — the session acts as the page's
    * identity, never as a wallet. Code sessions live under their own
    * localStorage key (vs-code-session-v1), never vs-session-v1.
+   * "passkey" = a WebAuthn passkey — same daily scope as a code session,
+   * origin-bound and unphishable. Passkey sessions live under their own
+   * key (vs-passkey-session-v1). Neither code nor passkey sessions can
+   * move money or sign page content — those still need the wallet.
    */
-  authMethod?: "wallet" | "code";
+  authMethod?: "wallet" | "code" | "passkey";
 }
 
 /**
@@ -383,7 +387,7 @@ export function createSession(args: {
   adapterId: string;
   expiresAtMs: number;
   username?: string;
-  authMethod?: "wallet" | "code";
+  authMethod?: "wallet" | "code" | "passkey";
 }): StoredSession {
   if (!args.token || typeof args.token !== "string") {
     throw new Error("Cannot create a session without a token.");
@@ -398,7 +402,9 @@ export function createSession(args: {
     adapterId: args.adapterId,
     expiresAtMs: args.expiresAtMs,
     ...(args.username ? { username: args.username.toLowerCase() } : {}),
-    ...(args.authMethod === "code" ? { authMethod: "code" as const } : {}),
+    ...(args.authMethod === "code" || args.authMethod === "passkey"
+      ? { authMethod: args.authMethod }
+      : {}),
   };
 }
 

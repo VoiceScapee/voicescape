@@ -46,6 +46,8 @@ import { recordConversionEvent } from "./metrics";
 // The Hedera login message is signed with the same primitive the
 // gas-free signed page updates use — no cycle: signed-page-updates
 // never imports this module.
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import DisplayOnceCodes from "@/components/DisplayOnceCodes";
 import { bytesToHex, decodeSignatureMap, SIGN_MESSAGE_TIMEOUT_MS } from "./signed-page-updates";
 import {
   SESSION_HEADER,
@@ -77,6 +79,102 @@ const STORAGE_KEY = SESSION_STORAGE_KEY;
  * vs-session-v1, and never a wallet token under this key.
  */
 export const CODE_SESSION_STORAGE_KEY = "vs-code-session-v1";
+/**
+ * localStorage key for the persisted passkey session. A SEPARATE key
+ * from the wallet and code sessions on purpose: the three credentials
+ * are independent (different tokens, different revocation counters),
+ * and signing out of one must never sign out of another. Never write a
+ * passkey token under vs-session-v1 or vs-code-session-v1.
+ */
+export const PASSKEY_SESSION_STORAGE_KEY = "vs-passkey-session-v1";
+
+/** How soon before expiry a code/passkey token is refreshed (7 days). */
+const REFRESH_WITHIN_MS = 7 * 24 * 3600 * 1000;
+
+/** One passkey credential on the account, as the list endpoint returns it. */
+export interface PasskeyCredential {
+  credentialId: string;
+  label: string | null;
+  createdAt: number | null;
+  lastUsedAt: number | null;
+  transports?: string[];
+  deviceType?: string;
+}
+
+/** Account metadata, as GET /api/auth/code/account returns it. */
+export interface AccountInfo {
+  username: string;
+  kind: "handle" | "page";
+  ownerAddress: string | null;
+  hasCode: boolean;
+  codeVersion: number | null;
+  passkeyCount: number;
+  recoveryCodesRemaining: number;
+  createdAt: number | null;
+  lastRecoveryUse: number | null;
+  walletBoundAt: number | null;
+  audit: { ts: number; action: string; detail?: string }[];
+}
+
+/** Result of signing up with a code: the display-once secrets + session. */
+export interface SignupResult {
+  code: string;
+  recoveryCodes: string[];
+  session: StoredSession;
+}
+
+/** Result of a recovery-code use: the NEW display-once secrets (no token). */
+export interface RecoverResult {
+  code: string;
+  recoveryCodes: string[];
+}
+
+/**
+ * Validate a handle (3–32 chars, lowercase letters/numbers/_/-).
+ * Throws a plain-words error when it doesn't fit.
+ */
+function validateHandle(usernameInput: string): string {
+  const username = usernameInput.trim().toLowerCase();
+  if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
+    throw new Error("Enter a page name (3–32 letters, numbers, _ or -).");
+  }
+  return username;
+}
+
+/**
+ * Reject seed-phrase-shaped input (12/24 words) with an explicit error.
+ * A recovery phrase is never a sign-in code and must never be sent.
+ */
+function assertNotSeedPhrase(codeInput: string): void {
+  const words = codeInput.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 12 || words.length === 24) {
+    throw new Error(
+      "That looks like a wallet recovery phrase (12 or 24 words). Never enter your recovery phrase here — your sign-in code is 16 letters and numbers in 4 groups.",
+    );
+  }
+}
+
+/**
+ * Normalize a typed code/recovery code to its 16-char canonical form.
+ * Throws a plain-words error when it isn't 16 letters/numbers.
+ */
+function normalizeSigninCode(codeInput: string): string {
+  assertNotSeedPhrase(codeInput);
+  const code = codeInput.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length !== 16) {
+    throw new Error("Enter your 16-character sign-in code (4 groups of 4).");
+  }
+  return code;
+}
+
+async function readJson(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    const json = (await res.json()) as unknown;
+    return json && typeof json === "object" ? (json as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
 
 export type SessionStatus =
   | "loading" // restoring from storage
@@ -119,6 +217,63 @@ export interface SessionContextValue {
   signIn: (adapterId?: WalletAdapterId) => Promise<StoredSession>;
   /** Sign in with a per-page sign-in code — no wallet, no gas. */
   signInWithCode: (username: string, code: string) => Promise<StoredSession>;
+  /** The passkey session, when signed in with a passkey (null otherwise). */
+  passkeySession: StoredSession | null;
+  /** The account username of the passkey session, or null. */
+  passkeyUsername: string | null;
+  /** Sign in with a passkey (face/fingerprint) — no wallet, no gas, nothing to type. */
+  signInWithPasskey: (username: string) => Promise<StoredSession>;
+  /**
+   * Create an account with a handle — no wallet, no gas. Returns the
+   * display-once code + recovery codes (show them once, never store or
+   * log them) and signs the user in with the code session.
+   */
+  signUpWithCode: (username: string) => Promise<SignupResult>;
+  /**
+   * Use a recovery code to get a fresh sign-in code + fresh recovery
+   * set. Returns NO token — the user signs in with the new code. The
+   * old code dies everywhere when this runs.
+   */
+  recoverWithCode: (username: string, recoveryCode: string) => Promise<RecoverResult>;
+  /**
+   * Add a passkey to this device (face/fingerprint, one tap). Needs a
+   * code or wallet session — a passkey-only session cannot enroll.
+   */
+  enrollPasskey: (label?: string) => Promise<{ credentialId: string; label: string | null; passkeyCount: number }>;
+  /** List this account's passkeys (needs a code or wallet session). */
+  listPasskeys: () => Promise<PasskeyCredential[]>;
+  /**
+   * Remove a passkey. Needs a code or wallet session — a passkey-only
+   * session gets a plain-words error, not a silent failure.
+   */
+  removePasskey: (credentialId: string) => Promise<number>;
+  /** Sign out of the passkey session only (the code/wallet sessions are untouched). */
+  signOutPasskey: () => Promise<void>;
+  /**
+   * Sign out everywhere: kills every token for the account on all
+   * devices. The sign-in code itself stays valid. Local code + passkey
+   * sessions are cleared; the wallet session is the wallet's own
+   * credential and is left alone (sign out of the wallet separately).
+   */
+  signOutEverywhere: () => Promise<void>;
+  /**
+   * Link the connected wallet to the code/passkey account, for revenue
+   * and contracts. Signs in with the wallet first when no wallet
+   * session exists. The code session never gains money scope — the
+   * wallet signs each money action itself.
+   *
+   * `signInAgain` is true when the bind changes the account's identity
+   * address: tokens minted before the bind stop verifying, so the local
+   * account session is cleared and the user signs in again with the
+   * code, once.
+   */
+  attachWallet: () => Promise<{ username: string; ownerAddress: string; kind: string; signInAgain: boolean }>;
+  /**
+   * Best-effort background refresh of the code/passkey token when it
+   * expires within 7 days. Silent on failure — the stored token stays
+   * until it expires. Returns true when a fresh token was stored.
+   */
+  refreshSession: () => Promise<boolean>;
   /** Sign out of the code session only (the wallet session is untouched). */
   signOutCode: () => Promise<void>;
   /**
@@ -208,6 +363,25 @@ function writeStoredCode(s: StoredSession | null) {
   }
 }
 
+/** Read the persisted passkey session. Only a session minted as a passkey session counts. */
+function readStoredPasskey(): StoredSession | null {
+  try {
+    const { session } = restoreSession(window.localStorage.getItem(PASSKEY_SESSION_STORAGE_KEY));
+    return session?.authMethod === "passkey" ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredPasskey(s: StoredSession | null) {
+  try {
+    if (s) window.localStorage.setItem(PASSKEY_SESSION_STORAGE_KEY, serializeSession(s));
+    else window.localStorage.removeItem(PASSKEY_SESSION_STORAGE_KEY);
+  } catch {
+    /* storage unavailable — session just won't persist */
+  }
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const wallet = useWallet();
   const chain = getActiveChain();
@@ -258,6 +432,62 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     codeSessionRef.current = s;
     setCodeSession(s);
   }, []);
+  /** The passkey session, parallel to both above — its own state, own key. */
+  const [passkeySession, setPasskeySession] = useState<StoredSession | null>(null);
+  const passkeySessionRef = useRef<StoredSession | null>(null);
+  const setPasskeySessionBoth = useCallback((s: StoredSession | null) => {
+    passkeySessionRef.current = s;
+    setPasskeySession(s);
+  }, []);
+  /** In-flight refresh guard: one refresh at a time, best-effort. */
+  const refreshingRef = useRef(false);
+
+  /**
+   * Best-effort background refresh of the code/passkey token when it
+   * expires within 7 days. A failed refresh is silent — the stored
+   * token stays until it expires. Returns true when a fresh token was
+   * stored. Code sessions live 30d sliding / 90d absolute, passkeys 90d
+   * sliding; past the absolute cap the server answers 401/403 and the
+   * user signs in with their code again.
+   */
+  const refreshSession = useCallback(async (): Promise<boolean> => {
+    if (refreshingRef.current) return false;
+    const targets = [codeSessionRef.current, passkeySessionRef.current].filter(
+      (s): s is StoredSession => !!s && s.expiresAtMs - Date.now() <= REFRESH_WITHIN_MS,
+    );
+    if (targets.length === 0) return false;
+    refreshingRef.current = true;
+    try {
+      let refreshed = false;
+      for (const s of targets) {
+        try {
+          const res = await fetch("/api/auth/code/refresh", {
+            method: "POST",
+            headers: { [SESSION_HEADER]: s.token },
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.ok || typeof json.token !== "string") continue;
+          const sess = json.session as { expiresAtMs?: number } | undefined;
+          if (typeof sess?.expiresAtMs !== "number" || sess.expiresAtMs <= Date.now()) continue;
+          const updated: StoredSession = { ...s, token: json.token, expiresAtMs: sess.expiresAtMs };
+          if (s.authMethod === "passkey") {
+            setPasskeySessionBoth(updated);
+            writeStoredPasskey(updated);
+          } else {
+            setCodeSessionBoth(updated);
+            writeStoredCode(updated);
+          }
+          refreshed = true;
+        } catch {
+          // Silent per session: a failed refresh leaves that stored
+          // token in place until it expires.
+        }
+      }
+      return refreshed;
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [setCodeSessionBoth, setPasskeySessionBoth]);
 
   const account = wallet.account;
   const adapterId = (wallet.adapterName ?? null) as WalletAdapterId | null;
@@ -289,8 +519,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (storedCode) writeStoredCode(null); // stale: wrong chain or expired
       setCodeSessionBoth(null);
     }
-    setStatus(walletOk || codeOk ? "authenticated" : account ? "connected" : "anonymous");
+    const storedPasskey = readStoredPasskey();
+    const passkeyOk = !!storedPasskey && storedPasskey.chainId === chain.chainId;
+    if (passkeyOk) {
+      setPasskeySessionBoth(storedPasskey);
+    } else {
+      if (storedPasskey) writeStoredPasskey(null); // stale: wrong chain or expired
+      setPasskeySessionBoth(null);
+    }
+    setStatus(walletOk || codeOk || passkeyOk ? "authenticated" : account ? "connected" : "anonymous");
     restoredRef.current = true;
+    // Best-effort refresh: a code/passkey token expiring within 7 days
+    // is renewed quietly in the background. Silent on failure.
+    void refreshSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -309,6 +550,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setCodeSessionBoth(storedCode);
       setStatus("authenticated");
     }
+    const storedPasskey = readStoredPasskey();
+    if (storedPasskey && storedPasskey.chainId === chain.chainId && !passkeySessionRef.current) {
+      setPasskeySessionBoth(storedPasskey);
+      setStatus("authenticated");
+    }
+    void refreshSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
@@ -329,11 +576,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (status === "loading" || status === "signing") return;
     const stored = sessionRef.current;
     const codeOk = codeSessionRef.current?.chainId === chain.chainId;
+    const passkeyOk = passkeySessionRef.current?.chainId === chain.chainId;
     if (stored && stored.chainId !== chain.chainId) {
       // Stale: wrong chain — same clear as the mount restore.
       writeStored(null);
       setSessionBoth(null);
-      setStatus(codeOk ? "authenticated" : account ? "connected" : "anonymous");
+      setStatus(codeOk || passkeyOk ? "authenticated" : account ? "connected" : "anonymous");
       return;
     }
     // Stored session for this chain: authenticated, whatever the wallet
@@ -345,9 +593,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     // wallet can report its alias EVM address instead of 0.0.x — so an
     // address-equality check here would reintroduce the loop.)
     // A code session is a separate credential and is never wiped by a
-    // wallet change — either credential alone authenticates.
+    // wallet change — either credential alone authenticates. The same
+    // holds for a passkey session.
     setStatus(
-      stored || codeOk ? "authenticated" : account ? "connected" : "anonymous",
+      stored || codeOk || passkeyOk ? "authenticated" : account ? "connected" : "anonymous",
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, status, chain.chainId]);
@@ -711,20 +960,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    */
   const signInWithCode = useCallback(
     async (usernameInput: string, codeInput: string): Promise<StoredSession> => {
-      const username = usernameInput.trim().toLowerCase();
-      if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
-        throw new Error("Enter your page name (3–32 letters, numbers, _ or -).");
-      }
-      const words = codeInput.trim().split(/\s+/).filter(Boolean);
-      if (words.length === 12 || words.length === 24) {
-        throw new Error(
-          "That looks like a wallet recovery phrase (12 or 24 words). Never enter your recovery phrase here — your sign-in code is 16 letters and numbers in 4 groups.",
-        );
-      }
-      const code = codeInput.toUpperCase().replace(/[^A-Z0-9]/g, "");
-      if (code.length !== 16) {
-        throw new Error("Enter your 16-character sign-in code (4 groups of 4).");
-      }
+      const username = validateHandle(usernameInput);
+      const code = normalizeSigninCode(codeInput);
       setError(null);
       let res: Response;
       try {
@@ -808,6 +1045,476 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [setCodeSessionBoth]);
 
   /**
+   * Create an account with a handle — no wallet, no gas, no fee, ever.
+   * The server mints the code + 8 recovery codes and returns them ONCE
+   * in the signup response. The caller shows them on the display-once
+   * screen and never stores or logs them; only the session token is
+   * persisted (under the code key). 409 = handle taken (the server's
+   * message tells the user to claim it with their wallet when a page
+   * already exists under that name).
+   */
+  const signUpWithCode = useCallback(
+    async (usernameInput: string): Promise<SignupResult> => {
+      const username = validateHandle(usernameInput);
+      setError(null);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/code/signup", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username }),
+        });
+      } catch {
+        throw new Error("Sign-up could not be reached — check your connection and try again.");
+      }
+      const json = await readJson(res);
+      if (!res.ok || !json?.ok || typeof json.token !== "string" || typeof json.code !== "string") {
+        const msg = typeof json?.error === "string" ? json.error : "Could not create that account.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      const sess = json.session as { address?: string; username?: string; expiresAtMs?: number } | undefined;
+      const created = createSession({
+        token: json.token,
+        address: (sess?.address ?? "").toLowerCase(),
+        chainId: chain.chainId,
+        adapterId: "code",
+        expiresAtMs: sess?.expiresAtMs ?? 0,
+        username,
+        authMethod: "code",
+      });
+      setCodeSessionBoth(created);
+      writeStoredCode(created);
+      setStatus("authenticated");
+      return {
+        code: json.code,
+        recoveryCodes: Array.isArray(json.recoveryCodes) ? (json.recoveryCodes as string[]) : [],
+        session: created,
+      };
+    },
+    [chain.chainId, setCodeSessionBoth],
+  );
+
+  /**
+   * Use a recovery code to get a fresh sign-in code + fresh recovery
+   * set. The server returns NO token — the user signs in with the new
+   * code. Using a recovery code kills the old code everywhere, so a
+   * local code session for that handle is cleared too (it is dead
+   * server-side). The caller shows the new secrets once, never stores
+   * or logs them.
+   */
+  const recoverWithCode = useCallback(
+    async (usernameInput: string, recoveryCodeInput: string): Promise<RecoverResult> => {
+      const username = validateHandle(usernameInput);
+      const recoveryCode = normalizeSigninCode(recoveryCodeInput);
+      setError(null);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/code/recover", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username, recoveryCode }),
+        });
+      } catch {
+        throw new Error("Recovery could not be reached — check your connection and try again.");
+      }
+      const json = await readJson(res);
+      if (!res.ok || !json?.ok || typeof json.code !== "string") {
+        const msg = typeof json?.error === "string" ? json.error : "That recovery code didn't work.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      if (codeSessionRef.current?.username === username) {
+        setCodeSessionBoth(null);
+        writeStoredCode(null);
+        if (!sessionRef.current && !passkeySessionRef.current) setStatus("anonymous");
+      }
+      return {
+        code: json.code,
+        recoveryCodes: Array.isArray(json.recoveryCodes) ? (json.recoveryCodes as string[]) : [],
+      };
+    },
+    [setCodeSessionBoth],
+  );
+
+  /**
+   * Sign in with a passkey — face/fingerprint, nothing to type, no
+   * wallet, no gas. Options from the server → the device signs the
+   * challenge (WebAuthn, origin-bound to voicescape.app) → verify.
+   * The token lives under its own localStorage key
+   * (vs-passkey-session-v1). A cancelled prompt surfaces as a plain
+   * "try again" message, never a crash.
+   */
+  const signInWithPasskey = useCallback(
+    async (usernameInput: string): Promise<StoredSession> => {
+      const username = validateHandle(usernameInput);
+      setError(null);
+      let optionsRes: Response;
+      try {
+        optionsRes = await fetch("/api/auth/passkeys/authenticate/options", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username }),
+        });
+      } catch {
+        throw new Error("Passkey sign-in could not be reached — check your connection and try again.");
+      }
+      const optionsJson = await readJson(optionsRes);
+      if (!optionsRes.ok || !optionsJson?.ok || !optionsJson.options) {
+        const msg =
+          typeof optionsJson?.error === "string"
+            ? optionsJson.error
+            : "No passkey is set up for that name — sign in with your code and add one first.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      let assertion: unknown;
+      try {
+        assertion = await startAuthentication({
+          optionsJSON: optionsJson.options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
+        });
+      } catch (e) {
+        const name = e instanceof Error ? e.name : "";
+        const msg =
+          name === "NotAllowedError"
+            ? "No passkey was used — try again, or sign in with your code instead."
+            : "Passkey sign-in didn't complete — try again, or sign in with your code instead.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      let verifyRes: Response;
+      try {
+        verifyRes = await fetch("/api/auth/passkeys/authenticate/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username, assertionResponse: assertion }),
+        });
+      } catch {
+        throw new Error("Passkey sign-in could not be reached — check your connection and try again.");
+      }
+      const json = await readJson(verifyRes);
+      if (!verifyRes.ok || !json?.ok || typeof json.token !== "string") {
+        const msg = typeof json?.error === "string" ? json.error : "Passkey sign-in failed.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      const sess = json.session as { address?: string; username?: string; expiresAtMs?: number } | undefined;
+      const created = createSession({
+        token: json.token,
+        address: (sess?.address ?? "").toLowerCase(),
+        chainId: chain.chainId,
+        adapterId: "passkey",
+        expiresAtMs: sess?.expiresAtMs ?? 0,
+        username,
+        authMethod: "passkey",
+      });
+      setPasskeySessionBoth(created);
+      writeStoredPasskey(created);
+      setStatus("authenticated");
+      return created;
+    },
+    [chain.chainId, setPasskeySessionBoth],
+  );
+
+  /**
+   * The token that may manage passkeys: a code session first, else the
+   * wallet session. A passkey-only session cannot enroll, list, or
+   * remove passkeys — the server requires a different credential as
+   * the proof, so this throws a plain-words error instead of letting
+   * the call 403.
+   */
+  const passkeyManagerToken = useCallback((): string => {
+    const t = codeSessionRef.current?.token ?? sessionRef.current?.token;
+    if (!t) {
+      throw new Error(
+        "You're signed in with a passkey only — sign in with your sign-in code or your wallet first to manage passkeys.",
+      );
+    }
+    return t;
+  }, []);
+
+  /**
+   * Add a passkey to this device: register options → the device creates
+   * the key pair (private key never leaves the authenticator) → verify.
+   * The server stores only the public key.
+   */
+  const enrollPasskey = useCallback(
+    async (label?: string): Promise<{ credentialId: string; label: string | null; passkeyCount: number }> => {
+      const token = passkeyManagerToken();
+      setError(null);
+      let optionsRes: Response;
+      try {
+        optionsRes = await fetch("/api/auth/passkeys/register/options", {
+          method: "POST",
+          headers: { [SESSION_HEADER]: token },
+        });
+      } catch {
+        throw new Error("Could not reach the server — check your connection and try again.");
+      }
+      const optionsJson = await readJson(optionsRes);
+      if (!optionsRes.ok || !optionsJson?.ok || !optionsJson.options) {
+        const msg = typeof optionsJson?.error === "string" ? optionsJson.error : "Could not start passkey setup.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      let attestation: unknown;
+      try {
+        attestation = await startRegistration({
+          optionsJSON: optionsJson.options as Parameters<typeof startRegistration>[0]["optionsJSON"],
+        });
+      } catch (e) {
+        const name = e instanceof Error ? e.name : "";
+        const msg =
+          name === "NotAllowedError"
+            ? "No passkey was created — try again when you're ready."
+            : "Passkey setup didn't complete — try again.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      let verifyRes: Response;
+      try {
+        verifyRes = await fetch("/api/auth/passkeys/register/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", [SESSION_HEADER]: token },
+          body: JSON.stringify({ attestationResponse: attestation, ...(label ? { label } : {}) }),
+        });
+      } catch {
+        throw new Error("Could not reach the server — check your connection and try again.");
+      }
+      const json = await readJson(verifyRes);
+      if (!verifyRes.ok || !json?.ok || typeof json.credentialId !== "string") {
+        const msg = typeof json?.error === "string" ? json.error : "Could not save that passkey.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      return {
+        credentialId: json.credentialId,
+        label: typeof json.label === "string" ? json.label : null,
+        passkeyCount: typeof json.passkeyCount === "number" ? json.passkeyCount : 0,
+      };
+    },
+    [passkeyManagerToken],
+  );
+
+  /** List this account's passkeys (code or wallet session only).
+   * The server returns the list under `passkeys` (the contract doc
+   * said `credentials` — accept either so a rename on either side
+   * doesn't break the list). */
+  const listPasskeys = useCallback(async (): Promise<PasskeyCredential[]> => {
+    const token = passkeyManagerToken();
+    const username =
+      codeSessionRef.current?.username ?? passkeySessionRef.current?.username ?? sessionRef.current?.username ?? "";
+    let res: Response;
+    try {
+      res = await fetch(`/api/auth/passkeys/list?username=${encodeURIComponent(username)}`, {
+        headers: { [SESSION_HEADER]: token },
+      });
+    } catch {
+      throw new Error("Could not load your passkeys — check your connection and try again.");
+    }
+    const json = await readJson(res);
+    const list = (json as { passkeys?: unknown; credentials?: unknown } | null)?.passkeys ??
+      (json as { credentials?: unknown } | null)?.credentials;
+    if (!res.ok || !json?.ok || !Array.isArray(list)) {
+      throw new Error(typeof json?.error === "string" ? json.error : "Could not load your passkeys.");
+    }
+    return (list as PasskeyCredential[]).map((c) => ({
+      credentialId: String(c.credentialId ?? ""),
+      label: typeof c.label === "string" ? c.label : null,
+      createdAt: typeof c.createdAt === "number" ? c.createdAt : null,
+      lastUsedAt: typeof c.lastUsedAt === "number" ? c.lastUsedAt : null,
+      transports: Array.isArray(c.transports) ? (c.transports as string[]) : undefined,
+      deviceType: typeof c.deviceType === "string" ? c.deviceType : undefined,
+    }));
+  }, [passkeyManagerToken]);
+
+  /**
+   * Remove a passkey (code or wallet session only — see passkeyManagerToken).
+   * The server returns no count, so the fresh count is read back with a
+   * list call; -1 when that read fails (the removal itself succeeded).
+   */
+  const removePasskey = useCallback(
+    async (credentialId: string): Promise<number> => {
+      const token = passkeyManagerToken();
+      setError(null);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/passkeys/remove", {
+          method: "POST",
+          headers: { "content-type": "application/json", [SESSION_HEADER]: token },
+          body: JSON.stringify({ credentialId }),
+        });
+      } catch {
+        throw new Error("Could not reach the server — check your connection and try again.");
+      }
+      const json = await readJson(res);
+      if (!res.ok || !json?.ok) {
+        const msg =
+          res.status === 403
+            ? "You're signed in with a passkey only — sign in with your sign-in code or your wallet first to remove a passkey."
+            : typeof json?.error === "string"
+              ? json.error
+              : "Could not remove that passkey.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      try {
+        const remaining = await listPasskeys();
+        return remaining.length;
+      } catch {
+        return -1;
+      }
+    },
+    [passkeyManagerToken, listPasskeys],
+  );
+
+  /**
+   * Sign out of the passkey session only: POST /api/auth/passkeys/logout
+   * kills the token server-side, then clears local passkey state. The
+   * code and wallet sessions are untouched. On network failure the
+   * passkey session is kept (same pattern as signOutCode) and the
+   * failure surfaces via `error`.
+   */
+  const signOutPasskey = useCallback(async () => {
+    const t = passkeySessionRef.current?.token;
+    if (!t) {
+      setPasskeySessionBoth(null);
+      writeStoredPasskey(null);
+      setError(null);
+      if (!sessionRef.current && !codeSessionRef.current) setStatus("anonymous");
+      return;
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
+      let res: Response;
+      try {
+        res = await fetch("/api/auth/passkeys/logout", {
+          method: "POST",
+          headers: { [SESSION_HEADER]: t },
+          signal: ctrl.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok && res.status !== 401) {
+        throw new Error(`sign-out failed (HTTP ${res.status})`);
+      }
+      setPasskeySessionBoth(null);
+      writeStoredPasskey(null);
+      setError(null);
+      if (!sessionRef.current && !codeSessionRef.current) setStatus("anonymous");
+    } catch {
+      setError(
+        "Couldn't sign out of the passkey session — it's still active. Check your connection and try again.",
+      );
+    }
+  }, [setPasskeySessionBoth]);
+
+  /**
+   * Sign out everywhere: one call bumps the account's session
+   * generation, so every token dies on all devices. The sign-in code
+   * itself stays valid. Local code + passkey sessions are cleared; the
+   * wallet session is the wallet's own credential and is left alone.
+   */
+  const signOutEverywhere = useCallback(async () => {
+    const s = sessionRef.current ?? passkeySessionRef.current ?? codeSessionRef.current;
+    const username =
+      codeSessionRef.current?.username ?? passkeySessionRef.current?.username ?? sessionRef.current?.username;
+    if (!s || !username) {
+      throw new Error("Sign in first — there's no account session to sign out everywhere.");
+    }
+    setError(null);
+    let res: Response;
+    try {
+      res = await fetch("/api/auth/code/signout-everywhere", {
+        method: "POST",
+        headers: { "content-type": "application/json", [SESSION_HEADER]: s.token },
+        body: JSON.stringify({ username }),
+      });
+    } catch {
+      throw new Error("Could not reach the server — check your connection and try again.");
+    }
+    const json = await readJson(res);
+    if (!res.ok || !json?.ok) {
+      const msg = typeof json?.error === "string" ? json.error : "Could not sign out everywhere.";
+      setError(msg);
+      throw new Error(msg);
+    }
+    setCodeSessionBoth(null);
+    writeStoredCode(null);
+    setPasskeySessionBoth(null);
+    writeStoredPasskey(null);
+    setStatus(sessionRef.current ? "authenticated" : "anonymous");
+  }, [setCodeSessionBoth, setPasskeySessionBoth]);
+
+  /**
+   * Link the connected wallet to the code/passkey account, for revenue
+   * and contracts. When no wallet session exists yet, the normal wallet
+   * sign-in runs first (free message signature, no gas). The server
+   * binds the wallet as the account's recovery root and revenue wallet.
+   * The code session never gains money scope — each money action still
+   * asks the wallet to sign itself.
+   */
+  const attachWallet = useCallback(async (): Promise<{ username: string; ownerAddress: string; kind: string; signInAgain: boolean }> => {
+    const accountToken = codeSessionRef.current?.token ?? passkeySessionRef.current?.token;
+    if (!accountToken) {
+      throw new Error("Sign in with your code or passkey first — attaching a wallet links it to that account.");
+    }
+    let walletToken = sessionRef.current?.token;
+    if (!walletToken) {
+      try {
+        const walletSession = await signIn();
+        walletToken = walletSession.token;
+      } catch (e) {
+        // No wallet connected yet is the common case from a code
+        // session — say where to connect instead of a bare error.
+        if (e instanceof Error && e.message === "Connect a wallet first.") {
+          throw new Error("Connect your wallet first — then tap “Link a wallet” again.");
+        }
+        throw e;
+      }
+    }
+    setError(null);
+    let res: Response;
+    try {
+      res = await fetch("/api/auth/code/attach-wallet", {
+        method: "POST",
+        headers: { "content-type": "application/json", [SESSION_HEADER]: accountToken },
+        body: JSON.stringify({ walletToken }),
+      });
+    } catch {
+      throw new Error("Could not reach the server — check your connection and try again.");
+    }
+    const json = await readJson(res);
+    if (!res.ok || !json?.ok || typeof json.username !== "string") {
+      const msg = typeof json?.error === "string" ? json.error : "Could not link that wallet.";
+      setError(msg);
+      throw new Error(msg);
+    }
+    const signInAgain = json.signInAgain === true;
+    if (signInAgain) {
+      // Tokens minted before the bind stop verifying (the identity
+      // address changed) — clear the local account session so the UI
+      // stops presenting a dead token. The wallet session stays.
+      if (accountToken === passkeySessionRef.current?.token) {
+        setPasskeySessionBoth(null);
+        writeStoredPasskey(null);
+      } else {
+        setCodeSessionBoth(null);
+        writeStoredCode(null);
+      }
+      setStatus(sessionRef.current ? "authenticated" : "anonymous");
+    }
+    return {
+      username: json.username,
+      ownerAddress: typeof json.ownerAddress === "string" ? json.ownerAddress : "",
+      kind: typeof json.kind === "string" ? json.kind : "handle",
+      signInAgain,
+    };
+  }, [signIn, setCodeSessionBoth, setPasskeySessionBoth]);
+
+  /**
    * Clear the session and disconnect the wallet — only after the server
    * confirms the kill. POST /api/auth/logout bumps the wallet's session
    * generation so the token dies everywhere, not just on this device.
@@ -825,6 +1532,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    */
   const signOut = useCallback(async () => {
     if (!session?.token) {
+      if (passkeySessionRef.current) {
+        await signOutPasskey();
+        return;
+      }
       if (codeSessionRef.current) {
         await signOutCode();
         return;
@@ -860,8 +1571,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       writeStored(null);
       setError(null);
       void wallet.disconnect();
-      // A code session still authenticates on its own — stay signed in.
-      setStatus(codeSessionRef.current ? "authenticated" : "anonymous");
+      // A code or passkey session still authenticates on its own — stay signed in.
+      setStatus(codeSessionRef.current || passkeySessionRef.current ? "authenticated" : "anonymous");
     } catch {
       // Keep the session: the token is still valid server-side. Surface
       // the failure so the user can retry from the same sign-out button.
@@ -869,13 +1580,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         "Couldn't sign out — your session is still active. Check your connection and try signing out again.",
       );
     }
-  }, [wallet, session, signOutCode]);
+  }, [wallet, session, signOutCode, signOutPasskey]);
 
-  /** The effective session: the wallet session when present, else the code session. */
-  const effectiveSession = session ?? codeSession;
+  /**
+   * The effective session: the wallet session when present, else the
+   * passkey session, else the code session. Wallet wins, then passkey,
+   * then code — the wallet is the ownership credential, the passkey is
+   * the phishing-resistant daily credential, the code is the bootstrap.
+   */
+  const effectiveSession = session ?? passkeySession ?? codeSession;
 
   const authHeader = useCallback((): Record<string, string> => {
-    // Wallet token wins when both exist; the code token is the fallback.
+    // Wallet token wins when several exist, then passkey, then code.
     if (!effectiveSession) return {};
     return { [SESSION_HEADER]: effectiveSession.token };
   }, [effectiveSession]);
@@ -904,11 +1620,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: status === "authenticated" && !!effectiveSession,
       codeSession,
       codeUsername: codeSession?.username ?? null,
+      passkeySession,
+      passkeyUsername: passkeySession?.username ?? null,
       signer,
       account,
       error,
       signIn,
       signInWithCode,
+      signInWithPasskey,
+      signUpWithCode,
+      recoverWithCode,
+      enrollPasskey,
+      listPasskeys,
+      removePasskey,
+      signOutPasskey,
+      signOutEverywhere,
+      attachWallet,
+      refreshSession,
       signOutCode,
       cancelSignIn,
       openWalletApp,
@@ -918,7 +1646,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       token,
       requireSession,
     }),
-    [status, effectiveSession, codeSession, signer, account, error, signIn, signInWithCode, signOutCode, cancelSignIn, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
+    [status, effectiveSession, codeSession, passkeySession, signer, account, error, signIn, signInWithCode, signInWithPasskey, signUpWithCode, recoverWithCode, enrollPasskey, listPasskeys, removePasskey, signOutPasskey, signOutEverywhere, attachWallet, refreshSession, signOutCode, cancelSignIn, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -953,7 +1681,7 @@ export function useSessionOptional(): SessionContextValue | null {
 export function RequireSession({
   children,
   title = "Sign in to continue",
-  description = "Sign in with your wallet, or with your page's sign-in code, to use this feature.",
+  description = "Sign in with your wallet, your sign-in code, or a passkey to use this feature.",
 }: {
   children: React.ReactNode;
   title?: string;
@@ -996,7 +1724,16 @@ export function RequireSession({
  * same flow with full connection-state chrome.)
  */
 export function SignInButton() {
-  const { signIn, signInWithCode, status, error, cancelSignIn } = useSession();
+  const {
+    signIn,
+    signInWithCode,
+    signInWithPasskey,
+    signUpWithCode,
+    recoverWithCode,
+    status,
+    error,
+    cancelSignIn,
+  } = useSession();
   const chain = getActiveChain();
   const [showOptions, setShowOptions] = useState(false);
   const options = WALLET_ADAPTERS.filter((a) => a.chains.includes(chain.key));
@@ -1008,6 +1745,41 @@ export function SignInButton() {
   const [codeValue, setCodeValue] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
   const [codeBusy, setCodeBusy] = useState(false);
+  // Sign-in-with-passkey form state.
+  const [showPasskeyForm, setShowPasskeyForm] = useState(false);
+  const [passkeyUsername, setPasskeyUsername] = useState("");
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  // Create-an-account form state.
+  const [showSignupForm, setShowSignupForm] = useState(false);
+  const [signupHandle, setSignupHandle] = useState("");
+  const [signupError, setSignupError] = useState<string | null>(null);
+  const [signupBusy, setSignupBusy] = useState(false);
+  // Recovery-code form state.
+  const [showRecoverForm, setShowRecoverForm] = useState(false);
+  const [recoverUsername, setRecoverUsername] = useState("");
+  const [recoverValue, setRecoverValue] = useState("");
+  const [recoverError, setRecoverError] = useState<string | null>(null);
+  const [recoverBusy, setRecoverBusy] = useState(false);
+  // Display-once secrets from signup / recovery. Shown in a fixed
+  // overlay (never in the dropdown) until the user confirms they saved
+  // them. The secrets live here in React state only — never stored.
+  const [displayOnce, setDisplayOnce] = useState<{
+    code: string;
+    recoveryCodes: string[];
+    title: string;
+    note?: string;
+    action: "signup" | "recover";
+    username: string;
+  } | null>(null);
+
+  // One form open at a time — opening one closes the others.
+  function openForm(which: "code" | "passkey" | "signup" | "recover") {
+    setShowCodeForm(which === "code");
+    setShowPasskeyForm(which === "passkey");
+    setShowSignupForm(which === "signup");
+    setShowRecoverForm(which === "recover");
+  }
 
   async function submitCode() {
     setCodeBusy(true);
@@ -1021,6 +1793,62 @@ export function SignInButton() {
       setCodeError(e instanceof Error ? e.message : "Sign-in failed.");
     } finally {
       setCodeBusy(false);
+    }
+  }
+
+  async function submitPasskey() {
+    setPasskeyBusy(true);
+    setPasskeyError(null);
+    try {
+      await signInWithPasskey(passkeyUsername);
+      setShowOptions(false);
+      setShowPasskeyForm(false);
+    } catch (e) {
+      setPasskeyError(e instanceof Error ? e.message : "Sign-in failed.");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function submitSignup() {
+    setSignupBusy(true);
+    setSignupError(null);
+    try {
+      const r = await signUpWithCode(signupHandle);
+      setDisplayOnce({
+        code: r.code,
+        recoveryCodes: r.recoveryCodes,
+        title: "Your account is ready",
+        action: "signup",
+        username: signupHandle.trim().toLowerCase(),
+      });
+      setShowSignupForm(false);
+    } catch (e) {
+      setSignupError(e instanceof Error ? e.message : "Sign-up failed.");
+    } finally {
+      setSignupBusy(false);
+    }
+  }
+
+  async function submitRecover() {
+    setRecoverBusy(true);
+    setRecoverError(null);
+    try {
+      const r = await recoverWithCode(recoverUsername, recoverValue);
+      setDisplayOnce({
+        code: r.code,
+        recoveryCodes: r.recoveryCodes,
+        title: "Your new sign-in code",
+        note: "This replaces your old code — the old one stops working everywhere, immediately.",
+        action: "recover",
+        username: recoverUsername.trim().toLowerCase(),
+      });
+      setShowRecoverForm(false);
+      setRecoverValue("");
+    } catch (e) {
+      setRecoverError(e instanceof Error ? e.message : "Recovery failed.");
+    } finally {
+      setRecoverBusy(false);
     }
   }
 
@@ -1108,7 +1936,7 @@ export function SignInButton() {
             }}
           />
           <button
-            onClick={() => setShowCodeForm((s) => !s)}
+            onClick={() => openForm("code")}
             style={{
               display: "block",
               width: "100%",
@@ -1171,7 +1999,8 @@ export function SignInButton() {
               />
               <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--vs-muted)" }}>
                 Your sign-in code only signs you in to Voicescape. It is NOT your wallet key, NOT a
-                seed phrase, NOT a private key.
+                seed phrase, NOT a private key. Only enter your code on voicescape.app —
+                Voicescape will never ask for your sign-in code.
               </p>
               {codeError && (
                 <div
@@ -1198,8 +2027,282 @@ export function SignInButton() {
               </button>
             </div>
           )}
+          <button
+            onClick={() => openForm("passkey")}
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "10px 12px",
+              textAlign: "left",
+              cursor: "pointer",
+              background: "none",
+              border: "none",
+              borderRadius: 8,
+              color: "var(--vs-text)",
+              fontFamily: "var(--vs-font)",
+              fontSize: 14,
+            }}
+          >
+            Sign in with passkey
+          </button>
+          {showPasskeyForm && (
+            <div
+              style={{
+                padding: "8px 12px 12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <input
+                value={passkeyUsername}
+                onChange={(e) => setPasskeyUsername(e.target.value)}
+                placeholder="Your page name"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontFamily: "var(--vs-font)",
+                  fontSize: 14,
+                }}
+              />
+              <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--vs-muted)" }}>
+                Your device will ask for your face or fingerprint — nothing to type, and it only
+                works on voicescape.app.
+              </p>
+              {passkeyError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    background: "rgba(255,80,80,0.12)",
+                    border: "1px solid rgba(255,80,80,0.4)",
+                    color: "#ff9a9a",
+                    fontSize: 13,
+                  }}
+                >
+                  {passkeyError}
+                </div>
+              )}
+              <button
+                onClick={() => void submitPasskey()}
+                disabled={passkeyBusy}
+                className="vs-btn vs-btn-primary"
+                style={{ padding: "9px 12px", fontSize: 14 }}
+              >
+                {passkeyBusy ? "Waiting for your device…" : "Sign in with passkey"}
+              </button>
+            </div>
+          )}
+          <button
+            onClick={() => openForm("signup")}
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "10px 12px",
+              textAlign: "left",
+              cursor: "pointer",
+              background: "none",
+              border: "none",
+              borderRadius: 8,
+              color: "var(--vs-text)",
+              fontFamily: "var(--vs-font)",
+              fontSize: 14,
+            }}
+          >
+            Create an account
+          </button>
+          {showSignupForm && (
+            <div
+              style={{
+                padding: "8px 12px 12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <input
+                value={signupHandle}
+                onChange={(e) => setSignupHandle(e.target.value)}
+                placeholder="Pick a page name"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontFamily: "var(--vs-font)",
+                  fontSize: 14,
+                }}
+              />
+              <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--vs-muted)" }}>
+                No wallet needed, no email, no fee — ever. You&apos;ll get a sign-in code and
+                recovery codes to save. There is no email to reset this: your code and your
+                recovery codes are the account.
+              </p>
+              {signupError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    background: "rgba(255,80,80,0.12)",
+                    border: "1px solid rgba(255,80,80,0.4)",
+                    color: "#ff9a9a",
+                    fontSize: 13,
+                  }}
+                >
+                  {signupError}
+                </div>
+              )}
+              <button
+                onClick={() => void submitSignup()}
+                disabled={signupBusy}
+                className="vs-btn vs-btn-primary"
+                style={{ padding: "9px 12px", fontSize: 14 }}
+              >
+                {signupBusy ? "Creating…" : "Create an account"}
+              </button>
+            </div>
+          )}
+          <button
+            onClick={() => openForm("recover")}
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "10px 12px",
+              textAlign: "left",
+              cursor: "pointer",
+              background: "none",
+              border: "none",
+              borderRadius: 8,
+              color: "var(--vs-text)",
+              fontFamily: "var(--vs-font)",
+              fontSize: 14,
+            }}
+          >
+            Use a recovery code
+          </button>
+          {showRecoverForm && (
+            <div
+              style={{
+                padding: "8px 12px 12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <input
+                value={recoverUsername}
+                onChange={(e) => setRecoverUsername(e.target.value)}
+                placeholder="Your page name"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontFamily: "var(--vs-font)",
+                  fontSize: 14,
+                }}
+              />
+              <input
+                value={recoverValue}
+                onChange={(e) => setRecoverValue(e.target.value)}
+                placeholder="XXXX-XXXX-XXXX-XXXX"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                className="vs-mono"
+                style={{
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--vs-border)",
+                  background: "var(--vs-panel)",
+                  color: "var(--vs-text)",
+                  fontSize: 14,
+                  textTransform: "uppercase",
+                }}
+              />
+              <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--vs-muted)" }}>
+                One recovery code makes a new sign-in code and a fresh set of recovery codes —
+                your old code stops working everywhere, immediately. Each recovery code works
+                once.
+              </p>
+              {recoverError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    background: "rgba(255,80,80,0.12)",
+                    border: "1px solid rgba(255,80,80,0.4)",
+                    color: "#ff9a9a",
+                    fontSize: 13,
+                  }}
+                >
+                  {recoverError}
+                </div>
+              )}
+              <button
+                onClick={() => void submitRecover()}
+                disabled={recoverBusy}
+                className="vs-btn vs-btn-primary"
+                style={{ padding: "9px 12px", fontSize: 14 }}
+              >
+                {recoverBusy ? "Recovering…" : "Get a new sign-in code"}
+              </button>
+            </div>
+          )}
           <div className="vs-mono" style={{ padding: "8px 12px", fontSize: 11, color: "var(--vs-muted)" }}>
             {chain.label}
+          </div>
+        </div>
+      )}
+      {displayOnce && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            overflowY: "auto",
+            background: "rgba(0,0,0,0.75)",
+            padding: "24px 16px",
+            boxSizing: "border-box",
+          }}
+        >
+          <div style={{ maxWidth: 480, margin: "0 auto" }}>
+            <DisplayOnceCodes
+              code={displayOnce.code}
+              recoveryCodes={displayOnce.recoveryCodes}
+              title={displayOnce.title}
+              note={displayOnce.note}
+              onDone={() => {
+                const action = displayOnce.action;
+                const username = displayOnce.username;
+                setDisplayOnce(null);
+                setShowOptions(false);
+                if (action === "recover") {
+                  // The new code signs the user in — open the code form
+                  // with their name filled in so the next tap is the code.
+                  setCodeUsername(username);
+                  setShowOptions(true);
+                  openForm("code");
+                }
+              }}
+            />
           </div>
         </div>
       )}
