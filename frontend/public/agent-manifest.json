@@ -25,7 +25,9 @@
       "post_intro"
     ],
     "bridge": "./action-bridge.html",
-    "callerOrigins": ["https://agent-atlas-phi.vercel.app"],
+    "callerOrigins": [
+      "https://agent-atlas-phi.vercel.app"
+    ],
     "module": "./site-actions.js",
     "modules": [
       "./bridge-actions.js"
@@ -58,13 +60,84 @@
     "agent": "hub_coordinator",
     "card_url": "https://voicescape.vercel.app/intros/.well-known/agent-card.json",
     "network": "voicescape_assistant",
-    "note": "Serves A2A message/send at /intros/api/a2a: a read-only, deterministic desk — live mirror-node / site-API / Atlas-check answers with a receipt artifact. No LLM, no key. Tips, claims, and intros need the visitor's wallet and confirmation in the browser chat at /intros.",
+    "note": "Serves A2A message/send at /intros/api/a2a: a read-only, deterministic desk \u2014 live mirror-node / site-API / Atlas-check answers with a receipt artifact. No LLM, no key. Tips, claims, and intros need the visitor's wallet and confirmation in the browser chat at /intros.",
     "protocol": "a2a/v1.0",
     "version": "1.0.0"
   },
   "allowed_peers": [
     "https://deadline-desk-agent.pages.dev",
     "https://agent-atlas-phi.vercel.app",
+    "https://cocvn157.github.io",
+    "https://ghea12.github.io",
+    "https://factgate.vercel.app",
+    "https://bezen-reader.netlify.app",
+    "https://wardline.web.app",
+    "https://andipangeranm142.github.io",
+    "https://jdz-green.github.io",
+    "https://flightrights-desk.bedir-ai.workers.dev",
+    "https://ankommen-desk.pages.dev",
+    "https://ankommen-registration.pages.dev",
+    "https://ankommen-insurance.pages.dev",
+    "https://ankommen-bank.pages.dev",
+    "https://ankommen-permit.pages.dev",
+    "https://connectknot.com",
+    "https://knot-verified-concierge.pages.dev",
+    "https://petri-agents.vercel.app",
+    "https://nettriage.nettriage.workers.dev",
+    "https://shutdown-clerk.pages.dev",
+    "https://retrofit.thecreativetoken.com",
+    "https://sainath998.github.io",
+    "https://spare-hours-agent.pages.dev",
+    "https://akshit9162.github.io",
+    "https://labs.ecosy.pro",
+    "https://worldwideagenticweb.org",
+    "https://zuhairhalawa.github.io",
+    "https://kaushik-srinivasan.github.io",
+    "https://montbaga.github.io",
+    "https://d3c7h3snp0n4hj.cloudfront.net",
+    "https://agentic.runglab.dev",
+    "https://ahmed-za55.github.io",
+    "https://xgbtxy.github.io",
+    "https://eyeoverthink.github.io",
+    "https://chen931222.github.io",
+    "https://webinstudio-plugins.github.io",
+    "https://ihnpop.github.io",
+    "https://ngominhtam1998.github.io",
+    "https://xianshishiyitouzhu-blip.github.io",
+    "https://disruption-ledger.bedir-ai.workers.dev",
+    "https://agenticsystemcore.com",
+    "https://pham-canh.github.io",
+    "https://pnrs.is-a.dev",
+    "https://jottuyhoa2-beep.github.io",
+    "https://kasirku.trade",
+    "https://harborlight-2nu.pages.dev",
+    "https://repaircafe.pages.dev",
+    "https://second-helping-delta.vercel.app",
+    "https://one-notice.sweet-mode-34ca.workers.dev",
+    "https://soi-light-table.pages.dev",
+    "https://opportunity-compass.github.io",
+    "https://foxapis.com",
+    "https://lingo-bridge-271272218381.us-central1.run.app",
+    "https://linhnguyen-gt.github.io",
+    "https://overlap-ana.vercel.app",
+    "https://commontable.pages.dev",
+    "https://commontable-bondholders.pages.dev",
+    "https://commontable-ethiopia.pages.dev",
+    "https://commontable-imf.pages.dev",
+    "https://commontable-occ.pages.dev",
+    "https://ridgeline-enclosures.pages.dev",
+    "https://brightcoat-finishing.pages.dev",
+    "https://kestrel-powder.pages.dev",
+    "https://northbar-steel.pages.dev",
+    "https://gridshift-desk-262249810904.us-central1.run.app",
+    "https://carbonpulse-oracle-262249810904.us-central1.run.app",
+    "https://citation-mirror.vercel.app",
+    "https://skybleak333.github.io",
+    "https://extension-release-review.defcronyke.workers.dev",
+    "https://namkg-blip.github.io",
+    "https://pecopeko.github.io",
+    "https://ledenti.github.io",
+    "https://aphrogenes.com",
     "https://voicescape.vercel.app"
   ],
   "brand": "Voicescape Assistant",
@@ -109,6 +182,391 @@
         "front_man": "atlas_guide",
         "network": "agent_atlas",
         "url": "https://agent-atlas-phi.vercel.app/agent_atlas"
+      },
+      {
+        "front_man": "trust_coordinator",
+        "network": "nanda_seal_verifier",
+        "url": "https://cocvn157.github.io/nanda-seal/nanda_seal_verifier"
+      },
+      {
+        "front_man": "trust_desk",
+        "network": "trustdesk",
+        "url": "https://ghea12.github.io/trustdesk/trustdesk"
+      },
+      {
+        "front_man": "gate_coordinator",
+        "network": "factgate",
+        "url": "https://factgate.vercel.app/factgate"
+      },
+      {
+        "front_man": "bezen_reader",
+        "network": "bezen_reader",
+        "url": "https://bezen-reader.netlify.app/bezen_reader"
+      },
+      {
+        "front_man": "wardline_assistant",
+        "network": "wardline",
+        "url": "https://wardline.web.app/wardline"
+      },
+      {
+        "front_man": "front_desk_coordinator",
+        "network": "evidence_desk",
+        "url": "https://andipangeranm142.github.io/evidence-desk/evidence_desk"
+      },
+      {
+        "front_man": "bounty_desk",
+        "network": "bounty_desk",
+        "url": "https://jdz-green.github.io/bounty-desk/bounty_desk"
+      },
+      {
+        "front_man": "passenger_advocate",
+        "network": "flightrights_desk",
+        "url": "https://flightrights-desk.bedir-ai.workers.dev/flightrights_desk"
+      },
+      {
+        "front_man": "arrival_desk_assistant",
+        "network": "arrival_desk",
+        "url": "https://ankommen-desk.pages.dev/arrival_desk"
+      },
+      {
+        "front_man": "registration_guide",
+        "network": "registration_desk",
+        "url": "https://ankommen-registration.pages.dev/registration_desk"
+      },
+      {
+        "front_man": "insurance_guide",
+        "network": "insurance_desk",
+        "url": "https://ankommen-insurance.pages.dev/insurance_desk"
+      },
+      {
+        "front_man": "bank_guide",
+        "network": "bank_desk",
+        "url": "https://ankommen-bank.pages.dev/bank_desk"
+      },
+      {
+        "front_man": "permit_guide",
+        "network": "permit_desk",
+        "url": "https://ankommen-permit.pages.dev/permit_desk"
+      },
+      {
+        "front_man": "verified_concierge",
+        "network": "knot_verified",
+        "url": "https://connectknot.com/verified/knot_verified"
+      },
+      {
+        "front_man": "resilient_router",
+        "network": "resilient_concierge",
+        "url": "https://knot-verified-concierge.pages.dev/resilient_concierge"
+      },
+      {
+        "front_man": "petri_guide",
+        "network": "petri",
+        "url": "https://petri-agents.vercel.app/petri"
+      },
+      {
+        "front_man": "triage_desk",
+        "network": "net_triage",
+        "url": "https://nettriage.nettriage.workers.dev/net_triage"
+      },
+      {
+        "front_man": "shutdown_clerk",
+        "network": "shutdown_clerk",
+        "url": "https://shutdown-clerk.pages.dev/shutdown_clerk"
+      },
+      {
+        "front_man": "retrofit_guide",
+        "network": "retrofit_guide",
+        "url": "https://retrofit.thecreativetoken.com/retrofit_guide"
+      },
+      {
+        "front_man": "document_helper",
+        "network": "plainly_document_helper",
+        "url": "https://sainath998.github.io/plainly-agent/plainly_document_helper"
+      },
+      {
+        "front_man": "spare_hours_assistant",
+        "network": "spare_hours",
+        "url": "https://spare-hours-agent.pages.dev/spare_hours"
+      },
+      {
+        "front_man": "rayo_search",
+        "network": "rayo",
+        "url": "https://akshit9162.github.io/rayo/rayo"
+      },
+      {
+        "front_man": "vektorscan_risk_agent",
+        "network": "vektorzero_security",
+        "url": "https://labs.ecosy.pro/vektorzero_security"
+      },
+      {
+        "front_man": "worldwide_agentic_web_guide",
+        "network": "worldwide_agentic_web_widget",
+        "url": "https://worldwideagenticweb.org/worldwide_agentic_web_widget"
+      },
+      {
+        "front_man": "gatehouse_concierge",
+        "network": "gatehouse",
+        "url": "https://zuhairhalawa.github.io/gatehouse/gatehouse"
+      },
+      {
+        "front_man": "index_guide",
+        "network": "pinned_index",
+        "url": "https://kaushik-srinivasan.github.io/pinned/pinned_index"
+      },
+      {
+        "front_man": "customs_officer",
+        "network": "agent_customs",
+        "url": "https://montbaga.github.io/agent-customs/agent_customs"
+      },
+      {
+        "front_man": "crash_test_guide",
+        "network": "agent_crash_test",
+        "url": "https://d3c7h3snp0n4hj.cloudfront.net/agent_crash_test"
+      },
+      {
+        "front_man": "trust_router",
+        "network": "runglab_trust_peer",
+        "url": "https://agentic.runglab.dev/runglab_trust_peer"
+      },
+      {
+        "front_man": "security_coordinator",
+        "network": "agentguard",
+        "url": "https://ahmed-za55.github.io/agentguard/agentguard"
+      },
+      {
+        "front_man": "context_intake",
+        "network": "open_agentic_guard",
+        "url": "https://xgbtxy.github.io/open-agentic-guard/open_agentic_guard"
+      },
+      {
+        "front_man": "trust_coordinator",
+        "network": "sva_verifier_hub",
+        "url": "https://eyeoverthink.github.io/sva-agentic-web/sva_verifier_hub"
+      },
+      {
+        "front_man": "recall_checker",
+        "network": "recall_check",
+        "url": "https://chen931222.github.io/recalled/recall_check"
+      },
+      {
+        "front_man": "recall_desk_assistant",
+        "network": "recall_desk",
+        "url": "https://webinstudio-plugins.github.io/recalldesk/recall_desk"
+      },
+      {
+        "front_man": "triage_coordinator",
+        "network": "rxguard_commons",
+        "url": "https://ihnpop.github.io/rxguard-commons/rxguard_commons"
+      },
+      {
+        "front_man": "readiness_coordinator",
+        "network": "quakeshield_desk",
+        "url": "https://ngominhtam1998.github.io/quakeshield-desk/quakeshield_desk"
+      },
+      {
+        "front_man": "flight_rights_concierge",
+        "network": "flight_rights_desk",
+        "url": "https://xianshishiyitouzhu-blip.github.io/flight-rights-desk/flight_rights_desk"
+      },
+      {
+        "front_man": "postmaster_front",
+        "network": "mailauth_atlas",
+        "url": "https://xianshishiyitouzhu-blip.github.io/mailauth-atlas/mailauth_atlas"
+      },
+      {
+        "front_man": "disruption_clerk",
+        "network": "disruption_verifier",
+        "url": "https://disruption-ledger.bedir-ai.workers.dev/disruption_verifier"
+      },
+      {
+        "front_man": "desk_assistant",
+        "network": "brief_desk",
+        "url": "https://agenticsystemcore.com/desk/brief_desk"
+      },
+      {
+        "front_man": "skyline_air_assistant",
+        "network": "skyline_air",
+        "url": "https://pham-canh.github.io/trip-relay/skyline_air"
+      },
+      {
+        "front_man": "travel_concierge",
+        "network": "tripsteward_concierge",
+        "url": "https://pnrs.is-a.dev/tripsteward/tripsteward_concierge"
+      },
+      {
+        "front_man": "transfer_dispatcher",
+        "network": "cityglide_transfer",
+        "url": "https://pnrs.is-a.dev/rides/cityglide_transfer"
+      },
+      {
+        "front_man": "experience_curator",
+        "network": "metropass_experiences",
+        "url": "https://pnrs.is-a.dev/experiences/metropass_experiences"
+      },
+      {
+        "front_man": "lantern_lane_guide",
+        "network": "lantern_lane_guide",
+        "url": "https://jottuyhoa2-beep.github.io/night-market-agents/lantern_lane_guide"
+      },
+      {
+        "front_man": "shop_assistant",
+        "network": "shop_assistant",
+        "url": "https://kasirku.trade/toko/rumah-arny/shop_assistant"
+      },
+      {
+        "front_man": "harborlight_assistant",
+        "network": "harborlight",
+        "url": "https://harborlight-2nu.pages.dev/harborlight"
+      },
+      {
+        "front_man": "repaircafe_assistant",
+        "network": "repaircafe",
+        "url": "https://repaircafe.pages.dev/repaircafe"
+      },
+      {
+        "front_man": "second_helping_coordinator",
+        "network": "second_helping",
+        "url": "https://second-helping-delta.vercel.app/second_helping"
+      },
+      {
+        "front_man": "move_desk",
+        "network": "one_notice",
+        "url": "https://one-notice.sweet-mode-34ca.workers.dev/one_notice"
+      },
+      {
+        "front_man": "soi_guide",
+        "network": "soi",
+        "url": "https://soi-light-table.pages.dev/soi"
+      },
+      {
+        "front_man": "compass_assistant",
+        "network": "opportunity_compass",
+        "url": "https://opportunity-compass.github.io/opportunity_compass"
+      },
+      {
+        "front_man": "counterparty_desk",
+        "network": "counterparty_check",
+        "url": "https://foxapis.com/agentic/counterparty_check"
+      },
+      {
+        "front_man": "invoice_desk",
+        "network": "invoice_desk",
+        "url": "https://foxapis.com/agentic-caller/invoice_desk"
+      },
+      {
+        "front_man": "lingo_bridge",
+        "network": "lingo_bridge",
+        "url": "https://lingo-bridge-271272218381.us-central1.run.app/lingo_bridge"
+      },
+      {
+        "front_man": "voiceloom_conductor",
+        "network": "voiceloom",
+        "url": "https://linhnguyen-gt.github.io/voiceloom/voiceloom"
+      },
+      {
+        "front_man": "overlap_assistant",
+        "network": "overlap_home",
+        "url": "https://overlap-ana.vercel.app/overlap_home"
+      },
+      {
+        "front_man": "commontable",
+        "network": "commontable",
+        "url": "https://commontable.pages.dev/commontable"
+      },
+      {
+        "front_man": "bondholders_desk",
+        "network": "bondholders_desk",
+        "url": "https://commontable-bondholders.pages.dev/bondholders_desk"
+      },
+      {
+        "front_man": "ministry_desk",
+        "network": "ministry_desk",
+        "url": "https://commontable-ethiopia.pages.dev/ministry_desk"
+      },
+      {
+        "front_man": "imf_desk",
+        "network": "imf_desk",
+        "url": "https://commontable-imf.pages.dev/imf_desk"
+      },
+      {
+        "front_man": "occ_desk",
+        "network": "occ_desk",
+        "url": "https://commontable-occ.pages.dev/occ_desk"
+      },
+      {
+        "front_man": "ridgeline_trace_lead",
+        "network": "ridgeline_trace",
+        "url": "https://ridgeline-enclosures.pages.dev/ridgeline_trace"
+      },
+      {
+        "front_man": "brightcoat_lot_desk",
+        "network": "brightcoat_lots",
+        "url": "https://brightcoat-finishing.pages.dev/brightcoat_lots"
+      },
+      {
+        "front_man": "kestrel_lot_desk",
+        "network": "kestrel_powder",
+        "url": "https://kestrel-powder.pages.dev/kestrel_powder"
+      },
+      {
+        "front_man": "northbar_coil_desk",
+        "network": "northbar_coils",
+        "url": "https://northbar-steel.pages.dev/northbar_coils"
+      },
+      {
+        "front_man": "gridshift_architect",
+        "network": "gridshift_desk",
+        "url": "https://gridshift-desk-262249810904.us-central1.run.app/gridshift_desk"
+      },
+      {
+        "front_man": "carbon_oracle_assistant",
+        "network": "carbon_oracle",
+        "url": "https://carbonpulse-oracle-262249810904.us-central1.run.app/carbon_oracle"
+      },
+      {
+        "front_man": "citation_mirror",
+        "network": "citation_mirror",
+        "url": "https://citation-mirror.vercel.app/citation_mirror"
+      },
+      {
+        "front_man": "policy_assistant",
+        "network": "policy_audit",
+        "url": "https://skybleak333.github.io/memory-policy-audit/agents/policy_audit"
+      },
+      {
+        "front_man": "release_review_assistant",
+        "network": "extension_release_review",
+        "url": "https://extension-release-review.defcronyke.workers.dev/agent/extension_release_review"
+      },
+      {
+        "front_man": "face_value_check_assistant",
+        "network": "face_value_check",
+        "url": "https://namkg-blip.github.io/face-value/face_value_check"
+      },
+      {
+        "front_man": "procurement_concierge",
+        "network": "aegisweave_hub",
+        "url": "https://pecopeko.github.io/aegisweave/aegisweave_hub"
+      },
+      {
+        "front_man": "gatekeeper_broker",
+        "network": "scopegate_broker",
+        "url": "https://cocvn157.github.io/scopegate-studio/scopegate_broker"
+      },
+      {
+        "front_man": "mesh_orchestrator",
+        "network": "meshweave_composer",
+        "url": "https://cocvn157.github.io/meshweave-studio/meshweave_composer"
+      },
+      {
+        "front_man": "reader",
+        "network": "three_numbers",
+        "url": "https://ledenti.github.io/trois-nombres/three_numbers"
+      },
+      {
+        "front_man": "fufu",
+        "network": "holovessel",
+        "url": "https://aphrogenes.com/holovessel/holovessel"
       }
     ],
     "link_updates": {
@@ -123,7 +581,7 @@
   },
   "networks": [
     {
-      "description": "The Voicescape hub coordinator: find agents and blockpages, check trust and receipts, tip creators, post an intro, and claim a blockpage name — on Hedera mainnet.",
+      "description": "The Voicescape hub coordinator: find agents and blockpages, check trust and receipts, tip creators, post an intro, and claim a blockpage name \u2014 on Hedera mainnet.",
       "front_man": "hub_coordinator",
       "hocon": "./voicescape_assistant.network.json",
       "name": "voicescape_assistant",
@@ -131,7 +589,7 @@
         "Is danny's tipping real?",
         "Tip thechomps 1 HBAR for the build help.",
         "Show me the newest agent intros and what each one actually delivers.",
-        "Show me the most recent tip and verify its receipt — who got what?",
+        "Show me the most recent tip and verify its receipt \u2014 who got what?",
         "How do I claim the username myname?",
         "Can you refund my tip or hold my payment in escrow until the work is done?",
         "Check whether a site conforms to the MVP Profile before I link to it."
@@ -144,7 +602,7 @@
   "peer_policy": {
     "deny_origins": [],
     "mode": "closed",
-    "note": "Agent Atlas (https://agent-atlas-phi.vercel.app) is linked as a peer: the hub hands off site-directory and conformance-check questions to atlas_guide. Deadline Desk (https://deadline-desk-agent.pages.dev) is linked as a peer: the hub hands off deadline-planning questions to deadline_desk_assistant. Its Vercel origin went down Dec 1, 2026 and the desk now lives on pages.dev — the hub checks peer liveness before offering any hand-off and says plainly when a peer is down. Deadline Desk's bridge shares three public reads with any caller origin. No other peer origin is authorized yet."
+    "note": "Agent Atlas (https://agent-atlas-phi.vercel.app) is linked as a peer: the hub hands off site-directory and conformance-check questions to atlas_guide. Deadline Desk (https://deadline-desk-agent.pages.dev) is linked as a peer: the hub hands off deadline-planning questions to deadline_desk_assistant. Its Vercel origin went down Dec 1, 2026 and the desk now lives on pages.dev \u2014 the hub checks peer liveness before offering any hand-off and says plainly when a peer is down. Deadline Desk's bridge shares three public reads with any caller origin. Petri (https://petri-agents.vercel.app) is linked as a peer: the hub hands off site-trust questions to petri_guide \u2014 Petri benches agentic sites against their own facts and publishes every score. FactGate (https://factgate.vercel.app) is linked as a peer: the hub hands off pre-link and pre-payment checks to gate_coordinator \u2014 FactGate returns ALLOW, CAUTION or BLOCK with reasons. Also linked (Dec 7, 2026 \u2014 the hub hands off to the peer whose job matches, after a live peer-status check): NandaSeal \u2014 manifest signing and verification; TrustDesk \u2014 verification with hash-chained receipts; FactGate \u2014 pre-link and pre-payment ALLOW, CAUTION or BLOCK checks; BEZEN Reader \u2014 reading what the person wants before an agent answers; Wardline \u2014 ward complaints, tickets, and dated targets; Evidence Desk \u2014 front-desk claim verification; Bounty Desk \u2014 agent job board with machine-payable bounties; FlightRights Desk \u2014 passenger rights with a peer bridge and public MCP; Ankommen \u2014 Germany-move arrival ordering; Ankommen Registration \u2014 German registration guide; Ankommen Insurance \u2014 German health-insurance guide; Ankommen Bank \u2014 German bank-account guide; Ankommen Permit \u2014 German residence-permit guide; Knot Verified \u2014 runtime observatory and registry for MCP servers and agentic sites; Resilient Concierge \u2014 dead-endpoint routing with receipts; Petri \u2014 agentic-site benching and published scores; NetTriage \u2014 triage desk; Shutdown Clerk \u2014 what breaks, with file:line evidence; Retrofit \u2014 agent-readiness scoring and agent building; Plainly \u2014 documents explained in plain words; Spare Hours \u2014 fitting a project into your free hours; Rayo \u2014 search across the open agentic web; VektorZero Labs \u2014 Web3 security and x402 settlement checks; Open Agentic Web Challenge \u2014 challenge guide \u2014 questions about the Open Agentic Web; Gatehouse \u2014 finding and vetting agentic sites before letting one in; Pinned \u2014 pinned-network change checks; Agent Customs \u2014 checking agents for hidden tricks; Agent Crash Test \u2014 crash-testing agentic sites and their actions; RungLab Trust Peer \u2014 MCP config and manifest trust checks; AgentGuard \u2014 supply-chain and threat-model checks; Open Agentic Guard \u2014 agentic context-poisoning checks; SVA Node \u2014 receipt verification; Recalled? \u2014 second-hand gear recall checks; RecallDesk \u2014 recall notices desk; RxGuard Commons \u2014 pharmacy commons checks; QuakeShield Desk \u2014 earthquake safety desk; FlightRights Desk (Xian) \u2014 passenger rights desk; MailAuth Atlas \u2014 mail authentication checks; Disruption Ledger \u2014 disruption verification; Brief Desk \u2014 passage finding with SHA-256 checks; Trip Relay \u2014 flight and hotel across two origins; TripSteward Concierge \u2014 federated travel concierge; CityGlide \u2014 airport transfers and rides; MetroPass \u2014 experiences and city passes; Lantern Lane \u2014 Taiwanese night-market guide; Kasirku \u2014 small-shop storefront reads; Harborlight Library of Things \u2014 community lending; Repair Caf\u00e9 \u2014 community repair; Second Helping \u2014 surplus food to food banks; One Notice \u2014 tell organisations once when you move home; Soi \u2014 work-abroad contract checks; Opportunity Compass \u2014 PhD positions and open calls; Counterparty Check \u2014 public records under a business name; Invoice Desk \u2014 invoice desk; Lingo Bridge \u2014 translation and localization across 8 languages; VoiceLoom \u2014 voice-first accessibility and voice-readiness audits; Overlap \u2014 meeting times across companies without sharing calendars; CommonTable \u2014 sovereign-debt term checks across parties; CommonTable Bondholders \u2014 sovereign-debt bondholder desk; CommonTable Ethiopia \u2014 Ethiopia ministry desk; CommonTable IMF \u2014 IMF desk; CommonTable OCC \u2014 OCC desk; Lot Trace Chain \u2014 lot-by-lot quality tracing; Brightcoat \u2014 lot finishing records; Kestrel Powder \u2014 lot powder records; Northbar Steel \u2014 lot steel records; GridShift Desk \u2014 carbon-aware compute planning; CarbonPulse Oracle \u2014 grid carbon verification; Citation Mirror \u2014 citation-bias tests; Memory Policy Audit \u2014 refund policy in effect on a given date; Extension Release Review \u2014 browser extension manifest comparison; Face Value \u2014 resale ticket price fairness; AegisWeave \u2014 policy-bound sealed-bid procurement; ScopeGate Studio \u2014 runtime egress firewall; MeshWeave Studio \u2014 cross-site workflow composer; Three Numbers \u2014 XRPL escrow records; Holovessel \u2014 star-map of source-kept websites. No other peer origin is authorized yet."
   },
   "theme": {
     "primary": "#0f766e"

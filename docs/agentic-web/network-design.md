@@ -50,6 +50,28 @@ week 2 writes the `.hocon`, manifest, runtime copy, and site actions from it.
   own grounding rules). The hocon instructions say this; the live call must
   record it honestly, not stage the add.
 
+## Dec 7, 2026 amendment (peer batch: 2 → 79 peers)
+
+- **All desks that verified live are now wired.** The peer set grew from
+  Deadline Desk + Agent Atlas to 79: Petri, FactGate, and every other desk
+  that answered root 200 + a parseable `agent-manifest.json` + a parseable
+  network file on Dec 7 (73 candidates + CommonTable's 4 party desks, all
+  live, zero dead). The Open Agentic Web Challenge site itself is wired —
+  it serves a guide agent (`worldwide_agentic_web_guide`) that answers.
+- **Scale changes.** `hub_coordinator` instructions no longer name each peer:
+  Deadline Desk and Agent Atlas keep their full lines; every other peer is
+  reached through one compact line ("call `website_check_peer_status` — it
+  lists every peer with its role"). The peer-status check runs in parallel
+  (`Promise.all`) in both the browser desk and the A2A desk; the A2A desk's
+  `desk.ts` also had its stale Deadline Desk Vercel URL fixed to pages.dev
+  (the Dec 7 re-point had missed it). CSP adds all 73 distinct peer origins
+  to `connect-src` + `frame-src` in the three page headers; the
+  `/runtime/sandbox-worker.js` header (`connect-src 'none'`) is untouched.
+- **Tests are table-driven.** The peer-status mock and the wiring assertions
+  are generated from the live-checked peer list (79 manifests mocked, all
+  asserted live, plus a one-down path), so adding a peer means updating the
+  list, not hand-writing a new test per peer.
+
 ## Week-2 amendments (2026-11-21, applied during the build)
 
 - **K1 — agent names.** `front_desk_coordinator` is the pizza example's

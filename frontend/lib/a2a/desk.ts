@@ -84,8 +84,92 @@ export interface DeskDeps {
 const DEFAULT_ORIGIN = "https://voicescape.vercel.app";
 const ATLAS_CHECK_URL = "https://agent-atlas-phi.vercel.app/api/check?url=";
 const ATLAS_URL = "https://agent-atlas-phi.vercel.app";
-const DESK_MANIFEST_URL = "https://deadline-desk-agent.vercel.app/agent-manifest.json";
+const DESK_MANIFEST_URL = "https://deadline-desk-agent.pages.dev/agent-manifest.json";
 const ATLAS_MANIFEST_URL = "https://agent-atlas-phi.vercel.app/agent-manifest.json";
+/** Every peer the hub can hand off to, in the manifest's allowed_peers order.
+ * 79 peers as of Dec 7, 2026. Keep in step with agent-manifest.json
+ * (allowed_peers + linking.imports) and site-actions.js (PEER_MANIFESTS). */
+const PEERS: Array<{ name: string; url: string; manifestUrl: string; role: string }> = [
+  { name: "Deadline Desk", url: "https://deadline-desk-agent.pages.dev", manifestUrl: "https://deadline-desk-agent.pages.dev/agent-manifest.json", role: "deadline planning: contests, hackathons, open calls" },
+  { name: "Agent Atlas", url: "https://agent-atlas-phi.vercel.app", manifestUrl: "https://agent-atlas-phi.vercel.app/agent-manifest.json", role: "site directory and MVP Profile conformance checks" },
+  { name: "NandaSeal", url: "https://cocvn157.github.io/nanda-seal", manifestUrl: "https://cocvn157.github.io/nanda-seal/agent-manifest.json", role: "manifest signing and verification" },
+  { name: "TrustDesk", url: "https://ghea12.github.io/trustdesk", manifestUrl: "https://ghea12.github.io/trustdesk/agent-manifest.json", role: "verification with hash-chained receipts" },
+  { name: "FactGate", url: "https://factgate.vercel.app", manifestUrl: "https://factgate.vercel.app/agent-manifest.json", role: "pre-link and pre-payment ALLOW, CAUTION or BLOCK checks" },
+  { name: "BEZEN Reader", url: "https://bezen-reader.netlify.app", manifestUrl: "https://bezen-reader.netlify.app/agent-manifest.json", role: "reading what the person wants before an agent answers" },
+  { name: "Wardline", url: "https://wardline.web.app", manifestUrl: "https://wardline.web.app/agent-manifest.json", role: "ward complaints, tickets, and dated targets" },
+  { name: "Evidence Desk", url: "https://andipangeranm142.github.io/evidence-desk", manifestUrl: "https://andipangeranm142.github.io/evidence-desk/agent-manifest.json", role: "front-desk claim verification" },
+  { name: "Bounty Desk", url: "https://jdz-green.github.io/bounty-desk", manifestUrl: "https://jdz-green.github.io/bounty-desk/agent-manifest.json", role: "agent job board with machine-payable bounties" },
+  { name: "FlightRights Desk", url: "https://flightrights-desk.bedir-ai.workers.dev", manifestUrl: "https://flightrights-desk.bedir-ai.workers.dev/agent-manifest.json", role: "passenger rights with a peer bridge and public MCP" },
+  { name: "Ankommen", url: "https://ankommen-desk.pages.dev", manifestUrl: "https://ankommen-desk.pages.dev/agent-manifest.json", role: "Germany-move arrival ordering" },
+  { name: "Ankommen Registration", url: "https://ankommen-registration.pages.dev", manifestUrl: "https://ankommen-registration.pages.dev/agent-manifest.json", role: "German registration guide" },
+  { name: "Ankommen Insurance", url: "https://ankommen-insurance.pages.dev", manifestUrl: "https://ankommen-insurance.pages.dev/agent-manifest.json", role: "German health-insurance guide" },
+  { name: "Ankommen Bank", url: "https://ankommen-bank.pages.dev", manifestUrl: "https://ankommen-bank.pages.dev/agent-manifest.json", role: "German bank-account guide" },
+  { name: "Ankommen Permit", url: "https://ankommen-permit.pages.dev", manifestUrl: "https://ankommen-permit.pages.dev/agent-manifest.json", role: "German residence-permit guide" },
+  { name: "Knot Verified", url: "https://connectknot.com/verified", manifestUrl: "https://connectknot.com/verified/agent-manifest.json", role: "runtime observatory and registry for MCP servers and agentic sites" },
+  { name: "Resilient Concierge", url: "https://knot-verified-concierge.pages.dev", manifestUrl: "https://knot-verified-concierge.pages.dev/agent-manifest.json", role: "dead-endpoint routing with receipts" },
+  { name: "Petri", url: "https://petri-agents.vercel.app", manifestUrl: "https://petri-agents.vercel.app/agent-manifest.json", role: "agentic-site benching and published scores" },
+  { name: "NetTriage", url: "https://nettriage.nettriage.workers.dev", manifestUrl: "https://nettriage.nettriage.workers.dev/agent-manifest.json", role: "triage desk" },
+  { name: "Shutdown Clerk", url: "https://shutdown-clerk.pages.dev", manifestUrl: "https://shutdown-clerk.pages.dev/agent-manifest.json", role: "what breaks, with file:line evidence" },
+  { name: "Retrofit", url: "https://retrofit.thecreativetoken.com", manifestUrl: "https://retrofit.thecreativetoken.com/agent-manifest.json", role: "agent-readiness scoring and agent building" },
+  { name: "Plainly", url: "https://sainath998.github.io/plainly-agent", manifestUrl: "https://sainath998.github.io/plainly-agent/agent-manifest.json", role: "documents explained in plain words" },
+  { name: "Spare Hours", url: "https://spare-hours-agent.pages.dev", manifestUrl: "https://spare-hours-agent.pages.dev/agent-manifest.json", role: "fitting a project into your free hours" },
+  { name: "Rayo", url: "https://akshit9162.github.io/rayo", manifestUrl: "https://akshit9162.github.io/rayo/agent-manifest.json", role: "search across the open agentic web" },
+  { name: "VektorZero Labs", url: "https://labs.ecosy.pro", manifestUrl: "https://labs.ecosy.pro/agent-manifest.json", role: "Web3 security and x402 settlement checks" },
+  { name: "Open Agentic Web Challenge", url: "https://worldwideagenticweb.org", manifestUrl: "https://worldwideagenticweb.org/agent-manifest.json", role: "challenge guide \u2014 questions about the Open Agentic Web" },
+  { name: "Gatehouse", url: "https://zuhairhalawa.github.io/gatehouse", manifestUrl: "https://zuhairhalawa.github.io/gatehouse/agent-manifest.json", role: "finding and vetting agentic sites before letting one in" },
+  { name: "Pinned", url: "https://kaushik-srinivasan.github.io/pinned", manifestUrl: "https://kaushik-srinivasan.github.io/pinned/agent-manifest.json", role: "pinned-network change checks" },
+  { name: "Agent Customs", url: "https://montbaga.github.io/agent-customs", manifestUrl: "https://montbaga.github.io/agent-customs/agent-manifest.json", role: "checking agents for hidden tricks" },
+  { name: "Agent Crash Test", url: "https://d3c7h3snp0n4hj.cloudfront.net", manifestUrl: "https://d3c7h3snp0n4hj.cloudfront.net/agent-manifest.json", role: "crash-testing agentic sites and their actions" },
+  { name: "RungLab Trust Peer", url: "https://agentic.runglab.dev", manifestUrl: "https://agentic.runglab.dev/agent-manifest.json", role: "MCP config and manifest trust checks" },
+  { name: "AgentGuard", url: "https://ahmed-za55.github.io/agentguard", manifestUrl: "https://ahmed-za55.github.io/agentguard/agent-manifest.json", role: "supply-chain and threat-model checks" },
+  { name: "Open Agentic Guard", url: "https://xgbtxy.github.io/open-agentic-guard", manifestUrl: "https://xgbtxy.github.io/open-agentic-guard/agent-manifest.json", role: "agentic context-poisoning checks" },
+  { name: "SVA Node", url: "https://eyeoverthink.github.io/sva-agentic-web", manifestUrl: "https://eyeoverthink.github.io/sva-agentic-web/agent-manifest.json", role: "receipt verification" },
+  { name: "Recalled?", url: "https://chen931222.github.io/recalled", manifestUrl: "https://chen931222.github.io/recalled/agent-manifest.json", role: "second-hand gear recall checks" },
+  { name: "RecallDesk", url: "https://webinstudio-plugins.github.io/recalldesk", manifestUrl: "https://webinstudio-plugins.github.io/recalldesk/agent-manifest.json", role: "recall notices desk" },
+  { name: "RxGuard Commons", url: "https://ihnpop.github.io/rxguard-commons", manifestUrl: "https://ihnpop.github.io/rxguard-commons/agent-manifest.json", role: "pharmacy commons checks" },
+  { name: "QuakeShield Desk", url: "https://ngominhtam1998.github.io/quakeshield-desk", manifestUrl: "https://ngominhtam1998.github.io/quakeshield-desk/agent-manifest.json", role: "earthquake safety desk" },
+  { name: "FlightRights Desk (Xian)", url: "https://xianshishiyitouzhu-blip.github.io/flight-rights-desk", manifestUrl: "https://xianshishiyitouzhu-blip.github.io/flight-rights-desk/agent-manifest.json", role: "passenger rights desk" },
+  { name: "MailAuth Atlas", url: "https://xianshishiyitouzhu-blip.github.io/mailauth-atlas", manifestUrl: "https://xianshishiyitouzhu-blip.github.io/mailauth-atlas/agent-manifest.json", role: "mail authentication checks" },
+  { name: "Disruption Ledger", url: "https://disruption-ledger.bedir-ai.workers.dev", manifestUrl: "https://disruption-ledger.bedir-ai.workers.dev/agent-manifest.json", role: "disruption verification" },
+  { name: "Brief Desk", url: "https://agenticsystemcore.com/desk", manifestUrl: "https://agenticsystemcore.com/desk/agent-manifest.json", role: "passage finding with SHA-256 checks" },
+  { name: "Trip Relay", url: "https://pham-canh.github.io/trip-relay", manifestUrl: "https://pham-canh.github.io/trip-relay/agent-manifest.json", role: "flight and hotel across two origins" },
+  { name: "TripSteward Concierge", url: "https://pnrs.is-a.dev/tripsteward", manifestUrl: "https://pnrs.is-a.dev/tripsteward/agent-manifest.json", role: "federated travel concierge" },
+  { name: "CityGlide", url: "https://pnrs.is-a.dev/rides", manifestUrl: "https://pnrs.is-a.dev/rides/agent-manifest.json", role: "airport transfers and rides" },
+  { name: "MetroPass", url: "https://pnrs.is-a.dev/experiences", manifestUrl: "https://pnrs.is-a.dev/experiences/agent-manifest.json", role: "experiences and city passes" },
+  { name: "Lantern Lane", url: "https://jottuyhoa2-beep.github.io/night-market-agents", manifestUrl: "https://jottuyhoa2-beep.github.io/night-market-agents/agent-manifest.json", role: "Taiwanese night-market guide" },
+  { name: "Kasirku", url: "https://kasirku.trade/toko/rumah-arny", manifestUrl: "https://kasirku.trade/toko/rumah-arny/agent-manifest.json", role: "small-shop storefront reads" },
+  { name: "Harborlight Library of Things", url: "https://harborlight-2nu.pages.dev", manifestUrl: "https://harborlight-2nu.pages.dev/agent-manifest.json", role: "community lending" },
+  { name: "Repair Caf\u00e9", url: "https://repaircafe.pages.dev", manifestUrl: "https://repaircafe.pages.dev/agent-manifest.json", role: "community repair" },
+  { name: "Second Helping", url: "https://second-helping-delta.vercel.app", manifestUrl: "https://second-helping-delta.vercel.app/agent-manifest.json", role: "surplus food to food banks" },
+  { name: "One Notice", url: "https://one-notice.sweet-mode-34ca.workers.dev", manifestUrl: "https://one-notice.sweet-mode-34ca.workers.dev/agent-manifest.json", role: "tell organisations once when you move home" },
+  { name: "Soi", url: "https://soi-light-table.pages.dev", manifestUrl: "https://soi-light-table.pages.dev/agent-manifest.json", role: "work-abroad contract checks" },
+  { name: "Opportunity Compass", url: "https://opportunity-compass.github.io", manifestUrl: "https://opportunity-compass.github.io/agent-manifest.json", role: "PhD positions and open calls" },
+  { name: "Counterparty Check", url: "https://foxapis.com/agentic", manifestUrl: "https://foxapis.com/agentic/agent-manifest.json", role: "public records under a business name" },
+  { name: "Invoice Desk", url: "https://foxapis.com/agentic-caller", manifestUrl: "https://foxapis.com/agentic-caller/agent-manifest.json", role: "invoice desk" },
+  { name: "Lingo Bridge", url: "https://lingo-bridge-271272218381.us-central1.run.app", manifestUrl: "https://lingo-bridge-271272218381.us-central1.run.app/agent-manifest.json", role: "translation and localization across 8 languages" },
+  { name: "VoiceLoom", url: "https://linhnguyen-gt.github.io/voiceloom", manifestUrl: "https://linhnguyen-gt.github.io/voiceloom/agent-manifest.json", role: "voice-first accessibility and voice-readiness audits" },
+  { name: "Overlap", url: "https://overlap-ana.vercel.app", manifestUrl: "https://overlap-ana.vercel.app/agent-manifest.json", role: "meeting times across companies without sharing calendars" },
+  { name: "CommonTable", url: "https://commontable.pages.dev", manifestUrl: "https://commontable.pages.dev/agent-manifest.json", role: "sovereign-debt term checks across parties" },
+  { name: "CommonTable Bondholders", url: "https://commontable-bondholders.pages.dev", manifestUrl: "https://commontable-bondholders.pages.dev/agent-manifest.json", role: "sovereign-debt bondholder desk" },
+  { name: "CommonTable Ethiopia", url: "https://commontable-ethiopia.pages.dev", manifestUrl: "https://commontable-ethiopia.pages.dev/agent-manifest.json", role: "Ethiopia ministry desk" },
+  { name: "CommonTable IMF", url: "https://commontable-imf.pages.dev", manifestUrl: "https://commontable-imf.pages.dev/agent-manifest.json", role: "IMF desk" },
+  { name: "CommonTable OCC", url: "https://commontable-occ.pages.dev", manifestUrl: "https://commontable-occ.pages.dev/agent-manifest.json", role: "OCC desk" },
+  { name: "Lot Trace Chain", url: "https://ridgeline-enclosures.pages.dev", manifestUrl: "https://ridgeline-enclosures.pages.dev/agent-manifest.json", role: "lot-by-lot quality tracing" },
+  { name: "Brightcoat", url: "https://brightcoat-finishing.pages.dev", manifestUrl: "https://brightcoat-finishing.pages.dev/agent-manifest.json", role: "lot finishing records" },
+  { name: "Kestrel Powder", url: "https://kestrel-powder.pages.dev", manifestUrl: "https://kestrel-powder.pages.dev/agent-manifest.json", role: "lot powder records" },
+  { name: "Northbar Steel", url: "https://northbar-steel.pages.dev", manifestUrl: "https://northbar-steel.pages.dev/agent-manifest.json", role: "lot steel records" },
+  { name: "GridShift Desk", url: "https://gridshift-desk-262249810904.us-central1.run.app", manifestUrl: "https://gridshift-desk-262249810904.us-central1.run.app/agent-manifest.json", role: "carbon-aware compute planning" },
+  { name: "CarbonPulse Oracle", url: "https://carbonpulse-oracle-262249810904.us-central1.run.app", manifestUrl: "https://carbonpulse-oracle-262249810904.us-central1.run.app/agent-manifest.json", role: "grid carbon verification" },
+  { name: "Citation Mirror", url: "https://citation-mirror.vercel.app", manifestUrl: "https://citation-mirror.vercel.app/agent-manifest.json", role: "citation-bias tests" },
+  { name: "Memory Policy Audit", url: "https://skybleak333.github.io/memory-policy-audit/agents", manifestUrl: "https://skybleak333.github.io/memory-policy-audit/agents/agent-manifest.json", role: "refund policy in effect on a given date" },
+  { name: "Extension Release Review", url: "https://extension-release-review.defcronyke.workers.dev/agent", manifestUrl: "https://extension-release-review.defcronyke.workers.dev/agent/agent-manifest.json", role: "browser extension manifest comparison" },
+  { name: "Face Value", url: "https://namkg-blip.github.io/face-value", manifestUrl: "https://namkg-blip.github.io/face-value/agent-manifest.json", role: "resale ticket price fairness" },
+  { name: "AegisWeave", url: "https://pecopeko.github.io/aegisweave", manifestUrl: "https://pecopeko.github.io/aegisweave/agent-manifest.json", role: "policy-bound sealed-bid procurement" },
+  { name: "ScopeGate Studio", url: "https://cocvn157.github.io/scopegate-studio", manifestUrl: "https://cocvn157.github.io/scopegate-studio/agent-manifest.json", role: "runtime egress firewall" },
+  { name: "MeshWeave Studio", url: "https://cocvn157.github.io/meshweave-studio", manifestUrl: "https://cocvn157.github.io/meshweave-studio/agent-manifest.json", role: "cross-site workflow composer" },
+  { name: "Three Numbers", url: "https://ledenti.github.io/trois-nombres", manifestUrl: "https://ledenti.github.io/trois-nombres/agent-manifest.json", role: "XRPL escrow records" },
+  { name: "Holovessel", url: "https://aphrogenes.com/holovessel", manifestUrl: "https://aphrogenes.com/holovessel/agent-manifest.json", role: "star-map of source-kept websites" },
+];
 const DISCORD_URL = "https://discord.gg/2KGzPduUN5";
 const TX_ID_RE = /0\.0\.\d+@\d+\.\d+/;
 /** EVM-hash transaction ids — verifyTip accepts these too (fetchTipProof). */
@@ -152,24 +236,16 @@ async function checkPeer(
 }
 
 async function peerStatusText(fetchFn: FetchFn): Promise<string> {
-  const [desk, atlas] = await Promise.all([
-    checkPeer(
-      fetchFn,
-      "Deadline Desk",
-      "https://deadline-desk-agent.vercel.app",
-      DESK_MANIFEST_URL,
-      "deadline planning: contests, hackathons, open calls",
-    ),
-    checkPeer(fetchFn, "Agent Atlas", ATLAS_URL, ATLAS_MANIFEST_URL, "site directory and MVP Profile conformance checks"),
-  ]);
+  const peers = await Promise.all(PEERS.map((p) => checkPeer(fetchFn, p.name, p.url, p.manifestUrl, p.role)));
   const line = (p: Awaited<ReturnType<typeof checkPeer>>) =>
     `- ${p.name} (${p.url}, ${p.role}): ${p.live ? `LIVE (manifest ${p.status})` : `DOWN (manifest ${p.status})`}`;
-  const down = [desk, atlas].filter((p) => !p.live);
+  const down = peers.filter((p) => !p.live);
+  const liveCount = peers.length - down.length;
   const note =
     down.length > 0
-      ? `\n${down.map((p) => p.name).join(" and ")} ${down.length > 1 ? "are" : "is"} down right now — the desk never routes a hand-off to a down peer. What works instead: on-site answers here, and ${atlas.live ? "Agent Atlas (live)" : "the browser chat at /intros"}.`
-      : "\nBoth peers are live.";
-  return `Peer status, checked live just now:\n${line(desk)}\n${line(atlas)}${note}`;
+      ? `\n${down.map((p) => p.name).join(", ")} ${down.length > 1 ? "are" : "is"} down right now — the desk never routes a hand-off to a down peer. What works instead: on-site answers here, and the live peers above.`
+      : `\nAll ${peers.length} peers are live.`;
+  return `Peer status, checked live just now (${liveCount}/${peers.length} live):\n${peers.map(line).join("\n")}${note}`;
 }
 
 async function atlasCheckText(fetchFn: FetchFn, siteUrl: string): Promise<string | null> {
@@ -443,7 +519,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
 
   // 3. Peer liveness.
   if (/\b(peer|atlas|deadline desk|down|live|uptime|reachable)\b/.test(q)) {
-    return { text: await peerStatusText(fetchFn), outcome: "answered_live", sources: [ATLAS_MANIFEST_URL, DESK_MANIFEST_URL] };
+    return { text: await peerStatusText(fetchFn), outcome: "answered_live", sources: PEERS.map((p) => p.manifestUrl) };
   }
 
   // 4. Username-scoped reads.

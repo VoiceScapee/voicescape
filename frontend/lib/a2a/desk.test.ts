@@ -83,17 +83,34 @@ describe("answerDesk — pure intents", () => {
 });
 
 describe("answerDesk — peer liveness", () => {
-  it("reports Atlas live and Deadline Desk down, and never routes to the down peer", async () => {
+  it("reports all 79 peers live when every manifest answers", async () => {
     const fetchFn = stubFetch((url) => {
-      if (url.includes("deadline-desk-agent")) return new Response("disabled", { status: 402 });
-      if (url.includes("agent-atlas-phi") && url.includes("agent-manifest.json"))
-        return jsonResponse(MANIFEST);
+      if (url.includes("agent-manifest.json")) return jsonResponse(MANIFEST);
       return null;
     });
     const a = await answerDesk("are the peer desks live?", { fetchFn });
     expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/79\/79 live/);
+    expect(a.text).toMatch(/All 79 peers are live/);
+    expect(a.text).toMatch(/Deadline Desk.*LIVE/s);
     expect(a.text).toMatch(/Agent Atlas.*LIVE/s);
-    expect(a.text).toMatch(/Deadline Desk.*DOWN/s);
+    expect(a.text).toMatch(/Petri.*LIVE/s);
+    expect(a.text).toMatch(/FactGate.*LIVE/s);
+    expect(a.text).toMatch(/Open Agentic Web Challenge.*LIVE/s);
+  });
+
+  it("reports one down peer as a result, and never routes to the down peer", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("factgate.vercel.app/agent-manifest.json"))
+        return new Response("disabled", { status: 402 });
+      if (url.includes("agent-manifest.json")) return jsonResponse(MANIFEST);
+      return null;
+    });
+    const a = await answerDesk("are the peer desks live?", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/78\/79 live/);
+    expect(a.text).toMatch(/FactGate.*DOWN/s);
+    expect(a.text).toMatch(/Deadline Desk.*LIVE/s);
     expect(a.text).toMatch(/never routes a hand-off to a down peer/i);
   });
 });

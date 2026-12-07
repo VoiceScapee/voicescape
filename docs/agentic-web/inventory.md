@@ -131,3 +131,5 @@ Confirmed blockers (plan verified — re-read from `frontend/vercel.json` on thi
 | Repo `origin/master` HEAD | `1488d71` (edgefix + badge merges, Nov 21) |
 
 > Dec 7, 2026: Deadline Desk's Vercel origin went down (402 DEPLOYMENT_DISABLED since Dec 1); the desk now lives at `deadline-desk-agent.pages.dev` — manifest, peer config, and CSP re-pointed, peer check live.
+
+> Dec 7, 2026: peer batch — every desk that verified live (root + manifest + network file 200, parseable) is now wired: 79 peers total (Deadline Desk + Agent Atlas + 77 new, incl. Petri, FactGate, and the Open Agentic Web Challenge site itself, which serves a guide agent). Zero candidates dead. Hub instructions route further peers through the peer-status check; CSP carries all 73 distinct peer origins.

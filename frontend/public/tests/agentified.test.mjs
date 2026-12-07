@@ -67,6 +67,720 @@ function response(data, status = 200) {
   };
 }
 
+const PEER_MANIFEST_MOCKS = {
+  "https://deadline-desk-agent.pages.dev/agent-manifest.json": {
+    "brand": "Deadline Desk",
+    "networks": [
+      {
+        "name": "deadline_desk",
+        "front_man": "deadline_desk_assistant"
+      }
+    ]
+  },
+  "https://agent-atlas-phi.vercel.app/agent-manifest.json": {
+    "brand": "Agent Atlas",
+    "networks": [
+      {
+        "name": "agent_atlas",
+        "front_man": "atlas_guide"
+      }
+    ]
+  },
+  "https://cocvn157.github.io/nanda-seal/agent-manifest.json": {
+    "brand": "NandaSeal",
+    "networks": [
+      {
+        "name": "nanda_seal_verifier",
+        "front_man": "trust_coordinator"
+      }
+    ]
+  },
+  "https://ghea12.github.io/trustdesk/agent-manifest.json": {
+    "brand": "TrustDesk",
+    "networks": [
+      {
+        "name": "trustdesk",
+        "front_man": "trust_desk"
+      }
+    ]
+  },
+  "https://factgate.vercel.app/agent-manifest.json": {
+    "brand": "FactGate",
+    "networks": [
+      {
+        "name": "factgate",
+        "front_man": "gate_coordinator"
+      }
+    ]
+  },
+  "https://bezen-reader.netlify.app/agent-manifest.json": {
+    "brand": "BEZEN Reader",
+    "networks": [
+      {
+        "name": "bezen_reader",
+        "front_man": "bezen_reader"
+      }
+    ]
+  },
+  "https://wardline.web.app/agent-manifest.json": {
+    "brand": "Wardline",
+    "networks": [
+      {
+        "name": "wardline",
+        "front_man": "wardline_assistant"
+      }
+    ]
+  },
+  "https://andipangeranm142.github.io/evidence-desk/agent-manifest.json": {
+    "brand": "Evidence Desk",
+    "networks": [
+      {
+        "name": "evidence_desk",
+        "front_man": "front_desk_coordinator"
+      }
+    ]
+  },
+  "https://jdz-green.github.io/bounty-desk/agent-manifest.json": {
+    "brand": "Bounty Desk",
+    "networks": [
+      {
+        "name": "bounty_desk",
+        "front_man": "bounty_desk"
+      }
+    ]
+  },
+  "https://flightrights-desk.bedir-ai.workers.dev/agent-manifest.json": {
+    "brand": "FlightRights Desk",
+    "networks": [
+      {
+        "name": "flightrights_desk",
+        "front_man": "passenger_advocate"
+      }
+    ]
+  },
+  "https://ankommen-desk.pages.dev/agent-manifest.json": {
+    "brand": "Ankommen",
+    "networks": [
+      {
+        "name": "arrival_desk",
+        "front_man": "arrival_desk_assistant"
+      }
+    ]
+  },
+  "https://ankommen-registration.pages.dev/agent-manifest.json": {
+    "brand": "Ankommen Registration",
+    "networks": [
+      {
+        "name": "registration_desk",
+        "front_man": "registration_guide"
+      }
+    ]
+  },
+  "https://ankommen-insurance.pages.dev/agent-manifest.json": {
+    "brand": "Ankommen Insurance",
+    "networks": [
+      {
+        "name": "insurance_desk",
+        "front_man": "insurance_guide"
+      }
+    ]
+  },
+  "https://ankommen-bank.pages.dev/agent-manifest.json": {
+    "brand": "Ankommen Bank",
+    "networks": [
+      {
+        "name": "bank_desk",
+        "front_man": "bank_guide"
+      }
+    ]
+  },
+  "https://ankommen-permit.pages.dev/agent-manifest.json": {
+    "brand": "Ankommen Permit",
+    "networks": [
+      {
+        "name": "permit_desk",
+        "front_man": "permit_guide"
+      }
+    ]
+  },
+  "https://connectknot.com/verified/agent-manifest.json": {
+    "brand": "Knot Verified",
+    "networks": [
+      {
+        "name": "knot_verified",
+        "front_man": "verified_concierge"
+      }
+    ]
+  },
+  "https://knot-verified-concierge.pages.dev/agent-manifest.json": {
+    "brand": "Resilient Concierge",
+    "networks": [
+      {
+        "name": "resilient_concierge",
+        "front_man": "resilient_router"
+      }
+    ]
+  },
+  "https://petri-agents.vercel.app/agent-manifest.json": {
+    "brand": "Petri",
+    "networks": [
+      {
+        "name": "petri",
+        "front_man": "petri_guide"
+      }
+    ]
+  },
+  "https://nettriage.nettriage.workers.dev/agent-manifest.json": {
+    "brand": "NetTriage",
+    "networks": [
+      {
+        "name": "net_triage",
+        "front_man": "triage_desk"
+      }
+    ]
+  },
+  "https://shutdown-clerk.pages.dev/agent-manifest.json": {
+    "brand": "Shutdown Clerk",
+    "networks": [
+      {
+        "name": "shutdown_clerk",
+        "front_man": "shutdown_clerk"
+      }
+    ]
+  },
+  "https://retrofit.thecreativetoken.com/agent-manifest.json": {
+    "brand": "Retrofit",
+    "networks": [
+      {
+        "name": "retrofit_guide",
+        "front_man": "retrofit_guide"
+      }
+    ]
+  },
+  "https://sainath998.github.io/plainly-agent/agent-manifest.json": {
+    "brand": "Plainly",
+    "networks": [
+      {
+        "name": "plainly_document_helper",
+        "front_man": "document_helper"
+      }
+    ]
+  },
+  "https://spare-hours-agent.pages.dev/agent-manifest.json": {
+    "brand": "Spare Hours",
+    "networks": [
+      {
+        "name": "spare_hours",
+        "front_man": "spare_hours_assistant"
+      }
+    ]
+  },
+  "https://akshit9162.github.io/rayo/agent-manifest.json": {
+    "brand": "Rayo",
+    "networks": [
+      {
+        "name": "rayo",
+        "front_man": "rayo_search"
+      }
+    ]
+  },
+  "https://labs.ecosy.pro/agent-manifest.json": {
+    "brand": "VektorZero Labs",
+    "networks": [
+      {
+        "name": "vektorzero_security",
+        "front_man": "vektorscan_risk_agent"
+      }
+    ]
+  },
+  "https://worldwideagenticweb.org/agent-manifest.json": {
+    "brand": "Open Agentic Web Challenge",
+    "networks": [
+      {
+        "name": "worldwide_agentic_web_widget",
+        "front_man": "worldwide_agentic_web_guide"
+      }
+    ]
+  },
+  "https://zuhairhalawa.github.io/gatehouse/agent-manifest.json": {
+    "brand": "Gatehouse",
+    "networks": [
+      {
+        "name": "gatehouse",
+        "front_man": "gatehouse_concierge"
+      }
+    ]
+  },
+  "https://kaushik-srinivasan.github.io/pinned/agent-manifest.json": {
+    "brand": "Pinned",
+    "networks": [
+      {
+        "name": "pinned_index",
+        "front_man": "index_guide"
+      }
+    ]
+  },
+  "https://montbaga.github.io/agent-customs/agent-manifest.json": {
+    "brand": "Agent Customs",
+    "networks": [
+      {
+        "name": "agent_customs",
+        "front_man": "customs_officer"
+      }
+    ]
+  },
+  "https://d3c7h3snp0n4hj.cloudfront.net/agent-manifest.json": {
+    "brand": "Agent Crash Test",
+    "networks": [
+      {
+        "name": "agent_crash_test",
+        "front_man": "crash_test_guide"
+      }
+    ]
+  },
+  "https://agentic.runglab.dev/agent-manifest.json": {
+    "brand": "RungLab Trust Peer",
+    "networks": [
+      {
+        "name": "runglab_trust_peer",
+        "front_man": "trust_router"
+      }
+    ]
+  },
+  "https://ahmed-za55.github.io/agentguard/agent-manifest.json": {
+    "brand": "AgentGuard",
+    "networks": [
+      {
+        "name": "agentguard",
+        "front_man": "security_coordinator"
+      }
+    ]
+  },
+  "https://xgbtxy.github.io/open-agentic-guard/agent-manifest.json": {
+    "brand": "Open Agentic Guard",
+    "networks": [
+      {
+        "name": "open_agentic_guard",
+        "front_man": "context_intake"
+      }
+    ]
+  },
+  "https://eyeoverthink.github.io/sva-agentic-web/agent-manifest.json": {
+    "brand": "SVA Node",
+    "networks": [
+      {
+        "name": "sva_verifier_hub",
+        "front_man": "trust_coordinator"
+      }
+    ]
+  },
+  "https://chen931222.github.io/recalled/agent-manifest.json": {
+    "brand": "Recalled?",
+    "networks": [
+      {
+        "name": "recall_check",
+        "front_man": "recall_checker"
+      }
+    ]
+  },
+  "https://webinstudio-plugins.github.io/recalldesk/agent-manifest.json": {
+    "brand": "RecallDesk",
+    "networks": [
+      {
+        "name": "recall_desk",
+        "front_man": "recall_desk_assistant"
+      }
+    ]
+  },
+  "https://ihnpop.github.io/rxguard-commons/agent-manifest.json": {
+    "brand": "RxGuard Commons",
+    "networks": [
+      {
+        "name": "rxguard_commons",
+        "front_man": "triage_coordinator"
+      }
+    ]
+  },
+  "https://ngominhtam1998.github.io/quakeshield-desk/agent-manifest.json": {
+    "brand": "QuakeShield Desk",
+    "networks": [
+      {
+        "name": "quakeshield_desk",
+        "front_man": "readiness_coordinator"
+      }
+    ]
+  },
+  "https://xianshishiyitouzhu-blip.github.io/flight-rights-desk/agent-manifest.json": {
+    "brand": "FlightRights Desk (Xian)",
+    "networks": [
+      {
+        "name": "flight_rights_desk",
+        "front_man": "flight_rights_concierge"
+      }
+    ]
+  },
+  "https://xianshishiyitouzhu-blip.github.io/mailauth-atlas/agent-manifest.json": {
+    "brand": "MailAuth Atlas",
+    "networks": [
+      {
+        "name": "mailauth_atlas",
+        "front_man": "postmaster_front"
+      }
+    ]
+  },
+  "https://disruption-ledger.bedir-ai.workers.dev/agent-manifest.json": {
+    "brand": "Disruption Ledger",
+    "networks": [
+      {
+        "name": "disruption_verifier",
+        "front_man": "disruption_clerk"
+      }
+    ]
+  },
+  "https://agenticsystemcore.com/desk/agent-manifest.json": {
+    "brand": "Brief Desk",
+    "networks": [
+      {
+        "name": "brief_desk",
+        "front_man": "desk_assistant"
+      }
+    ]
+  },
+  "https://pham-canh.github.io/trip-relay/agent-manifest.json": {
+    "brand": "Trip Relay",
+    "networks": [
+      {
+        "name": "skyline_air",
+        "front_man": "skyline_air_assistant"
+      }
+    ]
+  },
+  "https://pnrs.is-a.dev/tripsteward/agent-manifest.json": {
+    "brand": "TripSteward Concierge",
+    "networks": [
+      {
+        "name": "tripsteward_concierge",
+        "front_man": "travel_concierge"
+      }
+    ]
+  },
+  "https://pnrs.is-a.dev/rides/agent-manifest.json": {
+    "brand": "CityGlide",
+    "networks": [
+      {
+        "name": "cityglide_transfer",
+        "front_man": "transfer_dispatcher"
+      }
+    ]
+  },
+  "https://pnrs.is-a.dev/experiences/agent-manifest.json": {
+    "brand": "MetroPass",
+    "networks": [
+      {
+        "name": "metropass_experiences",
+        "front_man": "experience_curator"
+      }
+    ]
+  },
+  "https://jottuyhoa2-beep.github.io/night-market-agents/agent-manifest.json": {
+    "brand": "Lantern Lane",
+    "networks": [
+      {
+        "name": "lantern_lane_guide",
+        "front_man": "lantern_lane_guide"
+      }
+    ]
+  },
+  "https://kasirku.trade/toko/rumah-arny/agent-manifest.json": {
+    "brand": "Kasirku",
+    "networks": [
+      {
+        "name": "shop_assistant",
+        "front_man": "shop_assistant"
+      }
+    ]
+  },
+  "https://harborlight-2nu.pages.dev/agent-manifest.json": {
+    "brand": "Harborlight Library of Things",
+    "networks": [
+      {
+        "name": "harborlight",
+        "front_man": "harborlight_assistant"
+      }
+    ]
+  },
+  "https://repaircafe.pages.dev/agent-manifest.json": {
+    "brand": "Repair Caf\u00e9",
+    "networks": [
+      {
+        "name": "repaircafe",
+        "front_man": "repaircafe_assistant"
+      }
+    ]
+  },
+  "https://second-helping-delta.vercel.app/agent-manifest.json": {
+    "brand": "Second Helping",
+    "networks": [
+      {
+        "name": "second_helping",
+        "front_man": "second_helping_coordinator"
+      }
+    ]
+  },
+  "https://one-notice.sweet-mode-34ca.workers.dev/agent-manifest.json": {
+    "brand": "One Notice",
+    "networks": [
+      {
+        "name": "one_notice",
+        "front_man": "move_desk"
+      }
+    ]
+  },
+  "https://soi-light-table.pages.dev/agent-manifest.json": {
+    "brand": "Soi",
+    "networks": [
+      {
+        "name": "soi",
+        "front_man": "soi_guide"
+      }
+    ]
+  },
+  "https://opportunity-compass.github.io/agent-manifest.json": {
+    "brand": "Opportunity Compass",
+    "networks": [
+      {
+        "name": "opportunity_compass",
+        "front_man": "compass_assistant"
+      }
+    ]
+  },
+  "https://foxapis.com/agentic/agent-manifest.json": {
+    "brand": "Counterparty Check",
+    "networks": [
+      {
+        "name": "counterparty_check",
+        "front_man": "counterparty_desk"
+      }
+    ]
+  },
+  "https://foxapis.com/agentic-caller/agent-manifest.json": {
+    "brand": "Invoice Desk",
+    "networks": [
+      {
+        "name": "invoice_desk",
+        "front_man": "invoice_desk"
+      }
+    ]
+  },
+  "https://lingo-bridge-271272218381.us-central1.run.app/agent-manifest.json": {
+    "brand": "Lingo Bridge",
+    "networks": [
+      {
+        "name": "lingo_bridge",
+        "front_man": "lingo_bridge"
+      }
+    ]
+  },
+  "https://linhnguyen-gt.github.io/voiceloom/agent-manifest.json": {
+    "brand": "VoiceLoom",
+    "networks": [
+      {
+        "name": "voiceloom",
+        "front_man": "voiceloom_conductor"
+      }
+    ]
+  },
+  "https://overlap-ana.vercel.app/agent-manifest.json": {
+    "brand": "Overlap",
+    "networks": [
+      {
+        "name": "overlap_home",
+        "front_man": "overlap_assistant"
+      }
+    ]
+  },
+  "https://commontable.pages.dev/agent-manifest.json": {
+    "brand": "CommonTable",
+    "networks": [
+      {
+        "name": "commontable",
+        "front_man": "commontable"
+      }
+    ]
+  },
+  "https://commontable-bondholders.pages.dev/agent-manifest.json": {
+    "brand": "CommonTable Bondholders",
+    "networks": [
+      {
+        "name": "bondholders_desk",
+        "front_man": "bondholders_desk"
+      }
+    ]
+  },
+  "https://commontable-ethiopia.pages.dev/agent-manifest.json": {
+    "brand": "CommonTable Ethiopia",
+    "networks": [
+      {
+        "name": "ministry_desk",
+        "front_man": "ministry_desk"
+      }
+    ]
+  },
+  "https://commontable-imf.pages.dev/agent-manifest.json": {
+    "brand": "CommonTable IMF",
+    "networks": [
+      {
+        "name": "imf_desk",
+        "front_man": "imf_desk"
+      }
+    ]
+  },
+  "https://commontable-occ.pages.dev/agent-manifest.json": {
+    "brand": "CommonTable OCC",
+    "networks": [
+      {
+        "name": "occ_desk",
+        "front_man": "occ_desk"
+      }
+    ]
+  },
+  "https://ridgeline-enclosures.pages.dev/agent-manifest.json": {
+    "brand": "Lot Trace Chain",
+    "networks": [
+      {
+        "name": "ridgeline_trace",
+        "front_man": "ridgeline_trace_lead"
+      }
+    ]
+  },
+  "https://brightcoat-finishing.pages.dev/agent-manifest.json": {
+    "brand": "Brightcoat",
+    "networks": [
+      {
+        "name": "brightcoat_lots",
+        "front_man": "brightcoat_lot_desk"
+      }
+    ]
+  },
+  "https://kestrel-powder.pages.dev/agent-manifest.json": {
+    "brand": "Kestrel Powder",
+    "networks": [
+      {
+        "name": "kestrel_powder",
+        "front_man": "kestrel_lot_desk"
+      }
+    ]
+  },
+  "https://northbar-steel.pages.dev/agent-manifest.json": {
+    "brand": "Northbar Steel",
+    "networks": [
+      {
+        "name": "northbar_coils",
+        "front_man": "northbar_coil_desk"
+      }
+    ]
+  },
+  "https://gridshift-desk-262249810904.us-central1.run.app/agent-manifest.json": {
+    "brand": "GridShift Desk",
+    "networks": [
+      {
+        "name": "gridshift_desk",
+        "front_man": "gridshift_architect"
+      }
+    ]
+  },
+  "https://carbonpulse-oracle-262249810904.us-central1.run.app/agent-manifest.json": {
+    "brand": "CarbonPulse Oracle",
+    "networks": [
+      {
+        "name": "carbon_oracle",
+        "front_man": "carbon_oracle_assistant"
+      }
+    ]
+  },
+  "https://citation-mirror.vercel.app/agent-manifest.json": {
+    "brand": "Citation Mirror",
+    "networks": [
+      {
+        "name": "citation_mirror",
+        "front_man": "citation_mirror"
+      }
+    ]
+  },
+  "https://skybleak333.github.io/memory-policy-audit/agents/agent-manifest.json": {
+    "brand": "Memory Policy Audit",
+    "networks": [
+      {
+        "name": "policy_audit",
+        "front_man": "policy_assistant"
+      }
+    ]
+  },
+  "https://extension-release-review.defcronyke.workers.dev/agent/agent-manifest.json": {
+    "brand": "Extension Release Review",
+    "networks": [
+      {
+        "name": "extension_release_review",
+        "front_man": "release_review_assistant"
+      }
+    ]
+  },
+  "https://namkg-blip.github.io/face-value/agent-manifest.json": {
+    "brand": "Face Value",
+    "networks": [
+      {
+        "name": "face_value_check",
+        "front_man": "face_value_check_assistant"
+      }
+    ]
+  },
+  "https://pecopeko.github.io/aegisweave/agent-manifest.json": {
+    "brand": "AegisWeave",
+    "networks": [
+      {
+        "name": "aegisweave_hub",
+        "front_man": "procurement_concierge"
+      }
+    ]
+  },
+  "https://cocvn157.github.io/scopegate-studio/agent-manifest.json": {
+    "brand": "ScopeGate Studio",
+    "networks": [
+      {
+        "name": "scopegate_broker",
+        "front_man": "gatekeeper_broker"
+      }
+    ]
+  },
+  "https://cocvn157.github.io/meshweave-studio/agent-manifest.json": {
+    "brand": "MeshWeave Studio",
+    "networks": [
+      {
+        "name": "meshweave_composer",
+        "front_man": "mesh_orchestrator"
+      }
+    ]
+  },
+  "https://ledenti.github.io/trois-nombres/agent-manifest.json": {
+    "brand": "Three Numbers",
+    "networks": [
+      {
+        "name": "three_numbers",
+        "front_man": "reader"
+      }
+    ]
+  },
+  "https://aphrogenes.com/holovessel/agent-manifest.json": {
+    "brand": "Holovessel",
+    "networks": [
+      {
+        "name": "holovessel",
+        "front_man": "fufu"
+      }
+    ]
+  }
+};
+
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
   if (u.includes("/api/intros")) return response(cannedIntros);
@@ -137,6 +851,14 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes("deadline-desk-agent.pages.dev/agent-manifest.json")) {
     return response({ brand: "Deadline Desk Assistant", networks: [{ name: "deadline_desk", front_man: "deadline_desk_assistant" }] });
   }
+  if (u.includes("petri-agents.vercel.app/agent-manifest.json")) {
+    return response({ brand: "Petri", networks: [{ name: "petri", front_man: "petri_guide" }] });
+  }
+  if (u.includes("factgate.vercel.app/agent-manifest.json")) {
+    return response({ brand: "FactGate", networks: [{ name: "factgate", front_man: "gate_coordinator" }] });
+  }
+  const peerMock = PEER_MANIFEST_MOCKS[u];
+  if (peerMock) return response(peerMock);
   throw new Error(`Unexpected fetch in test: ${u}`);
 };
 
@@ -734,9 +1456,183 @@ class AgentifiedSiteTest {
   }
 
   /**
-   * The peer-status tool reads each peer's manifest and reports both live
-   * peers — and still reports a down peer as a result, never a throw, when
-   * a peer's manifest stops answering.
+   * Petri and FactGate are wired as live peers alongside Atlas and
+   * Deadline Desk: allowed_peers and linking.imports carry both origins,
+   * and the hub instructions name both peer guides.
+   */
+  /**
+   * All 79 peers are wired (Dec 7, 2026 — expanded from Petri + FactGate to
+   * every desk that verified live): allowed_peers and linking.imports carry
+   * every origin, and the hub instructions route to further peers through
+   * the peer-status tool instead of naming each one.
+   */
+  static async testAllPeersWiredAsPeers() {
+    const loaded = await AgentifiedSiteTest.load();
+    assert.equal(loaded.manifest.allowed_peers.length, 74, "allowed_peers must carry every peer origin plus the site itself.");
+    assert.equal(loaded.manifest.linking.imports.length, 79, "linking.imports must carry every peer.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://deadline-desk-agent.pages.dev"), "https://deadline-desk-agent.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://agent-atlas-phi.vercel.app"), "https://agent-atlas-phi.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://cocvn157.github.io"), "https://cocvn157.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ghea12.github.io"), "https://ghea12.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://factgate.vercel.app"), "https://factgate.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://bezen-reader.netlify.app"), "https://bezen-reader.netlify.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://wardline.web.app"), "https://wardline.web.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://andipangeranm142.github.io"), "https://andipangeranm142.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://jdz-green.github.io"), "https://jdz-green.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://flightrights-desk.bedir-ai.workers.dev"), "https://flightrights-desk.bedir-ai.workers.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ankommen-desk.pages.dev"), "https://ankommen-desk.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ankommen-registration.pages.dev"), "https://ankommen-registration.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ankommen-insurance.pages.dev"), "https://ankommen-insurance.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ankommen-bank.pages.dev"), "https://ankommen-bank.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ankommen-permit.pages.dev"), "https://ankommen-permit.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://connectknot.com"), "https://connectknot.com" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://knot-verified-concierge.pages.dev"), "https://knot-verified-concierge.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://petri-agents.vercel.app"), "https://petri-agents.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://nettriage.nettriage.workers.dev"), "https://nettriage.nettriage.workers.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://shutdown-clerk.pages.dev"), "https://shutdown-clerk.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://retrofit.thecreativetoken.com"), "https://retrofit.thecreativetoken.com" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://sainath998.github.io"), "https://sainath998.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://spare-hours-agent.pages.dev"), "https://spare-hours-agent.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://akshit9162.github.io"), "https://akshit9162.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://labs.ecosy.pro"), "https://labs.ecosy.pro" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://worldwideagenticweb.org"), "https://worldwideagenticweb.org" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://zuhairhalawa.github.io"), "https://zuhairhalawa.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://kaushik-srinivasan.github.io"), "https://kaushik-srinivasan.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://montbaga.github.io"), "https://montbaga.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://d3c7h3snp0n4hj.cloudfront.net"), "https://d3c7h3snp0n4hj.cloudfront.net" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://agentic.runglab.dev"), "https://agentic.runglab.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ahmed-za55.github.io"), "https://ahmed-za55.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://xgbtxy.github.io"), "https://xgbtxy.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://eyeoverthink.github.io"), "https://eyeoverthink.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://chen931222.github.io"), "https://chen931222.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://webinstudio-plugins.github.io"), "https://webinstudio-plugins.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ihnpop.github.io"), "https://ihnpop.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ngominhtam1998.github.io"), "https://ngominhtam1998.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://xianshishiyitouzhu-blip.github.io"), "https://xianshishiyitouzhu-blip.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://disruption-ledger.bedir-ai.workers.dev"), "https://disruption-ledger.bedir-ai.workers.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://agenticsystemcore.com"), "https://agenticsystemcore.com" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://pham-canh.github.io"), "https://pham-canh.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://pnrs.is-a.dev"), "https://pnrs.is-a.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://jottuyhoa2-beep.github.io"), "https://jottuyhoa2-beep.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://kasirku.trade"), "https://kasirku.trade" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://harborlight-2nu.pages.dev"), "https://harborlight-2nu.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://repaircafe.pages.dev"), "https://repaircafe.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://second-helping-delta.vercel.app"), "https://second-helping-delta.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://one-notice.sweet-mode-34ca.workers.dev"), "https://one-notice.sweet-mode-34ca.workers.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://soi-light-table.pages.dev"), "https://soi-light-table.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://opportunity-compass.github.io"), "https://opportunity-compass.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://foxapis.com"), "https://foxapis.com" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://lingo-bridge-271272218381.us-central1.run.app"), "https://lingo-bridge-271272218381.us-central1.run.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://linhnguyen-gt.github.io"), "https://linhnguyen-gt.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://overlap-ana.vercel.app"), "https://overlap-ana.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://commontable.pages.dev"), "https://commontable.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://commontable-bondholders.pages.dev"), "https://commontable-bondholders.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://commontable-ethiopia.pages.dev"), "https://commontable-ethiopia.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://commontable-imf.pages.dev"), "https://commontable-imf.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://commontable-occ.pages.dev"), "https://commontable-occ.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ridgeline-enclosures.pages.dev"), "https://ridgeline-enclosures.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://brightcoat-finishing.pages.dev"), "https://brightcoat-finishing.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://kestrel-powder.pages.dev"), "https://kestrel-powder.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://northbar-steel.pages.dev"), "https://northbar-steel.pages.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://gridshift-desk-262249810904.us-central1.run.app"), "https://gridshift-desk-262249810904.us-central1.run.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://carbonpulse-oracle-262249810904.us-central1.run.app"), "https://carbonpulse-oracle-262249810904.us-central1.run.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://citation-mirror.vercel.app"), "https://citation-mirror.vercel.app" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://skybleak333.github.io"), "https://skybleak333.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://extension-release-review.defcronyke.workers.dev"), "https://extension-release-review.defcronyke.workers.dev" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://namkg-blip.github.io"), "https://namkg-blip.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://pecopeko.github.io"), "https://pecopeko.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://ledenti.github.io"), "https://ledenti.github.io" + " must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://aphrogenes.com"), "https://aphrogenes.com" + " must be in allowed_peers.");
+    const imports = loaded.manifest.linking.imports;
+    assert.ok(imports.some((i) => i.network === "deadline_desk" && i.front_man === "deadline_desk_assistant" && i.url === "https://deadline-desk-agent.pages.dev/deadline_desk"), "deadline_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "agent_atlas" && i.front_man === "atlas_guide" && i.url === "https://agent-atlas-phi.vercel.app/agent_atlas"), "agent_atlas" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "nanda_seal_verifier" && i.front_man === "trust_coordinator" && i.url === "https://cocvn157.github.io/nanda-seal/nanda_seal_verifier"), "nanda_seal_verifier" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "trustdesk" && i.front_man === "trust_desk" && i.url === "https://ghea12.github.io/trustdesk/trustdesk"), "trustdesk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "factgate" && i.front_man === "gate_coordinator" && i.url === "https://factgate.vercel.app/factgate"), "factgate" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "bezen_reader" && i.front_man === "bezen_reader" && i.url === "https://bezen-reader.netlify.app/bezen_reader"), "bezen_reader" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "wardline" && i.front_man === "wardline_assistant" && i.url === "https://wardline.web.app/wardline"), "wardline" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "evidence_desk" && i.front_man === "front_desk_coordinator" && i.url === "https://andipangeranm142.github.io/evidence-desk/evidence_desk"), "evidence_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "bounty_desk" && i.front_man === "bounty_desk" && i.url === "https://jdz-green.github.io/bounty-desk/bounty_desk"), "bounty_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "flightrights_desk" && i.front_man === "passenger_advocate" && i.url === "https://flightrights-desk.bedir-ai.workers.dev/flightrights_desk"), "flightrights_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "arrival_desk" && i.front_man === "arrival_desk_assistant" && i.url === "https://ankommen-desk.pages.dev/arrival_desk"), "arrival_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "registration_desk" && i.front_man === "registration_guide" && i.url === "https://ankommen-registration.pages.dev/registration_desk"), "registration_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "insurance_desk" && i.front_man === "insurance_guide" && i.url === "https://ankommen-insurance.pages.dev/insurance_desk"), "insurance_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "bank_desk" && i.front_man === "bank_guide" && i.url === "https://ankommen-bank.pages.dev/bank_desk"), "bank_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "permit_desk" && i.front_man === "permit_guide" && i.url === "https://ankommen-permit.pages.dev/permit_desk"), "permit_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "knot_verified" && i.front_man === "verified_concierge" && i.url === "https://connectknot.com/verified/knot_verified"), "knot_verified" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "resilient_concierge" && i.front_man === "resilient_router" && i.url === "https://knot-verified-concierge.pages.dev/resilient_concierge"), "resilient_concierge" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "petri" && i.front_man === "petri_guide" && i.url === "https://petri-agents.vercel.app/petri"), "petri" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "net_triage" && i.front_man === "triage_desk" && i.url === "https://nettriage.nettriage.workers.dev/net_triage"), "net_triage" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "shutdown_clerk" && i.front_man === "shutdown_clerk" && i.url === "https://shutdown-clerk.pages.dev/shutdown_clerk"), "shutdown_clerk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "retrofit_guide" && i.front_man === "retrofit_guide" && i.url === "https://retrofit.thecreativetoken.com/retrofit_guide"), "retrofit_guide" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "plainly_document_helper" && i.front_man === "document_helper" && i.url === "https://sainath998.github.io/plainly-agent/plainly_document_helper"), "plainly_document_helper" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "spare_hours" && i.front_man === "spare_hours_assistant" && i.url === "https://spare-hours-agent.pages.dev/spare_hours"), "spare_hours" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "rayo" && i.front_man === "rayo_search" && i.url === "https://akshit9162.github.io/rayo/rayo"), "rayo" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "vektorzero_security" && i.front_man === "vektorscan_risk_agent" && i.url === "https://labs.ecosy.pro/vektorzero_security"), "vektorzero_security" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "worldwide_agentic_web_widget" && i.front_man === "worldwide_agentic_web_guide" && i.url === "https://worldwideagenticweb.org/worldwide_agentic_web_widget"), "worldwide_agentic_web_widget" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "gatehouse" && i.front_man === "gatehouse_concierge" && i.url === "https://zuhairhalawa.github.io/gatehouse/gatehouse"), "gatehouse" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "pinned_index" && i.front_man === "index_guide" && i.url === "https://kaushik-srinivasan.github.io/pinned/pinned_index"), "pinned_index" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "agent_customs" && i.front_man === "customs_officer" && i.url === "https://montbaga.github.io/agent-customs/agent_customs"), "agent_customs" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "agent_crash_test" && i.front_man === "crash_test_guide" && i.url === "https://d3c7h3snp0n4hj.cloudfront.net/agent_crash_test"), "agent_crash_test" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "runglab_trust_peer" && i.front_man === "trust_router" && i.url === "https://agentic.runglab.dev/runglab_trust_peer"), "runglab_trust_peer" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "agentguard" && i.front_man === "security_coordinator" && i.url === "https://ahmed-za55.github.io/agentguard/agentguard"), "agentguard" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "open_agentic_guard" && i.front_man === "context_intake" && i.url === "https://xgbtxy.github.io/open-agentic-guard/open_agentic_guard"), "open_agentic_guard" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "sva_verifier_hub" && i.front_man === "trust_coordinator" && i.url === "https://eyeoverthink.github.io/sva-agentic-web/sva_verifier_hub"), "sva_verifier_hub" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "recall_check" && i.front_man === "recall_checker" && i.url === "https://chen931222.github.io/recalled/recall_check"), "recall_check" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "recall_desk" && i.front_man === "recall_desk_assistant" && i.url === "https://webinstudio-plugins.github.io/recalldesk/recall_desk"), "recall_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "rxguard_commons" && i.front_man === "triage_coordinator" && i.url === "https://ihnpop.github.io/rxguard-commons/rxguard_commons"), "rxguard_commons" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "quakeshield_desk" && i.front_man === "readiness_coordinator" && i.url === "https://ngominhtam1998.github.io/quakeshield-desk/quakeshield_desk"), "quakeshield_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "flight_rights_desk" && i.front_man === "flight_rights_concierge" && i.url === "https://xianshishiyitouzhu-blip.github.io/flight-rights-desk/flight_rights_desk"), "flight_rights_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "mailauth_atlas" && i.front_man === "postmaster_front" && i.url === "https://xianshishiyitouzhu-blip.github.io/mailauth-atlas/mailauth_atlas"), "mailauth_atlas" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "disruption_verifier" && i.front_man === "disruption_clerk" && i.url === "https://disruption-ledger.bedir-ai.workers.dev/disruption_verifier"), "disruption_verifier" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "brief_desk" && i.front_man === "desk_assistant" && i.url === "https://agenticsystemcore.com/desk/brief_desk"), "brief_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "skyline_air" && i.front_man === "skyline_air_assistant" && i.url === "https://pham-canh.github.io/trip-relay/skyline_air"), "skyline_air" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "tripsteward_concierge" && i.front_man === "travel_concierge" && i.url === "https://pnrs.is-a.dev/tripsteward/tripsteward_concierge"), "tripsteward_concierge" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "cityglide_transfer" && i.front_man === "transfer_dispatcher" && i.url === "https://pnrs.is-a.dev/rides/cityglide_transfer"), "cityglide_transfer" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "metropass_experiences" && i.front_man === "experience_curator" && i.url === "https://pnrs.is-a.dev/experiences/metropass_experiences"), "metropass_experiences" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "lantern_lane_guide" && i.front_man === "lantern_lane_guide" && i.url === "https://jottuyhoa2-beep.github.io/night-market-agents/lantern_lane_guide"), "lantern_lane_guide" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "shop_assistant" && i.front_man === "shop_assistant" && i.url === "https://kasirku.trade/toko/rumah-arny/shop_assistant"), "shop_assistant" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "harborlight" && i.front_man === "harborlight_assistant" && i.url === "https://harborlight-2nu.pages.dev/harborlight"), "harborlight" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "repaircafe" && i.front_man === "repaircafe_assistant" && i.url === "https://repaircafe.pages.dev/repaircafe"), "repaircafe" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "second_helping" && i.front_man === "second_helping_coordinator" && i.url === "https://second-helping-delta.vercel.app/second_helping"), "second_helping" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "one_notice" && i.front_man === "move_desk" && i.url === "https://one-notice.sweet-mode-34ca.workers.dev/one_notice"), "one_notice" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "soi" && i.front_man === "soi_guide" && i.url === "https://soi-light-table.pages.dev/soi"), "soi" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "opportunity_compass" && i.front_man === "compass_assistant" && i.url === "https://opportunity-compass.github.io/opportunity_compass"), "opportunity_compass" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "counterparty_check" && i.front_man === "counterparty_desk" && i.url === "https://foxapis.com/agentic/counterparty_check"), "counterparty_check" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "invoice_desk" && i.front_man === "invoice_desk" && i.url === "https://foxapis.com/agentic-caller/invoice_desk"), "invoice_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "lingo_bridge" && i.front_man === "lingo_bridge" && i.url === "https://lingo-bridge-271272218381.us-central1.run.app/lingo_bridge"), "lingo_bridge" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "voiceloom" && i.front_man === "voiceloom_conductor" && i.url === "https://linhnguyen-gt.github.io/voiceloom/voiceloom"), "voiceloom" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "overlap_home" && i.front_man === "overlap_assistant" && i.url === "https://overlap-ana.vercel.app/overlap_home"), "overlap_home" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "commontable" && i.front_man === "commontable" && i.url === "https://commontable.pages.dev/commontable"), "commontable" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "bondholders_desk" && i.front_man === "bondholders_desk" && i.url === "https://commontable-bondholders.pages.dev/bondholders_desk"), "bondholders_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "ministry_desk" && i.front_man === "ministry_desk" && i.url === "https://commontable-ethiopia.pages.dev/ministry_desk"), "ministry_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "imf_desk" && i.front_man === "imf_desk" && i.url === "https://commontable-imf.pages.dev/imf_desk"), "imf_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "occ_desk" && i.front_man === "occ_desk" && i.url === "https://commontable-occ.pages.dev/occ_desk"), "occ_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "ridgeline_trace" && i.front_man === "ridgeline_trace_lead" && i.url === "https://ridgeline-enclosures.pages.dev/ridgeline_trace"), "ridgeline_trace" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "brightcoat_lots" && i.front_man === "brightcoat_lot_desk" && i.url === "https://brightcoat-finishing.pages.dev/brightcoat_lots"), "brightcoat_lots" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "kestrel_powder" && i.front_man === "kestrel_lot_desk" && i.url === "https://kestrel-powder.pages.dev/kestrel_powder"), "kestrel_powder" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "northbar_coils" && i.front_man === "northbar_coil_desk" && i.url === "https://northbar-steel.pages.dev/northbar_coils"), "northbar_coils" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "gridshift_desk" && i.front_man === "gridshift_architect" && i.url === "https://gridshift-desk-262249810904.us-central1.run.app/gridshift_desk"), "gridshift_desk" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "carbon_oracle" && i.front_man === "carbon_oracle_assistant" && i.url === "https://carbonpulse-oracle-262249810904.us-central1.run.app/carbon_oracle"), "carbon_oracle" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "citation_mirror" && i.front_man === "citation_mirror" && i.url === "https://citation-mirror.vercel.app/citation_mirror"), "citation_mirror" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "policy_audit" && i.front_man === "policy_assistant" && i.url === "https://skybleak333.github.io/memory-policy-audit/agents/policy_audit"), "policy_audit" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "extension_release_review" && i.front_man === "release_review_assistant" && i.url === "https://extension-release-review.defcronyke.workers.dev/agent/extension_release_review"), "extension_release_review" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "face_value_check" && i.front_man === "face_value_check_assistant" && i.url === "https://namkg-blip.github.io/face-value/face_value_check"), "face_value_check" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "aegisweave_hub" && i.front_man === "procurement_concierge" && i.url === "https://pecopeko.github.io/aegisweave/aegisweave_hub"), "aegisweave_hub" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "scopegate_broker" && i.front_man === "gatekeeper_broker" && i.url === "https://cocvn157.github.io/scopegate-studio/scopegate_broker"), "scopegate_broker" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "meshweave_composer" && i.front_man === "mesh_orchestrator" && i.url === "https://cocvn157.github.io/meshweave-studio/meshweave_composer"), "meshweave_composer" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "three_numbers" && i.front_man === "reader" && i.url === "https://ledenti.github.io/trois-nombres/three_numbers"), "three_numbers" + " must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "holovessel" && i.front_man === "fufu" && i.url === "https://aphrogenes.com/holovessel/holovessel"), "holovessel" + " must be in linking.imports.");
+    const instructions = loaded.network.getAgentSpec(loaded.network.findFrontMan()).instructions;
+    assert.ok(instructions.includes("More peers: call website_check_peer_status"), "Hub instructions must route further peers through the peer-status tool.");
+    assert.ok(instructions.includes("atlas_guide"), "Hub instructions must name the Atlas peer.");
+    assert.ok(instructions.includes("deadline_desk"), "Hub instructions must name the Deadline Desk peer.");
+  }
+
+  /**
+   * The peer-status tool reads every peer's manifest and reports all of
+   * them live — and still reports a down peer as a result, never a throw,
+   * when a peer's manifest stops answering.
    */
   static async testPeerStatusReportsLiveAndDownPeers() {
     const registry = await AgentifiedSiteTest.registry();
@@ -748,11 +1644,12 @@ class AgentifiedSiteTest {
     const receipts = await registry.execute(plan, AgentifiedSiteTest.approve, "test-peer-status");
     const result = receipts[0].result;
     const byName = new Map(result.peers.map((p) => [p.name, p]));
-    assert.equal(byName.get("Agent Atlas").live, true);
-    assert.equal(byName.get("Agent Atlas").status, 200);
-    assert.equal(byName.get("Deadline Desk").live, true);
-    assert.equal(byName.get("Deadline Desk").status, 200);
-    assert.deepEqual(result.live, ["Deadline Desk", "Agent Atlas"]);
+    assert.equal(result.peers.length, 79, "check_peer_status must report every wired peer.");
+    for (const peer of result.peers) {
+      assert.equal(peer.live, true, peer.name + " must be live.");
+      assert.equal(peer.status, 200, peer.name + " must answer 200.");
+    }
+    assert.deepEqual(result.live, ["Deadline Desk", "Agent Atlas", "NandaSeal", "TrustDesk", "FactGate", "BEZEN Reader", "Wardline", "Evidence Desk", "Bounty Desk", "FlightRights Desk", "Ankommen", "Ankommen Registration", "Ankommen Insurance", "Ankommen Bank", "Ankommen Permit", "Knot Verified", "Resilient Concierge", "Petri", "NetTriage", "Shutdown Clerk", "Retrofit", "Plainly", "Spare Hours", "Rayo", "VektorZero Labs", "Open Agentic Web Challenge", "Gatehouse", "Pinned", "Agent Customs", "Agent Crash Test", "RungLab Trust Peer", "AgentGuard", "Open Agentic Guard", "SVA Node", "Recalled?", "RecallDesk", "RxGuard Commons", "QuakeShield Desk", "FlightRights Desk (Xian)", "MailAuth Atlas", "Disruption Ledger", "Brief Desk", "Trip Relay", "TripSteward Concierge", "CityGlide", "MetroPass", "Lantern Lane", "Kasirku", "Harborlight Library of Things", "Repair Caf\u00e9", "Second Helping", "One Notice", "Soi", "Opportunity Compass", "Counterparty Check", "Invoice Desk", "Lingo Bridge", "VoiceLoom", "Overlap", "CommonTable", "CommonTable Bondholders", "CommonTable Ethiopia", "CommonTable IMF", "CommonTable OCC", "Lot Trace Chain", "Brightcoat", "Kestrel Powder", "Northbar Steel", "GridShift Desk", "CarbonPulse Oracle", "Citation Mirror", "Memory Policy Audit", "Extension Release Review", "Face Value", "AegisWeave", "ScopeGate Studio", "MeshWeave Studio", "Three Numbers", "Holovessel"]);
     assert.deepEqual(result.down, []);
     // A peer whose manifest stops answering is still a verdict, never a throw.
     const liveFetch = globalThis.fetch;
@@ -904,6 +1801,7 @@ class AgentifiedSiteTest {
 test("network is valid, has one front agent and keeps its grounding rules", AgentifiedSiteTest.testNetworkIsValid);
 test("agentTools are registered local-only actions with no TODO left", AgentifiedSiteTest.testActionsMatchManifest);
 test("Atlas is wired as a peer and Deadline Desk stays listed", AgentifiedSiteTest.testAtlasIsWiredAsPeer);
+test("all 79 peers are wired (allowed_peers, imports, instructions)", AgentifiedSiteTest.testAllPeersWiredAsPeers);
 test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
 test("a hand-off receipt records the request, the raw response, and the outcome", AgentifiedSiteTest.testHandoffReceiptRecordsAndRetrieves);
 test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);
