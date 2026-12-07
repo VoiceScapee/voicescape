@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Lattice from "./Lattice";
 import { ChristmasTree, SplashPresents } from "./ChristmasTree";
+import { NewYearCountdown } from "./landing/NewYearCountdown";
 import { IconArrowRight } from "./icons";
 import { T } from "./T";
 import { isSeasonActive } from "@/lib/season";
@@ -254,6 +255,16 @@ export default function Splash() {
             </div>
             <div className="vs-anim-fade-up" style={{ ...stagger(3), width: "100%" }}>
               <SplashPresents onNavigate={dismissSplash} />
+            </div>
+            {/* Midnight countdown (Dec 6 2026): the same ominous clock
+                as the homepage, in compact form below the presents.
+                Same component, same target — it persists on the page
+                after the splash is dismissed. */}
+            <div
+              className="vs-anim-fade-up"
+              style={{ ...stagger(4), width: "100%", display: "flex", justifyContent: "center" }}
+            >
+              <NewYearCountdown compact />
             </div>
           </>
         )}
