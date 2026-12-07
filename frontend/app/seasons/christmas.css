@@ -345,6 +345,54 @@ html[data-season="christmas"] .vs-congrats p b {
   color: #17301f;
 }
 
+/* ---- Danny's Vision — Christmas night (Dec 6 2026, Brandon) --------
+ * /danny/godseye and /forge/godseye opt into the season exactly
+ * (lib/season.ts — the parent blockpages stay sovereign dark). The
+ * page draws its own dark sky in dannys-vision.css, so the bright
+ * shell tokens never reach it: this is the hardcoded-dark-surface
+ * override for it. The night STAYS a night — a cream background
+ * would kill the constellation — but it becomes a Christmas night:
+ * deep pine-black, a warm candle-glow horizon at the foot, a
+ * cranberry ember glow, and a denser starfield with gold + cranberry
+ * ornament stars, so the live nodes read as Christmas lights. The
+ * canvas is transparent (clearRect only), so the sky shows through
+ * even before the first poll lands — no blank black area while the
+ * mirror is quiet. Dies with the season: after SEASON_END the
+ * data-season attribute flips to "none" and these rules stop
+ * applying. No gold as a text color anywhere (AA rule); gold lives
+ * in glows and dots only. */
+html[data-season="christmas"] .dv-scope {
+  background: #06110c;
+}
+html[data-season="christmas"] .dv-page {
+  background:
+    radial-gradient(1px 1px at 8% 14%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 91% 8%, rgba(255, 255, 255, 0.4), transparent),
+    radial-gradient(1.5px 1.5px at 26% 30%, rgba(255, 217, 122, 0.7), transparent),
+    radial-gradient(1px 1px at 47% 18%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(2px 2px at 63% 26%, rgba(212, 175, 55, 0.65), transparent),
+    radial-gradient(1px 1px at 74% 42%, rgba(255, 255, 255, 0.35), transparent),
+    radial-gradient(1.5px 1.5px at 85% 62%, rgba(140, 36, 52, 0.75), transparent),
+    radial-gradient(1px 1px at 15% 58%, rgba(255, 255, 255, 0.3), transparent),
+    radial-gradient(2px 2px at 38% 74%, rgba(255, 217, 122, 0.6), transparent),
+    radial-gradient(1px 1px at 55% 88%, rgba(255, 255, 255, 0.35), transparent),
+    radial-gradient(1.5px 1.5px at 70% 82%, rgba(212, 175, 55, 0.55), transparent),
+    radial-gradient(1px 1px at 94% 86%, rgba(255, 255, 255, 0.3), transparent),
+    radial-gradient(ellipse 80% 55% at 50% 45%, rgba(13, 60, 54, 0.35), transparent),
+    radial-gradient(ellipse 90% 32% at 50% 108%, rgba(255, 217, 122, 0.16), transparent),
+    radial-gradient(ellipse 55% 24% at 12% 104%, rgba(140, 36, 52, 0.22), transparent),
+    radial-gradient(ellipse 60% 28% at 50% -6%, rgba(23, 114, 69, 0.22), transparent),
+    #06110c;
+}
+/* Rain sky panel: the same pine night + a gold glow at the top, so
+ * the falling transaction dots read as lights in the same sky. */
+html[data-season="christmas"] .dv-rain-sky {
+  background:
+    radial-gradient(60% 40% at 50% 18%, rgba(255, 217, 122, 0.14), transparent 70%),
+    radial-gradient(80% 60% at 50% 100%, rgba(23, 114, 69, 0.16), transparent 70%),
+    #06110c;
+}
+
 /* ---- Per-page motifs (bright) --------------------------------------- */
 
 /* Footer tree row (Dec 6 2026 round 2 — REDO of the flat pine strip):

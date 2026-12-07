@@ -246,3 +246,58 @@ describe("christmas splash tree + presents (Dec 6 2026 round 2)", () => {
     expect(snow).toContain("z-index: 60");
   });
 });
+
+describe("christmas Danny's Vision night (Dec 6 2026 — godseye background)", () => {
+  /** The .dv-page override block (no nested braces inside). */
+  function dvPageBlock(): string {
+    const i = css.indexOf('html[data-season="christmas"] .dv-page {');
+    if (i < 0) throw new Error("godseye .dv-page override not found in christmas.css");
+    return css.slice(i, css.indexOf("}", i));
+  }
+
+  it("re-skins the Vision page's own dark sky, scoped to the season", () => {
+    expect(css).toContain('html[data-season="christmas"] .dv-scope');
+    expect(css).toContain('html[data-season="christmas"] .dv-page');
+    expect(css).toContain('html[data-season="christmas"] .dv-rain-sky');
+  });
+
+  it("stays a night: deep pine-black base, so the constellation keeps its contrast", () => {
+    const block = dvPageBlock();
+    expect(block).toContain("#06110c");
+    expect(luminance("#06110c")).toBeLessThan(0.05);
+    // The bright shell never leaks in: no cream base on this page.
+    expect(block).not.toContain("#f7efdd");
+  });
+
+  it("is a Christmas night: candle-glow horizon, cranberry ember, ornament stars", () => {
+    const block = dvPageBlock();
+    // Warm gold horizon at the foot + cranberry ember glow.
+    expect(block).toContain("rgba(255, 217, 122, 0.16)");
+    expect(block).toContain("rgba(140, 36, 52, 0.22)");
+    // Pine depth at the top + the engine's teal heart kept.
+    expect(block).toContain("rgba(23, 114, 69, 0.22)");
+    expect(block).toContain("rgba(13, 60, 54, 0.35)");
+    // Ornament stars: gold + cranberry dots among the white starfield.
+    expect(block).toContain("rgba(255, 217, 122, 0.7)");
+    expect(block).toContain("rgba(212, 175, 55, 0.65)");
+    expect(block).toContain("rgba(140, 36, 52, 0.75)");
+  });
+
+  it("keeps every Vision text color AA on the night (no gold as text)", () => {
+    const night = "#06110c";
+    // Body copy, accent title, muted labels — all from dannys-vision.css.
+    expect(contrast("#e8f4f1", night)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#2dd4bf", night)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#8aa5a1", night)).toBeGreaterThanOrEqual(4.5);
+    // Gold lives in glows and dots only — never a text color here.
+    expect(dvPageBlock()).not.toMatch(/color\s*:/);
+  });
+
+  it("re-inks the rain sky panel to the same pine night", () => {
+    const i = css.indexOf('html[data-season="christmas"] .dv-rain-sky');
+    expect(i).toBeGreaterThan(-1);
+    const block = css.slice(i, css.indexOf("}", i));
+    expect(block).toContain("#06110c");
+    expect(block).toContain("rgba(255, 217, 122, 0.14)");
+  });
+});
