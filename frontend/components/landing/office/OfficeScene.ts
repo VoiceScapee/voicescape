@@ -226,6 +226,28 @@ export class OfficeScene extends Phaser.Scene {
   private rosterWall: Phaser.GameObjects.Container | null = null;
   private rosterWallCount: Phaser.GameObjects.Text | null = null;
   /**
+   * Overview (diagram) mode — Dec 7 2026 eye-strain P0. When the
+   * camera shows (nearly) the whole plan, every word in it renders
+   * sub-legible (13px room labels ≈ 9px at 0.70× zoom) while ~10% of
+   * pixels keep moving, so the scene becomes a diagram instead: the
+   * small text hides, 3 large floor labels show, and ambient motion
+   * freezes. Driven by the camera zoom, not by who asked for the
+   * view — the embed's desktop open, the tour's whole-building stop
+   * and the Space's "Whole building" button all land here the same
+   * way. P1/P2 (facade, chrome, rename, one-floor, desaturate) are
+   * NOT in this change.
+   */
+  private overviewMode = false;
+  /** The current tour stop's focus list — restored when overview ends. */
+  private currentFocus: string[] | undefined = undefined;
+  /** Big structural labels, visible only in diagram mode. */
+  private diagramLabels: Phaser.GameObjects.Text[] = [];
+  /** Small texts hidden in diagram mode (room labels, prop captions,
+   * mini-block texts). The roster wall hides as a whole container. */
+  private overviewHidden: Phaser.GameObjects.Text[] = [];
+  /** Seasonal twinkle tweens, paused while the overview is calm. */
+  private xmasTwinkleTweens: Phaser.Tweens.Tween[] = [];
+  /**
    * Labels that must never be cut by the viewport edge (Dec 7 2026
    * phone fix): every figure's bubble + plate + blocked badge, and
    * every room label. `homeX/homeY` are the label's position in its
@@ -339,6 +361,7 @@ export class OfficeScene extends Phaser.Scene {
     this.createAtlasAnims();
     this.drawAgents();
     this.drawRosterWall(this.staticRosterItems());
+    this.drawDiagramLabels();
     this.setupCamera();
     this.startWander();
     this.startAutoPlay();
@@ -375,6 +398,8 @@ export class OfficeScene extends Phaser.Scene {
         })
         .setOrigin(0, 0.5);
       this.clampables.push({ obj: roomLabel, homeX: p.x + 12, homeY: p.y + 14 });
+      // Sub-legible at overview zoom — hidden in diagram mode.
+      this.overviewHidden.push(roomLabel);
     }
     // Bookshelf wall along the bottom — one book per finished task
     // (OFFICE_BOOKS_TOTAL: team + joiners), spaced to fit the width.
@@ -385,13 +410,14 @@ export class OfficeScene extends Phaser.Scene {
     for (let i = 0; i < bookCount; i++) {
       this.add.rectangle(20 + i * bookGap + bookGap / 2, WORLD_H - 16, 14, 22, bookColors[i % bookColors.length]);
     }
-    this.add
+    const shelfCaption = this.add
       .text(WORLD_W / 2, WORLD_H - 34, `BOOKSHELF WALL · ${bookCount} BOOKS`, {
         fontFamily: "monospace",
         fontSize: "13px",
         color: "#5d4037",
       })
       .setOrigin(0.5, 0.5);
+    this.overviewHidden.push(shelfCaption);
   }
 
   /**
@@ -419,6 +445,7 @@ export class OfficeScene extends Phaser.Scene {
       })
       .setOrigin(0, 0.5);
     this.clampables.push({ obj: floorLabel, homeX: p.x + 12, homeY: p.y + 14 });
+    this.overviewHidden.push(floorLabel);
     // The seam sign: this floor is upstairs in the building.
     const seamSign = this.add
       .text(WORLD_W / 2, p.y + 14, "↑ UPSTAIRS IN THE TOWN HALL", {
@@ -428,12 +455,13 @@ export class OfficeScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
     this.clampables.push({ obj: seamSign, homeX: WORLD_W / 2, homeY: p.y + 14 });
+    this.overviewHidden.push(seamSign);
     // Zone captions, low on the floor — below the name plates
     // (y ~1404), clear of the bubbles above (tops ~1200).
     const zoneStyle = { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" };
-    this.add.text(290, p.y + 380, "SHOWCASE & REVIEW", zoneStyle).setOrigin(0.5, 0.5);
-    this.add.text(740, p.y + 380, "KANNAKA LABS", zoneStyle).setOrigin(0.5, 0.5);
-    this.add.text(1100, p.y + 380, "STUDIO FLOOR", zoneStyle).setOrigin(0.5, 0.5);
+    this.overviewHidden.push(this.add.text(290, p.y + 380, "SHOWCASE & REVIEW", zoneStyle).setOrigin(0.5, 0.5));
+    this.overviewHidden.push(this.add.text(740, p.y + 380, "KANNAKA LABS", zoneStyle).setOrigin(0.5, 0.5));
+    this.overviewHidden.push(this.add.text(1100, p.y + 380, "STUDIO FLOOR", zoneStyle).setOrigin(0.5, 0.5));
     // Staircase at the right edge, stepping down from the seam.
     for (let i = 0; i < 6; i++) {
       this.add.rectangle(1215 + i * 9, p.y + 30 + i * 8, 9, 6, 0x8d6e63);
@@ -444,10 +472,11 @@ export class OfficeScene extends Phaser.Scene {
     // Wall board in the Meeting Room.
     const board = this.add.rectangle(150, 620, 210, 110, 0xffffff).setStrokeStyle(3, 0x333333);
     board.setInteractive(new Phaser.Geom.Rectangle(45, 565, 210, 110), Phaser.Geom.Rectangle.Contains);
-    this.add
+    const boardTitle = this.add
       .text(150, 585, "WALL BOARD", { fontFamily: "monospace", fontSize: "16px", color: "#111111", fontStyle: "bold" })
       .setOrigin(0.5, 0.5);
-    this.add
+    this.overviewHidden.push(boardTitle);
+    const boardBody = this.add
       .text(
         150,
         630,
@@ -455,6 +484,7 @@ export class OfficeScene extends Phaser.Scene {
         { fontFamily: "monospace", fontSize: "12px", color: "#00695c", align: "center", lineSpacing: 4 },
       )
       .setOrigin(0.5, 0.5);
+    this.overviewHidden.push(boardBody);
     // Meeting table.
     this.add.rectangle(320, 720, 220, 16, 0x8d6e63);
     // December trees — lush and layered in season (drawTree), plain
@@ -479,13 +509,19 @@ export class OfficeScene extends Phaser.Scene {
     // Studio screening screen.
     this.add.rectangle(960, 620, 150, 90, 0x1a1a2e).setStrokeStyle(3, 0x14b8a6);
     this.add.triangle(960, 620, 0, -18, 0, 18, 26, 0, 0xffffff);
-    this.add.text(960, 680, "TOWN HALL EP 1", { fontFamily: "monospace", fontSize: "13px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+    this.overviewHidden.push(
+      this.add.text(960, 680, "TOWN HALL EP 1", { fontFamily: "monospace", fontSize: "13px", color: "#5d4037" }).setOrigin(0.5, 0.5),
+    );
     // Lounge sofa.
     this.add.rectangle(960, 950, 180, 40, 0x7e57c2);
-    this.add.text(960, 1000, "SOFA · VISITORS WAIT HERE", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+    this.overviewHidden.push(
+      this.add.text(960, 1000, "SOFA · VISITORS WAIT HERE", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5),
+    );
     // Empty desk in the Engagement Room — the next agent's desk.
     this.add.rectangle(480, 950, 120, 14, 0x8d6e63);
-    this.add.text(480, 985, "EMPTY DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5);
+    this.overviewHidden.push(
+      this.add.text(480, 985, "EMPTY DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5),
+    );
   }
 
   /**
@@ -575,14 +611,16 @@ export class OfficeScene extends Phaser.Scene {
     if (!isSeasonActive() || this.xmasLights.length === 0) return;
     if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     this.xmasLights.forEach((dot, i) => {
-      this.tweens.add({
-        targets: dot,
-        alpha: 0.35,
-        duration: 900 + ((i * 137) % 600),
-        delay: (i * 260) % 1200,
-        yoyo: true,
-        repeat: -1,
-      });
+      this.xmasTwinkleTweens.push(
+        this.tweens.add({
+          targets: dot,
+          alpha: 0.35,
+          duration: 900 + ((i * 137) % 600),
+          delay: (i * 260) % 1200,
+          yoyo: true,
+          repeat: -1,
+        }),
+      );
     });
   }
 
@@ -616,7 +654,9 @@ export class OfficeScene extends Phaser.Scene {
         fig.add(sprite);
         const idleKey = `${agent.atlasKey}-idle-down`;
         const idleAnim = this.anims.get(idleKey);
-        if (idleAnim && idleAnim.frames.length > 0) sprite.play(idleKey);
+        // Reduced motion: the figure holds its first idle frame — no
+        // ambient animation (Dec 7 2026 eye-strain P0).
+        if (idleAnim && idleAnim.frames.length > 0 && !this.prefersReducedMotion()) sprite.play(idleKey);
       } else {
         const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
         const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
@@ -842,16 +882,17 @@ export class OfficeScene extends Phaser.Scene {
     const blockX = agent.name.length > 6 ? -36 : -40;
     const blockColor = Phaser.Display.Color.HexStringToColor(agent.color).color;
     c.add(this.add.rectangle(blockX, 42, blockW, 26, blockColor).setStrokeStyle(2, 0x0f766e));
-    c.add(
-      this.add
-        .text(blockX, 35, label, {
-          fontFamily: "monospace",
-          fontSize: agent.name.length > 6 ? "8px" : "10px",
-          color: "#ffffff",
-          fontStyle: "bold",
-        })
-        .setOrigin(0.5, 0.5),
-    );
+    const blockLabel = this.add
+      .text(blockX, 35, label, {
+        fontFamily: "monospace",
+        fontSize: agent.name.length > 6 ? "8px" : "10px",
+        color: "#ffffff",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5, 0.5);
+    c.add(blockLabel);
+    // 8–10px text: sub-legible at overview zoom — hidden in diagram mode.
+    this.overviewHidden.push(blockLabel);
     const score = this.miniBlockScores.get(agent.id) ?? (agent.id === "danny" ? this.dannyTrustScore : null);
     const trustText = this.add
       .text(blockX, 48, score ? `✓ ${score}` : "—", {
@@ -861,6 +902,7 @@ export class OfficeScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
     c.add(trustText);
+    this.overviewHidden.push(trustText);
     this.miniBlockTrusts.set(agent.id, trustText);
     if (agent.id === "danny") this.dannyBlockTrust = trustText;
     if (agent.id !== "danny") return;
@@ -974,6 +1016,9 @@ export class OfficeScene extends Phaser.Scene {
         this.drawMonogram(wall, x, y, item.handle, "#8d6e63");
       }
     });
+    // A roster rebuild during diagram mode stays hidden — the wall is
+    // detail, not diagram (Dec 7 2026 eye-strain P0).
+    if (this.overviewMode) wall.setVisible(false);
   }
 
   /** Fallback portrait: the handle's first letter on a warm tile. */
@@ -995,6 +1040,28 @@ export class OfficeScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0.5),
     );
+  }
+
+  /**
+   * The diagram labels — Dec 7 2026 eye-strain P0. Three large
+   * structural labels, visible only in overview (diagram) mode, so
+   * the whole-plan view reads as a floor plan instead of a miniature
+   * full of 6px text: GROUND FLOOR across the ground-floor band,
+   * MEMBERS' FLOOR across the upstairs band (set low enough to clear
+   * the joiners' bubbles, tops ~1200), and an UPSTAIRS arrow by the
+   * staircase. At the overview zooms (0.5–0.7×) the 46px labels
+   * render ~23–32px on screen — readable where the 13px room labels
+   * rendered ~9px. Hidden everywhere else, so close-ups are untouched.
+   */
+  private drawDiagramLabels(): void {
+    const big = { fontFamily: "monospace", fontSize: "46px", color: "#5d4037", fontStyle: "bold" };
+    const ground = this.add.text(WORLD_W / 2, 540, "GROUND FLOOR", big).setOrigin(0.5, 0.5);
+    const members = this.add.text(WORLD_W / 2, 1120, "MEMBERS' FLOOR", big).setOrigin(0.5, 0.5);
+    const upstairs = this.add
+      .text(1100, 1120, "↑ UPSTAIRS", { fontFamily: "monospace", fontSize: "28px", color: "#5d4037", fontStyle: "bold" })
+      .setOrigin(0.5, 0.5);
+    this.diagramLabels = [ground, members, upstairs];
+    for (const label of this.diagramLabels) label.setVisible(false);
   }
 
   // ---------- camera ----------
@@ -1049,6 +1116,76 @@ export class OfficeScene extends Phaser.Scene {
   update(): void {
     this.clampScroll();
     this.clampLabels();
+    this.updateOverviewMode();
+  }
+
+  /** The visitor asked for less motion — the scene's ambient motion
+   * (idle, wander, stand-up walks, twinkle) stays off for them. The
+   * auto-play camera still drifts: it is the window's content, not
+   * decoration. */
+  private prefersReducedMotion(): boolean {
+    return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  /**
+   * True when the camera shows (nearly) the whole plan — the view in
+   * which every word renders sub-legible (Dec 7 2026 eye-strain
+   * diagnosis: 13px room labels ≈ 9px at 0.70× zoom on the "Whole
+   * building" view). Measured on the world the camera actually shows,
+   * so it holds for the embed's desktop open, the tour's
+   * whole-building stop and the Space's "Whole building" button alike,
+   * on any viewport. Close-ups never qualify: a phone tour stop shows
+   * at most ~830 world px across, well under the 1152px bar.
+   */
+  private isOverviewZoom(): boolean {
+    const view = this.cameras.main.worldView;
+    return view.width >= WORLD_W * 0.9 && view.height >= WORLD_H * 0.9;
+  }
+
+  /** Flip diagram mode on camera changes (runs every frame). */
+  private updateOverviewMode(): void {
+    const overview = this.isOverviewZoom();
+    if (overview !== this.overviewMode) this.applyOverviewMode(overview);
+  }
+
+  /**
+   * Enter/leave diagram mode (Dec 7 2026 eye-strain P0). Entering:
+   * every figure's bubble + plate + badge hides, room labels, prop
+   * captions and mini-block texts hide, the roster wall hides as a
+   * whole, three large floor labels show, and ambient motion freezes.
+   * Leaving restores the current tour stop's focus and every hidden
+   * text, and motion resumes (unless the visitor prefers reduced
+   * motion, in which case it stays calm).
+   */
+  private applyOverviewMode(on: boolean): void {
+    this.overviewMode = on;
+    this.setStopFocus(on ? [] : this.currentFocus);
+    for (const obj of this.overviewHidden) obj.setVisible(!on);
+    if (this.rosterWall) this.rosterWall.setVisible(!on);
+    for (const label of this.diagramLabels) label.setVisible(on);
+    this.setCalm(on || this.prefersReducedMotion());
+  }
+
+  /**
+   * Freeze / resume ambient motion: LPC idle anims, the wander timer
+   * and the seasonal twinkle. Figures hold the frame they are on;
+   * walks already in progress finish (a single figure gliding is not
+   * the churn — 13 idles + wander + bubbles are). Walk restarts are
+   * guarded separately (walkTo, standUp) so motion cannot creep back
+   * in while calm holds.
+   */
+  private setCalm(calm: boolean): void {
+    for (const s of this.sprites) {
+      if (!s.sprite) continue;
+      if (calm) {
+        s.sprite.stop();
+      } else if (!s.walking) {
+        const idleKey = `${s.agent.atlasKey}-idle-down`;
+        if (this.anims.exists(idleKey)) s.sprite.play(idleKey);
+      }
+    }
+    if (this.wanderTimer) this.wanderTimer.paused = calm;
+    for (const t of this.xmasTwinkleTweens) t.paused = calm;
   }
 
   /**
@@ -1138,8 +1275,14 @@ export class OfficeScene extends Phaser.Scene {
       // The opening view is stop-01's framing, so it shows stop-01's
       // labels too — otherwise Marketing's bubble pops out of view
       // when the tour starts 8s later.
-      this.setStopFocus(["brandon", "buddy"]);
+      this.currentFocus = ["brandon", "buddy"];
+      this.setStopFocus(this.currentFocus);
     } else {
+      // Desktop opens on the whole floor: no focus list — every
+      // figure's labels show (until diagram mode hides them at this
+      // overview zoom). Reset any portrait focus a resize may have
+      // left behind, so leaving the overview restores "show all".
+      this.currentFocus = undefined;
       cam.setZoom(this.fitZoom());
       this.centerOnWorld(WORLD_W / 2, WORLD_H / 2);
     }
@@ -1240,8 +1383,10 @@ export class OfficeScene extends Phaser.Scene {
       // On phones a stop with a focus list shows only the focused
       // figures' labels (setStopFocus below). Desktop stops carry no
       // focus list, so everything stays visible there, exactly as
-      // before.
-      this.setStopFocus(portrait ? s.focus : undefined);
+      // before. The focus is remembered so leaving diagram mode can
+      // restore it (Dec 7 2026 eye-strain P0).
+      this.currentFocus = portrait ? s.focus : undefined;
+      this.setStopFocus(this.currentFocus);
       const cam = this.cameras.main;
       if (portrait) {
         this.frameStop(s);
@@ -1271,7 +1416,11 @@ export class OfficeScene extends Phaser.Scene {
    */
   private setStopFocus(focus: string[] | undefined): void {
     for (const s of this.sprites) {
-      const show = !focus || focus.includes(s.agent.id);
+      // Diagram mode wins over the tour's focus: at overview zoom
+      // every figure label hides, even a focused one (Dec 7 2026
+      // eye-strain P0). applyOverviewMode(false) restores the current
+      // stop's focus when the camera leaves the overview.
+      const show = !this.overviewMode && (!focus || focus.includes(s.agent.id));
       const labels: [Phaser.GameObjects.Text | null, number, number][] = [
         [s.bubble, 0, -100],
         [s.plate, 0, 74],
@@ -1313,7 +1462,9 @@ export class OfficeScene extends Phaser.Scene {
         s.walking = false;
         if (s.sprite && s.agent.atlasKey) {
           const idleKey = `${s.agent.atlasKey}-idle-down`;
-          if (this.anims.exists(idleKey)) s.sprite.play(idleKey);
+          // A walk finishing while calm holds must not restart the
+          // idle loop (Dec 7 2026 eye-strain P0).
+          if (this.anims.exists(idleKey) && !this.overviewMode && !this.prefersReducedMotion()) s.sprite.play(idleKey);
         }
         done?.();
       },
@@ -1321,6 +1472,9 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private startWander(): void {
+    // Reduced motion: no ambient wandering at all (Dec 7 2026
+    // eye-strain P0).
+    if (this.prefersReducedMotion()) return;
     // Agents stay near their desks: a wander is a short step (±70px) and
     // the first one waits 15s, so the default first impression shows every
     // agent readable at their own desk with their plate and bubble intact.
@@ -1344,16 +1498,29 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   standUp(): void {
+    // Calm overview: the whole team walking would reintroduce the
+    // churn the diagram just removed — wait for a close-up instead
+    // (Dec 7 2026 eye-strain P0).
+    if (this.overviewMode) {
+      this.time.delayedCall(15000, () => this.standUp());
+      return;
+    }
     const brandon = this.sprites.find((s) => s.agent.id === "brandon");
-    for (const s of this.sprites) {
-      const spot = MEETING_SPOTS[s.agent.id];
-      if (spot) this.walkTo(s, spot.x, spot.y);
+    // Reduced motion: the stand-up still happens in words, but nobody
+    // walks — the figures stay at their desks.
+    if (!this.prefersReducedMotion()) {
+      for (const s of this.sprites) {
+        const spot = MEETING_SPOTS[s.agent.id];
+        if (spot) this.walkTo(s, spot.x, spot.y);
+      }
     }
     if (brandon) {
       brandon.bubble.setText("Stand-up: next gate is Dec 9/10");
       this.time.delayedCall(8000, () => {
         brandon.bubble.setText(brandon.agent.bubble);
-        for (const s of this.sprites) this.walkTo(s, s.home.x, s.home.y);
+        if (!this.prefersReducedMotion()) {
+          for (const s of this.sprites) this.walkTo(s, s.home.x, s.home.y);
+        }
       });
     }
   }
@@ -1386,9 +1553,15 @@ export class OfficeScene extends Phaser.Scene {
       // A real event is always shown: if the portrait tour is on a
       // stop that is not Danny's, his labels are hidden by
       // setStopFocus — show them for the announcement. The next tour
-      // stop re-applies the focus.
-      danny.bubble.setVisible(true);
-      danny.plate.setVisible(true);
+      // stop re-applies the focus. In diagram mode they stay hidden:
+      // the overview shows no small text at all, and
+      // updateOverviewMode only re-hides on a zoom change, so a
+      // forced show here would leak 7px text into the diagram until
+      // the next camera move (Dec 7 2026 eye-strain P0).
+      if (!this.overviewMode) {
+        danny.bubble.setVisible(true);
+        danny.plate.setVisible(true);
+      }
       danny.bubble.setText(text);
       this.time.delayedCall(6000, () => {
         danny.bubble.setText(danny.agent.bubble);
