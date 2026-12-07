@@ -11,6 +11,16 @@ import { isSeasonActive } from "@/lib/season";
 
 const ENTERED_KEY = "vs_splash_entered";
 
+/**
+ * Re-open the splash from the landing page. The footer carries a "See
+ * the Christmas tree" button (SplashReturnLink) that dispatches this
+ * event — the splash is one-way by default (localStorage
+ * `vs_splash_entered`), and this is the way back. The listener guards
+ * on the season, so the splash can only re-open while the season is
+ * live even if some other caller dispatches the event after SEASON_END.
+ */
+export const SHOW_SPLASH_EVENT = "vs:show-splash";
+
 function hasEntered(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -37,6 +47,26 @@ export default function Splash() {
   // Done in an effect (not render) to keep SSR and first paint identical.
   useEffect(() => {
     if (hasEntered()) setEntered(true);
+  }, []);
+
+  // Way back (Dec 6 2026): once dismissed there was no way to see the
+  // splash again. The footer button dispatches SHOW_SPLASH_EVENT;
+  // clear the entered flag (state + storage) so the full splash — tree
+  // and presents — opens again. Season-guarded: after SEASON_END the
+  // splash stays a plain brand interstitial, so re-opening it would
+  // show a tree-less screen; the footer button is gone by then too.
+  useEffect(() => {
+    const showAgain = () => {
+      if (!isSeasonActive()) return;
+      try {
+        localStorage.removeItem(ENTERED_KEY);
+      } catch {
+        // localStorage unavailable — state alone still re-opens it
+      }
+      setEntered(false);
+    };
+    window.addEventListener(SHOW_SPLASH_EVENT, showAgain);
+    return () => window.removeEventListener(SHOW_SPLASH_EVENT, showAgain);
   }, []);
 
   // Lock page scroll while the splash overlay is up; release it the
