@@ -2,12 +2,20 @@
  * Peer picker: which desk the visitor wants the next hand-off to go to.
  *
  * The picker on /intros is data-driven, not a hardcoded list: it reads the
- * wired peers from /agent-manifest.json (allowed_peers, minus this site
+ * wired peers from /agent-manifest.json (linking.imports, minus this site
  * itself) and fetches each peer's own manifest for its name, its one-line
- * description, and whether it is live right now. Adding a peer to
- * allowed_peers adds its card; removing one removes it. No peer is ever
+ * description, and whether it is live right now. Adding a peer to the
+ * manifest adds its card; removing one removes it. No peer is ever
  * invented here: a card's name and blurb come from the peer's published
  * manifest, and a peer whose manifest does not answer is shown as down.
+ *
+ * The source is linking.imports, not allowed_peers: allowed_peers carries
+ * origins (73 peer origins + this site), and most peers live at a path
+ * under their origin — nanda-seal under cocvn157.github.io, trustdesk
+ * under ghea12.github.io — where the origin root has no manifest at all
+ * (404). The imports carry the exact agent URL the desk wires, so the
+ * picker fetches the same manifest the desk's own liveness check reads,
+ * and the pick it stores is the same URL the desk validates it against.
  *
  * The pick itself is tab-scoped, like the hand-off receipts: it lives in
  * sessionStorage and never leaves this browser. The desk's model tools read
@@ -82,14 +90,27 @@ function firstNetwork(manifest: PeerManifest) {
   return networks[0] ?? null;
 }
 
-/** The peer's display name: its brand, else its first network, else its host. */
+/** The peer's display name: its brand, else its first network, else its slug/host. */
 export function peerName(manifest: PeerManifest, url: string): string {
   const brand = asText(manifest.brand);
   if (brand) return brand;
   const networkName = asText(firstNetwork(manifest)?.name);
   if (networkName) return networkName;
+  return peerFallbackName(url);
+}
+
+/**
+ * The peer's display name when its manifest does not answer: the last path
+ * segment of its URL (its published slug, e.g. "nanda-seal"), else its host.
+ * Several peers can share one host, so the host alone would name them all
+ * the same — the slug is the peer's own path.
+ */
+export function peerFallbackName(url: string): string {
   try {
-    return new URL(url).host;
+    const parsed = new URL(url);
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.length > 0) return segments[segments.length - 1];
+    return parsed.host;
   } catch {
     return url;
   }
@@ -163,8 +184,12 @@ async function fetchPeerManifest(
   fetcher: typeof fetch,
   url: string,
 ): Promise<PeerDesk> {
+  // url is the peer's exact agent URL (its manifest lives under it), not an
+  // origin: most peers sit at a path (nanda-seal, trustdesk), and the
+  // origin root above them has no manifest.
+  const manifestUrl = `${url.replace(/\/$/, "")}/agent-manifest.json`;
   try {
-    const res = await fetcher(`${peerOrigin(url)}/agent-manifest.json`, {
+    const res = await fetcher(manifestUrl, {
       signal: AbortSignal.timeout(PEER_MANIFEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -203,12 +228,17 @@ async function fetchPeerManifest(
 /**
  * Fetch the wired peers and their liveness right now.
  *
- * Reads allowed_peers from the site's own manifest and drops this site
- * itself (Voicescape is not a pickable peer). Each remaining origin's
- * manifest is fetched: live only on 200 with a networks list, exactly the
- * rule website_check_peer_status uses. A peer whose manifest does not
- * answer is returned as down, never thrown — a down peer is a fact for the
- * picker to show, not a failure of the list.
+ * Reads linking.imports from the site's own manifest: the exact agent URLs
+ * the desk wires (79 today), minus this site itself (Voicescape is not a
+ * pickable peer). allowed_peers cannot be the source: it carries origins,
+ * and most peers live at a path under their origin where the origin root
+ * has no manifest (404) — fetching the origin would report a live peer as
+ * down, and a pick stored as an origin URL would never validate against
+ * the desk's peer list. Each import's manifest is fetched: live only on
+ * 200 with a networks list, exactly the rule website_check_peer_status
+ * uses. A peer whose manifest does not answer is returned as down, never
+ * thrown — a down peer is a fact for the picker to show, not a failure
+ * of the list.
  *
  * @throws when the site's own manifest cannot be read at all — then there
  * is no peer list to show, and the caller says so plainly.
@@ -224,13 +254,22 @@ export async function fetchPeerDesks(
   if (!res.ok) {
     throw new Error(`Could not read the peer list: HTTP ${res.status}.`);
   }
-  const manifest = (await res.json()) as { allowed_peers?: unknown };
-  const allowed = Array.isArray(manifest.allowed_peers)
-    ? manifest.allowed_peers.filter((u): u is string => typeof u === "string")
+  const manifest = (await res.json()) as {
+    linking?: { imports?: unknown };
+  };
+  const imports = Array.isArray(manifest.linking?.imports)
+    ? manifest.linking.imports
     : [];
-  const peers = allowed.filter((u) => peerOrigin(u) !== null && peerOrigin(u) !== selfOrigin);
+  const urls = imports
+    .map((entry) =>
+      entry && typeof entry === "object"
+        ? (entry as { url?: unknown }).url
+        : undefined,
+    )
+    .filter((u): u is string => typeof u === "string")
+    .filter((u) => peerOrigin(u) !== null && peerOrigin(u) !== selfOrigin);
   const desks: PeerDesk[] = [];
-  for (const url of peers) {
+  for (const url of urls) {
     desks.push(await fetchPeerManifest(fetcher, url));
   }
   return desks;

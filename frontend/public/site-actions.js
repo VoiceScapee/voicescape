@@ -783,16 +783,19 @@ const PEER_PICK_KEY = "voicescape-peer-pick";
 const PEER_PICK_CLEARED_EVENT = "voicescape:peer-pick-cleared";
 
 // Read the visitor's pick, or null when the desk should decide. A stored pick
-// only counts when it names a peer this hub actually wires — a stale pick for
-// a peer that was removed is ignored, never trusted.
+// only counts when its URL names a peer this hub actually wires — a stale pick
+// for a peer that was removed is ignored, never trusted. The match is by URL
+// only: the picker's name comes from the peer's published brand, which can
+// differ from the wired name (NandaSeal Trust Studio vs NandaSeal), so the
+// URL is the identity and the wired name is what the desk is told.
 function readPeerPick() {
   try {
     if (typeof sessionStorage === "undefined") return null;
     const raw = sessionStorage.getItem(PEER_PICK_KEY);
     if (!raw) return null;
     const pick = JSON.parse(raw);
-    if (!pick || typeof pick.name !== "string" || typeof pick.url !== "string") return null;
-    const known = PEER_MANIFESTS.find((p) => p.url === pick.url && p.name === pick.name);
+    if (!pick || typeof pick.url !== "string") return null;
+    const known = PEER_MANIFESTS.find((p) => p.url === pick.url);
     return known ? { name: known.name, url: known.url } : null;
   } catch {
     return null;
