@@ -58,6 +58,46 @@ describe("office unique looks (Dec 6 2026 — one silhouette + one prop per agen
   });
 });
 
+describe("office LPC sprite swap (Dec 7 2026 — atlas figures replace rectangles)", () => {
+  it("preloads one atlas + one anim JSON per atlas agent from /office/lpc/", () => {
+    expect(scene).toContain("preload(): void");
+    expect(scene).toContain("this.load.atlas(agent.atlasKey");
+    expect(scene).toContain("`/office/lpc/${agent.atlasKey}.png`");
+    expect(scene).toContain("`/office/lpc/${agent.atlasKey}.json`");
+    expect(scene).toContain("this.load.json(`${agent.atlasKey}-anim`");
+    // Bacon has no atlas and is skipped in preload.
+    expect(scene).toContain("if (!agent.atlasKey) continue;");
+  });
+
+  it("builds walk/idle anims from the JSON animations map, with a fixed-scheme fallback", () => {
+    expect(scene).toContain("createAtlasAnims()");
+    expect(scene).toContain("this.cache.json.get(`${agent.atlasKey}-anim`)");
+    expect(scene).toContain("anims?.[`${kind}_${dir}`]");
+    expect(scene).toContain("this.anims.generateFrameNames(agent.atlasKey");
+    expect(scene).toContain("`${agent.atlasKey}-${kind}-${dir}`");
+    // Walk 9 frames at 10fps, idle 2 frames at 2fps — the atlas spec.
+    expect(scene).toContain("end: kind === \"walk\" ? 8 : 1");
+  });
+
+  it("shows the LPC sprite at rest, tinted teal for Danny, and keeps Bacon code-drawn", () => {
+    expect(scene).toContain('this.add.sprite(0, 0, agent.atlasKey, "idle_down_0")');
+    expect(scene).toContain("sprite.setTint(0x14b8a6)");
+    expect(scene).toContain("`${agent.atlasKey}-idle-down`");
+    // Bacon (atlasKey null) still gets the rectangle body/head/hair + spike.
+    expect(scene).toContain('if (agent.id === "bacon")');
+    expect(scene).toContain("sprite: Phaser.GameObjects.Sprite | null");
+  });
+
+  it("walks with the direction anim and idles facing down on arrival", () => {
+    expect(scene).toContain("`${s.agent.atlasKey}-walk-${dir}`");
+    expect(scene).toContain("Math.abs(dx) > Math.abs(dy)");
+    expect(scene).toContain("`${s.agent.atlasKey}-idle-down`");
+    // Anim switches are guarded — a missing anim never throws.
+    expect(scene).toContain("if (this.anims.exists(walkKey))");
+    expect(scene).toContain("if (this.anims.exists(idleKey))");
+  });
+});
+
 describe("office Christmas dressing (Dec 6 2026 round 2)", () => {
   it("is date-gated: garlands, wreaths and tree ornaments revert with the season", () => {
     expect(scene).toContain("isSeasonActive()");
