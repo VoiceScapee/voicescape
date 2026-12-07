@@ -1,14 +1,14 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { ethers } from "ethers";
 import { REGISTRY_ABI } from "@/lib/tx";
+import { GET } from "./route";
 import {
   BACON_ID,
-  GET,
   ROSTER_DENY_LIST,
   buildJoiners,
   buildTeam,
   type RegistrationRow,
-} from "./route";
+} from "@/lib/server/office-roster";
 
 const iface = new ethers.Interface(REGISTRY_ABI);
 const ZERO = "0x0000000000000000000000000000000000000000";
