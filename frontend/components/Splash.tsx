@@ -21,6 +21,13 @@ const ENTERED_KEY = "vs_splash_entered";
  */
 export const SHOW_SPLASH_EVENT = "vs:show-splash";
 
+/**
+ * Dispatched from dismissSplash() when the splash goes away — the
+ * Discord-connect popup (Dec 7 2026) listens for it and only shows
+ * after the splash is gone, never stacked on top of it.
+ */
+export const SPLASH_DISMISSED_EVENT = "vs:splash-dismissed";
+
 function hasEntered(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -104,6 +111,8 @@ export default function Splash() {
       // localStorage unavailable — splash just shows again next load
     }
     setEntered(true);
+    // The Discord popup waits for this — it must never stack on the splash.
+    window.dispatchEvent(new Event(SPLASH_DISMISSED_EVENT));
   };
 
   // Golden-age Christmas (Dec 6 2026 round 2): in season the splash

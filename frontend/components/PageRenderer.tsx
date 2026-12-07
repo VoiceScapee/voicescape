@@ -48,6 +48,7 @@ import HeartbeatBlock from "@/components/HeartbeatBlock";
 import { parseVideoUrl, splitVideoTitle, videoEmbedUrl } from "@/lib/video";
 import NetworkPulse from "@/components/NetworkPulse";
 import { HolidayBadgesRow, HolidayBadgesShelf } from "@/components/HolidayBadges";
+import DiscordBadge from "@/components/DiscordBadge";
 import "./renderer.css";
 
 interface RendererProps {
@@ -715,6 +716,10 @@ function BlockView({
               />
             </div>
           )}
+          {/* Linked Discord identity — renders nothing when the owner
+              has not linked Discord (fail silent, never a guess). The
+              handle is the canonical route username, never page JSON. */}
+          <DiscordBadge username={tipName} />
         </section>
       );
     }
