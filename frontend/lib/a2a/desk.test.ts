@@ -184,6 +184,19 @@ describe("answerDesk — tip verification", () => {
     expect(a.outcome).toBe("answered_live");
     expect(a.text).toMatch(/not a settled Voicescape tip/i);
   });
+
+  it("accepts EVM-hash transaction ids too", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/contracts/results/")) return new Response("not found", { status: 404 });
+      return null;
+    });
+    const a = await answerDesk(
+      "Did tip 0x30c94ffcb33570ce7346203266018fc6b59d257abdf686235919c6a2fd71236c settle?",
+      { fetchFn },
+    );
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not a settled Voicescape tip/i);
+  });
 });
 
 describe("answerDesk — blockpage lookup", () => {

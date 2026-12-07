@@ -88,6 +88,8 @@ const DESK_MANIFEST_URL = "https://deadline-desk-agent.vercel.app/agent-manifest
 const ATLAS_MANIFEST_URL = "https://agent-atlas-phi.vercel.app/agent-manifest.json";
 const DISCORD_URL = "https://discord.gg/2KGzPduUN5";
 const TX_ID_RE = /0\.0\.\d+@\d+\.\d+/;
+/** EVM-hash transaction ids — verifyTip accepts these too (fetchTipProof). */
+const EVM_TX_RE = /\b0x[0-9a-f]{64}\b/i;
 const URL_RE = /https?:\/\/[^\s"'<>)]+/i;
 const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
 
@@ -291,7 +293,7 @@ const WRITE_REFUSAL =
 
 const FALLBACK =
   "I can only answer desk questions with a checkable answer — try: " +
-  "'Did tip 0.0.x@… settle?', 'Who owns the blockpage /danny?', 'What " +
+  "'Did tip 0.0.x@… (or 0x…) settle?', 'Who owns the blockpage /danny?', 'What " +
   "has /danny earned?', 'What is danny's trust score?', 'Who is in the " +
   "directory?', 'What are the recent tips?', 'Is this site MVP Profile " +
   "conformant?', 'Are the peer desks live?'. I answer from live Hedera " +
@@ -343,7 +345,8 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   }
 
   // 1. Tip verification by transaction id — the desk's strongest check.
-  const txMatch = TX_ID_RE.exec(text);
+  // Accepts SDK ids (0.0.x@seconds.nanos) and EVM hashes (0x…64 hex).
+  const txMatch = TX_ID_RE.exec(text) ?? EVM_TX_RE.exec(text);
   if (txMatch) {
     try {
       const v = await verifyTip(txMatch[0], fetchFn);
