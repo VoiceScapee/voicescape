@@ -17,8 +17,11 @@
  * loop. The React host feeds real mirror-node events in through announce().
  *
  * Everything drawn here is Phaser-generated rectangles + text (no copied
- * art, no fan art, original Voicescape characters only). Character walking
- * is animation; the DATA is live.
+ * art, no fan art, original Voicescape characters only) — plus the LPC
+ * atlas sprites (Liberated Pixel Cup, OGA-BY 3.0 elected, see
+ * public/office/lpc/CREDITS.csv) for the six human/creature agents;
+ * Bacon keeps his code-drawn dino. Character walking is animation; the
+ * DATA is live.
  */
 import Phaser from "phaser";
 import { OFFICE_AGENTS, OFFICE_ROOMS, plateTextColorFor, type OfficeAgent } from "./office-data";
@@ -30,6 +33,8 @@ interface AgentSprite {
   /** The character figure (LPC sprite, or code-drawn parts) — scaled
    * by agent.spriteScale, never the plate or bubble. */
   figure: Phaser.GameObjects.Container;
+  /** The LPC sprite inside the figure (null for Bacon, code-drawn). */
+  sprite: Phaser.GameObjects.Sprite | null;
   bubble: Phaser.GameObjects.Text;
   home: { x: number; y: number };
   walking: boolean;
@@ -97,6 +102,64 @@ export class OfficeScene extends Phaser.Scene {
     super({ key: "OfficeScene" });
   }
 
+  /**
+   * LPC atlas sheets (public/office/lpc/, one 576×512 sheet + JSON Hash
+   * atlas per agent — walk + idle only, 44 frames). The JSON is loaded
+   * twice on purpose: once as the atlas texture data, once as a plain
+   * JSON so createAtlasAnims() can build the walk/idle anims from the
+   * `animations` map inside it instead of hard-coding frame lists.
+   * Bacon has no atlas (atlasKey null) and stays code-drawn.
+   */
+  preload(): void {
+    for (const agent of OFFICE_AGENTS) {
+      if (!agent.atlasKey) continue;
+      this.load.atlas(agent.atlasKey, `/office/lpc/${agent.atlasKey}.png`, `/office/lpc/${agent.atlasKey}.json`);
+      this.load.json(`${agent.atlasKey}-anim`, `/office/lpc/${agent.atlasKey}.json`);
+    }
+  }
+
+  /**
+   * Walk/idle anims from the atlas JSON's `animations` map (one source
+   * of truth — the frame lists live in the JSON, not here). Falls back
+   * to the fixed 44-frame scheme (walk 0..8, idle 0..1) if the map is
+   * ever missing, so a sprite never has no anim to play.
+   */
+  private createAtlasAnims(): void {
+    for (const agent of OFFICE_AGENTS) {
+      if (!agent.atlasKey) continue;
+      const animDoc = this.cache.json.get(`${agent.atlasKey}-anim`) as
+        | { animations?: Record<string, { frames: string[]; frameRate: number; repeat: number }> }
+        | undefined;
+      const anims = animDoc?.animations;
+      for (const dir of ["up", "left", "down", "right"]) {
+        for (const kind of ["walk", "idle"] as const) {
+          const key = `${agent.atlasKey}-${kind}-${dir}`;
+          if (this.anims.exists(key)) continue;
+          const fromMap = anims?.[`${kind}_${dir}`];
+          if (fromMap) {
+            this.anims.create({
+              key,
+              frames: fromMap.frames.map((frame) => ({ key: agent.atlasKey as string, frame })),
+              frameRate: fromMap.frameRate,
+              repeat: fromMap.repeat,
+            });
+          } else {
+            this.anims.create({
+              key,
+              frames: this.anims.generateFrameNames(agent.atlasKey, {
+                prefix: `${kind}_${dir}_`,
+                start: 0,
+                end: kind === "walk" ? 8 : 1,
+              }),
+              frameRate: kind === "walk" ? 10 : 2,
+              repeat: -1,
+            });
+          }
+        }
+      }
+    }
+  }
+
   create(): void {
     // NO camera bounds on purpose. Phaser's bounds clamp is wrong when the
     // camera viewport is wider than the world (desktop fit-zoom): it forces
@@ -119,6 +182,7 @@ export class OfficeScene extends Phaser.Scene {
     this.drawRooms();
     this.drawProps();
     this.startXmasTwinkle();
+    this.createAtlasAnims();
     this.drawAgents();
     this.setupCamera();
     this.startWander();
@@ -305,17 +369,29 @@ export class OfficeScene extends Phaser.Scene {
       c.add(this.add.rectangle(0, 38, 46, 26, 0x263238));
       // Figure — grouped in a sub-container so the Founder's 1.1×
       // scale touches only the figure, never the plate or bubble.
-      // LPC atlas sprites land here once the sheets are in (atlasKey);
-      // until then the existing code-drawn rectangles.
+      // LPC atlas sprite for the six atlas agents (idle_down_0 at
+      // rest — they face the viewer at their desks); Bacon keeps the
+      // code-drawn dino (atlasKey null). Danny's sprite is tinted the
+      // office teal at runtime — the sheet itself keeps the raw LPC
+      // palette, never a baked-in tint.
       const fig = this.add.container(0, 0);
       fig.setScale(agent.spriteScale);
-      const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
-      const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
-      const hair = this.add.rectangle(0, -48, 34, 10, agent.id === "danny" ? 0x111111 : 0x4e342e);
-      fig.add([body, head, hair]);
-      if (agent.id === "bacon") {
-        // Dino spikes.
-        fig.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
+      let sprite: Phaser.GameObjects.Sprite | null = null;
+      if (agent.atlasKey) {
+        sprite = this.add.sprite(0, 0, agent.atlasKey, "idle_down_0");
+        if (agent.id === "danny") sprite.setTint(0x14b8a6);
+        fig.add(sprite);
+        const idleKey = `${agent.atlasKey}-idle-down`;
+        if (this.anims.exists(idleKey)) sprite.play(idleKey);
+      } else {
+        const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
+        const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
+        const hair = this.add.rectangle(0, -48, 34, 10, agent.id === "danny" ? 0x111111 : 0x4e342e);
+        fig.add([body, head, hair]);
+        if (agent.id === "bacon") {
+          // Dino spikes.
+          fig.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
+        }
       }
       c.add(fig);
       // One role prop per agent, code-drawn, on the desk or in hand.
@@ -367,7 +443,7 @@ export class OfficeScene extends Phaser.Scene {
         );
       }
       c.setInteractive(new Phaser.Geom.Rectangle(-70, -120, 140, 220), Phaser.Geom.Rectangle.Contains);
-      this.sprites.push({ agent, container: c, figure: fig, bubble, home, walking: false });
+      this.sprites.push({ agent, container: c, figure: fig, sprite, bubble, home, walking: false });
     }
   }
 
@@ -606,7 +682,17 @@ export class OfficeScene extends Phaser.Scene {
 
   private walkTo(s: AgentSprite, x: number, y: number, done?: () => void): void {
     s.walking = true;
-    const dist = Math.hypot(x - s.container.x, y - s.container.y);
+    const dx = x - s.container.x;
+    const dy = y - s.container.y;
+    // LPC walk anim in the direction of travel (dominant axis); the
+    // sprite idles facing down again once it arrives. Bacon has no
+    // sprite and keeps walking as rectangles, as before.
+    if (s.sprite && s.agent.atlasKey) {
+      const dir = Math.abs(dx) > Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "down" : "up");
+      const walkKey = `${s.agent.atlasKey}-walk-${dir}`;
+      if (this.anims.exists(walkKey)) s.sprite.play(walkKey);
+    }
+    const dist = Math.hypot(dx, dy);
     this.tweens.add({
       targets: s.container,
       x,
@@ -615,6 +701,10 @@ export class OfficeScene extends Phaser.Scene {
       ease: "Linear",
       onComplete: () => {
         s.walking = false;
+        if (s.sprite && s.agent.atlasKey) {
+          const idleKey = `${s.agent.atlasKey}-idle-down`;
+          if (this.anims.exists(idleKey)) s.sprite.play(idleKey);
+        }
         done?.();
       },
     });
