@@ -13,6 +13,7 @@ import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { FreshBlockpages } from "@/components/landing/FreshBlockpages";
 import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
+import SplashReturnLink from "@/components/landing/SplashReturnLink";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 
 
@@ -220,6 +221,11 @@ export default function LandingPage() {
                 </Link>
               ),
             )}
+            {/* Way back to the splash (Dec 6 2026): the landing screen
+                is one-way once dismissed — this footer button re-opens
+                the full splash with the tree and presents. Seasonal:
+                renders nothing after SEASON_END. */}
+            <SplashReturnLink />
           </div>
           <p className="vs-mono" style={{ margin: "14px 0 0" }}>
             <T k="landing.grassroots" />

@@ -97,3 +97,29 @@ describe("splash Christmas tree + presents (Dec 6 2026 round 2)", () => {
     expect(splash).toContain("100dvh");
   });
 });
+
+describe("splash way back (Dec 6 2026 — Brandon: no way to get back)", () => {
+  it("listens for the footer button's event and clears the entered flag", () => {
+    expect(splash).toContain("SHOW_SPLASH_EVENT");
+    expect(splash).toContain("vs:show-splash");
+    expect(splash).toContain("addEventListener(SHOW_SPLASH_EVENT");
+    expect(splash).toContain("localStorage.removeItem(ENTERED_KEY)");
+    expect(splash).toContain("setEntered(false)");
+    // The listener is removed on unmount.
+    expect(splash).toContain("removeEventListener(SHOW_SPLASH_EVENT");
+  });
+
+  it("re-opens only while the season is live", () => {
+    expect(splash).toMatch(/showAgain[\s\S]*?isSeasonActive\(\)/);
+  });
+
+  it("the footer carries the way back — same row as the other footer links", () => {
+    const page = readFileSync(join(here, "..", "app", "page.tsx"), "utf8");
+    expect(page).toContain("SplashReturnLink");
+    // No new nav destination: the control lives in the landing footer,
+    // not in the nav shell.
+    const navShell = readFileSync(join(here, "NavShell.tsx"), "utf8");
+    expect(navShell).not.toContain("SplashReturnLink");
+    expect(navShell).not.toContain("SHOW_SPLASH_EVENT");
+  });
+});
