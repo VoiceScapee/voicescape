@@ -10,7 +10,7 @@ week 2 writes the `.hocon`, manifest, runtime copy, and site actions from it.
 ## Week-3 amendments (2026-11-21, peer wiring)
 
 - **Peer wired: Deadline Desk.** `hub_coordinator` tools include the peer URL
-  `https://deadline-desk-agent.vercel.app/deadline_desk` (kind `remote`);
+  `https://deadline-desk-agent.pages.dev/deadline_desk` (kind `remote`);
   manifest `allowed_peers` lists its origin and `linking.imports` records it;
   `vercel.json` adds its origin to `connect-src` (manifest/network/MCP fetch)
   and `frame-src` (bridge iframe). Sample query 7 added (both hocon metadata
@@ -169,7 +169,7 @@ visitor sees them first.
 
 | Peer | Network / front | Why it fits | What week 3 must verify with `check_partner.mjs` |
 |---|---|---|---|
-| **Deadline Desk (primary)** | `deadline_desk` / `deadline_desk_assistant` — https://deadline-desk-agent.vercel.app/deadline_desk | Read-only hackathon board callable by peers; thematically perfect (it lists hackathons you can still enter, including this one); bridge shares three read actions | Network loads with `--origin https://voicescape.vercel.app`; consent card names it; a live cross-site call runs in the browser; nothing reaches the peer before the visitor agrees |
+| **Deadline Desk (primary)** | `deadline_desk` / `deadline_desk_assistant` — https://deadline-desk-agent.pages.dev/deadline_desk | Read-only hackathon board callable by peers; thematically perfect (it lists hackathons you can still enter, including this one); bridge shares three read actions | Network loads with `--origin https://voicescape.vercel.app`; consent card names it; a live cross-site call runs in the browser; nothing reaches the peer before the visitor agrees |
 | **Agent Atlas (alternative)** | `agent_atlas` / `atlas_guide` — https://agent-atlas-phi.vercel.app/agent_atlas | Directory + spec-conformance checker + MCP server; running Voicescape's own conformance check through it in the video is meta and memorable | Same checks as above |
 
 **Both verified live Nov 21:** `agent-manifest.json` 200, `links.json` 200, router

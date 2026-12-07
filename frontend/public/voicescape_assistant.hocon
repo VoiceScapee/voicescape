@@ -108,7 +108,7 @@ How to work:
                 "intros_specialist",
                 "tips_specialist",
                 "claims_specialist",
-                "https://deadline-desk-agent.vercel.app/deadline_desk",
+                "https://deadline-desk-agent.pages.dev/deadline_desk",
                 {
                     "url": "https://voicescape.vercel.app/api/mcp",
                     "tools": ["lookup_blockpage", "verify_tip", "search_agents", "recent_tips", "treasury_stats", "list_marketplace", "get_started", "review_agent_tipping", "read_agent_messages", "blockpage_earnings", "trending_creators"]

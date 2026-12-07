@@ -63,7 +63,7 @@
     "version": "1.0.0"
   },
   "allowed_peers": [
-    "https://deadline-desk-agent.vercel.app",
+    "https://deadline-desk-agent.pages.dev",
     "https://agent-atlas-phi.vercel.app",
     "https://voicescape.vercel.app"
   ],
@@ -103,7 +103,7 @@
       {
         "front_man": "deadline_desk_assistant",
         "network": "deadline_desk",
-        "url": "https://deadline-desk-agent.vercel.app/deadline_desk"
+        "url": "https://deadline-desk-agent.pages.dev/deadline_desk"
       },
       {
         "front_man": "atlas_guide",
@@ -144,7 +144,7 @@
   "peer_policy": {
     "deny_origins": [],
     "mode": "closed",
-    "note": "Agent Atlas (https://agent-atlas-phi.vercel.app) is linked as a peer: the hub hands off site-directory and conformance-check questions to atlas_guide. Deadline Desk (https://deadline-desk-agent.vercel.app) stays authorized as a peer origin, but it has been unreachable since Dec 1, 2026 — the hub checks peer liveness before offering any hand-off and says plainly when a peer is down. Deadline Desk's bridge shares three public reads with any caller origin. No other peer origin is authorized yet."
+    "note": "Agent Atlas (https://agent-atlas-phi.vercel.app) is linked as a peer: the hub hands off site-directory and conformance-check questions to atlas_guide. Deadline Desk (https://deadline-desk-agent.pages.dev) is linked as a peer: the hub hands off deadline-planning questions to deadline_desk_assistant. Its Vercel origin went down Dec 1, 2026 and the desk now lives on pages.dev — the hub checks peer liveness before offering any hand-off and says plainly when a peer is down. Deadline Desk's bridge shares three public reads with any caller origin. No other peer origin is authorized yet."
   },
   "theme": {
     "primary": "#0f766e"

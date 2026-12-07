@@ -105,7 +105,7 @@ Confirmed blockers (plan verified — re-read from `frontend/vercel.json` on thi
    the router directly from the browser, so any of those routers would be blocked until
    added. Anthropic direct is the only router that works with the current CSP.
 2. **`frame-src` has no partner origin.** A partner bridge loads in a hidden frame from
-   the partner origin, so `https://deadline-desk-agent.vercel.app` (or Atlas) must be
+   the partner origin, so `https://deadline-desk-agent.pages.dev` (or Atlas) must be
    added to `frame-src` (and `connect-src`) before any peer call can run.
 3. **No `Access-Control-Allow-Origin: *` on any public file yet.** Week 2 must add it
    (via `vercel.json` headers) for `agent-manifest.json`, `<network>.network.json`,
@@ -129,3 +129,5 @@ Confirmed blockers (plan verified — re-read from `frontend/vercel.json` on thi
 | `GET https://agent-atlas-phi.vercel.app/agent-manifest.json` | **200**; network `agent_atlas`, front `atlas_guide`, router `api.otari.ai`, `peer_policy: closed`, `allowed_peers: [self]` |
 | `GET <both>/links.json` | **200** both |
 | Repo `origin/master` HEAD | `1488d71` (edgefix + badge merges, Nov 21) |
+
+> Dec 7, 2026: Deadline Desk's Vercel origin went down (402 DEPLOYMENT_DISABLED since Dec 1); the desk now lives at `deadline-desk-agent.pages.dev` — manifest, peer config, and CSP re-pointed, peer check live.

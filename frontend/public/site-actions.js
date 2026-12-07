@@ -286,8 +286,8 @@ async function submitTipViaBridge(username, amountHbar) {
 const PEER_MANIFESTS = [
   {
     name: "Deadline Desk",
-    url: "https://deadline-desk-agent.vercel.app",
-    manifestUrl: "https://deadline-desk-agent.vercel.app/agent-manifest.json",
+    url: "https://deadline-desk-agent.pages.dev",
+    manifestUrl: "https://deadline-desk-agent.pages.dev/agent-manifest.json",
     role: "deadline planning: contests, hackathons, open calls",
   },
   {

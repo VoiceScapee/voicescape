@@ -134,8 +134,8 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes("agent-atlas-phi.vercel.app/agent-manifest.json")) {
     return response({ brand: "Agent Atlas", networks: [{ name: "agent_atlas", front_man: "atlas_guide" }] });
   }
-  if (u.includes("deadline-desk-agent.vercel.app/agent-manifest.json")) {
-    return response({ error: "deployment disabled" }, 402);
+  if (u.includes("deadline-desk-agent.pages.dev/agent-manifest.json")) {
+    return response({ brand: "Deadline Desk Assistant", networks: [{ name: "deadline_desk", front_man: "deadline_desk_assistant" }] });
   }
   throw new Error(`Unexpected fetch in test: ${u}`);
 };
@@ -712,20 +712,20 @@ class AgentifiedSiteTest {
   }
 
   /**
-   * Agent Atlas is wired as a live peer and Deadline Desk stays listed but is
-   * never promised while it is down: allowed_peers and linking.imports carry
-   * both origins, no sample query offers Deadline Desk, one offers the Atlas
+   * Agent Atlas is wired as a live peer and Deadline Desk stays listed at
+   * its pages.dev origin: allowed_peers and linking.imports carry both
+   * origins, no sample query offers Deadline Desk, one offers the Atlas
    * conformance check, and the hub instructions call the peer-status check
    * before any hand-off and name the Atlas peer.
    */
   static async testAtlasIsWiredAsPeer() {
     const loaded = await AgentifiedSiteTest.load();
     assert.ok(loaded.manifest.allowed_peers.includes("https://agent-atlas-phi.vercel.app"), "Atlas must be in allowed_peers.");
-    assert.ok(loaded.manifest.allowed_peers.includes("https://deadline-desk-agent.vercel.app"), "Deadline Desk stays in allowed_peers while liveness-gated.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://deadline-desk-agent.pages.dev"), "Deadline Desk stays in allowed_peers while liveness-gated.");
     const imports = loaded.manifest.linking.imports;
     assert.ok(imports.some((i) => i.network === "agent_atlas" && i.front_man === "atlas_guide" && i.url === "https://agent-atlas-phi.vercel.app/agent_atlas"), "Atlas must be in linking.imports.");
     assert.ok(imports.some((i) => i.network === "deadline_desk"), "Deadline Desk stays in linking.imports.");
-    assert.ok(loaded.manifest.networks[0].sample_queries.every((q) => !q.includes("Deadline Desk")), "No sample query may promise Deadline Desk while it is down.");
+    assert.ok(loaded.manifest.networks[0].sample_queries.every((q) => !q.includes("Deadline Desk")), "No sample query may promise Deadline Desk.");
     assert.ok(loaded.manifest.networks[0].sample_queries.some((q) => q.includes("MVP Profile")), "A sample query should offer the Atlas conformance check.");
     const instructions = loaded.network.getAgentSpec(loaded.network.findFrontMan()).instructions;
     assert.ok(instructions.includes("website_check_peer_status"), "Hub instructions must call the peer-status check before offering a hand-off.");
@@ -734,8 +734,9 @@ class AgentifiedSiteTest {
   }
 
   /**
-   * The peer-status tool reads each peer's manifest and reports the live one
-   * and the down one as a result — a down peer is a verdict, never a throw.
+   * The peer-status tool reads each peer's manifest and reports both live
+   * peers — and still reports a down peer as a result, never a throw, when
+   * a peer's manifest stops answering.
    */
   static async testPeerStatusReportsLiveAndDownPeers() {
     const registry = await AgentifiedSiteTest.registry();
@@ -749,10 +750,33 @@ class AgentifiedSiteTest {
     const byName = new Map(result.peers.map((p) => [p.name, p]));
     assert.equal(byName.get("Agent Atlas").live, true);
     assert.equal(byName.get("Agent Atlas").status, 200);
-    assert.equal(byName.get("Deadline Desk").live, false);
-    assert.equal(byName.get("Deadline Desk").status, 402);
-    assert.deepEqual(result.live, ["Agent Atlas"]);
-    assert.deepEqual(result.down, ["Deadline Desk"]);
+    assert.equal(byName.get("Deadline Desk").live, true);
+    assert.equal(byName.get("Deadline Desk").status, 200);
+    assert.deepEqual(result.live, ["Deadline Desk", "Agent Atlas"]);
+    assert.deepEqual(result.down, []);
+    // A peer whose manifest stops answering is still a verdict, never a throw.
+    const liveFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).includes("deadline-desk-agent.pages.dev/agent-manifest.json")) {
+          return response({ error: "deployment disabled" }, 402);
+        }
+        return liveFetch(url, opts);
+      };
+      const downPlan = registry.prepare({
+        kind: "action",
+        action: AgentifiedSiteTest.ref(registry, "check_peer_status"),
+        arguments: {},
+      });
+      const downReceipts = await registry.execute(downPlan, AgentifiedSiteTest.approve, "test-peer-status-down");
+      const downResult = downReceipts[0].result;
+      const downByName = new Map(downResult.peers.map((p) => [p.name, p]));
+      assert.equal(downByName.get("Deadline Desk").live, false);
+      assert.equal(downByName.get("Deadline Desk").status, 402);
+      assert.deepEqual(downResult.down, ["Deadline Desk"]);
+    } finally {
+      globalThis.fetch = liveFetch;
+    }
   }
 
   /**
@@ -788,7 +812,7 @@ class AgentifiedSiteTest {
       action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
       arguments: {
         peer: "Deadline Desk",
-        peer_url: "https://deadline-desk-agent.vercel.app",
+        peer_url: "https://deadline-desk-agent.pages.dev",
         request: "Find a hackathon deadline.",
         peer_response: "x".repeat(13000),
         outcome: "peer_down",
@@ -878,7 +902,7 @@ class AgentifiedSiteTest {
 
 test("network is valid, has one front agent and keeps its grounding rules", AgentifiedSiteTest.testNetworkIsValid);
 test("agentTools are registered local-only actions with no TODO left", AgentifiedSiteTest.testActionsMatchManifest);
-test("Atlas is wired as a peer and Deadline Desk is never promised while down", AgentifiedSiteTest.testAtlasIsWiredAsPeer);
+test("Atlas is wired as a peer and Deadline Desk stays listed", AgentifiedSiteTest.testAtlasIsWiredAsPeer);
 test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
 test("a hand-off receipt records the request, the raw response, and the outcome", AgentifiedSiteTest.testHandoffReceiptRecordsAndRetrieves);
 test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);

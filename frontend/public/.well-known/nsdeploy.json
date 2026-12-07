@@ -14,7 +14,7 @@
     {
       "front_man": "deadline_desk_assistant",
       "network": "deadline_desk",
-      "url": "https://deadline-desk-agent.vercel.app/deadline_desk"
+      "url": "https://deadline-desk-agent.pages.dev/deadline_desk"
     },
     {
       "front_man": "atlas_guide",
