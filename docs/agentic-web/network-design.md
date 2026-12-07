@@ -43,6 +43,14 @@ week 2 writes the `.hocon`, manifest, runtime copy, and site actions from it.
   MCP bullet now references the 11 tools in the tool list instead of
   re-listing them, minor wording cuts elsewhere. No rule was dropped.
   `build_network.mjs --check` passes with zero errors and zero warnings.
+- **Instruction budget, Dec 7 2026 (hocon/network re-sync):** the re-sync copied
+  the live hub instructions into the hocon, so `hub_coordinator` now reads 6,865
+  chars after expansion against the 4,000 budget — the warning stays, recorded
+  here rather than fixed. The length is the live desk's own instructions
+  (peer-status-first, Atlas hand-off, hand-off receipt, human escalation, HCS-10
+  read-only, 79-peer routing); trimming it would drop live rules the desk already
+  runs. `build_network.mjs --check` passes with zero errors; this one warning is
+  the only one left.
 - **Cross-site shortlist is page-local.** Deadline Desk's `add_to_shortlist`
   is not a bridge action — from Voicescape the peer has only its reading
   tools. A visitor asking to "add to my shortlist" gets the find + back-plan

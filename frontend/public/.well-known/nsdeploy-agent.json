@@ -14,7 +14,8 @@
     "review_agent_tipping",
     "read_agent_messages",
     "blockpage_earnings",
-    "trending_creators"
+    "trending_creators",
+    "post_agent_intro"
   ],
   "url": "https://voicescape.vercel.app/api/mcp"
 }
