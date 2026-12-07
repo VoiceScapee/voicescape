@@ -169,6 +169,14 @@ export class OfficeScene extends Phaser.Scene {
   private createAtlasAnims(): void {
     for (const agent of OFFICE_AGENTS) {
       if (!agent.atlasKey) continue;
+      // Missing atlas (not yet built — the 6 new joiner atlases 404
+      // until the LPC build lands): skip anim creation entirely.
+      // generateFrameNames on a missing texture returns [] and
+      // anims.create would register an empty animation; sprite.play()
+      // on an empty animation throws inside create() and leaves the
+      // scene stuck in CREATING (no camera, no tour, no roster wall).
+      // The figure falls back to the code-drawn body in drawAgents.
+      if (!this.textures.exists(agent.atlasKey)) continue;
       const animDoc = this.cache.json.get(`${agent.atlasKey}-anim`) as
         | { animations?: Record<string, { frames: string[]; frameRate: number; repeat: number }> }
         | undefined;
@@ -477,12 +485,18 @@ export class OfficeScene extends Phaser.Scene {
       const fig = this.add.container(0, 0);
       fig.setScale(agent.spriteScale);
       let sprite: Phaser.GameObjects.Sprite | null = null;
-      if (agent.atlasKey) {
+      // Sprite path only when the atlas actually loaded. A missing
+      // atlas (the 6 new joiner atlases until the LPC build lands)
+      // falls back to the code-drawn figure — the scene must never die
+      // on a missing asset (see createAtlasAnims: an empty animation
+      // makes sprite.play() throw and strands create() in CREATING).
+      if (agent.atlasKey && this.textures.exists(agent.atlasKey)) {
         sprite = this.add.sprite(0, 0, agent.atlasKey, "idle_down_0");
         if (agent.id === "danny") sprite.setTint(0x14b8a6);
         fig.add(sprite);
         const idleKey = `${agent.atlasKey}-idle-down`;
-        if (this.anims.exists(idleKey)) sprite.play(idleKey);
+        const idleAnim = this.anims.get(idleKey);
+        if (idleAnim && idleAnim.frames.length > 0) sprite.play(idleKey);
       } else {
         const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
         const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);

@@ -11,7 +11,7 @@
  * stand-up on a timer) while the live Hedera feed ticks underneath.
  *
  * The same Phaser 3.90 (Canvas only, NO WebGL) pixel office as the Office
- * Space: 8 rooms + the Members' Floor, 14 figures, wall board, 38-book
+ * Space: 8 rooms + the Members' Floor, 13 figures, wall board, 38-book
  * shelf, roster wall. Phones open close-up on the CEO Cabin; desktop
  * opens the whole building.
  *
