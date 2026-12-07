@@ -133,6 +133,7 @@ fieldset.ns-w-row{min-width:0;margin:0;padding:0;border:0}
 .ns-llmbadge.real{background:#dcfce7;color:#166534;border:1px solid #16a34a}
 .ns-llmbadge.pending{background:#e0f2fe;color:#075985;border:1px solid #38bdf8}
 .ns-llmbadge.error{background:#fee2e2;color:#991b1b;border:1px solid #ef4444}
+.ns-llmbadge.quiet{background:transparent;color:var(--ns-muted,#666);border:1px solid var(--ns-border,#ccc);font-weight:600}
 .ns-chat{display:flex;flex-direction:column;border:1px solid var(--ns-border,#e2e2e2);border-radius:10px;overflow:hidden;min-height:0}
 .ns-msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .ns-msg{max-width:85%;padding:8px 12px;border-radius:var(--ns-radius,12px);white-space:pre-wrap;line-height:1.4}
@@ -197,6 +198,32 @@ fieldset.ns-w-row{min-width:0;margin:0;padding:0;border:0}
 .ns-profile-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ns-hint{font-size:11px;color:var(--ns-muted,#777);margin-top:-2px}
 .ns-hint.warn{color:#b45309;font-weight:600}
+/* Guided free-key setup (Dec 7 2026 human cleanup): a visitor without a
+   key gets one small card, not the raw router form. The full form stays
+   behind the ⚙ Settings disclosure below. */
+.ns-keycard{border:1px solid #86efac;background:#f0fdf4;border-radius:12px;padding:12px;margin:0 0 10px;font-size:13.5px;line-height:1.5;color:#1a1a1a}
+.ns-keycard .ns-keycard-title{font-weight:700;font-size:15px;color:#166534}
+.ns-keycard .ns-keycard-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.ns-keycard .ns-keycard-actions button{padding:8px 16px;background:var(--ns-primary,#2563eb);color:#fff;border:0;border-radius:8px;cursor:pointer;font-weight:600;font-size:14px}
+.ns-keycard .ns-keycard-actions button.ghost{background:#fff;color:var(--ns-primary,#2563eb);border:1px solid var(--ns-primary,#2563eb)}
+.ns-keycard .ns-keycard-key{display:flex;flex-direction:column;gap:4px;margin-top:10px;font-weight:600}
+.ns-keycard .ns-keycard-key input{padding:8px 10px;border:1px solid var(--ns-border,#ccc);border-radius:8px;font-size:14px}
+.ns-keycard .ns-keycard-hint{font-size:12.5px;color:#b45309;font-weight:600}
+.ns-keycard .ns-keycard-nokey{font-size:13px;margin-top:10px}
+.ns-desk-receipt{font-size:12px;color:var(--ns-muted,#666);margin:0 0 10px}
+.ns-desk-receipt summary{cursor:pointer}
+.ns-desk-receipt pre{white-space:pre-wrap;word-break:break-word;background:#f6f7f9;border-radius:8px;padding:8px;font-size:11px;margin:6px 0 0}
+/* Phone reflow (Dec 7 2026): under 640px the console is one column, chat
+   first, rail below. The splitter is gone on phones; the desktop two-pane
+   layout above 640px is untouched. */
+@media (max-width:640px){
+.ns-app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+.ns-app .ns-header{grid-column:1;grid-row:1}
+.ns-app .ns-main{grid-column:1;grid-row:2}
+.ns-app .ns-split{display:none!important}
+.ns-app .ns-agents{grid-column:1;grid-row:3;max-height:45vh}
+.ns-app .ns-dev{grid-column:1;grid-row:4}
+}
 `;
 
 const KIND_TAG = {
@@ -223,7 +250,12 @@ export function mountApp(root, { engine, trace, manifest }) {
   const net = engine.top?.network;
   const title = manifest?.networks?.[0]?.description || net?.name || "Agent network";
   const needsByok = !engine.mockLLM && (!engine.byokKey || engine.byokKey === "demo");
-  const setupMessage = "This site needs your LLM API key before it can answer. Open BYOK / router settings, enter your key, then click Apply, save & reload. Your key stays in this browser and is sent only to the configured provider.";
+  // No-key mode (Dec 7 2026): the desk answers from live site data with no
+  // key at all (A2A desk at /intros/api/a2a — deterministic, read-only).
+  // The setup wall is gone: a visitor without a key gets a guided card
+  // instead, and can simply ask.
+  const setupMessage = "Chat needs a free key for full chat. Get one free below (Groq or OpenRouter), paste it, then Apply. Your key stays in this browser and is never sent to Voicescape.";
+  const noKeyWelcome = "No key yet? Ask anyway — the desk answers from live site data, no key needed. For full chat with a real model, add a free key in the card below (2 minutes).";
   const chatSlot = root.querySelector('[data-ns-slot="chat"]');
   const agentsSlot = root.querySelector('[data-ns-slot="agents"]');
   const activitySlot = root.querySelector('[data-ns-slot="activity"]');
@@ -248,11 +280,30 @@ export function mountApp(root, { engine, trace, manifest }) {
       </div>
       <div id="ns-profile-hint" class="ns-hint"></div>
     </div>`;
+  // Settings are collapsed by default, always — key or no key. The guided
+  // card below is the first screen; the raw form lives behind this small
+  // link for people who want it.
   const settingsHtml = `
-    <details class="ns-settings"${needsByok ? " open" : ""}>
-      <summary>⚙ BYOK / router settings</summary>
+    <details class="ns-settings">
+      <summary>⚙ Settings</summary>
       ${settingsBodyHtml}
     </details>`;
+  // Guided free-key setup (Dec 7 2026): two free providers, Groq first
+  // (bigger free allowance, 200k tokens/day/model, already the live
+  // default) — then one paste box + Apply. Free tiers only: the $10
+  // OpenRouter top-up was declined Dec 7 and is never offered as a path.
+  const keycardHtml = `
+    <div class="ns-keycard" id="ns-keycard">
+      <div class="ns-keycard-title">Chat needs a free key — 2 minutes</div>
+      <div>The desk answers with a real model. Pick a free one, paste the key, done. Your key stays in this browser and is never sent to Voicescape.</div>
+      <div class="ns-keycard-actions">
+        <button type="button" id="ns-keycard-groq">Get a free Groq key</button>
+        <button type="button" id="ns-keycard-openrouter" class="ghost">Or use OpenRouter free</button>
+      </div>
+      <label class="ns-keycard-key">API key <input id="ns-keycard-key" type="password" placeholder="Paste your key here" autocomplete="off"></label>
+      <div class="ns-keycard-actions"><button type="button" id="ns-keycard-apply">Apply key</button><span class="ns-keycard-hint" id="ns-keycard-hint"></span></div>
+      <div class="ns-keycard-nokey">No key yet? <b>Ask without a key</b> — the desk can still answer from live site data.</div>
+    </div>`;
 
   const headerHtml = `
     <div class="ns-header">
@@ -261,7 +312,7 @@ export function mountApp(root, { engine, trace, manifest }) {
       ${engine.mockLLM
         ? `<div class="ns-llmbadge mock" title="The default router is a deterministic mock — it ignores the model name. Add a real key + router in ⚙ settings.">⚠ MOCK LLM — no real model</div>`
         : needsByok
-          ? `<div class="ns-llmbadge error" title="${escapeHtml(setupMessage)}">API key required</div>`
+          ? `<div class="ns-llmbadge quiet" title="No key yet — the desk still answers from live site data. Add a free key in Settings for full chat.">No key — live answers</div>`
         : `<div class="ns-llmbadge pending" title="Configured router: ${escapeHtml(engine.top?.llm?.baseUrl || "")}. It will be verified by the first response.">LLM configured — awaiting verification</div>`}
       <div class="ns-breadcrumb" id="ns-breadcrumb">${escapeHtml(location.host)}</div>
       <button class="ns-devtoggle" id="ns-devtoggle" title="Show the technical execution trace">⚙ Developer</button>
@@ -269,8 +320,9 @@ export function mountApp(root, { engine, trace, manifest }) {
   const chatHtml = `
     <div class="ns-chat">
       <div class="ns-msgs" id="ns-msgs">
-        <div class="ns-msg bot">${escapeHtml(title)}\n\n${escapeHtml(needsByok ? setupMessage : "Ask me anything to see the web of agents in action.")}</div>
+        <div class="ns-msg bot">${escapeHtml(title)}\n\n${escapeHtml(needsByok ? noKeyWelcome : "Ask me anything to see the web of agents in action.")}</div>
       </div>
+      ${needsByok ? keycardHtml : ""}
       ${settingsSlot ? "" : settingsHtml}
       <div class="ns-inputbar" data-turn-active="false">
         <input id="ns-input" class="ns-input" placeholder="Type a request…" />
@@ -319,7 +371,6 @@ export function mountApp(root, { engine, trace, manifest }) {
       const disclosure = settingsSlot.closest("details");
       if (disclosure && root.contains(disclosure)) {
         disclosure.classList.add("ns-settings");
-        if (needsByok) disclosure.open = true;
         settingsSlot.innerHTML = settingsBodyHtml;
       } else {
         settingsSlot.innerHTML = settingsHtml;
@@ -468,6 +519,54 @@ export function mountApp(root, { engine, trace, manifest }) {
     newChatBtn.disabled = active;
   }
 
+  // No-key mode (Dec 7 2026): with no key the desk answers from live site
+  // data over A2A message/send — deterministic, read-only, no LLM, no
+  // key. Same endpoint agents use (/intros/api/a2a); the answer comes back
+  // with a receipt naming its live sources. A failed desk call says so
+  // plainly instead of pretending to be a model answer.
+  async function runDeskTurn(text) {
+    input.value = "";
+    addBubble(msgs, "user", text);
+    currentBot = null;
+    input.disabled = true; sendBtn.disabled = true; newChatBtn.disabled = true;
+    try {
+      const res = await fetch("/intros/api/a2a", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: `desk-${Date.now()}`, method: "message/send", params: { message: { role: "user", parts: [{ kind: "text", text }] } } }),
+      });
+      if (!res.ok) throw new Error(`The desk is unreachable right now (HTTP ${res.status}). Add a free key below for full chat, or try again.`);
+      const body = await res.json().catch(() => null);
+      const result = body?.result;
+      const answer = result?.status?.message?.parts?.map((p) => p?.text || "").join("") ||
+        result?.artifacts?.find((a) => a.name === "desk-answer")?.parts?.map((p) => p?.text || "").join("");
+      if (!answer) {
+        const errMsg = body?.error?.message || "The desk answered without text.";
+        throw new Error(`${errMsg} Add a free key below for full chat, or try again.`);
+      }
+      currentBot = addBubble(msgs, "bot", "");
+      renderMarkdown(currentBot, answer);
+      const receipt = result?.artifacts?.find((a) => a.name === "desk-receipt")?.parts?.[0]?.text;
+      if (receipt) {
+        const details = document.createElement("details");
+        details.className = "ns-desk-receipt";
+        const summary = document.createElement("summary");
+        summary.textContent = "Receipt — answered from live site data";
+        const pre = document.createElement("pre");
+        pre.textContent = receipt;
+        details.append(summary, pre);
+        msgs.appendChild(details);
+      }
+      requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
+    } catch (err) {
+      addBubble(msgs, "bot", "⚠️ " + (err?.message || "The desk could not answer."));
+    } finally {
+      input.disabled = false; sendBtn.disabled = false; newChatBtn.disabled = false;
+      currentBot = null;
+    }
+    return true;
+  }
+
   async function runUserTurn(text, interaction) {
     if (actionSubmissionBusy) return false;
     if (interaction?.executeActions) {
@@ -486,6 +585,13 @@ export function mountApp(root, { engine, trace, manifest }) {
     }
     text = (text || "").trim();
     if (!text || activeTurnStream) return false;
+    if (needsByok) {
+      // A key typed in Settings but not applied yet still gets the nudge
+      // (validateConfiguredModel opens Settings and says so); otherwise
+      // the desk answers from live data with no key at all.
+      if (!await validateConfiguredModel()) return false;
+      return runDeskTurn(text);
+    }
     if (!await validateConfiguredModel()) return false;
     input.value = "";
     addBubble(msgs, "user", text);
@@ -993,13 +1099,14 @@ export function mountApp(root, { engine, trace, manifest }) {
     const key = keyEl.value.trim();
     const model = normalizeModelName(modelEl.value);
     modelEl.value = model;
-    if (requireActiveKey && !engine.mockLLM && (!engine.byokKey || engine.byokKey === "demo")) {
-      const message = key
-        ? "Your API key is ready. Click Apply, save & reload before sending a request."
-        : setupMessage;
+    // No-key turns never reach here (runUserTurn routes them to the desk),
+    // so the only block left is a key typed in Settings but not applied
+    // yet: nudge the visitor to Apply instead of silently ignoring it.
+    if (requireActiveKey && !engine.mockLLM && (!engine.byokKey || engine.byokKey === "demo") && key) {
+      const message = "Your API key is ready. Click Apply, save & reload before sending a request.";
       setProfileHint(message, "warn");
       root.querySelector(".ns-settings").open = true;
-      (key ? root.querySelector("#ns-apply") : keyEl).focus();
+      root.querySelector("#ns-apply").focus();
       addBubble(msgs, "bot", `⚠️ ${message}`);
       return false;
     }
@@ -1083,6 +1190,52 @@ export function mountApp(root, { engine, trace, manifest }) {
     if (saved) setProfileHint(`Saved setup "${saved.name}". Reloading...`);
     location.reload();
   });
+
+  // Guided free-key setup card (Dec 7 2026): the two free providers, Groq
+  // first. A provider button presets that provider's router + model in
+  // the Settings form and opens its key page; Apply copies the pasted key
+  // into the form and runs the same Apply above (save + reload). Free
+  // tiers only — the $10 OpenRouter top-up is never offered.
+  const keycard = root.querySelector("#ns-keycard");
+  if (keycard) {
+    const KEYCARD_PROVIDERS = {
+      groq: { label: "Groq", router: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-20b", keysUrl: "https://console.groq.com/keys" },
+      openrouter: { label: "OpenRouter", router: "https://openrouter.ai/api/v1", model: "openrouter/free", keysUrl: "https://openrouter.ai/keys" },
+    };
+    const cardKeyEl = root.querySelector("#ns-keycard-key");
+    const cardHintEl = root.querySelector("#ns-keycard-hint");
+    let cardProvider = "groq";
+    const presetProvider = (name) => {
+      cardProvider = name;
+      const p = KEYCARD_PROVIDERS[name];
+      routerEl.value = p.router;
+      modelEl.value = p.model;
+      if (!profileNameEl.value.trim()) profileNameEl.value = p.label;
+      refreshHint();
+    };
+    root.querySelector("#ns-keycard-groq").addEventListener("click", () => {
+      presetProvider("groq");
+      window.open(KEYCARD_PROVIDERS.groq.keysUrl, "_blank", "noopener");
+      cardKeyEl.focus();
+    });
+    root.querySelector("#ns-keycard-openrouter").addEventListener("click", () => {
+      presetProvider("openrouter");
+      window.open(KEYCARD_PROVIDERS.openrouter.keysUrl, "_blank", "noopener");
+      cardKeyEl.focus();
+    });
+    root.querySelector("#ns-keycard-apply").addEventListener("click", () => {
+      const key = cardKeyEl.value.trim();
+      if (!key) {
+        cardHintEl.textContent = "Paste your key first — get one free from Groq or OpenRouter above.";
+        cardKeyEl.focus();
+        return;
+      }
+      presetProvider(cardProvider);
+      keyEl.value = key;
+      root.querySelector("#ns-apply").click();
+    });
+  }
+
   root.querySelector("#ns-export").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(trace.export(), null, 2)], { type: "application/json" });
     const a = document.createElement("a");

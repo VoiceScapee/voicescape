@@ -1776,8 +1776,8 @@ export function registerTools(server: McpServer): void {
 
   /* ------------------- attest_delivery (write, NOT discoverable) ------------------- */
   // Deliberately NOT added to DISCOVERABLE_TOOLS (mcp-discoverable-tools.ts):
-  // discovery stays at 12 tools (entry token budget + deploy watch expect
-  // 12). The tool remains callable by name like every other
+  // discovery stays at 13 tools (entry token budget + deploy watch expect
+  // 13). The tool remains callable by name like every other
   // non-discoverable tool.
   server.registerTool(
     "attest_delivery",

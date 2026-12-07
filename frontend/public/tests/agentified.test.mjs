@@ -2193,6 +2193,83 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * Human cleanup P0 (Dec 7 2026): Settings are collapsed by default,
+   * always — key or no key. The old auto-open (settings <details> rendered
+   * open when no key was present, plus the force-open for themed slots)
+   * is gone, and the setup wall copy is gone with it.
+   *
+   * The stub DOM cannot mount ui.js (it does not parse innerHTML), so
+   * this asserts the runtime source the browser mounts — the same file
+   * the 375px screenshots verify visually.
+   */
+  static async testSettingsCollapsedByDefault() {
+    const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
+    assert.ok(!ui.includes('${needsByok ? " open" : ""}'), "settings <details> must not auto-open when no key is present.");
+    assert.ok(!ui.includes("if (needsByok) disclosure.open = true;"), "themed settings slot must not force-open when no key is present.");
+    assert.ok(ui.includes("<summary>⚙ Settings</summary>"), "settings must be a small Settings link, not an open form.");
+    assert.ok(!ui.includes("This site needs your LLM API key before it can answer"), "the setup-wall first message must be gone.");
+    assert.ok(!ui.includes("API key required"), "the shouting API-key-required badge must be gone.");
+  }
+
+  /**
+   * Human cleanup P0 (Dec 7 2026): the guided free-key card replaces the
+   * raw router form — Groq first, OpenRouter second, one paste box +
+   * Apply, key-stays-in-browser line, and the no-key path stated on
+   * screen. Free tiers only: the card never offers the $10 top-up.
+   * The no-key turn routes to the deterministic A2A desk, and the header
+   * badge is a quiet chip, not a wall.
+   */
+  static async testGuidedKeyCardPresent() {
+    const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
+    const card = /const keycardHtml = `([\s\S]*?)`;/.exec(ui);
+    assert.ok(card, "guided key setup card must exist in runtime/ui.js.");
+    const html = card[1];
+    assert.ok(html.includes("Chat needs a free key"), "card must say the chat needs a free key.");
+    assert.ok(html.indexOf("Get a free Groq key") !== -1 && html.indexOf("Get a free Groq key") < html.indexOf("Or use OpenRouter free"), "Groq must come first, OpenRouter second.");
+    assert.ok(html.includes('id="ns-keycard-key"'), "card must have one paste box.");
+    assert.ok(html.includes('id="ns-keycard-apply"'), "card must have one Apply.");
+    assert.ok(html.includes("Your key stays in this browser and is never sent to Voicescape"), "card must say the key stays in this browser.");
+    assert.ok(html.includes("No key yet?") && html.includes("Ask without a key"), "card must state the no-key path.");
+    assert.ok(!html.includes("$10") && !html.toLowerCase().includes("top-up"), "card must never offer the $10 OpenRouter top-up.");
+    assert.ok(ui.includes("https://console.groq.com/keys"), "Groq button must link the Groq key page.");
+    assert.ok(ui.includes("https://openrouter.ai/keys"), "OpenRouter button must link the OpenRouter key page.");
+    assert.ok(ui.includes("https://api.groq.com/openai/v1") && ui.includes("openai/gpt-oss-20b"), "Groq preset must be the free Groq router + model from the role→tool map.");
+    assert.ok(ui.includes("https://openrouter.ai/api/v1") && ui.includes("openrouter/free"), "OpenRouter preset must be the free OpenRouter router + model.");
+    assert.ok(ui.includes("runDeskTurn"), "no-key turns must route to the desk turn.");
+    assert.ok(ui.includes('"/intros/api/a2a"') && ui.includes('method: "message/send"'), "desk turn must ask the A2A desk over message/send.");
+    assert.ok(ui.includes("No key — live answers") && ui.includes("ns-llmbadge quiet"), "header badge must be the quiet chip, not a wall.");
+    const site = await readFile(new URL("../site.js", import.meta.url), "utf8");
+    assert.ok(!site.includes("the desk can't answer"), "site.js must not say the desk can't answer without a key.");
+    assert.ok(site.includes("still answers from live site data"), "site.js status must state the no-key mode.");
+  }
+
+  /**
+   * Human cleanup P0 (Dec 7 2026): under ~640px the console is one
+   * column, chat first, rail below, splitter gone. The runtime grid
+   * carries the phone rule (there was no @media in ui.js before), the
+   * composed /intros panels already stack below 760px, and the pills
+   * nav stops sticking under the site header on phones.
+   */
+  static async testPhoneReflowSingleColumn() {
+    const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
+    const media = /@media \(max-width:640px\)\{([\s\S]*?)\n\}/.exec(ui);
+    assert.ok(media, "runtime/ui.js must carry a 640px phone media rule.");
+    assert.ok(media[1].includes(".ns-app{grid-template-columns:minmax(0,1fr)"), "phone rule must collapse the console grid to one column.");
+    assert.ok(media[1].includes(".ns-split{display:none"), "phone rule must hide the splitter.");
+    assert.ok(media[1].includes(".ns-agents{grid-column:1;grid-row:3"), "phone rule must put the rail below the chat.");
+    const css = await readFile(new URL("../../app/globals.css", import.meta.url), "utf8");
+    assert.ok(/@media \(max-width: 760px\) \{\s*\.assistant-panels \{ grid-template-columns: 1fr; \}/.test(css), "composed /intros panels must stack one-column below 760px.");
+    assert.ok(css.includes(".vs-landing-nav { position: static; }"), "pills nav must stop sticking on phones so it cannot collide with the site header.");
+    // The sticky positioning MUST live in the stylesheet, not as an inline
+    // style in AgentLandingNav.tsx: an inline position beats any
+    // stylesheet rule, so the first static-only fix silently did nothing
+    // (browser-verified Dec 7 2026 — nav still computed sticky at 375px).
+    assert.ok(css.includes(".vs-landing-nav { position: sticky; top: 0; z-index: 20; }"), "pills nav keeps its sticky desktop behavior from the stylesheet.");
+    const nav = await readFile(new URL("../../components/AgentLandingNav.tsx", import.meta.url), "utf8");
+    assert.ok(!/position:\s*["']sticky["']/.test(nav), "AgentLandingNav must not set position sticky inline (it would override the phone media query).");
+  }
+
+  /**
    * An approved irreversible call succeeds from the arranged state and its receipt
    * binds the mirror transaction id and the HashScan link.
    */
@@ -2239,5 +2316,8 @@ test("the dialog shows the real call and changes nothing", AgentifiedSiteTest.te
 test("only the dialog's confirm button confirms", AgentifiedSiteTest.testDialogAnswers);
 test("a call the site would refuse opens no dialog", AgentifiedSiteTest.testRefusedCallsOpenNoDialog);
 test("the visitor's peer pick flows through peer status and clears on receipt", AgentifiedSiteTest.testPeerPickFlowsThroughStatusAndClearsOnReceipt);
+test("settings are collapsed by default, always (human cleanup P0)", AgentifiedSiteTest.testSettingsCollapsedByDefault);
+test("guided free-key card + no-key desk path are present (human cleanup P0)", AgentifiedSiteTest.testGuidedKeyCardPresent);
+test("phone reflow is one column, chat first (human cleanup P0)", AgentifiedSiteTest.testPhoneReflowSingleColumn);
 // This one changes the page for good, so it runs last.
 test("an approved irreversible call binds the mirror receipt", AgentifiedSiteTest.testApprovedIrreversibleCall);

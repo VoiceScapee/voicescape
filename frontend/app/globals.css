@@ -2123,6 +2123,20 @@ body > dialog button + button { margin-left: 8px; }
   .assistant-panels { grid-template-columns: 1fr; }
 }
 
+/* /intros phone reflow (Dec 7 2026): the site header and this pills nav
+   are BOTH sticky top:0, so on phones the pills slide under the header
+   and peek below it, colliding with the logo art (Brandon's 4:22
+   screenshots). On phones the pills scroll away with the page instead;
+   desktop keeps the sticky nav. The panels rule above already stacks the
+   console one-column, chat first, below 760px.
+   The sticky positioning lives here (not inline in AgentLandingNav.tsx)
+   because an inline position beats any stylesheet rule — the first
+   static-only fix silently did nothing (verified in the browser Dec 7). */
+.vs-landing-nav { position: sticky; top: 0; z-index: 20; }
+@media (max-width: 640px) {
+  .vs-landing-nav { position: static; }
+}
+
 /* ------------------------------------------------------------------ */
 /* Nav simplification — 5 destinations (Dec 5 2026, Brandon's go).     */
 /* Mobile bottom bar + desktop rail, M3 active pill + labels (C2),     */

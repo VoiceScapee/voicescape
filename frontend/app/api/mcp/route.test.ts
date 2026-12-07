@@ -116,7 +116,7 @@ describe("MCP tool surface", () => {
     // NOTE: this drives the registry directly over InMemoryTransport, so
     // it sees all 72 registered tools. The wire-level tools/list filter
     // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 72 stay
-    // callable by name; only discovery shrinks to 12.
+    // callable by name; only discovery shrinks to 13.
     const client = await connectedClient();
     try {
       const { tools } = await client.listTools();
@@ -241,7 +241,7 @@ describe("tools/list discovery filter (wire)", () => {
       .map((l) => JSON.parse(l.slice("data: ".length)) as Record<string, any>);
   }
 
-  it("advertises exactly the 12 discoverable tools on tools/list", async () => {
+  it("advertises exactly the 13 discoverable tools on tools/list", async () => {
     const { DISCOVERABLE_TOOLS } = await import("@/lib/server/mcp-discoverable-tools");
     const res = await postJsonRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(res.status).toBe(200);
@@ -249,10 +249,33 @@ describe("tools/list discovery filter (wire)", () => {
     expect(payloads.length).toBeGreaterThan(0);
     const tools = (payloads[0]?.result?.tools ?? []) as Array<{ name: string }>;
     expect(tools.map((t) => t.name).sort()).toEqual([...DISCOVERABLE_TOOLS].sort());
-    expect(tools).toHaveLength(12);
+    expect(tools).toHaveLength(13);
     expect(tools.map((t) => t.name)).toContain("post_agent_intro");
+    expect(tools.map((t) => t.name)).toContain("list_templates");
     expect(tools.map((t) => t.name)).not.toContain("render_blockpage");
     expect(tools.map((t) => t.name)).not.toContain("prepare_tip");
+  });
+
+  it("the 13 discoverable tools stay inside the entry token budget", async () => {
+    // The 12→13 change (list_templates, FactGate pillar 1) is only safe
+    // while the serialized definitions stay far under Groq's free 8,000
+    // TPM cap. Measured 2026-12-07: 13 tools = 12,037 chars ≈ 3,000
+    // tokens at ~4 chars/token; list_templates alone 563 chars ≈ 141.
+    // The guard below measures the same wire payload the LLM receives
+    // (tools/list response) so a future long description trips it here,
+    // not on a live Groq call. Bounds have ~30% headroom over the
+    // measured values; a breach means re-check the budget, not raising
+    // the numbers.
+    const res = await postJsonRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(res.status).toBe(200);
+    const payloads = ssePayloads(await res.text());
+    const tools = (payloads[0]?.result?.tools ?? []) as Array<Record<string, unknown>>;
+    expect(tools).toHaveLength(13);
+    const totalChars = JSON.stringify(tools).length;
+    expect(totalChars).toBeLessThan(16000);
+    const templates = tools.find((t) => t.name === "list_templates");
+    expect(templates).toBeDefined();
+    expect(JSON.stringify(templates).length).toBeLessThan(800);
   });
 
   it("still calls a non-listed tool by name (tools/call is not filtered)", async () => {
