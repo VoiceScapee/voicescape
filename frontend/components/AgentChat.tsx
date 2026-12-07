@@ -624,11 +624,39 @@ export default function AgentChat() {
     });
   }, [msgs]);
   // Draggable floating-button position (null = default bottom-right corner).
-  const [fabPos, setFabPos] = useState<FabPos | null>(() =>
-    typeof window !== "undefined" ? readFabPos() : null,
-  );
+  // Clamp the stored position on mount: a drag saved on a wider viewport
+  // (desktop-site, landscape, a bigger phone) lands mid-screen — or
+  // off-viewport entirely — on a narrower one, and the button then sits
+  // on top of whatever scrolls under it (Dec 7 2026 phone test: parked
+  // over the hero 98/2 explainer and the blockpage cards). The resize
+  // effect below re-clamps on rotation; this covers the first paint.
+  const [fabPos, setFabPos] = useState<FabPos | null>(() => {
+    if (typeof window === "undefined") return null;
+    const p = readFabPos();
+    return p ? clampFabPos(p.x, p.y) : null;
+  });
+  // Idle fade: a dragged FAB can rest over body text, so after a few
+  // seconds without interaction it fades to 35% — the text underneath
+  // stays readable — and returns to full opacity on hover, focus, or
+  // any pointer contact. Opacity only: the button stays tappable.
+  const [fabIdle, setFabIdle] = useState(false);
+  const fabIdleTimer = useRef<number | null>(null);
+  const pokeFab = useCallback(() => {
+    setFabIdle(false);
+    if (fabIdleTimer.current !== null) window.clearTimeout(fabIdleTimer.current);
+    fabIdleTimer.current = window.setTimeout(() => setFabIdle(true), 4000);
+  }, []);
   // A tip panel is open somewhere — hide the button so it can't cover it.
   const [tipOpen, setTipOpen] = useState(false);
+  // (Re)start the idle-fade timer whenever the FAB's visibility or
+  // position changes — placed after `open`/`tipOpen` so the effect can
+  // depend on them.
+  useEffect(() => {
+    pokeFab();
+    return () => {
+      if (fabIdleTimer.current !== null) window.clearTimeout(fabIdleTimer.current);
+    };
+  }, [pokeFab, fabPos, open, tipOpen]);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -839,15 +867,25 @@ export default function AgentChat() {
     if (!d) return;
     if (d.moved) {
       // It was a drag, not a tap: don't toggle the chat, and remember
-      // where the visitor dropped the button.
+      // where the visitor dropped the button — snapped to the nearest
+      // horizontal edge, so it can never be left parked in the middle
+      // of a card or a paragraph (Dec 7 2026 phone test). The snap
+      // keeps the drop height the visitor chose.
       suppressClickRef.current = true;
       if (d.pos) {
+        const edgeX =
+          d.pos.x + FAB_SIZE / 2 < window.innerWidth / 2
+            ? 8
+            : window.innerWidth - FAB_SIZE - 8;
+        const snapped = clampFabPos(edgeX, d.pos.y);
+        setFabPos(snapped);
         try {
-          window.localStorage.setItem(FAB_POS_KEY, JSON.stringify(d.pos));
+          window.localStorage.setItem(FAB_POS_KEY, JSON.stringify(snapped));
         } catch {
           /* storage unavailable — position still holds for this visit */
         }
       }
+      pokeFab();
     }
   };
 
@@ -1588,10 +1626,12 @@ export default function AgentChat() {
           type="button"
           aria-label="Open Blockpage Buddy chat"
           onClick={onFabClick}
-          onPointerDown={onFabPointerDown}
+          onPointerDown={(e) => { pokeFab(); onFabPointerDown(e); }}
           onPointerMove={onFabPointerMove}
           onPointerUp={onFabPointerUp}
           onPointerCancel={onFabPointerUp}
+          onPointerEnter={pokeFab}
+          onFocus={pokeFab}
           style={{
             position: "fixed",
             ...(fabPos
@@ -1617,6 +1657,11 @@ export default function AgentChat() {
             background: "linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%)",
             boxShadow: "0 8px 28px rgba(80, 60, 220, 0.45)",
             touchAction: "none",
+            // Idle fade (Dec 7 2026 phone test): a dragged FAB can rest
+            // over body text — after 4s idle it fades so the text under
+            // it stays readable; any hover, focus, or touch wakes it.
+            opacity: fabIdle ? 0.35 : 1,
+            transition: "opacity 0.3s ease",
           }}
         >
           <HammerSvg size={24} />
