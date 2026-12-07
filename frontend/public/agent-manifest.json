@@ -58,7 +58,7 @@
     "agent": "hub_coordinator",
     "card_url": "https://voicescape.vercel.app/intros/.well-known/agent-card.json",
     "network": "voicescape_assistant",
-    "note": "Discovery only: the card lets A2A agents find the desk and its skills. The desk answers in the browser chat at /intros and does not yet serve A2A message/send.",
+    "note": "Serves A2A message/send at /intros/api/a2a: a read-only, deterministic desk — live mirror-node / site-API / Atlas-check answers with a receipt artifact. No LLM, no key. Tips, claims, and intros need the visitor's wallet and confirmation in the browser chat at /intros.",
     "protocol": "a2a/v1.0",
     "version": "1.0.0"
   },

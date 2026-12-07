@@ -74,7 +74,7 @@ export interface A2ATask {
   id: string;
   contextId: string;
   status: {
-    state: "TASK_STATE_COMPLETED";
+    state: "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED";
     timestamp: string;
     message: A2AMessage;
   };
@@ -238,7 +238,7 @@ export function answerOnboarding(rawText: string): string {
 const MAX_TASKS = 100;
 const taskStore = new Map<string, A2ATask>();
 
-function storeTask(task: A2ATask): void {
+export function storeTask(task: A2ATask): void {
   taskStore.set(task.id, task);
   if (taskStore.size > MAX_TASKS) {
     const oldest = taskStore.keys().next().value;

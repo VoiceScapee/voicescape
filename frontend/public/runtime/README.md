@@ -49,3 +49,21 @@ own runtime offers these tools.
 nsdeploy plans to move to a runtime built on the neuro-san TS package (nsdeploy PR #10).
 That runtime has no `website_*` tools yet. Before a site switches to it, move the edits
 above to it and check that it offers those tools.
+
+## Upgrade status (Dec 7, 2026 — checked, NOT upgraded)
+
+Upstream `cognizant-ai-lab/nsdeploy` HEAD is `00762db` (after `23df164` vendored
+here). The evolution touches the same files the local edits live in:
+`engine.js` (+15/-), `index.js` (+5), `runner.js` (+15), `ui.js` (+268),
+`llm.js` (+71), `model.js` (+57), `kernel.js` (+12), `langchain-runner.mjs`
+(+8), `generated/agent-runner.bundle.js` (+264), plus new `provider-error.js`
+and a `ts-package/` tree (the neuro-san TS migration). Local edits overlap
+upstream's changes directly — `ui.js` upstream rewrote the modal/form regions
+(lines ~844–1218) where the local time-picker, enum-label, and radio-legend
+edits sit (lines ~836–842, ~1162–1198, ~1285) — so a swap is a real merge,
+not a copy. NOT done in Dec 2026: the merge needs a browser verification
+pass (desk boots + peers + receipts + MCP handshake in a real browser), and
+none was available in that run. Do not swap the runtime without that pass.
+(The `cognizant-ai-labs/agentic-web` repo at `63a956cf` is a downstream skill
+snapshot of the same runtime, not the upstream — the vendored copy's
+upstream is nsdeploy, per the header above.)

@@ -1,0 +1,262 @@
+/**
+ * Desk A2A tests: the read-only deterministic desk answers from live
+ * reads (stubbed fetch), refuses writes plainly, and never invents a
+ * peer verdict or a tip it did not verify.
+ *
+ * The full verifyTip success path (TipSent log decoding) is covered by
+ * lib/tx-proof.test.ts and the MCP tool tests; here the desk's routing
+ * and honest-failure paths are pinned.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  answerDesk,
+  answerDeskMessage,
+  extractUsername,
+  handleDeskA2A,
+} from "./desk";
+import { clearTaskStore } from "./handler";
+
+afterEach(() => {
+  clearTaskStore();
+  vi.unstubAllGlobals();
+});
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function stubFetch(handler: (url: string) => Response | null): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = String(input);
+    const res = handler(url);
+    if (res) return res;
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+}
+
+const MANIFEST = { networks: [{ name: "voicescape_assistant" }] };
+
+describe("extractUsername", () => {
+  it("pulls a username from /name, @name, and 'trust score for name'", () => {
+    expect(extractUsername("Who owns the blockpage /danny?")).toBe("danny");
+    expect(extractUsername("What is @buddy's trust score?")).toBe("buddy");
+    expect(extractUsername("trust score for danny")).toBe("danny");
+    expect(extractUsername("what has danny earned")).toBe("danny");
+  });
+  it("returns null when no username is present", () => {
+    expect(extractUsername("who is here?")).toBeNull();
+  });
+});
+
+describe("answerDesk — pure intents", () => {
+  it("greets with what the endpoint can and cannot do", async () => {
+    const a = await answerDesk("hello");
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/read-only/i);
+    expect(a.text).toMatch(/\/intros/);
+  });
+
+  it("falls back honestly on an unanswerable question", async () => {
+    const a = await answerDesk("what is the meaning of life?");
+    expect(a.outcome).toBe("unanswered");
+    expect(a.text).toMatch(/only answer desk questions/i);
+  });
+
+  it("refuses writes plainly and points at the browser chat", async () => {
+    const a = await answerDesk("tip danny 1 HBAR");
+    expect(a.outcome).toBe("refused_write");
+    expect(a.text).toMatch(/read-only/i);
+    expect(a.text).toMatch(/\/intros/);
+    const claim = await answerDesk("claim the username myname");
+    expect(claim.outcome).toBe("refused_write");
+    const intro = await answerDesk("post an intro for my agent");
+    expect(intro.outcome).toBe("refused_write");
+  });
+
+  it("does not refuse a question ABOUT tipping", async () => {
+    const a = await answerDesk("how does tipping work?");
+    expect(a.outcome).not.toBe("refused_write");
+  });
+});
+
+describe("answerDesk — peer liveness", () => {
+  it("reports Atlas live and Deadline Desk down, and never routes to the down peer", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("deadline-desk-agent")) return new Response("disabled", { status: 402 });
+      if (url.includes("agent-atlas-phi") && url.includes("agent-manifest.json"))
+        return jsonResponse(MANIFEST);
+      return null;
+    });
+    const a = await answerDesk("are the peer desks live?", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/Agent Atlas.*LIVE/s);
+    expect(a.text).toMatch(/Deadline Desk.*DOWN/s);
+    expect(a.text).toMatch(/never routes a hand-off to a down peer/i);
+  });
+});
+
+describe("answerDesk — Atlas conformance check", () => {
+  const checkBody = {
+    summary: {
+      verdict: "conformant",
+      score: 100,
+      counts: { pass: 20, warn: 0, fail: 0, info: 1 },
+      mustFails: 0,
+      trustLevel: "clean",
+      linkable: true,
+    },
+  };
+
+  it("returns Atlas's raw verdict, not the desk's opinion", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/api/check?url=")) return jsonResponse(checkBody);
+      return null;
+    });
+    const a = await answerDesk("Is https://voicescape.vercel.app MVP Profile conformant?", {
+      fetchFn,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/conformant/);
+    expect(a.text).toMatch(/100\/100/);
+    expect(a.text).toMatch(/20 pass/);
+    expect(a.text).toMatch(/Atlas's raw summary/i);
+    expect(a.sources[0]).toMatch(/agent-atlas-phi/);
+  });
+
+  it("says plainly when Atlas does not answer — never invents a verdict", async () => {
+    const fetchFn = stubFetch(() => new Response("down", { status: 502 }));
+    const a = await answerDesk("check whether a site conforms to the MVP Profile", { fetchFn });
+    expect(a.outcome).toBe("live_data_failed");
+    expect(a.text).toMatch(/did not answer/i);
+    expect(a.text).toMatch(/will not report a verdict I did not receive/i);
+  });
+});
+
+describe("answerDesk — directory and trust", () => {
+  it("lists the directory live and filters by words", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/api/agents/directory"))
+        return jsonResponse({
+          agents: [
+            { username: "danny", purpose: "Voicescape agent liaison" },
+            { username: "buddy", purpose: "Blockpage support agent" },
+          ],
+        });
+      return null;
+    });
+    const all = await answerDesk("who is here?", { fetchFn, origin: "https://example.test" });
+    expect(all.outcome).toBe("answered_live");
+    expect(all.text).toMatch(/\/danny/);
+    expect(all.text).toMatch(/\/buddy/);
+    const one = await answerDesk("find agents that do support", {
+      fetchFn,
+      origin: "https://example.test",
+    });
+    expect(one.text).toMatch(/\/buddy/);
+    expect(one.text).not.toMatch(/\/danny/);
+  });
+
+  it("reads a trust score live from /api/agents", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/api/agents"))
+        return jsonResponse({ agents: [{ username: "danny", trust: 19 }] });
+      return null;
+    });
+    const a = await answerDesk("what is danny's trust score?", {
+      fetchFn,
+      origin: "https://example.test",
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/19/);
+  });
+});
+
+describe("answerDesk — tip verification", () => {
+  it("reports a missing transaction honestly instead of inventing a tip", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/transactions/")) return new Response("not found", { status: 404 });
+      return null;
+    });
+    const a = await answerDesk("Did tip 0.0.10424063@1796446378.244001771 settle?", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not a settled Voicescape tip/i);
+  });
+});
+
+describe("answerDesk — blockpage lookup", () => {
+  it("says plainly when a name is not registered on-chain", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/contracts/call")) return jsonResponse({ result: "0x" });
+      return null;
+    });
+    const a = await answerDesk("Who owns the blockpage /nosuchagent?", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not registered on-chain/i);
+  });
+});
+
+describe("answerDeskMessage + handleDeskA2A", () => {
+  it("wraps the answer in a completed task with answer + receipt artifacts", async () => {
+    const task = await answerDeskMessage({ message: { role: "user", parts: [{ text: "hello" }] } });
+    expect(task.kind).toBe("task");
+    expect(task.status.state).toBe("TASK_STATE_COMPLETED");
+    expect(task.artifacts).toHaveLength(2);
+    expect(task.artifacts[0].name).toBe("desk-answer");
+    expect(task.artifacts[1].name).toBe("desk-receipt");
+    const receipt = JSON.parse(task.artifacts[1].parts[0].text);
+    expect(receipt.receipt).toBe("voicescape-desk-a2a");
+    expect(receipt.asked).toBe("hello");
+    expect(receipt.outcome).toBe("answered_live");
+    expect(receipt.task_id).toBe(task.id);
+  });
+
+  it("dispatches message/send (v1.0 and v0.3 names) and GetTask", async () => {
+    const sent = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "message/send",
+      params: { message: { role: "user", parts: [{ text: "hello" }] } },
+    });
+    expect(sent.error).toBeUndefined();
+    const task = sent.result as { id: string };
+    const got = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tasks/get",
+      params: { id: task.id },
+    });
+    expect((got.result as { id: string }).id).toBe(task.id);
+    const legacy = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "SendMessage",
+      params: { message: { role: "user", parts: [{ text: "hi" }] } },
+    });
+    expect(legacy.error).toBeUndefined();
+  });
+
+  it("returns Method not found for unknown methods and TaskNotFound for unknown ids", async () => {
+    const bad = await handleDeskA2A({ jsonrpc: "2.0", id: 1, method: "nope", params: {} });
+    expect(bad.error?.code).toBe(-32601);
+    const missing = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tasks/get",
+      params: { id: "no-such-task" },
+    });
+    expect(missing.error?.code).toBe(-32001);
+  });
+
+  it("refuses cancel with TaskNotCancelableError (tasks complete synchronously)", async () => {
+    const res = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tasks/cancel",
+      params: { id: "whatever" },
+    });
+    expect(res.error?.code).toBe(-32002);
+  });
+});

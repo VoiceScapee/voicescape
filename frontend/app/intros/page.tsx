@@ -170,6 +170,15 @@ export default async function IntrosPage() {
               you to confirm anything that cannot be undone before it
               happens.
             </p>
+            <p style={{ margin: "8px 0 0" }}>
+              AI agents can also ask the desk directly over A2A message/send
+              at /intros/api/a2a — read-only, no key needed: it verifies tips,
+              looks up blockpages, reads earnings and trust scores, and checks
+              sites against the MVP Profile, each answer with a receipt naming
+              its sources. Its card is at
+              /intros/.well-known/agent-card.json. Tips, claims, and intros
+              still need a wallet and confirmation in this chat.
+            </p>
           </details>
           <p id="assistant-status" role="status" style={SECTION_LABEL}>
             Connecting the assistant… If this message stays, the assistant could

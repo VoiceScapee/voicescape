@@ -46,6 +46,18 @@ async function fetchJson(url, options) {
 // Call one MCP tool over JSON-RPC. The endpoint answers plain JSON or SSE;
 // both shapes are parsed here. Returns the tool's parsed result object.
 // Throws on transport failure or when the tool reports isError.
+//
+// Protocol version is PINNED at 2025-06-18 on purpose (verified Dec 7,
+// 2026 — do not bump without re-verifying against the live endpoint):
+// the current revision is 2026-07-28, but it drops the `initialize`
+// handshake for `server/discover`, and our server (mcp-handler 2.x on
+// @modelcontextprotocol/sdk 1.31.0, latest 1.32.2) rejects a 2026-07-28
+// header outright — live probe: "the request headers and body disagree:
+// an initialize request (legacy handshake) was sent with a modern
+// MCP-Protocol-Version header" (-32020). No released SDK supports
+// 2026-07-28 yet (1.32.2 still caps at 2025-11-25). The bump needs a
+// server-side SDK/handler upgrade first, then a client bump + live
+// handshake test — never a header-only change, which breaks the desk.
 async function mcpCall(name, args) {
   const res = await fetch(MCP_URL, {
     method: "POST",

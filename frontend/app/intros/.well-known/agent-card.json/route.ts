@@ -12,8 +12,9 @@ import { siteUrl } from "@/lib/seo";
  * under that path (danny's card, for the site's agent at the root, lives
  * at /.well-known/agent-card.json).
  *
- * Discovery only: the desk answers in the browser chat at /intros and does
- * not yet serve A2A message/send — the card says so plainly.
+ * message/send IS served, at /intros/api/a2a (read-only, deterministic —
+ * live mirror-node / site-API / Atlas-check answers with a receipt
+ * artifact; writes stay in the browser chat — see lib/a2a/desk.ts).
  *
  * Public, unauthenticated, cacheable. No secrets, no chain access.
  */

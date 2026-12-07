@@ -12,8 +12,10 @@ describe("GET /intros/.well-known/agent-card.json", () => {
     expect(res.status).toBe(200);
     const card = await res.json();
     expect(card.name).toBe("Voicescape Assistant");
-    expect(card.supportedInterfaces[0].url).toMatch(/\/intros$/);
-    expect(card.description).toMatch(/does not yet serve A2A message\/send/i);
+    expect(card.supportedInterfaces[0].url).toMatch(/\/intros\/api\/a2a$/);
+    expect(card.supportedInterfaces[0].protocolBinding).toBe("JSONRPC");
+    expect(card.description).toMatch(/Serves A2A message\/send/i);
+    expect(card.description).toMatch(/read-only/i);
     expect(card.skills.length).toBeGreaterThan(0);
   });
 });

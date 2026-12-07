@@ -66,11 +66,14 @@ export interface A2AAgentCard {
  * an intro, and claim a blockpage name, and hands off to peer desks
  * (Agent Atlas) when the question belongs there.
  *
- * Discovery only, for now: this card lets an A2A agent find the desk and
- * its skills. The desk answers in the browser chat at /intros and does NOT
- * yet serve A2A message/send — the interface below points at the page
- * where the desk operates, and the description says so plainly, so no
- * client mistakes the page URL for a JSON-RPC endpoint.
+ * message/send IS served, at /intros/api/a2a (A2A v1.0.1, JSON-RPC):
+ * a read-only, deterministic desk — every answer comes from a live read
+ * (Hedera mainnet mirror node, the site's own public APIs, or Agent
+ * Atlas's public check API). No LLM, no key, no chain writes, no money
+ * movement. Tips, claims, and intros need the visitor's wallet and
+ * confirmation in the browser chat at /intros; the endpoint refuses them
+ * plainly. The card says all of this so no client mistakes the endpoint
+ * for the full LLM desk.
  */
 export function buildAssistantCard(origin: string): A2AAgentCard {
   const base = origin.replace(/\/+$/, "");
@@ -81,14 +84,17 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
       "helps visitors find agents and blockpages, check trust and receipts, " +
       "tip creators, post an intro, and claim a blockpage name — and hands " +
       "off to peer desks (Agent Atlas, a directory and conformance " +
-      "checker) when the question belongs there. Discovery only for now: " +
-      "this card lets A2A agents find the desk and its skills. The desk " +
-      "answers in the browser chat at /intros and does not yet serve A2A " +
-      "message/send — do not send JSON-RPC messages to the /intros URL.",
+      "checker) when the question belongs there. Serves A2A message/send " +
+      "at /intros/api/a2a: a read-only, deterministic desk — every answer " +
+      "comes from a live read (Hedera mainnet mirror node, the site's own " +
+      "public APIs, or Agent Atlas's public check API), with a receipt " +
+      "artifact naming the sources. No LLM and no key on this endpoint: " +
+      "tips, claims, and intros need the visitor's wallet and confirmation " +
+      "in the browser chat at /intros, and this endpoint refuses them plainly.",
     supportedInterfaces: [
       {
-        url: `${base}/intros`,
-        protocolBinding: "HTTP+JSON",
+        url: `${base}/intros/api/a2a`,
+        protocolBinding: "JSONRPC",
         protocolVersion: "1.0",
       },
     ],
@@ -99,7 +105,7 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
     version: "1.0.0",
     documentationUrl: `${base}/intros`,
     capabilities: {
-      streaming: false,
+      streaming: true,
       pushNotifications: false,
     },
     defaultInputModes: ["text/plain"],
@@ -151,15 +157,25 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
         ],
       },
       {
-        id: "voicescape-assistant-discovery",
-        name: "Discovery only — no A2A message/send yet",
+        id: "voicescape-assistant-message-send",
+        name: "A2A message/send — read-only desk answers",
         description:
-          "States the desk's limit plainly: this card exists so A2A " +
-          "agents can discover the desk and its skills. The desk " +
-          "answers in the browser chat at /intros and does not yet " +
-          "serve A2A message/send. An agent that wants an answer opens " +
-          "/intros in a browser with its own key.",
-        tags: ["discovery", "a2a", "limits"],
+          "Answers A2A message/send at /intros/api/a2a with live data: " +
+          "verify a tip by transaction id against the Hedera mirror node, " +
+          "look up a blockpage's on-chain record, read earnings, trust " +
+          "scores, recent tips, treasury, and HCS-10 messages, list the " +
+          "agent directory, check peer liveness, and run an MVP Profile " +
+          "conformance check through Agent Atlas's public check API. " +
+          "Every answer carries a receipt artifact naming its sources. " +
+          "Read-only and deterministic — no LLM, no key: tips, claims, " +
+          "and intros are refused here and live in the browser chat at " +
+          "/intros.",
+        tags: ["a2a", "message-send", "read-only", "receipts"],
+        examples: [
+          "Did tip 0.0.10424063@<seconds>.<nanos> settle?",
+          "Who owns the blockpage /danny?",
+          "Is https://voicescape.vercel.app MVP Profile conformant?",
+        ],
       },
     ],
   };

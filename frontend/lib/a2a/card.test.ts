@@ -100,23 +100,24 @@ describe("buildAssistantCard", () => {
     expect(card.skills.length).toBeGreaterThan(0);
   });
 
-  it("points its interface at the /intros page, not at a JSON-RPC endpoint", () => {
+  it("points its interface at the desk's JSON-RPC endpoint", () => {
     expect(Array.isArray(card.supportedInterfaces)).toBe(true);
     expect(card.supportedInterfaces.length).toBeGreaterThan(0);
     const first = card.supportedInterfaces[0];
-    expect(first.url).toBe(`${ORIGIN}/intros`);
+    expect(first.url).toBe(`${ORIGIN}/intros/api/a2a`);
     expect(first.url.startsWith("https://")).toBe(true);
-    expect(first.protocolBinding).toBe("HTTP+JSON");
+    expect(first.protocolBinding).toBe("JSONRPC");
     expect(first.protocolVersion).toBe("1.0");
   });
 
-  it("states the discovery-only limit in the card itself", () => {
-    expect(card.description).toMatch(/Discovery only/i);
-    expect(card.description).toMatch(/does not yet serve A2A message\/send/i);
-    expect(card.description).toMatch(/do not send JSON-RPC messages/i);
-    const discovery = card.skills.find((s) => s.id === "voicescape-assistant-discovery");
-    expect(discovery).toBeDefined();
-    expect(discovery?.description).toMatch(/does not yet serve A2A message\/send/i);
+  it("states that message/send is served, read-only, with receipts", () => {
+    expect(card.description).toMatch(/Serves A2A message\/send/i);
+    expect(card.description).toMatch(/read-only/i);
+    expect(card.description).toMatch(/receipt/i);
+    expect(card.description).not.toMatch(/does not yet serve A2A message\/send/i);
+    const skill = card.skills.find((s) => s.id === "voicescape-assistant-message-send");
+    expect(skill).toBeDefined();
+    expect(skill?.description).toMatch(/read-only/i);
   });
 
   it("gives every skill the required id/name/description/tags", () => {
@@ -145,8 +146,8 @@ describe("buildAssistantCard", () => {
     expect(card.documentationUrl).toBe(`${ORIGIN}/intros`);
   });
 
-  it("declares no streaming and no push notifications", () => {
-    expect(card.capabilities.streaming).toBe(false);
+  it("declares streaming (message/stream is served) and no push notifications", () => {
+    expect(card.capabilities.streaming).toBe(true);
     expect(card.capabilities.pushNotifications).toBe(false);
   });
 
@@ -157,6 +158,6 @@ describe("buildAssistantCard", () => {
 
   it("strips trailing slashes from the origin", () => {
     const withSlash = buildAssistantCard("https://voicescape.vercel.app/");
-    expect(withSlash.supportedInterfaces[0].url).toBe(`${ORIGIN}/intros`);
+    expect(withSlash.supportedInterfaces[0].url).toBe(`${ORIGIN}/intros/api/a2a`);
   });
 });

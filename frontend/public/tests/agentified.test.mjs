@@ -871,7 +871,8 @@ class AgentifiedSiteTest {
     assert.ok(instructions.includes("HCS-10"), "Hub instructions must state the HCS-10 read-only scope.");
     assert.ok(instructions.toLowerCase().includes("never invent a peer response"), "Hub instructions must forbid inventing a peer response.");
     assert.equal(loaded.manifest.a2a.card_url, "https://voicescape.vercel.app/intros/.well-known/agent-card.json");
-    assert.match(loaded.manifest.a2a.note, /Discovery only/);
+    assert.match(loaded.manifest.a2a.note, /Serves A2A message\/send/);
+    assert.match(loaded.manifest.a2a.note, /read-only/);
   }
 
   /**
