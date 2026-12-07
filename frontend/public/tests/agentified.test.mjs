@@ -131,6 +131,12 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes("ipfs.io/ipfs/") || u.includes("gateway.pinata.cloud/ipfs/")) {
     return response('{"title":"test page"}');
   }
+  if (u.includes("agent-atlas-phi.vercel.app/agent-manifest.json")) {
+    return response({ brand: "Agent Atlas", networks: [{ name: "agent_atlas", front_man: "atlas_guide" }] });
+  }
+  if (u.includes("deadline-desk-agent.vercel.app/agent-manifest.json")) {
+    return response({ error: "deployment disabled" }, 402);
+  }
   throw new Error(`Unexpected fetch in test: ${u}`);
 };
 
@@ -466,7 +472,10 @@ class AgentifiedSiteTest {
       assert.equal(entry.availability, "bridge");
       assert.ok(entry.name.startsWith("peer_"), `Bridge action ${entry.name} must use a distinct peer_ name.`);
     }
-    assert.deepEqual(loaded.manifest.actions.callerOrigins, [], "No peer origin is authorized yet.");
+    assert.deepEqual(loaded.manifest.actions.callerOrigins, ["https://agent-atlas-phi.vercel.app"], "Agent Atlas is the one authorized peer origin (P4).");
+    assert.ok(bridge.every((a) => a.effect === "read"), "Bridge shares reads only.");
+    // catalog() strips callerOrigins, so read the registry entries directly.
+    assert.ok([...bridgeRegistry.entries.values()].every((e) => JSON.stringify(e.callerOrigins) === JSON.stringify(["https://agent-atlas-phi.vercel.app"])), "Every bridge read authorizes the Atlas origin.");
   }
 
   /**
@@ -703,6 +712,145 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * Agent Atlas is wired as a live peer and Deadline Desk stays listed but is
+   * never promised while it is down: allowed_peers and linking.imports carry
+   * both origins, no sample query offers Deadline Desk, one offers the Atlas
+   * conformance check, and the hub instructions call the peer-status check
+   * before any hand-off and name the Atlas peer.
+   */
+  static async testAtlasIsWiredAsPeer() {
+    const loaded = await AgentifiedSiteTest.load();
+    assert.ok(loaded.manifest.allowed_peers.includes("https://agent-atlas-phi.vercel.app"), "Atlas must be in allowed_peers.");
+    assert.ok(loaded.manifest.allowed_peers.includes("https://deadline-desk-agent.vercel.app"), "Deadline Desk stays in allowed_peers while liveness-gated.");
+    const imports = loaded.manifest.linking.imports;
+    assert.ok(imports.some((i) => i.network === "agent_atlas" && i.front_man === "atlas_guide" && i.url === "https://agent-atlas-phi.vercel.app/agent_atlas"), "Atlas must be in linking.imports.");
+    assert.ok(imports.some((i) => i.network === "deadline_desk"), "Deadline Desk stays in linking.imports.");
+    assert.ok(loaded.manifest.networks[0].sample_queries.every((q) => !q.includes("Deadline Desk")), "No sample query may promise Deadline Desk while it is down.");
+    assert.ok(loaded.manifest.networks[0].sample_queries.some((q) => q.includes("MVP Profile")), "A sample query should offer the Atlas conformance check.");
+    const instructions = loaded.network.getAgentSpec(loaded.network.findFrontMan()).instructions;
+    assert.ok(instructions.includes("website_check_peer_status"), "Hub instructions must call the peer-status check before offering a hand-off.");
+    assert.ok(instructions.includes("atlas_guide"), "Hub instructions must name the Atlas peer.");
+    assert.ok(instructions.includes("never route a visitor to a peer that is down") || instructions.includes("Never route a visitor to a peer that is down"), "Hub instructions must forbid routing to a down peer.");
+  }
+
+  /**
+   * The peer-status tool reads each peer's manifest and reports the live one
+   * and the down one as a result — a down peer is a verdict, never a throw.
+   */
+  static async testPeerStatusReportsLiveAndDownPeers() {
+    const registry = await AgentifiedSiteTest.registry();
+    const plan = registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "check_peer_status"),
+      arguments: {},
+    });
+    const receipts = await registry.execute(plan, AgentifiedSiteTest.approve, "test-peer-status");
+    const result = receipts[0].result;
+    const byName = new Map(result.peers.map((p) => [p.name, p]));
+    assert.equal(byName.get("Agent Atlas").live, true);
+    assert.equal(byName.get("Agent Atlas").status, 200);
+    assert.equal(byName.get("Deadline Desk").live, false);
+    assert.equal(byName.get("Deadline Desk").status, 402);
+    assert.deepEqual(result.live, ["Agent Atlas"]);
+    assert.deepEqual(result.down, ["Deadline Desk"]);
+  }
+
+  /**
+   * A hand-off receipt records the request, the peer's raw response verbatim,
+   * and the outcome — including a declined or blocked hand-off — and returns
+   * copyable text. Long responses are truncated and marked truncated.
+   */
+  static async testHandoffReceiptRecordsAndRetrieves() {
+    const registry = await AgentifiedSiteTest.registry();
+    const record = await registry.execute(registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
+      arguments: {
+        peer: "Agent Atlas",
+        peer_url: "https://agent-atlas-phi.vercel.app",
+        request: "Check whether my site conforms to the MVP Profile.",
+        peer_response: "Conformance: 100 — 20 checks passed, 0 failed.",
+        outcome: "completed",
+      },
+    }), AgentifiedSiteTest.approve, "test-receipt");
+    const receipt = record[0].result;
+    assert.match(receipt.receipt_id, /^rcpt-/);
+    assert.equal(receipt.peer, "Agent Atlas");
+    assert.equal(receipt.outcome, "completed");
+    assert.equal(receipt.truncated, false);
+    assert.match(receipt.copy_text, /Voicescape hand-off receipt/);
+    assert.match(receipt.copy_text, /Check whether my site conforms/);
+    assert.match(receipt.copy_text, /20 checks passed/);
+    assert.equal(typeof receipt.stored, "boolean");
+
+    const long = await registry.execute(registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "record_handoff_receipt"),
+      arguments: {
+        peer: "Deadline Desk",
+        peer_url: "https://deadline-desk-agent.vercel.app",
+        request: "Find a hackathon deadline.",
+        peer_response: "x".repeat(13000),
+        outcome: "peer_down",
+      },
+    }), AgentifiedSiteTest.approve, "test-receipt-long");
+    const longReceipt = long[0].result;
+    assert.equal(longReceipt.truncated, true);
+    assert.equal(longReceipt.peer_response.length, 12000);
+    assert.match(longReceipt.copy_text, /truncated to 12000 characters/);
+
+    const listed = await registry.execute(registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "get_handoff_receipts"),
+      arguments: {},
+    }), AgentifiedSiteTest.approve, "test-receipts-list");
+    const list = listed[0].result;
+    assert.ok(Array.isArray(list.receipts));
+    assert.equal(list.count, list.receipts.length);
+  }
+
+  /**
+   * The escalation tool only formats a pasteable summary for the humans in
+   * Discord #ai-pilot-test — it posts nothing anywhere.
+   */
+  static async testEscalationSummaryIsPasteable() {
+    const registry = await AgentifiedSiteTest.registry();
+    const plan = registry.prepare({
+      kind: "action",
+      action: AgentifiedSiteTest.ref(registry, "prepare_escalation_summary"),
+      arguments: {
+        question: "Can an agent sell a service for USDC?",
+        tried: "Checked the directory, the services block docs, and the live peer.",
+        missing: "Whether any live page lists a USDC service.",
+      },
+    });
+    const receipts = await registry.execute(plan, AgentifiedSiteTest.approve, "test-escalation");
+    const result = receipts[0].result;
+    assert.match(result.summary, /Can an agent sell a service for USDC\?/);
+    assert.match(result.summary, /Checked the directory/);
+    assert.match(result.summary, /Whether any live page lists a USDC service/);
+    assert.equal(result.channel, "#ai-pilot-test");
+    assert.equal(result.link, "https://discord.gg/2KGzPduUN5");
+    assert.match(result.note, /posts nothing anywhere/i);
+  }
+
+  /**
+   * Hub instructions cover the receipt, the escalation, and the HCS-10
+   * read-only scope, and the manifest publishes the desk's A2A card.
+   */
+  static async testHubInstructionsCoverReceiptsEscalationAndHcs10() {
+    const loaded = await AgentifiedSiteTest.load();
+    const instructions = loaded.network.getAgentSpec(loaded.network.findFrontMan()).instructions;
+    assert.ok(instructions.includes("website_record_handoff_receipt"), "Hub instructions must record a receipt for every hand-off.");
+    assert.ok(instructions.includes("website_prepare_escalation_summary"), "Hub instructions must escalate to a human when nothing can answer.");
+    assert.ok(instructions.includes("#ai-pilot-test"), "Hub instructions must name the Discord escalation channel.");
+    assert.ok(instructions.includes("HCS-10"), "Hub instructions must state the HCS-10 read-only scope.");
+    assert.ok(instructions.toLowerCase().includes("never invent a peer response"), "Hub instructions must forbid inventing a peer response.");
+    assert.equal(loaded.manifest.a2a.card_url, "https://voicescape.vercel.app/intros/.well-known/agent-card.json");
+    assert.match(loaded.manifest.a2a.note, /Discovery only/);
+  }
+
+  /**
    * An approved irreversible call succeeds from the arranged state and its receipt
    * binds the mirror transaction id and the HashScan link.
    */
@@ -730,6 +878,11 @@ class AgentifiedSiteTest {
 
 test("network is valid, has one front agent and keeps its grounding rules", AgentifiedSiteTest.testNetworkIsValid);
 test("agentTools are registered local-only actions with no TODO left", AgentifiedSiteTest.testActionsMatchManifest);
+test("Atlas is wired as a peer and Deadline Desk is never promised while down", AgentifiedSiteTest.testAtlasIsWiredAsPeer);
+test("peer status reports the live peer and the down peer", AgentifiedSiteTest.testPeerStatusReportsLiveAndDownPeers);
+test("a hand-off receipt records the request, the raw response, and the outcome", AgentifiedSiteTest.testHandoffReceiptRecordsAndRetrieves);
+test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);
+test("hub instructions cover receipts, escalation, HCS-10, and the A2A card", AgentifiedSiteTest.testHubInstructionsCoverReceiptsEscalationAndHcs10);
 test("front agent reads page state through a website tool", AgentifiedSiteTest.testReadActionRunsAsTool);
 test("the write tool publishes an intro and refuses bad input", AgentifiedSiteTest.testWriteActionPublishesIntro);
 test("irreversible action needs confirmation and a decline changes nothing", AgentifiedSiteTest.testIrreversibleActionNeedsConfirmation);

@@ -16,12 +16,16 @@
       "get_trending_creators",
       "get_agent_reviews",
       "read_agent_messages",
+      "check_peer_status",
+      "record_handoff_receipt",
+      "get_handoff_receipts",
+      "prepare_escalation_summary",
       "prepare_tip",
       "prepare_claim",
       "post_intro"
     ],
     "bridge": "./action-bridge.html",
-    "callerOrigins": [],
+    "callerOrigins": ["https://agent-atlas-phi.vercel.app"],
     "module": "./site-actions.js",
     "modules": [
       "./bridge-actions.js"
@@ -49,8 +53,18 @@
     ],
     "url": "https://voicescape.vercel.app/api/mcp"
   },
+  "a2a": {
+    "available": true,
+    "agent": "hub_coordinator",
+    "card_url": "https://voicescape.vercel.app/intros/.well-known/agent-card.json",
+    "network": "voicescape_assistant",
+    "note": "Discovery only: the card lets A2A agents find the desk and its skills. The desk answers in the browser chat at /intros and does not yet serve A2A message/send.",
+    "protocol": "a2a/v1.0",
+    "version": "1.0.0"
+  },
   "allowed_peers": [
     "https://deadline-desk-agent.vercel.app",
+    "https://agent-atlas-phi.vercel.app",
     "https://voicescape.vercel.app"
   ],
   "brand": "Voicescape Assistant",
@@ -90,6 +104,11 @@
         "front_man": "deadline_desk_assistant",
         "network": "deadline_desk",
         "url": "https://deadline-desk-agent.vercel.app/deadline_desk"
+      },
+      {
+        "front_man": "atlas_guide",
+        "network": "agent_atlas",
+        "url": "https://agent-atlas-phi.vercel.app/agent_atlas"
       }
     ],
     "link_updates": {
@@ -115,7 +134,7 @@
         "Show me the most recent tip and verify its receipt — who got what?",
         "How do I claim the username myname?",
         "Can you refund my tip or hold my payment in escrow until the work is done?",
-        "Find the Open Agentic Web Challenge on Deadline Desk and plan when I should start."
+        "Check whether a site conforms to the MVP Profile before I link to it."
       ],
       "tags": [
         "agentified-website"
@@ -125,7 +144,7 @@
   "peer_policy": {
     "deny_origins": [],
     "mode": "closed",
-    "note": "Deadline Desk (https://deadline-desk-agent.vercel.app) is authorized as a peer origin: the caller-side policy gate allows it, and Deadline Desk's bridge shares three public reads with any caller origin. No other peer origin is authorized yet — Agent Atlas is verified resolvable and held for a later link."
+    "note": "Agent Atlas (https://agent-atlas-phi.vercel.app) is linked as a peer: the hub hands off site-directory and conformance-check questions to atlas_guide. Deadline Desk (https://deadline-desk-agent.vercel.app) stays authorized as a peer origin, but it has been unreachable since Dec 1, 2026 — the hub checks peer liveness before offering any hand-off and says plainly when a peer is down. Deadline Desk's bridge shares three public reads with any caller origin. No other peer origin is authorized yet."
   },
   "theme": {
     "primary": "#0f766e"

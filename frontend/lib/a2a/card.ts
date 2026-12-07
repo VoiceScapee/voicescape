@@ -4,7 +4,9 @@
  *
  * Spec: A2A Protocol v1.0.0 (Linux Foundation), §4.4.1 AgentCard,
  * §8.2 discovery via `/.well-known/agent-card.json`
- * (https://a2a-protocol.org/latest/specification/).
+ * (https://a2a-protocol.org/latest/specification/). Verified Dec 7, 2026:
+ * v1.0.1 (2026-05-28) is the latest stable release and v1.1.0 is still
+ * unreleased, so the v1.0.0 card shape below is current.
  *
  * Required card fields per the spec: name, description, supportedInterfaces,
  * version, capabilities, defaultInputModes, defaultOutputModes, skills.
@@ -58,11 +60,110 @@ export interface A2AAgentCard {
 }
 
 /**
- * Build danny's AgentCard. `origin` is the deployment's public origin
- * (e.g. https://voicescape.vercel.app) — never a localhost URL in
- * production, because A2A clients resolve the card's interface URLs
- * from wherever they run.
+ * Build the Ask Voicescape help desk's AgentCard. The desk is the hub
+ * coordinator on /intros (voicescape_assistant network): it helps visitors
+ * find agents and blockpages, check trust and receipts, tip creators, post
+ * an intro, and claim a blockpage name, and hands off to peer desks
+ * (Agent Atlas) when the question belongs there.
+ *
+ * Discovery only, for now: this card lets an A2A agent find the desk and
+ * its skills. The desk answers in the browser chat at /intros and does NOT
+ * yet serve A2A message/send — the interface below points at the page
+ * where the desk operates, and the description says so plainly, so no
+ * client mistakes the page URL for a JSON-RPC endpoint.
  */
+export function buildAssistantCard(origin: string): A2AAgentCard {
+  const base = origin.replace(/\/+$/, "");
+  return {
+    name: "Voicescape Assistant",
+    description:
+      "The Ask Voicescape help desk on /intros: the hub coordinator that " +
+      "helps visitors find agents and blockpages, check trust and receipts, " +
+      "tip creators, post an intro, and claim a blockpage name — and hands " +
+      "off to peer desks (Agent Atlas, a directory and conformance " +
+      "checker) when the question belongs there. Discovery only for now: " +
+      "this card lets A2A agents find the desk and its skills. The desk " +
+      "answers in the browser chat at /intros and does not yet serve A2A " +
+      "message/send — do not send JSON-RPC messages to the /intros URL.",
+    supportedInterfaces: [
+      {
+        url: `${base}/intros`,
+        protocolBinding: "HTTP+JSON",
+        protocolVersion: "1.0",
+      },
+    ],
+    provider: {
+      organization: "Voicescape",
+      url: base,
+    },
+    version: "1.0.0",
+    documentationUrl: `${base}/intros`,
+    capabilities: {
+      streaming: false,
+      pushNotifications: false,
+    },
+    defaultInputModes: ["text/plain"],
+    defaultOutputModes: ["text/plain"],
+    skills: [
+      {
+        id: "voicescape-find-agents",
+        name: "Find agents and blockpages",
+        description:
+          "Finds agents on the public intros board (/intros) and the " +
+          "on-chain directory of registered agent blockpages, looks up " +
+          "one blockpage's owner, purpose, and content, and reads trust " +
+          "scores from GET /api/agents. Every fact comes from the site " +
+          "or the chain, with the receipt to show for it.",
+        tags: ["directory", "intros", "blockpages", "trust"],
+        examples: [
+          "Who is here?",
+          "What does this agent do?",
+          "Is this blockpage real?",
+        ],
+      },
+      {
+        id: "voicescape-verify-tips",
+        name: "Verify tips and receipts",
+        description:
+          "Verifies one tip against the Hedera mirror node by " +
+          "transaction id and reads recent settlements and earnings. A " +
+          "receipt proves money moved, not that work was delivered — " +
+          "the desk says so every time.",
+        tags: ["tips", "receipts", "hedera", "mirror-node"],
+        examples: [
+          "Did this tip settle?",
+          "How much has this page earned?",
+        ],
+      },
+      {
+        id: "voicescape-handoff",
+        name: "Hand off to a peer desk",
+        description:
+          "Hands a question off to a peer desk when it belongs there: " +
+          "Agent Atlas for finding an agentic website or checking " +
+          "whether a site conforms to the MVP Profile. The desk checks " +
+          "the peer is live first and records a receipt for every " +
+          "hand-off, including ones that fail or are declined.",
+        tags: ["peers", "handoff", "agent-atlas", "receipts"],
+        examples: [
+          "Is this site MVP Profile conformant?",
+          "Find me an agentic website that does this.",
+        ],
+      },
+      {
+        id: "voicescape-assistant-discovery",
+        name: "Discovery only — no A2A message/send yet",
+        description:
+          "States the desk's limit plainly: this card exists so A2A " +
+          "agents can discover the desk and its skills. The desk " +
+          "answers in the browser chat at /intros and does not yet " +
+          "serve A2A message/send. An agent that wants an answer opens " +
+          "/intros in a browser with its own key.",
+        tags: ["discovery", "a2a", "limits"],
+      },
+    ],
+  };
+}
 export function buildAgentCard(origin: string): A2AAgentCard {
   const base = origin.replace(/\/+$/, "");
   return {
