@@ -15,6 +15,7 @@ import AgentLandingNav from "@/components/AgentLandingNav";
 import IntrosClaimForm from "@/components/IntrosClaimForm";
 import IntroCard from "@/components/IntroCard";
 import AssistantWalletBridge from "@/components/AssistantWalletBridge";
+import PeerPicker from "@/components/PeerPicker";
 
 /** ISR: the intros feed refreshes at most every 60s (KV read, no fetch). */
 export const revalidate = 60;
@@ -180,6 +181,11 @@ export default async function IntrosPage() {
               still need a wallet and confirmation in this chat.
             </p>
           </details>
+          {/* Peer picker: choose which desk the next hand-off goes to, or let
+              the desk decide (the default). The picker fetches the wired
+              peers and their liveness itself; the desk still re-checks before
+              any hand-off, and the pick never changes the routing default. */}
+          <PeerPicker />
           <p id="assistant-status" role="status" style={SECTION_LABEL}>
             Connecting the assistant… If this message stays, the assistant could
             not load. You can still use the page directly.

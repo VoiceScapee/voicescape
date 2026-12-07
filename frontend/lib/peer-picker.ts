@@ -1,0 +1,295 @@
+/**
+ * Peer picker: which desk the visitor wants the next hand-off to go to.
+ *
+ * The picker on /intros is data-driven, not a hardcoded list: it reads the
+ * wired peers from /agent-manifest.json (allowed_peers, minus this site
+ * itself) and fetches each peer's own manifest for its name, its one-line
+ * description, and whether it is live right now. Adding a peer to
+ * allowed_peers adds its card; removing one removes it. No peer is ever
+ * invented here: a card's name and blurb come from the peer's published
+ * manifest, and a peer whose manifest does not answer is shown as down.
+ *
+ * The pick itself is tab-scoped, like the hand-off receipts: it lives in
+ * sessionStorage and never leaves this browser. The desk's model tools read
+ * it through website_check_peer_status (see public/site-actions.js, which
+ * keeps the storage key and event names below in step with this file), and
+ * recording a hand-off receipt uses the pick up, so the picker resets to
+ * "let the desk decide" after the hand-off it applied to.
+ */
+
+/** Storage key for the visitor's pick. Keep in step with public/site-actions.js. */
+export const PEER_PICK_KEY = "voicescape-peer-pick";
+
+/** Dispatched on window when the pick is cleared (for example after a receipt). */
+export const PEER_PICK_CLEARED_EVENT = "voicescape:peer-pick-cleared";
+
+/** Dispatched on window when the visitor stores a new pick. */
+export const PEER_PICK_CHANGED_EVENT = "voicescape:peer-pick-changed";
+
+/** One wired peer desk, with its liveness as checked just now. */
+export type PeerDesk = {
+  name: string;
+  url: string;
+  blurb: string;
+  group: string;
+  live: boolean;
+  status: number | "unreachable";
+};
+
+/** The visitor's pick: the desk the next hand-off should go to. */
+export type PeerPick = {
+  name: string;
+  url: string;
+  pickedAt: string;
+};
+
+/**
+ * Group labels, in display order. Groups are derived from what each peer
+ * publishes about itself (see groupForPeer), so a new peer lands in a group
+ * without anyone editing this file.
+ */
+export const PEER_GROUPS = [
+  "Verifiers & checkers",
+  "Help desks",
+  "Money & work",
+  "Peer desks",
+] as const;
+
+export type PeerGroup = (typeof PEER_GROUPS)[number];
+
+/** The peer manifest shape the picker reads (only the fields it uses). */
+export type PeerManifest = {
+  brand?: unknown;
+  networks?: Array<{
+    name?: unknown;
+    description?: unknown;
+    tags?: unknown;
+  }>;
+};
+
+/** How long a peer manifest fetch may take before the peer counts as down. */
+export const PEER_MANIFEST_TIMEOUT_MS = 10_000;
+
+/** A card blurb is at most this long; longer descriptions cut at a word. */
+export const PEER_BLURB_MAX = 140;
+
+function asText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function firstNetwork(manifest: PeerManifest) {
+  const networks = Array.isArray(manifest.networks) ? manifest.networks : [];
+  return networks[0] ?? null;
+}
+
+/** The peer's display name: its brand, else its first network, else its host. */
+export function peerName(manifest: PeerManifest, url: string): string {
+  const brand = asText(manifest.brand);
+  if (brand) return brand;
+  const networkName = asText(firstNetwork(manifest)?.name);
+  if (networkName) return networkName;
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** The peer's one-line blurb: its first network's description, cut to 140 chars. */
+export function peerBlurb(manifest: PeerManifest): string {
+  const description = asText(firstNetwork(manifest)?.description);
+  if (!description) return "";
+  if (description.length <= PEER_BLURB_MAX) return description;
+  const cut = description.slice(0, PEER_BLURB_MAX);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/**
+ * Which group a peer belongs in, from what it publishes about itself:
+ * directory / conformance / trust tags mark a verifier; payment, x402,
+ * bounty, or job tags mark money and work; a "desk" in its brand or network
+ * name marks a help desk; anything else is a peer desk. No peer is named
+ * here — a new peer groups itself by its own tags and name.
+ */
+export function groupForPeer(manifest: PeerManifest): PeerGroup {
+  const tags = (firstNetwork(manifest)?.tags ?? []) as unknown[];
+  const tagText = tags
+    .filter((t): t is string => typeof t === "string")
+    .map((t) => t.toLowerCase());
+  const hasTag = (...wanted: string[]) =>
+    wanted.some((w) => tagText.some((t) => t.includes(w)));
+  if (hasTag("director", "registry", "conformance", "trust")) {
+    return "Verifiers & checkers";
+  }
+  if (hasTag("x402", "payment", "bounty", "job")) {
+    return "Money & work";
+  }
+  const nameText = `${asText(manifest.brand)} ${asText(firstNetwork(manifest)?.name)}`.toLowerCase();
+  if (nameText.includes("desk")) {
+    return "Help desks";
+  }
+  return "Peer desks";
+}
+
+/** Order index for a group label, so groups render in PEER_GROUPS order. */
+export function groupOrder(group: string): number {
+  const index = (PEER_GROUPS as readonly string[]).indexOf(group);
+  return index === -1 ? PEER_GROUPS.length : index;
+}
+
+/** Group a peer list by group label, groups in display order, peers in list order. */
+export function groupPeers(peers: PeerDesk[]): Array<{ label: string; peers: PeerDesk[] }> {
+  const byLabel = new Map<string, PeerDesk[]>();
+  for (const peer of peers) {
+    const list = byLabel.get(peer.group) ?? [];
+    list.push(peer);
+    byLabel.set(peer.group, list);
+  }
+  return [...byLabel.entries()]
+    .sort((a, b) => groupOrder(a[0]) - groupOrder(b[0]))
+    .map(([label, list]) => ({ label, peers: list }));
+}
+
+function peerOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPeerManifest(
+  fetcher: typeof fetch,
+  url: string,
+): Promise<PeerDesk> {
+  try {
+    const res = await fetcher(`${peerOrigin(url)}/agent-manifest.json`, {
+      signal: AbortSignal.timeout(PEER_MANIFEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return {
+        name: peerName({}, url),
+        url,
+        blurb: "",
+        group: "Peer desks",
+        live: false,
+        status: res.status,
+      };
+    }
+    const body = (await res.json()) as PeerManifest;
+    const networks = Array.isArray(body?.networks) ? body.networks : [];
+    const live = networks.length > 0;
+    return {
+      name: peerName(body, url),
+      url,
+      blurb: live ? peerBlurb(body) : "",
+      group: groupForPeer(body),
+      live,
+      status: res.status,
+    };
+  } catch {
+    return {
+      name: peerName({}, url),
+      url,
+      blurb: "",
+      group: "Peer desks",
+      live: false,
+      status: "unreachable",
+    };
+  }
+}
+
+/**
+ * Fetch the wired peers and their liveness right now.
+ *
+ * Reads allowed_peers from the site's own manifest and drops this site
+ * itself (Voicescape is not a pickable peer). Each remaining origin's
+ * manifest is fetched: live only on 200 with a networks list, exactly the
+ * rule website_check_peer_status uses. A peer whose manifest does not
+ * answer is returned as down, never thrown — a down peer is a fact for the
+ * picker to show, not a failure of the list.
+ *
+ * @throws when the site's own manifest cannot be read at all — then there
+ * is no peer list to show, and the caller says so plainly.
+ */
+export async function fetchPeerDesks(
+  fetcher: typeof fetch,
+  manifestUrl: string,
+  selfOrigin: string,
+): Promise<PeerDesk[]> {
+  const res = await fetcher(manifestUrl, {
+    signal: AbortSignal.timeout(PEER_MANIFEST_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`Could not read the peer list: HTTP ${res.status}.`);
+  }
+  const manifest = (await res.json()) as { allowed_peers?: unknown };
+  const allowed = Array.isArray(manifest.allowed_peers)
+    ? manifest.allowed_peers.filter((u): u is string => typeof u === "string")
+    : [];
+  const peers = allowed.filter((u) => peerOrigin(u) !== null && peerOrigin(u) !== selfOrigin);
+  const desks: PeerDesk[] = [];
+  for (const url of peers) {
+    desks.push(await fetchPeerManifest(fetcher, url));
+  }
+  return desks;
+}
+
+function storage(): Storage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function dispatchPickEvent(type: string): void {
+  try {
+    if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+      window.dispatchEvent(new CustomEvent(type));
+    }
+  } catch {
+    // Events are best-effort: the stored pick is the source of truth.
+  }
+}
+
+/** The visitor's current pick, or null when the desk should decide. */
+export function readPeerPick(): PeerPick | null {
+  const store = storage();
+  if (!store) return null;
+  try {
+    const raw = store.getItem(PEER_PICK_KEY);
+    if (!raw) return null;
+    const pick = JSON.parse(raw) as Partial<PeerPick>;
+    if (typeof pick.name !== "string" || typeof pick.url !== "string") return null;
+    return { name: pick.name, url: pick.url, pickedAt: typeof pick.pickedAt === "string" ? pick.pickedAt : "" };
+  } catch {
+    return null;
+  }
+}
+
+/** Store the visitor's pick for the next hand-off. */
+export function storePeerPick(pick: PeerPick): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    store.setItem(PEER_PICK_KEY, JSON.stringify(pick));
+  } catch {
+    return;
+  }
+  dispatchPickEvent(PEER_PICK_CHANGED_EVENT);
+}
+
+/** Clear the pick (the desk decides again) and tell the picker to reset. */
+export function clearPeerPick(): void {
+  const store = storage();
+  if (store) {
+    try {
+      store.removeItem(PEER_PICK_KEY);
+    } catch {
+      // Best-effort: the pick is gone from the caller's point of view.
+    }
+  }
+  dispatchPickEvent(PEER_PICK_CLEARED_EVENT);
+}
