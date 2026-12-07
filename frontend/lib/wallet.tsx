@@ -268,7 +268,7 @@ export function probeInAppWallet(timeoutMs: number): Promise<boolean> {
  * Thrown when the user closes the WalletConnect pairing modal themselves
  * (X / Escape / click-outside) before approving. A deliberate cancel, not
  * a failure — callers must reset quietly: no error banner, no failure
- * telemetry. The button simply returns to "Connect".
+ * telemetry. The button simply returns to "Sign in".
  */
 export class PairingCancelledError extends Error {
   constructor() {
@@ -2029,6 +2029,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           // The auto-connect may have paired after the restore failed —
           // reflect the final state in the boot log, not the stale one.
           if (getHederaPairing()) pairingOutcome = retried ? "restored-retry" : "restored";
+        }
+        if (!inApp && pairingOutcome === "failed") {
+          // The restore tried and failed (cold relay / init timeout) and
+          // no auto-connect follows to explain it — say so instead of
+          // silently dropping back to "Sign in" with no explanation.
+          // The in-app path is excluded: connect() already recorded its
+          // own failure there, and a deliberate cancel shows nothing.
+          setError("We couldn't reach your wallet just now — nothing was signed in. Tap Sign in to try again.");
         }
       } finally {
         reportBootRestoreOutcome({

@@ -23,6 +23,11 @@ const blockpageSrc = readFileSync(
 );
 const errorSrc = readFileSync(new URL("../app/error.tsx", import.meta.url), "utf8");
 const builderSrc = readFileSync(new URL("../app/builder/page.tsx", import.meta.url), "utf8");
+const walletSrc = readFileSync(new URL("./wallet.tsx", import.meta.url), "utf8");
+const dictionariesSrc = readFileSync(
+  new URL("./i18n/dictionaries.ts", import.meta.url),
+  "utf8",
+);
 
 describe("human-clear sign-in states", () => {
   it("the sign timeout says what happened and what to do, in plain words", () => {
@@ -42,7 +47,7 @@ describe("human-clear sign-in states", () => {
   it("the connected panel says what is done and what is next, without steps or 'sign the login'", () => {
     expect(walletConnectSrc).toContain("Wallet connected (");
     expect(walletConnectSrc).toContain("Now approve the sign-in in your wallet");
-    expect(walletConnectSrc).toContain("Waiting for your approval in your wallet…");
+    expect(walletConnectSrc).toContain("Waiting for your approval in your wallet app…");
     expect(walletConnectSrc).not.toContain("Step 1 — wallet connected");
     expect(walletConnectSrc).not.toContain("Step 2 — sign the login request");
     expect(walletConnectSrc).not.toContain("Step 2 — check your wallet");
@@ -53,6 +58,33 @@ describe("human-clear sign-in states", () => {
     expect(walletConnectSrc).toContain("Open your wallet and tap Approve");
     expect(walletConnectSrc).toContain("no payment, no fee");
     expect(walletConnectSrc).not.toContain("just a signature, no transaction, no fee");
+  });
+});
+
+describe("human-clear connect / connecting states", () => {
+  it("the entry button says 'Sign in', not 'Connect'", () => {
+    expect(dictionariesSrc).toContain('"wallet.signInWithWallet": "Sign in"');
+    expect(walletConnectSrc).toContain('t("wallet.signInWithWallet")');
+  });
+
+  it("a connecting button explains what it is waiting for and what to do", () => {
+    expect(walletConnectSrc).toContain(
+      "Waiting for your wallet — open the wallet app and approve the connection.",
+    );
+    expect(walletConnectSrc).toContain("Checking whether you&apos;re still signed in…");
+    // The label itself stays "Connecting…" — the words underneath do the explaining.
+    expect(walletConnectSrc).toContain('t("wallet.connecting")');
+  });
+
+  it("a failed boot restore says so instead of silently reverting", () => {
+    expect(walletSrc).toContain(
+      "We couldn't reach your wallet just now — nothing was signed in. Tap Sign in to try again.",
+    );
+    expect(walletSrc).toContain('pairingOutcome === "failed"');
+    // Clean absence stays silent: nothing was lost, nothing to explain.
+    expect(walletSrc).toContain(
+      'pairingOutcome = outcome.status === "failed" && !pairing ? "failed" : "absent"',
+    );
   });
 });
 

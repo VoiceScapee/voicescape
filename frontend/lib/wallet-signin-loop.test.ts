@@ -232,7 +232,11 @@ describe("sign-in is a free message signature — the VSLOGIN tx path is cut (De
   });
 
   it("the user-facing copy no longer promises a self-transfer", () => {
-    expect(walletSrc).toContain("just a signature, no transaction, no fee");
+    // Dec 6 2026 clarity rewrite: "just a signature, no transaction"
+    // is jargon to a human — the same promise in plain words ("just
+    // a yes", "no payment, no fee"). The negative pin is unchanged:
+    // no self-transfer is ever offered.
+    expect(walletSrc).toContain("it&apos;s just a yes, no payment, no fee");
     expect(walletSrc).not.toContain("1 tinybar to yourself");
     expect(legalSrc).toContain("your wallet signs a login message");
     expect(legalSrc).toContain("no transaction, no fee");

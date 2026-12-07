@@ -426,7 +426,7 @@ export function WalletConnect() {
           <div>✓ Wallet connected ({shortAccount(account)})</div>
           <div>
             {showProgress
-              ? "Waiting for your approval in your wallet…"
+              ? "Waiting for your approval in your wallet app…"
               : "Now approve the sign-in in your wallet"}
           </div>
         </div>
@@ -590,6 +590,13 @@ export function WalletConnect() {
       >
         {isConnecting ? t("wallet.connecting") : signing ? t("wallet.checkWallet") : t("wallet.signInWithWallet")}
       </button>
+      {isConnecting && (
+        <div style={{ fontSize: 11.5, color: "var(--vs-muted)", maxWidth: 240, textAlign: "right" }}>
+          {bootSettled
+            ? "Waiting for your wallet — open the wallet app and approve the connection."
+            : "Checking whether you&apos;re still signed in…"}
+        </div>
+      )}
       {showOptions && (
         <div
           style={{

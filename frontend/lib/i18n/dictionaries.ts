@@ -65,7 +65,7 @@ const en = {
   "lang.label": "Language",
 
   // Wallet sign-in button
-  "wallet.signInWithWallet": "Connect",
+  "wallet.signInWithWallet": "Sign in",
   "wallet.myPage": "My Blockpage",
   "wallet.signIn": "Sign in",
   "wallet.signOut": "Sign out",
