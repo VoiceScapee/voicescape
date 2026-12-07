@@ -1709,9 +1709,12 @@ class AgentifiedSiteTest {
         return receipts[0].result;
       };
       // No pick yet: the status tool reports none, and the desk decides.
+      // All 79 wired peers are checked (the canned manifests answer 200).
       const before = await runStatus("test-peer-pick-before");
       assert.equal(before.selected_peer, null);
-      assert.deepEqual(before.live, ["Deadline Desk", "Agent Atlas"]);
+      assert.equal(before.live.length, 79);
+      assert.ok(before.live.includes("Deadline Desk"));
+      assert.ok(before.live.includes("Agent Atlas"));
       // The visitor picks Deadline Desk in the picker.
       store.set("voicescape-peer-pick", JSON.stringify({
         name: "Deadline Desk",
@@ -1723,7 +1726,20 @@ class AgentifiedSiteTest {
         name: "Deadline Desk",
         url: "https://deadline-desk-agent.pages.dev",
       });
-      assert.deepEqual(picked.live, ["Deadline Desk", "Agent Atlas"]);
+      assert.equal(picked.live.length, 79);
+      // A subpath peer picked by its card: the stored name is the peer's
+      // published brand, which differs from the wired name — the pick still
+      // resolves, by URL, to the wired name the desk uses.
+      store.set("voicescape-peer-pick", JSON.stringify({
+        name: "NandaSeal Trust Studio",
+        url: "https://cocvn157.github.io/nanda-seal",
+        pickedAt: "2026-12-07T00:00:00.000Z",
+      }));
+      const subpath = await runStatus("test-peer-pick-subpath");
+      assert.deepEqual(subpath.selected_peer, {
+        name: "NandaSeal",
+        url: "https://cocvn157.github.io/nanda-seal",
+      });
       // A stale pick for a peer that was never wired is ignored, never trusted.
       store.set("voicescape-peer-pick", JSON.stringify({
         name: "No Such Desk",

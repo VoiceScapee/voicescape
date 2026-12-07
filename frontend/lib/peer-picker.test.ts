@@ -5,6 +5,7 @@ import {
   groupForPeer,
   groupPeers,
   peerBlurb,
+  peerFallbackName,
   peerName,
   readPeerPick,
   storePeerPick,
@@ -15,7 +16,7 @@ import {
 } from "./peer-picker";
 
 /**
- * The peer picker's logic: the peer list comes from allowed_peers, each
+ * The peer picker's logic: the peer list comes from linking.imports, each
  * peer's name / blurb / group comes from its own published manifest, and
  * liveness is a live fetch — never a hardcoded list. These tests run the
  * logic against canned manifests, never the network.
@@ -88,62 +89,98 @@ afterEach(() => {
 });
 
 describe("fetchPeerDesks", () => {
-  it("reads allowed_peers, drops this site itself, and reports both peers live", async () => {
+  // The site manifest the picker reads: linking.imports carries the exact
+  // agent URLs the desk wires — most live at a path under their origin.
+  function siteManifestWith(urls: string[]) {
+    return {
+      linking: {
+        imports: urls.map((url) => ({ url })),
+      },
+    };
+  }
+
+  function siteManifest() {
+    return siteManifestWith([
+      "https://deadline-desk-agent.pages.dev",
+      "https://cocvn157.github.io/nanda-seal",
+      "https://agent-atlas-phi.vercel.app",
+      "https://voicescape.vercel.app",
+    ]);
+  }
+
+  function peerFetcher() {
+    const calls: string[] = [];
     const fetcher = vi.fn(async (url: string) => {
-      if (url === "/agent-manifest.json") {
-        return mockResponse({
-          allowed_peers: [
-            "https://deadline-desk-agent.pages.dev",
-            "https://agent-atlas-phi.vercel.app",
-            "https://voicescape.vercel.app",
-          ],
-        });
-      }
+      calls.push(url);
+      if (url === "/agent-manifest.json") return mockResponse(siteManifest());
       if (url.includes("deadline-desk-agent.pages.dev")) {
         return mockResponse(deadlineManifest());
+      }
+      if (url.includes("cocvn157.github.io/nanda-seal")) {
+        return mockResponse({
+          brand: "NandaSeal Trust Studio",
+          networks: [
+            {
+              name: "nanda_seal_verifier",
+              description: "Seal a site manifest so others can trust it.",
+              tags: ["trust", "conformance"],
+            },
+          ],
+        });
       }
       if (url.includes("agent-atlas-phi.vercel.app")) {
         return mockResponse(atlasManifest());
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
-    const desks = await fetchPeerDesks(
+    return { fetcher, calls };
+  }
+
+  async function runDesks(fetcher: unknown) {
+    return fetchPeerDesks(
       fetcher as unknown as typeof fetch,
       "/agent-manifest.json",
       "https://voicescape.vercel.app",
     );
-    expect(desks).toHaveLength(2);
+  }
+
+  it("reads linking.imports, drops this site itself, and reports each peer live", async () => {
+    const { fetcher, calls } = peerFetcher();
+    const desks = await runDesks(fetcher);
+    expect(desks).toHaveLength(3);
     expect(desks.map((d) => d.name)).toEqual([
       "Deadline Desk Assistant",
+      "NandaSeal Trust Studio",
       "Agent Atlas",
     ]);
     expect(desks.every((d) => d.live)).toBe(true);
-    expect(desks[0].blurb).toContain("Find open prize contests");
-    expect(desks[1].blurb).toContain("Ask Atlas to find agentic websites");
-    // The peer list comes from allowed_peers, in its order — not a hardcode.
+    expect(desks[1].blurb).toContain("Seal a site manifest");
+    // The peer list comes from linking.imports, in its order — not a hardcode.
     expect(fetcher).toHaveBeenCalledWith(
       "/agent-manifest.json",
       expect.objectContaining({}),
     );
+    // A subpath peer's manifest is fetched under its own path — never the
+    // origin root above it, which has no manifest at all (404).
+    expect(calls).toContain(
+      "https://cocvn157.github.io/nanda-seal/agent-manifest.json",
+    );
+    expect(calls).not.toContain("https://cocvn157.github.io/agent-manifest.json");
   });
 
-  it("reports a 402 peer as down, with its host as the name and no blurb", async () => {
+  it("reports a 402 subpath peer as down, named by its slug", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
-        return mockResponse({
-          allowed_peers: ["https://deadline-desk-agent.pages.dev"],
-        });
+        return mockResponse(
+          siteManifestWith(["https://ghea12.github.io/trustdesk"]),
+        );
       }
       return mockResponse({ error: "deployment disabled" }, 402);
     });
-    const desks = await fetchPeerDesks(
-      fetcher as unknown as typeof fetch,
-      "/agent-manifest.json",
-      "https://voicescape.vercel.app",
-    );
+    const desks = await runDesks(fetcher);
     expect(desks).toHaveLength(1);
     expect(desks[0]).toMatchObject({
-      name: "deadline-desk-agent.pages.dev",
+      name: "trustdesk",
       live: false,
       status: 402,
       blurb: "",
@@ -153,46 +190,42 @@ describe("fetchPeerDesks", () => {
   it("reports a peer whose manifest does not parse as down, never throws", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
-        return mockResponse({
-          allowed_peers: ["https://agent-atlas-phi.vercel.app"],
-        });
+        return mockResponse(
+          siteManifestWith(["https://agent-atlas-phi.vercel.app"]),
+        );
       }
       return mockResponse("NOT JSON", 200);
     });
-    const desks = await fetchPeerDesks(
-      fetcher as unknown as typeof fetch,
-      "/agent-manifest.json",
-      "https://voicescape.vercel.app",
-    );
+    const desks = await runDesks(fetcher);
     expect(desks[0]).toMatchObject({ live: false, status: "unreachable" });
   });
 
   it("reports a peer with no networks list as down, not live", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/agent-manifest.json") {
-        return mockResponse({
-          allowed_peers: ["https://agent-atlas-phi.vercel.app"],
-        });
+        return mockResponse(
+          siteManifestWith(["https://agent-atlas-phi.vercel.app"]),
+        );
       }
       return mockResponse({ brand: "Agent Atlas", networks: [] });
     });
-    const desks = await fetchPeerDesks(
-      fetcher as unknown as typeof fetch,
-      "/agent-manifest.json",
-      "https://voicescape.vercel.app",
-    );
+    const desks = await runDesks(fetcher);
     expect(desks[0].live).toBe(false);
   });
 
   it("throws when the site's own manifest cannot be read at all", async () => {
     const fetcher = vi.fn(async () => mockResponse({}, 500));
-    await expect(
-      fetchPeerDesks(
-        fetcher as unknown as typeof fetch,
-        "/agent-manifest.json",
-        "https://voicescape.vercel.app",
-      ),
-    ).rejects.toThrow(/Could not read the peer list/);
+    await expect(runDesks(fetcher)).rejects.toThrow(
+      /Could not read the peer list/,
+    );
+  });
+
+  it("throws no peer when the manifest carries no imports list", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/agent-manifest.json") return mockResponse({ brand: "x" });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    await expect(runDesks(fetcher)).resolves.toEqual([]);
   });
 });
 
@@ -248,6 +281,18 @@ describe("peerName and peerBlurb", () => {
       peerName({ networks: [{ name: "plain_desk", description: "x" }] }, "https://plain.example"),
     ).toBe("plain_desk");
     expect(peerName({}, "https://plain.example")).toBe("plain.example");
+    // A subpath peer with no manifest to name it falls back to its slug —
+    // several peers can share one host, so the host alone would name them
+    // all the same.
+    expect(peerName({}, "https://cocvn157.github.io/nanda-seal")).toBe(
+      "nanda-seal",
+    );
+    expect(peerFallbackName("https://cocvn157.github.io/nanda-seal")).toBe(
+      "nanda-seal",
+    );
+    expect(
+      peerFallbackName("https://deadline-desk-agent.pages.dev"),
+    ).toBe("deadline-desk-agent.pages.dev");
   });
 
   it("keeps a short description whole and cuts a long one at a word", () => {
