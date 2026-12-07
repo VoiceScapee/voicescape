@@ -114,6 +114,7 @@ const CARD_DOWN: React.CSSProperties = {
 };
 
 const CARD_NAME: React.CSSProperties = {
+  display: "block",
   fontSize: 16,
   fontWeight: 700,
   lineHeight: 1.35,
@@ -121,6 +122,7 @@ const CARD_NAME: React.CSSProperties = {
 };
 
 const CARD_BLURB: React.CSSProperties = {
+  display: "block",
   fontSize: 14.5,
   lineHeight: 1.5,
   color: "var(--vs-muted)",
