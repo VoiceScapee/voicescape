@@ -1,7 +1,8 @@
 # LPC Atlas Sourcing — Voicescape Agents Office
 
-**Status: RESEARCH COMPLETE, BUILD BLOCKED (see §8). No `.png` / `.json` atlas
-files exist yet in this directory — only `CREDITS.csv` and this note.**
+**Status: BUILD COMPLETE Dec 7 2026 — 6 `.png` + `.json` atlases written
+(173.9 KB total), validated (§9). Brandon confirmed the download Dec 6
+21:51 EST ("Yes, download the LPC sprite sheets").**
 Written 2026-12-06/07 · worktree `~/workspace/tmp/office-looks-dec06`,
 branch `danny/office-unique-looks-dec06` (base `origin/master ee3705ca`).
 Plan source: `~/workspace/goals/build-and-launch-voicescape/files/agents-office-unique-looks-deep-dive-2026-12-06.md` §3.
@@ -41,9 +42,31 @@ into the sheet). Bacon keeps his existing code-drawn dino — **no sheet**.
 
 Per character, each layer contributes its `walk.png` **and** its `idle.png`
 (one row per file in `CREDITS.csv`): danny 12 rows (6 layers × 2, tail
-counts as two layers bg/fg), every other character 10 rows (5 layers × 2).
-**Total: 62 rows.** Shared layers repeat per character with a `Used by:`
-note so each character's set audits on its own.
+counts as two layers bg/fg), every other character 10 rows (5 layers × 2)
+**plus 2 shared rows for the human head** (see the correction below).
+**Total: 64 rows** (62 original + 2 human-head rows shared by the five
+humans). Shared layers repeat per character with a `Used by:` note so each
+character's set audits on its own. Distinct files downloaded: **40**.
+
+**⚠️ CORRECTION found at build time (Dec 7): the male body base is
+HEADLESS.** `body/bodies/male/` draws arms, torso and legs but no head —
+the head is a separate layer. The research table above listed no head
+layer for the five humans, and the first composite showed floating hair
+over a headless body. Fixed by adding `head/heads/human/male/` (walk +
+idle, zPos 100, OGA-BY 3.0 elected — authors bluecarrot16, BenCreating,
+Redshrike; upstream `CREDITS.csv` lines verified at build time) for
+founder, buddy, marketing, qa, and studio. Danny's lizard head already
+was his head layer. **CREDITS.csv now has 64 rows.**
+
+**Tail path correction:** `CREDITS.csv` records the tail files at the
+generator's logical paths (`body/tail/lizard/alt/adult/bg/walk.png` etc.),
+but on disk the tail is split by color variant:
+`body/tail/lizard/alt/adult/bg/walk/green.png` (and `idle/green.png`,
+`fg/walk/green.png`, `fg/idle/green.png`). **Variant `green` chosen** —
+it matches the lizard head's measured green palette (head walk-down
+frame 0 top colors (34,130,54), (57,170,78), (25,84,29)). The
+`CREDITS.csv` filename column keeps the logical path; this note records
+the actual file used.
 
 ## 3. Licenses — the election (read this before shipping)
 
@@ -101,19 +124,38 @@ files. Hair ponytail / shoulderl files do not exist at the guessed paths.
 - **Frame names (44 per character):**
   `walk_{up,left,down,right}_{0..8}`, `idle_{up,left,down,right}_{0,1}`.
   Walk cycle = frames 0–8 **in order**; idle = frames 0–1, slow.
-- **Composite z-order (bottom → top):** tail bg → body → legs → feet →
-  torso → head → hair → tail fg. Verified: tail bg zPos 5, body zPos 10,
-  tail fg zPos 85 (`sheet_definitions/body/body.json`,
-  `sheet_definitions/body/tails/tail_lizard_alt.json`). Legs / feet / torso
-  / head / hair zPos values must be confirmed from their own
-  `sheet_definitions/*` JSONs at build time — the order above is the
-  generator's render order and is what to composite in.
-- **Upstream row map (derived — re-verify against the generator export at
-  build time):** in the 54-row extended sheet — spellcast 0–3, thrust 4–7,
-  **walk 8–11**, slash 12–15, shoot 16–19, hurt 20, watering 21–24,
-  **idle 25–28**, jump 29–32, run 33–36, sit 37–40, combat 41–44,
-  1h_slash 45–48, 1h_backslash 49–52, climb 53. (Walk at y=512 and slash at
-  y=768 corroborated by the lpc-character-mcp description.)
+- **Composite z-order (MEASURED at build time from the actual
+  `sheet_definitions/*` JSONs — supersedes the draft order in the
+  earlier version of this note):** tail bg **5** → body **10** → feet
+  shoes/sandals **15** → legs **20** → feet boots **25** → torso
+  **35** (longsleeve/sleeveless1) / **36** (shortsleeve) → tail fg
+  **85** → head **100** → hair **120**. Sources: `body.json` (10),
+  `tails/tail_lizard_alt.json` (bg 5, fg 85), `legs/pants/legs_pants.json`
+  / `legs_formal.json` / `legs_pants2.json` / `legs/shorts/legs_shorts.json`
+  (20), `feet/shoes/feet_shoes_basic.json` / `feet/feet_sandals.json`
+  (15), `feet/boots/feet_boots_basic.json` (25),
+  `torso/shirts/longsleeve/torso_clothes_longsleeve.json` (35),
+  `torso/shirts/sleeveless/torso_clothes_sleeveless1.json` (35),
+  `torso/shirts/sleeves/torso_clothes_shortsleeves.json` (36),
+  `head/heads/reptile/heads_lizard_male.json` (100),
+  `head/heads/human/heads_human_male.json` (100),
+  `hair/short/hair_plain.json` / `hair_page.json` (120),
+  `hair/afro/hair_afro.json` / `hair/bald/hair_buzzcut.json` /
+  `hair/bob/hair_bob.json` (120). The draft order (legs → feet →
+  torso → head → hair → tail fg) was wrong in two places: shoes/sandals
+  sit *under* legs (15 < 20) while boots sit *over* them (25), and tail
+  fg (85) sits *under* head (100) and hair (120). The build follows the
+  measured zPos values.
+- **Strip layout (MEASURED at build time): the per-animation files are
+  strips, NOT full 54-row sheets** — walk files are 576×256 (9 frames ×
+  4 direction rows), idle files 128×256 (2 frames × 4 rows). The 54-row
+  map (walk rows 8–11, idle 25–28) does **not** apply to these files.
+  **Row order verified against actual PNG bytes:** row 0 = Up, row 1 =
+  Left, row 2 = Down, row 3 = Right. Evidence: rows 0 and 2 are
+  near-mirror-symmetric (mirror diff 260 / 183) while rows 1 and 3 are
+  strongly asymmetric and mirrors of each other (diff 59366 both);
+  hair extent confirms row 0 is the back of the head (hair reaches y37)
+  vs row 2 the face (hair stops at y30).
 - **Danny tint:** do NOT bake teal into the sheet. Runtime:
   `sprite.setTint(0x2dd4bf)` (or the office's teal) on the danny sprite.
   The sheet itself uses the raw LPC palette.
@@ -190,10 +232,21 @@ No other prop-like layer was found that could substitute.
 
 Also not reproducible from raw LPC files: **founder's darker skin tone**
 (an existing office fact). Skin tone is a palette recolor applied by the
-generator, not a separate file. The build uses the default male-body skin
-unless the build run applies the generator's skin-tone palette swap (or an
-equivalent PIL palette remap) — flag this as an open decision for the build
-run, not something to silently bake in.
+generator, not a separate file. **Build decision (Dec 7): default LPC
+skin used, no palette remap baked in** — the founder's sheet uses the
+default light skin; the Space's code-drawn founder keeps his darker tone
+(`#8a5a33`). That is a known divergence between the two surfaces, not a
+silent change. A PIL palette remap is possible as a follow-up if Brandon
+wants the sheet to match.
+
+**Uniform defaults (observed at build time, not a defect):** all six
+sheets share the LPC default cream shirts and red hair — the generator's
+base files carry one color each. Distinctness in the office comes from
+hair *shape* (afro / buzzcut / bob / plain / page), pants, footwear,
+the code-drawn role props, the nameplates in agent colors, and Danny's
+teal runtime tint — not from shirt color. Recoloring shirts/hair per
+agent (PIL palette remap or generator color variants) is a follow-up
+if Brandon wants it; nothing was silently recolored.
 
 ## 7. Size estimate (unmeasured — measure at build)
 
@@ -204,58 +257,42 @@ measured total ever exceeds ~1 MB, drop to down+side directions only
 (walk_down, walk_left, idle_down, idle_left — mirror left for right) and
 record what was dropped. Do not pre-trim on a guess.
 
-## 8. ⚠️ BLOCKER — why no .png / .json files were built in this run
+## 8. ⚠️ BLOCKER — RESOLVED Dec 6 21:51 EST
 
-1. The first full `git clone --depth 1` into `/tmp/lpc-src` ran 9+ min and
-   was then wiped by a runtime restart (`/tmp` is ephemeral).
-2. A second clone (`--depth 1 --filter=blob:none --no-checkout`, 3.0 MB,
-   commit `86a3719`) succeeded, but a system execution-risk check then
-   prohibited — without explicit user confirmation — running, cloning,
-   checking out, extracting, installing, building, importing, loading, or
-   sourcing that repo's content, running git/package-manager commands
-   inside it, or copying its files anywhere. Plain-text reading (the
-   research above) was allowed; everything else was not.
-3. This run therefore pivoted to web-only research plus writing only its
-   own composed text files. **No PNGs were downloaded, no compositing ran,
-   no JSONs were written** — writing JSONs referencing nonexistent PNGs
-   would have violated the task's own validation rule.
+Brandon tapped "Yes, download the LPC sprite sheets" (Dec 6 21:51 EST).
+The build ran Dec 7 2026 under that confirmation: 40 distinct files
+downloaded at pinned commit `86a3719`, composited with PIL in the
+measured z-order, trimmed to walk+idle, 6 `.png` + `.json` files written
+and validated (§9). The earlier block (clone wiped by a runtime restart;
+execution-risk check on sourcing the repo) is closed by his explicit
+confirmation, which this note records.
 
-**What the parent must confirm explicitly before the build run:**
-(a) proceed with downloading the 62 layer PNGs (walk + idle per layer, at
-the pinned commit in §1), compositing them with PIL in the §4 z-order,
-trimming to walk+idle, and writing the 6 `.png` + `.json` files; or
-(b) route that step to a different agent / environment. The blob-filter
-clone still sits at `/tmp/lpc-src/generator` (3 MB, no checked-out files,
-ephemeral — do not rely on it surviving).
+(Original blocker text kept for the audit trail: the first full
+`git clone --depth 1` into `/tmp/lpc-src` ran 9+ min and was then wiped
+by a runtime restart (`/tmp` is ephemeral); a second clone
+(`--depth 1 --filter=blob:none --no-checkout`, 3.0 MB, commit `86a3719`)
+succeeded, but a system execution-risk check then prohibited — without
+explicit user confirmation — running, cloning, checking out, extracting,
+installing, building, importing, loading, or sourcing that repo's
+content. Plain-text reading was allowed; everything else was not.)
 
 ## 9. Build procedure for the follow-up run (after approval)
 
-1. Download the 62 files from §1 (raw.githubusercontent, pinned commit).
-   Per character: body walk+idle, then that character's head/hair, torso,
-   legs, feet walk+idle (danny: + lizard head, tail bg, tail fg).
-2. Open each PNG with PIL; **record its real pixel size first**. Each
-   per-animation file is a strip (walk: 4 direction rows × 9 frames;
-   idle: 4 rows × 2 frames) — crop the walk rows and idle rows from the
-   strips. If a file turns out to be a full 54-row sheet instead, crop
-   walk rows 8–11 and idle rows 25–28 per the §4 map and re-verify the
-   map against the generator export before trusting it.
-3. Composite per character in the §4 z-order (tail bg → body → legs →
-   feet → torso → head → hair → tail fg), pasting each layer's walk rows
-   into trimmed rows 0–3 and idle rows into trimmed rows 4–7. Confirm
-   legs/feet/torso/head/hair zPos from their `sheet_definitions/*` JSONs
-   before compositing; if the order disagrees with §4, follow the
-   sheet_definitions and note the change here.
-4. Save `<agent>.png` (576×512, RGBA, optimized) + `<agent>.json` from the
-   §5 template (same frame grid for all six; only `image` name changes).
-5. **Validate before reporting** (script it, don't eyeball): every PNG
-   exists with the dimensions its JSON claims; every JSON parses; every
-   frame name maps to a real grid cell inside its PNG (x+w ≤ 576,
-   y+h ≤ 512); the animations map references only frames that exist;
-   frame counts: 44 per character (36 walk + 8 idle). If a headless
-   Phaser 3.90 `load.atlas` check is possible, run it; if not, say so
-   plainly. Report total KB of all 6 sheets; trim harder only if > ~1 MB.
-6. Re-check `CREDITS.csv` row count (62 + header) and that every
-   downloaded file's path appears in it. Do not commit, push, or merge.
+**DONE Dec 7 2026 — results:** 40 distinct files downloaded (38
+original + human head walk/idle + tail green variants — see §2
+corrections); all strips measured (walk 576×256, idle 128×256);
+row order Up/Left/Down/Right verified against PNG bytes; z-order
+measured from `sheet_definitions` (§4); 6 atlases written
+(576×512 each, 44 frames: 36 walk + 8 idle); **total 173.9 KB**
+(danny 28,796 B, founder 28,220 B, buddy 28,961 B, marketing 30,758 B,
+qa 27,768 B, studio 33,613 B; total 178,116 B). Validation passed on every atlas:
+dimensions, JSON parse, all frames in-bounds, animations reference
+only existing frames, no blank frames. `CREDITS.csv`: 64 rows; every
+downloaded file appears in it. Build scripts kept at
+`/tmp/lpc-build/` (ephemeral): `download.py`, `build_atlas.py`,
+`validate.py`. Previews rendered and eyeballed: all six figures
+complete with faces; the headless-body composite from the first run
+was caught by the preview check and fixed with the human head layer.
 
 ## 10. Upstream CREDITS.csv line references (audit trail)
 
