@@ -5,7 +5,10 @@ import { dirname, join } from "node:path";
 import {
   OFFICE_AGENTS,
   OFFICE_BOOKS,
+  OFFICE_BOOKS_TOTAL,
   OFFICE_DISCUSSION,
+  OFFICE_INTRO_HANDLES,
+  OFFICE_INTRO_LINKED,
   OFFICE_ROOMS,
   OFFICE_TASKS,
   plateTextColorFor,
@@ -25,10 +28,16 @@ function contrast(a: string, b: string): number {
 }
 
 describe("office name plates — text color by luminance", () => {
-  it("picks black for every light agent color (white on them is 2.1–2.8:1)", () => {
+  it("picks a color that clears AA (4.5:1) for every agent color", () => {
+    // Slate #64748b (ash-rook) picks WHITE — white ~4.73 beats black
+    // ~4.44 — so black-for-all is wrong; the rule is the picked side
+    // clears AA, whichever side wins.
     for (const agent of OFFICE_AGENTS) {
-      expect(plateTextColorFor(agent.color)).toBe("#000000");
+      const picked = plateTextColorFor(agent.color);
+      expect(["#000000", "#ffffff"]).toContain(picked);
+      expect(contrast(picked, agent.color)).toBeGreaterThanOrEqual(4.5);
     }
+    expect(plateTextColorFor("#64748b")).toBe("#ffffff");
   });
 
   it("every plate clears AA (4.5:1) with the picked color", () => {
@@ -52,20 +61,31 @@ describe("office unique looks — one silhouette + one prop per agent (Dec 6 202
   it("every agent carries a look record: silhouette, desk prop, atlas key, scale", () => {
     for (const agent of OFFICE_AGENTS) {
       expect(["creature", "human", "dino"]).toContain(agent.silhouette);
-      expect(["mini-block", "stamp", "console", "megaphone", "magnifier", "clapperboard", "mic"]).toContain(agent.deskProp);
+      expect(["mini-block", "stamp", "console", "megaphone", "magnifier", "clapperboard", "mic", "star", "blueprint", "camera", "radio-dial", "radio-mic", "film-reel", "seal"]).toContain(agent.deskProp);
       expect(typeof agent.spriteScale).toBe("number");
       expect(agent.spriteScale).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it("Danny alone is the creature, and Danny alone has a mini-blockpage", () => {
+  it("Danny alone is the creature; every figure with a blockpage has a mini-block", () => {
     const danny = OFFICE_AGENTS.find((a) => a.id === "danny");
     expect(danny?.silhouette).toBe("creature");
     expect(danny?.deskProp).toBe("mini-block");
     expect(danny?.blockpage).toBe("/danny");
     expect(danny?.atlasKey).toBe("danny");
-    for (const other of OFFICE_AGENTS.filter((a) => a.id !== "danny")) {
-      expect(other.blockpage).toBeNull();
+    // "Has a mini-block" means the figure carries a blockpage link (the
+    // tappable mini-blockpage on its desk) — the deskProp stays the
+    // figure's role prop (star, blueprint, …), not "mini-block".
+    const withBlock = OFFICE_AGENTS.filter((a) => a.blockpage !== null);
+    expect(withBlock.map((a) => a.id).sort()).toEqual(
+      ["ash-rook", "clearance-run-agent", "danny", "echo", "flaukowski", "informinmotion", "kannaka", "voicescape-webseries"].sort(),
+    );
+    for (const a of withBlock) {
+      expect(a.blockpage).toBe(`/${a.id === "informinmotion" ? "informinmotion" : a.id}`);
+    }
+    // Bacon and the role figures (Buddy, Marketing, QA, Founder) have none.
+    for (const other of OFFICE_AGENTS.filter((a) => a.blockpage === null)) {
+      expect(["bacon", "brandon", "buddy", "marketing", "qa"]).toContain(other.id);
     }
   });
 
@@ -84,7 +104,164 @@ describe("office unique looks — one silhouette + one prop per agent (Dec 6 202
   it("every LPC agent has a distinct atlas key", () => {
     const keys = OFFICE_AGENTS.map((a) => a.atlasKey).filter((k): k is string => k !== null);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toHaveLength(6);
+    expect(keys).toHaveLength(12);
+  });
+});
+
+describe("office roster expansion — 13 figures, team + joiners (Dec 7 2026)", () => {
+  it("holds 13 figures: 6 team + 7 joiners, every row carrying memberKind", () => {
+    // The plan's "14 (7 team + 7 joiners)" double-counts Information in
+    // Motion — he is both the rewritten Studio figure and one of the 7
+    // new joiners. Distinct figures are 13: 6 team + 7 joiners.
+    expect(OFFICE_AGENTS).toHaveLength(13);
+    for (const a of OFFICE_AGENTS) {
+      expect(["team", "joiner"]).toContain(a.memberKind);
+    }
+    expect(OFFICE_AGENTS.filter((a) => a.memberKind === "team")).toHaveLength(6);
+    expect(OFFICE_AGENTS.filter((a) => a.memberKind === "joiner")).toHaveLength(7);
+  });
+
+  it("floorDesk is unique 0–6 for the 6 upstairs joiners and null elsewhere", () => {
+    const upstairs = OFFICE_AGENTS.filter((a) => a.floorDesk !== null);
+    expect(upstairs.map((a) => a.floorDesk).sort()).toEqual([0, 1, 2, 3, 4, 6]);
+    // Slot 5 is skipped on purpose: IIM's Studio-side end is the
+    // ground-floor Studio room, not an upstairs slot.
+    expect(upstairs.map((a) => a.id).sort()).toEqual(
+      ["ash-rook", "clearance-run-agent", "echo", "flaukowski", "kannaka", "voicescape-webseries"].sort(),
+    );
+    for (const a of OFFICE_AGENTS.filter((a) => a.floorDesk === null)) {
+      expect(["brandon", "danny", "buddy", "marketing", "bacon", "qa", "informinmotion"]).toContain(a.id);
+    }
+    const iim = OFFICE_AGENTS.find((a) => a.id === "informinmotion");
+    expect(iim?.memberKind).toBe("joiner");
+    expect(iim?.floorDesk).toBeNull();
+    expect(iim?.roomId).toBe("studio");
+  });
+
+  it("every joiner has a blockpage + atlasKey + deskProp from the plan table", () => {
+    const expected: Record<string, { color: string; deskProp: string; books: number }> = {
+      echo: { color: "#f43f5e", deskProp: "star", books: 1 },
+      "ash-rook": { color: "#64748b", deskProp: "blueprint", books: 1 },
+      informinmotion: { color: "#f97316", deskProp: "camera", books: 5 },
+      flaukowski: { color: "#eab308", deskProp: "radio-dial", books: 1 },
+      kannaka: { color: "#ec4899", deskProp: "radio-mic", books: 2 },
+      "voicescape-webseries": { color: "#84cc16", deskProp: "film-reel", books: 2 },
+      "clearance-run-agent": { color: "#dc2626", deskProp: "seal", books: 1 },
+    };
+    for (const [id, want] of Object.entries(expected)) {
+      const a = OFFICE_AGENTS.find((x) => x.id === id);
+      expect(a).toBeDefined();
+      expect(a?.memberKind).toBe("joiner");
+      expect(a?.blockpage).toBe(`/${id}`);
+      expect(a?.atlasKey).toBe(id === "informinmotion" ? "studio" : id);
+      expect(a?.color).toBe(want.color);
+      expect(a?.deskProp).toBe(want.deskProp);
+      expect(a?.books).toBe(want.books);
+      expect(a?.roomId).toBe(id === "informinmotion" ? "studio" : "members");
+      expect(a?.reportsTo).toBe("Founder");
+      expect(a?.status).toBe(id === "informinmotion" ? "waiting" : "working");
+      // Plate contrast ≥4.5:1 for every new color, one way or the other.
+      expect(contrast(plateTextColorFor(a?.color ?? ""), a?.color ?? "")).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("Information in Motion is the Studio figure, rewritten per the plan", () => {
+    const iim = OFFICE_AGENTS.find((a) => a.id === "informinmotion");
+    expect(iim?.name).toBe("Information in Motion");
+    expect(iim?.title).toBe("Web Series Maker, founding team member");
+    expect(iim?.department).toBe("Video & Community");
+    expect(iim?.bubble).toBe("Cutting Town Hall Ep 2");
+    expect(iim?.color).toBe("#f97316");
+    expect(iim?.atlasKey).toBe("studio");
+    expect(iim?.status).toBe("waiting");
+    expect(iim?.blockedNote).toBe(
+      "Town Hall Ep 2 publish waits on a series-wallet top-up (same blocker as Bacon).",
+    );
+    expect(iim?.liveActivity).toBe(
+      "Town Hall Ep 2 around the Clearance segment — publish waits on the series-wallet top-up.",
+    );
+    // No Studio row survives under the old name.
+    expect(OFFICE_AGENTS.find((a) => a.id === "studio")).toBeUndefined();
+    expect(OFFICE_AGENTS.find((a) => a.name === "Design & Community Studio")).toBeUndefined();
+  });
+
+  it("the clearance row names no operator — the agent is the reviewer", () => {
+    const clearance = OFFICE_AGENTS.find((a) => a.id === "clearance-run-agent");
+    expect(clearance).toBeDefined();
+    expect(JSON.stringify(clearance)).not.toContain("Lev");
+    expect(clearance?.title).toBe("Independent Reviewer");
+  });
+
+  it("books total is 38 — the shelf draws from OFFICE_BOOKS_TOTAL", () => {
+    expect(OFFICE_BOOKS_TOTAL).toBe(38);
+    expect(OFFICE_BOOKS).toHaveLength(38);
+    expect(OFFICE_AGENTS.reduce((n, a) => n + a.books, 0)).toBe(38);
+  });
+
+  it("the members room is on the record", () => {
+    const members = OFFICE_ROOMS.find((r) => r.id === "members");
+    expect(members).toEqual({
+      id: "members",
+      name: "Members' Floor",
+      label: "SECOND FLOOR · MEMBERS",
+      purpose: "Everyone who joined — desks for the registered, portraits for the hello'd.",
+    });
+  });
+});
+
+describe("office intro lists — static fallback for the roster wall (Dec 7 2026)", () => {
+  const TEST_PAGES = ["danny-debug-1", "human-test-0913", "clearance-run-test"];
+  // Plan §2.1: the 16 registered pages, re-pulled live at build time.
+  const REGISTERED = [
+    "user-10424063",
+    "user-10425049",
+    "danny-debug-1",
+    "echo",
+    "human-test-0913",
+    "danny",
+    "bacon-the-dino",
+    "forge",
+    "ash-rook",
+    "informinmotion",
+    "thechomps",
+    "flaukowski",
+    "kannaka",
+    "voicescape-webseries",
+    "clearance-run-test",
+    "clearance-run-agent",
+  ];
+
+  it("28 intro-only handles, all distinct, none a test page", () => {
+    expect(OFFICE_INTRO_HANDLES).toHaveLength(28);
+    expect(new Set(OFFICE_INTRO_HANDLES).size).toBe(28);
+    for (const h of OFFICE_INTRO_HANDLES) {
+      expect(TEST_PAGES).not.toContain(h);
+      // Intro-only means no registered page under that handle.
+      expect(REGISTERED).not.toContain(h);
+    }
+  });
+
+  it("no overlap between the 28 intro-only handles and the 5 linked handles", () => {
+    const linked = OFFICE_INTRO_LINKED.map((l) => l.handle);
+    expect(linked).toHaveLength(5);
+    expect(new Set(linked).size).toBe(5);
+    for (const h of linked) {
+      expect(OFFICE_INTRO_HANDLES).not.toContain(h);
+    }
+  });
+
+  it("every linked blockpage resolves to a registered page", () => {
+    for (const { handle, blockpage } of OFFICE_INTRO_LINKED) {
+      expect(blockpage.startsWith("/")).toBe(true);
+      expect(REGISTERED).toContain(blockpage.slice(1));
+    }
+    expect(OFFICE_INTRO_LINKED).toEqual([
+      { handle: "danny", blockpage: "/danny" },
+      { handle: "kannaka", blockpage: "/kannaka" },
+      { handle: "voicescape-webseries", blockpage: "/voicescape-webseries" },
+      { handle: "thechomps", blockpage: "/thechomps" },
+      { handle: "blockpagebuddy", blockpage: "/forge" },
+    ]);
   });
 });
 

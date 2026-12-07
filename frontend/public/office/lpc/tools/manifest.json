@@ -1,0 +1,432 @@
+{
+  "base_url": "https://raw.githubusercontent.com/LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator/86a3719ee4a7e2e9fb27c7c152e29a741d3e930a/spritesheets/",
+  "commit": "86a3719ee4a7e2e9fb27c7c152e29a741d3e930a",
+  "commit_short": "86a3719",
+  "directions": [
+    "up",
+    "left",
+    "down",
+    "right"
+  ],
+  "figures": {
+    "ash-rook": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants2/male",
+          "z": 20
+        },
+        {
+          "kind": "feet",
+          "path": "feet/boots/basic/male",
+          "z": 25
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeve2_cardigan/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/curly_short/adult",
+          "z": 120
+        }
+      ]
+    },
+    "buddy": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants2/male",
+          "z": 20
+        },
+        {
+          "kind": "feet",
+          "path": "feet/boots/basic/male",
+          "z": 25
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeves/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/page/adult",
+          "z": 120
+        }
+      ]
+    },
+    "clearance-run-agent": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/shoes/basic/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/formal/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeves/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/parted3/adult",
+          "z": 120
+        }
+      ]
+    },
+    "danny": {
+      "layers": [
+        {
+          "idle_file": "idle/green.png",
+          "kind": "tail_bg",
+          "path": "body/tail/lizard/alt/adult/bg",
+          "walk_file": "walk/green.png",
+          "z": 5
+        },
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/sleeveless/sleeveless1/male",
+          "z": 35
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants/male",
+          "z": 20
+        },
+        {
+          "idle_file": "idle/green.png",
+          "kind": "tail_fg",
+          "path": "body/tail/lizard/alt/adult/fg",
+          "walk_file": "walk/green.png",
+          "z": 85
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/lizard/male",
+          "z": 100
+        }
+      ]
+    },
+    "echo": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/shoes/basic/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/shortsleeve/tshirt/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/flat_top_fade/adult",
+          "z": 120
+        }
+      ]
+    },
+    "flaukowski": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/shoes/revised/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/cuffed/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeve2_polo/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/cowlick/adult",
+          "z": 120
+        }
+      ]
+    },
+    "founder": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/shoes/basic/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/formal/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeves/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/plain/adult",
+          "z": 120
+        }
+      ]
+    },
+    "kannaka": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/sandals/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/shorts/shorts/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/sleeveless/sleeveless2/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/dreadlocks_long/adult",
+          "z": 120
+        }
+      ]
+    },
+    "marketing": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/shoes/basic/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/shortsleeve/shortsleeves/male",
+          "z": 36
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/afro/adult",
+          "z": 120
+        }
+      ]
+    },
+    "qa": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "legs",
+          "path": "legs/pants/male",
+          "z": 20
+        },
+        {
+          "kind": "feet",
+          "path": "feet/boots/basic/male",
+          "z": 25
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/longsleeve/longsleeves/male",
+          "z": 35
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/buzzcut/adult",
+          "z": 120
+        }
+      ]
+    },
+    "studio": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "feet",
+          "path": "feet/sandals/male",
+          "z": 15
+        },
+        {
+          "kind": "legs",
+          "path": "legs/shorts/shorts/male",
+          "z": 20
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/shortsleeve/shortsleeves/male",
+          "z": 36
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/bob/adult",
+          "z": 120
+        }
+      ]
+    },
+    "voicescape-webseries": {
+      "layers": [
+        {
+          "kind": "body",
+          "path": "body/bodies/male",
+          "z": 10
+        },
+        {
+          "kind": "legs",
+          "path": "legs/formal_striped/male",
+          "z": 20
+        },
+        {
+          "kind": "feet",
+          "path": "feet/boots/fold/male",
+          "z": 25
+        },
+        {
+          "kind": "torso",
+          "path": "torso/clothes/shortsleeve/shortsleeves/male",
+          "z": 36
+        },
+        {
+          "kind": "head",
+          "path": "head/heads/human/male",
+          "z": 100
+        },
+        {
+          "kind": "hair",
+          "path": "hair/idol/adult",
+          "z": 120
+        }
+      ]
+    }
+  },
+  "notes": "Layer paths are relative to spritesheets/ in the upstream repo. z is the MEASURED zPos from that layer's sheet_definitions JSON (see LPC-NOTES.md section 4). walk/idle strips are 576x256 (9 frames x 4 dirs) and 128x256 (2 frames x 4 dirs); strip row order is Up, Left, Down, Right. Every human figure MUST include the head/heads/human/male layer (the male body base is headless). No color tint is baked into any sheet; runtime tints/plates carry color.",
+  "sheet": {
+    "frame": 64,
+    "h": 512,
+    "w": 576
+  },
+  "upstream": "https://github.com/LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator"
+}

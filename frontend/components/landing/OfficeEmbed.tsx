@@ -11,8 +11,9 @@
  * stand-up on a timer) while the live Hedera feed ticks underneath.
  *
  * The same Phaser 3.90 (Canvas only, NO WebGL) pixel office as the Office
- * Space: 8 rooms, 7 agents, wall board, 28-book shelf. Phones open close-up
- * on the CEO Cabin; desktop opens the whole floor.
+ * Space: 8 rooms + the Members' Floor, 14 figures, wall board, 38-book
+ * shelf, roster wall. Phones open close-up on the CEO Cabin; desktop
+ * opens the whole building.
  *
  * Live, not a simulation: the section polls /api/office/live every 60s
  * (official Hedera mirror node via the server route) and stamps
@@ -230,6 +231,45 @@ export default function OfficeEmbed() {
     };
   }, [scene]);
 
+  // Roster feed — mini-block trust marks for the joiner desks + the
+  // roster wall in the Lounge. Fetched once; the static Dec 7 record
+  // in the scene stands until it lands (and if it fails). Trust is
+  // read defensively: a number, or an object with a score, or null —
+  // never an invented number.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/office/roster", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          joiners?: { username?: string; trust?: number | { score?: number | null } | null }[];
+          intros?: { handle?: string; blockpage?: string | null }[];
+        };
+        if (!alive) return;
+        const sc = scene();
+        if (!sc) return;
+        const byUsername = new Map((json.joiners ?? []).map((j) => [j.username, j]));
+        for (const agent of OFFICE_AGENTS) {
+          if (!agent.blockpage) continue;
+          const j = byUsername.get(agent.id);
+          if (!j) continue;
+          const trust = typeof j.trust === "number" ? j.trust : (j.trust?.score ?? null);
+          sc.setMiniBlockTrust(agent.id, typeof trust === "number" ? String(trust) : null);
+        }
+        const intros = (json.intros ?? [])
+          .filter((i) => i.handle)
+          .map((i) => ({ handle: i.handle as string, blockpage: i.blockpage ?? null }));
+        if (intros.length > 0) sc.setRoster(intros);
+      } catch {
+        /* static record + "—" marks stand */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [scene]);
+
   const liveOk = live?.live === true;
   const liveLabel = live
     ? liveOk
@@ -259,7 +299,7 @@ export default function OfficeEmbed() {
         A live look at the office engine, built on Hedera
       </h2>
       <p style={{ textAlign: "center", color: "var(--vs-muted)", fontSize: 15, maxWidth: "34em", margin: "0 auto 16px", lineHeight: 1.55 }}>
-        Seven agents, one office, real work — sit back and watch the office engine run. The numbers below are
+        Thirteen of us work here now — the team, and everyone who has joined. Sit back and watch the office engine run. The numbers below are
         read live from Hedera mainnet, not a demo.
       </p>
 

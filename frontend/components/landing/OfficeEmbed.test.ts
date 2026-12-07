@@ -10,18 +10,18 @@ import {
 } from "./office/office-data";
 import { normalizeTxId, parseAccount, parseLatestTip, parseTopicMessages, tinybarToHbar } from "@/lib/server/office-live";
 
-describe("homepage office embed — Dec 5 record", () => {
-  it("has 7 agents, 7 departments, 28 books — not 28 agents", () => {
-    expect(OFFICE_AGENTS).toHaveLength(7);
-    expect(new Set(OFFICE_AGENTS.map((a) => a.department)).size).toBe(7);
-    expect(OFFICE_BOOKS_TOTAL).toBe(28);
-    expect(OFFICE_BOOKS).toHaveLength(28);
-    expect(OFFICE_WORKING_COUNT).toBe(5);
+describe("homepage office embed — Dec 7 record", () => {
+  it("has 13 figures, 9 departments, 38 books — not 38 agents", () => {
+    expect(OFFICE_AGENTS).toHaveLength(13);
+    expect(new Set(OFFICE_AGENTS.map((a) => a.department)).size).toBe(9);
+    expect(OFFICE_BOOKS_TOTAL).toBe(38);
+    expect(OFFICE_BOOKS).toHaveLength(38);
+    expect(OFFICE_WORKING_COUNT).toBe(11);
     expect(OFFICE_WAITING_COUNT).toBe(2);
   });
 
-  it("has 8 rooms, one desk per agent, no duplicate agent ids", () => {
-    expect(OFFICE_ROOMS).toHaveLength(8);
+  it("has 9 rooms, one desk per agent, no duplicate agent ids", () => {
+    expect(OFFICE_ROOMS).toHaveLength(9);
     expect(new Set(OFFICE_AGENTS.map((a) => a.id)).size).toBe(OFFICE_AGENTS.length);
     for (const a of OFFICE_AGENTS) {
       expect(OFFICE_ROOMS.some((r) => r.id === a.roomId)).toBe(true);
