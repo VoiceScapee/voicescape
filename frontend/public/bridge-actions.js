@@ -5,9 +5,10 @@
 // website_* tool and a bridge action (actions.js register() throws
 // "Duplicate action"), so the bridge reads use distinct peer_* names and the
 // same public endpoints as the local reads in site-actions.js. Availability is
-// "bridge" with callerOrigins [] — no peer origin is authorized yet (week-3 peer
-// choice is still open), so the bridge serves an empty catalog until the
-// manifest's actions.callerOrigins names a peer. Only reads are shared here:
+// "bridge" with callerOrigins ["https://agent-atlas-phi.vercel.app"] — Agent
+// Atlas is the one authorized peer origin (help-desk plan P4, Dec 2026), so
+// the bridge serves the 8 reads below to Atlas's origin only, matching the
+// manifest's actions.callerOrigins. Only reads are shared here:
 // no write, no claim, no tip, and no key or session material ever crosses.
 //
 // The manifest lists this module in actions.modules, so loadActionModule loads
@@ -23,7 +24,7 @@ function bridgeRead(name, description, properties, required, execute) {
     description,
     effect: "read",
     availability: "bridge",
-    callerOrigins: [],
+    callerOrigins: ["https://agent-atlas-phi.vercel.app"],
     inputSchema: { type: "object", properties, required: required || [], additionalProperties: false },
     execute,
   };

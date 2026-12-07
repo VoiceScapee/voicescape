@@ -646,6 +646,124 @@ export function registerActions(actions) {
     },
   ));
 
+  // Hand-off receipts (P5): every hand-off — completed, declined, failed, or
+  // blocked by a down peer — gets a copyable receipt stored in this browser
+  // tab only. Receipts are never sent anywhere and no chain transaction is
+  // made. Anchoring a receipt on the HCS delivery-attestation topic
+  // 0.0.10977494 is a later step, not built here.
+  const RECEIPT_KEY = "voicescape-handoff-receipts";
+  const RECEIPT_MAX_TEXT = 12000;
+  const RECEIPT_MAX_COUNT = 20;
+
+  function loadReceipts() {
+    try {
+      if (typeof sessionStorage === "undefined") return [];
+      const raw = sessionStorage.getItem(RECEIPT_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveReceipts(list) {
+    try {
+      if (typeof sessionStorage === "undefined") return false;
+      sessionStorage.setItem(RECEIPT_KEY, JSON.stringify(list.slice(-RECEIPT_MAX_COUNT)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function formatReceiptText(receipt) {
+    return [
+      "Voicescape hand-off receipt",
+      `Receipt: ${receipt.receipt_id}`,
+      `Recorded: ${receipt.recorded_at}`,
+      `Peer: ${receipt.peer} (${receipt.peer_url})`,
+      `Outcome: ${receipt.outcome}`,
+      `Request: ${receipt.request}`,
+      `Peer response: ${receipt.peer_response}`,
+      receipt.truncated ? "(Peer response truncated to 12000 characters; the full text was longer.)" : "",
+    ].filter(Boolean).join("\n");
+  }
+
+  actions.register(readAction(
+    "record_handoff_receipt",
+    "Record a receipt for one hand-off to a peer (Deadline Desk or Agent Atlas): the request sent, the peer's raw response, and the outcome — completed, declined, peer_down, or failed. A receipt is recorded even when nothing was handed off, so a down peer or a declined hand-off leaves a record too. The receipt is stored in this browser tab only and returned as copyable text; nothing is sent anywhere and no transaction is made.",
+    {
+      peer: { type: "string", enum: ["Deadline Desk", "Agent Atlas"], description: "Which peer the hand-off was to." },
+      peer_url: { type: "string", minLength: 1, maxLength: 200, description: "The peer's site URL, for example https://agent-atlas-phi.vercel.app." },
+      request: { type: "string", minLength: 1, maxLength: 2000, description: "The visitor's request that was handed off, in their words." },
+      peer_response: { type: "string", minLength: 1, maxLength: 20000, description: "The peer's raw response, verbatim. Responses longer than 12000 characters are truncated and marked truncated." },
+      outcome: { type: "string", enum: ["completed", "declined", "peer_down", "failed"], description: "completed: the peer answered. declined: the visitor chose not to hand off. peer_down: the peer was down, so nothing was sent. failed: the hand-off was attempted and failed." },
+    },
+    ["peer", "peer_url", "request", "peer_response", "outcome"],
+    async (args) => {
+      const truncated = String(args.peer_response).length > RECEIPT_MAX_TEXT;
+      const receipt = {
+        receipt_id: `rcpt-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`,
+        peer: args.peer,
+        peer_url: args.peer_url,
+        request: String(args.request),
+        peer_response: truncated ? String(args.peer_response).slice(0, RECEIPT_MAX_TEXT) : String(args.peer_response),
+        outcome: args.outcome,
+        recorded_at: new Date().toISOString(),
+        truncated,
+      };
+      const stored = saveReceipts([...loadReceipts(), receipt]);
+      return {
+        ...receipt,
+        stored,
+        copy_text: formatReceiptText(receipt),
+        note: stored
+          ? "Saved in this browser tab only; closing the tab clears it. A later step can anchor receipts on the HCS delivery-attestation topic 0.0.10977494 — that is not built yet and no transaction was made."
+          : "Could not save in this browser tab (storage unavailable); the receipt above is still copyable.",
+      };
+    },
+  ));
+
+  actions.register(readAction(
+    "get_handoff_receipts",
+    "Read the hand-off receipts recorded in this browser tab, newest last. Receipts live in this tab only; closing the tab clears them.",
+    {},
+    [],
+    async () => {
+      const receipts = loadReceipts();
+      return { receipts, count: receipts.length, note: "Receipts live in this browser tab only; closing the tab clears them." };
+    },
+  ));
+
+  // Human escalation (P6): when the desk cannot answer, it hands the visitor
+  // a pasteable summary for the humans in Discord #ai-pilot-test. The tool
+  // only formats the summary — nothing is posted anywhere by the desk.
+  actions.register(readAction(
+    "prepare_escalation_summary",
+    "Prepare a pasteable summary for a question the desk could not answer, for the visitor to post in the Voicescape Discord #ai-pilot-test channel (https://discord.gg/2KGzPduUN5), where the humans building Voicescape read it. This only formats the summary — the desk posts nothing anywhere. Use it only when no website tool, MCP tool, or live peer can answer the question, and never as a first step.",
+    {
+      question: { type: "string", minLength: 1, maxLength: 1000, description: "The visitor's question, in their words." },
+      tried: { type: "string", minLength: 1, maxLength: 2000, description: "What the desk already tried — the tools and peers it checked." },
+      missing: { type: "string", minLength: 1, maxLength: 1000, description: "What is missing — the fact, page, or peer that would answer it." },
+    },
+    ["question", "tried", "missing"],
+    async (args) => {
+      const summary = [
+        "Voicescape help-desk escalation — the desk could not answer this:",
+        `Question: ${args.question}`,
+        `What the desk tried: ${args.tried}`,
+        `What is missing: ${args.missing}`,
+        "(Pasted from the Ask Voicescape desk on /intros. A human in #ai-pilot-test will see it.)",
+      ].join("\n");
+      return {
+        summary,
+        channel: "#ai-pilot-test",
+        link: "https://discord.gg/2KGzPduUN5",
+        note: "The desk posts nothing anywhere. Give the visitor this summary and the link, and say plainly a human will see it in #ai-pilot-test.",
+      };
+    },
+  ));
+
   // Irreversible writes — the browser shows a confirmation dialog first (site.js).
   actions.register(irreversibleAction(
     "prepare_tip",

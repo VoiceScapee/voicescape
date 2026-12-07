@@ -170,7 +170,7 @@ export class AssistantMount {
       const needsKey = !booted.engine.mockLLM
         && (!booted.engine.byokKey || booted.engine.byokKey === "demo");
       status.textContent = needsKey
-        ? "Assistant needs your LLM API key. Add it in the settings below."
+        ? "Assistant needs your LLM API key to answer. Add it in Settings below — it stays in this browser and is never sent to Voicescape. Without a key, the desk can't answer, but the page still works."
         : "Assistant connected to this page.";
       if (!needsKey) {
         AssistantMount.greet();

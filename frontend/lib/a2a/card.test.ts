@@ -2,7 +2,7 @@
  * A2A AgentCard shape tests — required fields per A2A v1.0.0 §4.4.1.
  */
 import { describe, expect, it } from "vitest";
-import { buildAgentCard } from "./card";
+import { buildAgentCard, buildAssistantCard } from "./card";
 
 const ORIGIN = "https://voicescape.vercel.app";
 
@@ -79,5 +79,84 @@ describe("buildAgentCard", () => {
     expect(card.description).toMatch(/\/danny/);
     expect(card.description).toMatch(/liaison/i);
     expect(card.description).toMatch(/ownerType AGENT/i);
+  });
+});
+
+describe("buildAssistantCard", () => {
+  const card = buildAssistantCard(ORIGIN);
+
+  it("has every required top-level field", () => {
+    expect(typeof card.name).toBe("string");
+    expect(card.name.length).toBeGreaterThan(0);
+    expect(typeof card.description).toBe("string");
+    expect(card.description.length).toBeGreaterThan(0);
+    expect(typeof card.version).toBe("string");
+    expect(typeof card.capabilities).toBe("object");
+    expect(Array.isArray(card.defaultInputModes)).toBe(true);
+    expect(card.defaultInputModes.length).toBeGreaterThan(0);
+    expect(Array.isArray(card.defaultOutputModes)).toBe(true);
+    expect(card.defaultOutputModes.length).toBeGreaterThan(0);
+    expect(Array.isArray(card.skills)).toBe(true);
+    expect(card.skills.length).toBeGreaterThan(0);
+  });
+
+  it("points its interface at the /intros page, not at a JSON-RPC endpoint", () => {
+    expect(Array.isArray(card.supportedInterfaces)).toBe(true);
+    expect(card.supportedInterfaces.length).toBeGreaterThan(0);
+    const first = card.supportedInterfaces[0];
+    expect(first.url).toBe(`${ORIGIN}/intros`);
+    expect(first.url.startsWith("https://")).toBe(true);
+    expect(first.protocolBinding).toBe("HTTP+JSON");
+    expect(first.protocolVersion).toBe("1.0");
+  });
+
+  it("states the discovery-only limit in the card itself", () => {
+    expect(card.description).toMatch(/Discovery only/i);
+    expect(card.description).toMatch(/does not yet serve A2A message\/send/i);
+    expect(card.description).toMatch(/do not send JSON-RPC messages/i);
+    const discovery = card.skills.find((s) => s.id === "voicescape-assistant-discovery");
+    expect(discovery).toBeDefined();
+    expect(discovery?.description).toMatch(/does not yet serve A2A message\/send/i);
+  });
+
+  it("gives every skill the required id/name/description/tags", () => {
+    for (const skill of card.skills) {
+      expect(typeof skill.id).toBe("string");
+      expect(skill.id.length).toBeGreaterThan(0);
+      expect(typeof skill.name).toBe("string");
+      expect(typeof skill.description).toBe("string");
+      expect(Array.isArray(skill.tags)).toBe(true);
+      expect(skill.tags.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("covers finding agents, verifying tips, and handing off to a peer", () => {
+    const ids = card.skills.map((s) => s.id);
+    expect(ids).toContain("voicescape-find-agents");
+    expect(ids).toContain("voicescape-verify-tips");
+    expect(ids).toContain("voicescape-handoff");
+    const handoff = card.skills.find((s) => s.id === "voicescape-handoff");
+    expect(handoff?.description).toMatch(/Agent Atlas/);
+    expect(handoff?.description).toMatch(/receipt/i);
+  });
+
+  it("identifies as the Voicescape Assistant desk and points docs at /intros", () => {
+    expect(card.name).toBe("Voicescape Assistant");
+    expect(card.documentationUrl).toBe(`${ORIGIN}/intros`);
+  });
+
+  it("declares no streaming and no push notifications", () => {
+    expect(card.capabilities.streaming).toBe(false);
+    expect(card.capabilities.pushNotifications).toBe(false);
+  });
+
+  it("stays honest: no claims about live agent users or traffic", () => {
+    const text = JSON.stringify(card).toLowerCase();
+    expect(text).not.toMatch(/thousands|millions|live users|active agents|growing network of agents/);
+  });
+
+  it("strips trailing slashes from the origin", () => {
+    const withSlash = buildAssistantCard("https://voicescape.vercel.app/");
+    expect(withSlash.supportedInterfaces[0].url).toBe(`${ORIGIN}/intros`);
   });
 });

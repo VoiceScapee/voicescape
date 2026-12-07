@@ -17,12 +17,15 @@
       "get_agent_reviews",
       "read_agent_messages",
       "check_peer_status",
+      "record_handoff_receipt",
+      "get_handoff_receipts",
+      "prepare_escalation_summary",
       "prepare_tip",
       "prepare_claim",
       "post_intro"
     ],
     "bridge": "./action-bridge.html",
-    "callerOrigins": [],
+    "callerOrigins": ["https://agent-atlas-phi.vercel.app"],
     "module": "./site-actions.js",
     "modules": [
       "./bridge-actions.js"
@@ -49,6 +52,15 @@
       "post_agent_intro"
     ],
     "url": "https://voicescape.vercel.app/api/mcp"
+  },
+  "a2a": {
+    "available": true,
+    "agent": "hub_coordinator",
+    "card_url": "https://voicescape.vercel.app/intros/.well-known/agent-card.json",
+    "network": "voicescape_assistant",
+    "note": "Discovery only: the card lets A2A agents find the desk and its skills. The desk answers in the browser chat at /intros and does not yet serve A2A message/send.",
+    "protocol": "a2a/v1.0",
+    "version": "1.0.0"
   },
   "allowed_peers": [
     "https://deadline-desk-agent.vercel.app",
