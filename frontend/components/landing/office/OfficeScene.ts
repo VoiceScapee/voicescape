@@ -27,7 +27,9 @@ import { isSeasonActive } from "@/lib/season";
 interface AgentSprite {
   agent: OfficeAgent;
   container: Phaser.GameObjects.Container;
-  body: Phaser.GameObjects.Rectangle;
+  /** The character figure (LPC sprite, or code-drawn parts) — scaled
+   * by agent.spriteScale, never the plate or bubble. */
+  figure: Phaser.GameObjects.Container;
   bubble: Phaser.GameObjects.Text;
   home: { x: number; y: number };
   walking: boolean;
@@ -86,6 +88,10 @@ export class OfficeScene extends Phaser.Scene {
   private wanderTimer: Phaser.Time.TimerEvent | null = null;
   /** Warm string-light dots, for the seasonal twinkle (create()). */
   private xmasLights: Phaser.GameObjects.Arc[] = [];
+  /** Danny's mini-block trust text (set by the React host via
+   * setDannyTrust once /api/pages/danny/trust answers). */
+  private dannyBlockTrust: Phaser.GameObjects.Text | null = null;
+  private dannyTrustScore: string | null = null;
 
   constructor() {
     super({ key: "OfficeScene" });
@@ -297,15 +303,26 @@ export class OfficeScene extends Phaser.Scene {
       // Desk + laptop.
       c.add(this.add.rectangle(0, 52, 120, 14, 0x8d6e63));
       c.add(this.add.rectangle(0, 38, 46, 26, 0x263238));
-      // Body + head + hair.
+      // Figure — grouped in a sub-container so the Founder's 1.1×
+      // scale touches only the figure, never the plate or bubble.
+      // LPC atlas sprites land here once the sheets are in (atlasKey);
+      // until then the existing code-drawn rectangles.
+      const fig = this.add.container(0, 0);
+      fig.setScale(agent.spriteScale);
       const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
       const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
       const hair = this.add.rectangle(0, -48, 34, 10, agent.id === "danny" ? 0x111111 : 0x4e342e);
-      c.add([body, head, hair]);
+      fig.add([body, head, hair]);
       if (agent.id === "bacon") {
         // Dino spikes.
-        c.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
+        fig.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
       }
+      c.add(fig);
+      // One role prop per agent, code-drawn, on the desk or in hand.
+      this.drawDeskProp(c, agent);
+      // Danny's mini-blockpage on his desk (live trust mark; the link
+      // lives in the React host — the embed is watch-only).
+      if (agent.blockpage) this.drawMiniBlock(c, agent);
       // Name plate below the desk. Text color is picked by luminance
       // (plateTextColorFor): white on the light agent colors is
       // 2.1–2.8:1 and unreadable; black is 6.7–8.8:1.
@@ -350,7 +367,115 @@ export class OfficeScene extends Phaser.Scene {
         );
       }
       c.setInteractive(new Phaser.Geom.Rectangle(-70, -120, 140, 220), Phaser.Geom.Rectangle.Contains);
-      this.sprites.push({ agent, container: c, body, bubble, home, walking: false });
+      this.sprites.push({ agent, container: c, figure: fig, bubble, home, walking: false });
+    }
+  }
+
+  /**
+   * One role prop per agent (Dec 6 2026 unique-looks pass): shape first,
+   * readable at 36×48 on a phone close-up. Desk props sit on the desk
+   * (y 38–52, clear of the laptop centre and the plate at y 74);
+   * in-hand props sit at the figure's side (x ±30, y −10…10, clear of
+   * the bubble at y −100). Nothing covers a plate, a bubble, or a
+   * room label.
+   */
+  private drawDeskProp(c: Phaser.GameObjects.Container, agent: OfficeAgent): void {
+    switch (agent.deskProp) {
+      case "stamp": {
+        // Founder — decision stamp / gavel on the desk, right side.
+        c.add(this.add.rectangle(44, 38, 18, 7, 0x3e2723));
+        c.add(this.add.rectangle(50, 47, 4, 12, 0x5d4037));
+        break;
+      }
+      case "console": {
+        // Buddy — support console with a shield-check, desk left.
+        c.add(this.add.rectangle(-42, 40, 28, 16, 0x1e3a5f));
+        c.add(this.add.text(-42, 40, "✓", { fontFamily: "monospace", fontSize: "12px", color: "#ffffff", fontStyle: "bold" }).setOrigin(0.5, 0.5));
+        break;
+      }
+      case "megaphone": {
+        // Marketing — megaphone in the right hand.
+        c.add(this.add.triangle(34, -2, -10, -9, -10, 9, 12, -1, 0xfbc02d));
+        c.add(this.add.rectangle(24, 6, 4, 9, 0x5d4037));
+        break;
+      }
+      case "magnifier": {
+        // QA — magnifier in hand, clipboard under the arm, green-check
+        // checklist on the desk.
+        const lens = this.add.circle(32, -8, 9, 0xe3f2fd);
+        lens.setStrokeStyle(3, 0x37474f);
+        c.add(lens);
+        c.add(this.add.rectangle(40, 4, 3, 12, 0x37474f).setRotation(0.6));
+        c.add(this.add.rectangle(-32, 8, 16, 20, 0xeceff1).setStrokeStyle(1, 0x37474f));
+        c.add(this.add.rectangle(-32, 2, 10, 2, 0x37474f));
+        c.add(this.add.rectangle(-32, 7, 10, 2, 0x37474f));
+        c.add(this.add.rectangle(-44, 42, 20, 12, 0xffffff).setStrokeStyle(1, 0x9e9e9e));
+        c.add(this.add.text(-44, 42, "✓✓", { fontFamily: "monospace", fontSize: "9px", color: "#2e7d32", fontStyle: "bold" }).setOrigin(0.5, 0.5));
+        break;
+      }
+      case "clapperboard": {
+        // Studio — clapperboard in hand.
+        c.add(this.add.rectangle(30, 2, 24, 14, 0x263238));
+        c.add(this.add.rectangle(30, -6, 24, 5, 0xffffff));
+        c.add(this.add.rectangle(24, -6, 3, 5, 0x111111).setRotation(0.5));
+        c.add(this.add.rectangle(32, -6, 3, 5, 0x111111).setRotation(0.5));
+        break;
+      }
+      case "mic": {
+        // Bacon — Town Hall mic on a stand, desk right.
+        c.add(this.add.rectangle(42, 26, 3, 28, 0x37474f));
+        c.add(this.add.circle(42, 8, 6, 0x455a64));
+        c.add(this.add.rectangle(42, 8, 8, 2, 0x90a4ae));
+        break;
+      }
+      case "mini-block":
+        // Danny's desk prop is the mini-blockpage (drawMiniBlock).
+        break;
+    }
+  }
+
+  /**
+   * Danny's mini-blockpage on his Dev Area desk (Dec 6 2026): a small
+   * teal page showing his name and a live trust mark, plus a terminal
+   * glyph on his laptop and a small book stack. The block is visual
+   * here — the embed is watch-only — and the React host links it to
+   * /danny; the Space's copy is tappable. The trust score arrives
+   * from /api/pages/danny/trust via setDannyTrust().
+   */
+  private drawMiniBlock(c: Phaser.GameObjects.Container, agent: OfficeAgent): void {
+    c.add(this.add.rectangle(-40, 42, 36, 26, 0x14b8a6).setStrokeStyle(2, 0x0f766e));
+    c.add(
+      this.add
+        .text(-40, 35, agent.name, { fontFamily: "monospace", fontSize: "10px", color: "#ffffff", fontStyle: "bold" })
+        .setOrigin(0.5, 0.5),
+    );
+    this.dannyBlockTrust = this.add
+      .text(-40, 48, this.dannyTrustScore ? `✓ ${this.dannyTrustScore}` : "—", {
+        fontFamily: "monospace",
+        fontSize: "10px",
+        color: "#ffffff",
+      })
+      .setOrigin(0.5, 0.5);
+    c.add(this.dannyBlockTrust);
+    // Terminal glyph on his laptop screen.
+    c.add(
+      this.add
+        .text(0, 38, ">_", { fontFamily: "monospace", fontSize: "11px", color: "#14b8a6", fontStyle: "bold" })
+        .setOrigin(0.5, 0.5),
+    );
+    // Small book stack, desk right (his 5 books, panel-only until now).
+    c.add(this.add.rectangle(46, 42, 18, 4, 0xef5350));
+    c.add(this.add.rectangle(46, 47, 18, 4, 0x42a5f5));
+    c.add(this.add.rectangle(46, 52, 18, 4, 0x66bb6a));
+  }
+
+  /** Live trust score for Danny's mini-block (React host, after the
+   * /api/pages/danny/trust fetch). Safe to call before create() — the
+   * text updates when the block is drawn. */
+  public setDannyTrust(score: string | null): void {
+    this.dannyTrustScore = score;
+    if (this.dannyBlockTrust) {
+      this.dannyBlockTrust.setText(score ? `✓ ${score}` : "—");
     }
   }
 

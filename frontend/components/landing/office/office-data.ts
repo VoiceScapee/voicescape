@@ -27,6 +27,28 @@ export function hashscanTopic(id: string): string {
   return `https://hashscan.io/mainnet/topic/${id}`;
 }
 
+/**
+ * How an agent reads at a glance (Dec 6 2026 unique-looks pass):
+ * shape first (readable at 36×48 on a phone close-up), color second
+ * (the canonical hex below — one per agent, shared by the Space and
+ * the embed so they stop drifting), one role prop third. `silhouette`
+ * is the body shape; `deskProp` is the role item on or beside the
+ * desk; `blockpage` is the agent's mini-blockpage path (Danny only in
+ * Phase 1 — the tappable mini-block on his desk, live data, not a
+ * picture); `atlasKey` is the LPC atlas in public/office/lpc/
+ * (null = code-drawn, Bacon's dino); `spriteScale` sizes the figure
+ * (Founder 1.1× — the only larger figure on the floor).
+ */
+export type OfficeSilhouette = "creature" | "human" | "dino";
+export type OfficeDeskProp =
+  | "mini-block"
+  | "stamp"
+  | "console"
+  | "megaphone"
+  | "magnifier"
+  | "clapperboard"
+  | "mic";
+
 export interface OfficeAgent {
   id: string;
   name: string;
@@ -43,6 +65,11 @@ export interface OfficeAgent {
   blockedNote: string | null;
   instructions: string;
   liveActivity: string;
+  silhouette: OfficeSilhouette;
+  deskProp: OfficeDeskProp;
+  blockpage: string | null;
+  atlasKey: string | null;
+  spriteScale: number;
 }
 
 export const OFFICE_AGENTS: OfficeAgent[] = [
@@ -62,6 +89,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: null,
     instructions: "Every outward step needs the Founder's go. Real work only — no vapor.",
     liveActivity: "Decisions queue is open — Dec 9 expiry watch, funnel growth, Dec 5 funding closed.",
+    silhouette: "human",
+    deskProp: "stamp",
+    blockpage: null,
+    atlasKey: "founder",
+    spriteScale: 1.1,
   },
   {
     id: "danny",
@@ -79,6 +111,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: null,
     instructions: "Build to the stopping point, then stop and report. Receipts for every claim.",
     liveActivity: "Contract expiry watch — Registry and Tips expire Dec 9, 2026 19:09 UTC.",
+    silhouette: "creature",
+    deskProp: "mini-block",
+    blockpage: "/danny",
+    atlasKey: "danny",
+    spriteScale: 1,
   },
   {
     id: "buddy",
@@ -96,6 +133,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: null,
     instructions: "Support first, security audit second. Custom builds are 1 HBAR flat, 98/2 split.",
     liveActivity: "Runs on Groq. Security audit partner for the Dec 3 audit.",
+    silhouette: "human",
+    deskProp: "console",
+    blockpage: null,
+    atlasKey: "buddy",
+    spriteScale: 1,
   },
   {
     id: "marketing",
@@ -113,6 +155,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: null,
     instructions: "Grow the funnel first. Every intro invite carries voicescape.vercel.app/intros.",
     liveActivity: "436 Colony invites sent — growing the funnel is the chosen revenue lane.",
+    silhouette: "human",
+    deskProp: "megaphone",
+    blockpage: null,
+    atlasKey: "marketing",
+    spriteScale: 1,
   },
   {
     id: "bacon",
@@ -130,6 +177,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
     instructions: "Co-host Town Hall with Danny. Community first, always.",
     liveActivity: "Waiting — Ep 2 publish is blocked on the series-wallet top-up.",
+    silhouette: "dino",
+    deskProp: "mic",
+    blockpage: null,
+    atlasKey: null,
+    spriteScale: 1,
   },
   {
     id: "qa",
@@ -147,6 +199,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: null,
     instructions: "Nothing ships without a gate. A flaky test is re-run in full before any push.",
     liveActivity: "Dec 3 audit gate 4,130/4,130 — Dec 5 gate 4,229/4,229.",
+    silhouette: "human",
+    deskProp: "magnifier",
+    blockpage: null,
+    atlasKey: "qa",
+    spriteScale: 1,
   },
   {
     id: "studio",
@@ -164,6 +221,11 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up (same blocker as Bacon).",
     instructions: "Lead with the human, never the tech. The blockpage must look like its preview.",
     liveActivity: "Town Hall Ep 2 around the Clearance segment, with Information in Motion — waiting on the top-up to publish.",
+    silhouette: "human",
+    deskProp: "clapperboard",
+    blockpage: null,
+    atlasKey: "studio",
+    spriteScale: 1,
   },
 ];
 
