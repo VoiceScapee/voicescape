@@ -532,9 +532,12 @@ export default function NavShell() {
               {/* Wallet (with its notification bell) lives in the top bar
                   on desktop; on phones it moves into the More sheet
                   (vs-topbar-wallet hides <768px) so the 375px row stays
-                  logo + pulse + avatar. */}
+                  logo + pulse + avatar. Popover: the header is sticky,
+                  so the connected-but-unsigned panel renders as a
+                  dropdown under the account pill instead of stretching
+                  the header over the hero (Dec 7 2026 phone test). */}
               <span className="vs-topbar-wallet">
-                <WalletConnect />
+                <WalletConnect popover />
               </span>
               <AvatarEntry account={account} compact />
             </span>

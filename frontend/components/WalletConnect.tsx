@@ -39,6 +39,13 @@ function shortAccount(account: string): string {
 }
 
 /**
+ * localStorage key for the connected-but-unsigned panel dismissal.
+ * The value is the account id the dismissal belongs to — a different
+ * wallet connecting shows the panel again for that account.
+ */
+const WALLET_PANEL_DISMISSED_KEY = "vs-wallet-panel-dismissed";
+
+/**
  * True when the browser has an injected EVM provider (MetaMask or another
  * Ethereum wallet). Those wallets can't sign Hedera-native transactions,
  * but the underlying key IS a valid Hedera key: importing it into HashPack
@@ -96,7 +103,7 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: numb
   );
 }
 
-export function WalletConnect() {
+export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
   const { account, isConnecting, error, bootSettled, userDisconnected, inAppBrowser, connect, disconnect } = useWallet();
   const { t } = useLanguage();
   const pathname = usePathname();
@@ -109,6 +116,41 @@ export function WalletConnect() {
     session = null;
   }
   const [showOptions, setShowOptions] = useState(false);
+  // Connected-but-unsigned panel dismissal (Dec 7 2026 phone test):
+  // the panel is big — status lines, My Blockpage, Sign in, explainer,
+  // Disconnect — and the header is sticky, so on phones it sat over
+  // every screen for the whole visit with no way to dismiss it. The
+  // dismissal is per account, persisted in localStorage: once dismissed
+  // the panel collapses to just the account pill (tapping the pill
+  // re-expands it), and a different wallet connecting shows the panel
+  // again for that account. UI only — no change to sign-in, session,
+  // or payout mechanics (wallet + payouts are frozen).
+  const [dismissedAccount, setDismissedAccount] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage.getItem(WALLET_PANEL_DISMISSED_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const panelDismissed = account !== null && dismissedAccount === account;
+  function dismissPanel() {
+    if (!account) return;
+    setDismissedAccount(account);
+    try {
+      window.localStorage.setItem(WALLET_PANEL_DISMISSED_KEY, account);
+    } catch {
+      /* storage unavailable — dismissal still holds for this visit */
+    }
+  }
+  function expandPanel() {
+    setDismissedAccount(null);
+    try {
+      window.localStorage.removeItem(WALLET_PANEL_DISMISSED_KEY);
+    } catch {
+      /* storage unavailable — nothing persisted to clear */
+    }
+  }
   // No-wallet pre-flight (desktop): when no wallet extension is installed,
   // opening the QR pairing modal is a dead end — every option funnels into
   // the same modal and it waits forever. Show install guidance instead,
@@ -304,6 +346,19 @@ export function WalletConnect() {
     };
   }, [showOptions]);
 
+  // Popover (top bar) only: Escape dismisses the expanded panel to the
+  // account pill, same as the ×. No-op while signing (see canDismiss).
+  useEffect(() => {
+    if (!popover || panelDismissed || !account) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dismissPanel();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+    // dismissPanel closes over `account`, which is a dep here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [popover, panelDismissed, account]);
+
   // Authenticated: address chip + sign out.
   if (isAuthenticated && account) {
     // Prefer the wallet's claimed custom name (remembered at publish);
@@ -418,12 +473,73 @@ export function WalletConnect() {
     const myUsername = getVanityName(account) ?? deriveUsername(account);
     const signInStartedAt = session?.signInStartedAt ?? null;
     const showProgress = signing && signInStartedAt !== null;
-    return (
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+    // Never dismiss mid-sign: the progress + Cancel live in the panel,
+    // and collapsing would strand the user with no way to cancel the
+    // pending wallet approval.
+    const canDismiss = !signing;
+    // Dismissed: just the account pill. Tapping it re-expands the panel.
+    // The pill is the only thing rendered, so it can never cover content.
+    if (panelDismissed) {
+      return (
+        <button
+          type="button"
+          onClick={expandPanel}
+          disabled={!canDismiss}
+          aria-expanded={false}
+          aria-label={`Wallet connected as ${shortAccount(account)} — show sign-in options`}
+          title="Wallet connected — tap to show sign-in"
+          className="vs-mono"
+          style={{
+            padding: "6px 12px",
+            borderRadius: 999,
+            border: "1px dashed var(--vs-border)",
+            background: "var(--vs-glass)",
+            fontSize: 13,
+            color: "var(--vs-muted)",
+            fontFamily: "var(--vs-mono)",
+            cursor: "pointer",
+          }}
+        >
+          {shortAccount(account)}
+        </button>
+      );
+    }
+    // The full panel body, shared by the in-flow render (More sheet and
+    // every other page) and the top-bar popover render below. The ×
+    // dismisses to the pill; the pill inside the panel is the same
+    // account chip the collapsed state shows.
+    const panelBody = (
+      <>
         {/* Two-step sequence, always visible: step 1 done, step 2 pending.
             The wallet's signature prompt never arrives as a surprise. */}
-        <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
-          <div>✓ Wallet connected ({shortAccount(account)})</div>
+        <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%", paddingRight: canDismiss ? 28 : 0 }}>
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+            <span>✓ Wallet connected ({shortAccount(account)})</span>
+            {canDismiss && (
+              <button
+                type="button"
+                onClick={dismissPanel}
+                aria-label="Dismiss wallet panel"
+                title="Hide this panel — tap your account to show sign-in again"
+                style={{
+                  flex: "none",
+                  width: 24,
+                  height: 24,
+                  minWidth: 24,
+                  padding: 0,
+                  border: "none",
+                  borderRadius: "50%",
+                  background: "transparent",
+                  color: "var(--vs-muted)",
+                  fontSize: 14,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
           <div>
             {showProgress
               ? "Waiting for your approval in your wallet app…"
@@ -439,20 +555,22 @@ export function WalletConnect() {
             {t("wallet.myPage")}
           </Link>
         )}
-        <span
-          className="vs-mono"
-          title={account}
-          style={{
-            padding: "6px 12px",
-            borderRadius: 999,
-            border: "1px dashed var(--vs-border)",
-            background: "var(--vs-glass)",
-            fontSize: 13,
-            color: "var(--vs-muted)",
-          }}
-        >
-          {shortAccount(account)}
-        </span>
+        {!popover && (
+          <span
+            className="vs-mono"
+            title={account}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 999,
+              border: "1px dashed var(--vs-border)",
+              background: "var(--vs-glass)",
+              fontSize: 13,
+              color: "var(--vs-muted)",
+            }}
+          >
+            {shortAccount(account)}
+          </span>
+        )}
         {session ? (
           <>
             <button
@@ -493,6 +611,63 @@ export function WalletConnect() {
         {signInError && (
           <div style={{ color: "#f87171", fontSize: 12, width: "100%" }}>{signInError}</div>
         )}
+      </>
+    );
+    // Top bar (desktop + desktop-site phones): the header is sticky, so
+    // an in-flow panel would stretch the header over the hero on every
+    // screen. Render the expanded panel as a dropdown anchored under
+    // the account pill instead — the pill is the toggle, the panel
+    // overlays nothing until opened and dismisses back to the pill.
+    if (popover) {
+      return (
+        <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={dismissPanel}
+            disabled={!canDismiss}
+            aria-expanded={true}
+            aria-label={`Wallet connected as ${shortAccount(account)} — hide sign-in options`}
+            title="Wallet connected — tap to hide sign-in"
+            className="vs-mono"
+            style={{
+              padding: "6px 12px",
+              borderRadius: 999,
+              border: "1px dashed var(--vs-border)",
+              background: "var(--vs-glass)",
+              fontSize: 13,
+              color: "var(--vs-muted)",
+              fontFamily: "var(--vs-mono)",
+              cursor: "pointer",
+            }}
+          >
+            {shortAccount(account)}
+          </button>
+          <div
+            style={{
+              position: "absolute",
+              right: 0,
+              top: "calc(100% + 8px)",
+              zIndex: 60,
+              width: "min(320px, calc(100vw - 32px))",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              flexWrap: "wrap",
+              padding: 12,
+              background: "var(--vs-panel)",
+              border: "1px solid var(--vs-border)",
+              borderRadius: "var(--vs-radius)",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+            }}
+          >
+            {panelBody}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        {panelBody}
       </div>
     );
   }
