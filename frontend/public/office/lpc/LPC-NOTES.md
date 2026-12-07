@@ -314,3 +314,116 @@ carry identical authors / licenses / URLs in every case checked:
 - shoes basic male walk L39717 / idle L39757; boots basic male walk L40268 /
   idle L40300; sandals male walk L39443 / idle L39475
 - tabard male walk L35397 — **no idle row exists** (reason for exclusion, §3)
+
+## 11. Roster expansion — 6 new figures (Dec 7 2026, build IN PROGRESS)
+
+Worktree `~/workspace/tmp/gates/roster-expansion-dec07`, branch
+`danny/office-roster-expansion-dec06` (base `origin/master a1c9927`).
+Plan: `agents-office-roster-expansion-plan-2026-12-06.md` §5–§6.
+Information in Motion KEEPS the existing `studio` atlas — no new sheet
+for him. The 6 new atlases: echo, ash-rook, flaukowski, kannaka,
+voicescape-webseries, clearance-run-agent.
+
+### 11.1 Status
+
+- **DONE:** pipeline recovered as repo tools (`tools/download.py`,
+  `tools/build_atlas.py`, `tools/validate.py`, `tools/manifest.json`,
+  `tools/README.md`) — the old `/tmp/lpc-build/` scripts are gone for
+  good; these live in the repo now. `validate.py` passes 6/6 existing
+  atlases, and `build_atlas.py`'s generated JSON is byte-identical
+  (parsed) to all 6 existing JSONs — the procedure reproduces exactly.
+- **DONE:** all 6 existing JSONs minified (128,714 → 53,876 B, saved
+  74,838 B; content verified identical by round-trip parse; all 6 still
+  validate). lpc/ dir now 350,516 B total (was 373,326 B).
+- **DONE:** pool audit (below) + 6 looks decided + 62 CREDITS.csv rows
+  staged at `tools/credits-new-rows.csv` (append to `CREDITS.csv` when
+  the atlases land: 64 → 126 rows).
+- **BLOCKED — download/build not run:** the step-1 clone of the upstream
+  repo (`~/workspace/tmp/lpc-src`, HEAD verified `86a3719`) tripped a
+  system execution-risk check on the cloned content. No layer PNG has
+  been downloaded and no new atlas has been built in this run. Resume
+  is `tools/README.md` (download → build → validate → append credits
+  → size check). Brandon's Dec 6 21:51 EST confirmation ("Yes, download
+  the LPC sprite sheets") covered this exact repo/commit/procedure for
+  the first build; the coordinator confirms whether it covers this
+  expansion run or a fresh tap is needed before the download proceeds.
+  Nothing was committed; the worktree holds only the tools, the
+  minified JSONs, this note, and the staged credits rows.
+
+### 11.2 Pool audit (pinned commit 86a3719, CREDITS.csv read as plain text)
+
+- **Male pool is NOT dry — female base NOT needed.** 20+ OGA-BY/CC0
+  single-layer hairs with walk+idle files remain after the 5 used ones
+  (plain, page, afro, buzzcut, bob). Full audit:
+  `~/workspace/tmp/lpc-pool-audit-2026-12-07.txt`.
+- **Hair, CC0:** cornrows, dreadlocks_long/short, flat_top_fade,
+  flat_top_straight, natural, twists_fade/straight, cowlick, idol,
+  bob_side_part, lob, bangs_bun, long_straight.
+- **Hair, OGA-BY 3.0 only:** balding, curly_long, curly_short,
+  curly_short2, parted3, half_up.
+- **Hair, OGA-BY 3.0 elected:** page2, halfmessy, relm_short,
+  parted_side_bangs(2), swoop_side, jewfro.
+- **Hair excluded (license):** parted, parted2, messy1/2/3, bedhead,
+  pixie, swoop, spiked (+ spiked2/beehive/liberty/porcupine),
+  long_messy(+2), long, loose, bangslong(+2), bangs, bangsshort,
+  high_and_tight, longhawk, shorthawk, curtains(+_long), mop,
+  pigtails(+_bangs), cowlick_tall. Long bg/fg-split styles (ponytail,
+  braid, shoulderl/r, bangslong2, relm_ponytail, xlong…) need two
+  layers — not used; single-layer styles only.
+- **Torsos with idle files are wider than §3 claimed:** beyond
+  longsleeves/shortsleeves/sleeveless1, the OGA-BY 3.0 longsleeve2
+  family (polo, cardigan, scoop, vneck, buttoned), tshirt family
+  (polo, cardigan, scoop, vneck, buttoned), and sleeveless2 family
+  all have idle files. zPos measured from their `sheet_definitions`
+  JSONs (plain-text read): longsleeve2_polo/cardigan 35, tshirt 35
+  (note: 35, not the shortsleeves 36), sleeveless2 35.
+- **Legs (male, walk+idle, OGA-BY-inclusive):** pants, pants2, formal,
+  formal_striped, cuffed, hose, leggings, leggings2, pantaloons,
+  shorts. zPos measured: cuffed/formal_striped/pantaloons 20 (same
+  as the measured legs).
+- **Feet (male, walk+idle, OGA-BY-inclusive):** shoes basic/revised/
+  sara, boots basic/fold/revised/rimmed, sandals, socks, plate_toe.
+  Excluded: slippers, ghillies, hoofs (CC-BY-SA/GPL only). zPos
+  measured: boots_fold/revised/rim 25, shoes_revised/sara 15 (same
+  per-category values as the measured feet).
+
+### 11.3 Decided looks (male body + human head, hair first)
+
+| Figure | Hair | Torso (z) | Legs (z) | Feet (z) |
+|---|---|---|---|---|
+| echo | flat_top_fade (CC0) | tshirt 35 | pants 20 | shoes basic 15 |
+| ash-rook | curly_short (OGA-BY 3.0) | longsleeve2_cardigan 35 | pants2 20 | boots basic 25 |
+| flaukowski | cowlick (CC0) | longsleeve2_polo 35 | cuffed 20 | shoes revised 15 |
+| kannaka | dreadlocks_long (CC0) | sleeveless2 35 | shorts 20 | sandals 15 |
+| voicescape-webseries | idol (CC0) | shortsleeves 36 | formal_striped 20 | boots fold 25 |
+| clearance-run-agent | parted3 (OGA-BY 3.0) | longsleeves 35 | formal 20 | shoes basic 15 |
+
+All six also use body male (z 10) + head human male (z 100). Hair does
+not repeat across any of the 12 figures. Distinct files to download:
+52 (4 shared body/head + 48 new). Expected new PNGs ≈ 28–34 KB each
+(measured rates); new JSONs ≈ 9 KB each minified. Projected lpc/ total
+≈ 350 KB + ~6×40 KB ≈ 590 KB — under the ~1 MB ceiling with one
+expansion left in it, not five.
+
+**Judgment calls:** (1) `parted3` is a different file from excluded
+`parted` (ElizaWy, OGA-BY 3.0 only) — the shared name is a confusion
+risk, recorded here deliberately. (2) New torso/leg/feet variants were
+used only where their zPos was measured from `sheet_definitions` this
+run; anything unmeasured stays out. (3) Torso/legs/feet repeats across
+figures are accepted (the existing build already shares longsleeves
+across three figures); hair is the no-repeat lever.
+
+### 11.4 Audit-trail discrepancy (flagged, not resolved)
+
+The §10 line numbers (e.g. body male walk L70, hair plain walk L13175)
+could NOT be reproduced from the pinned-commit CREDITS.csv
+(13,915 rows; body male walk is L14, hair plain walk L4065 there).
+Authors/licenses in the local CREDITS.csv agree with the pinned file
+(the cross-check diffs are trailing-whitespace artifacts only), but the
+line numbers refer to a different (larger, 47,748-line) CREDITS.csv
+version than the pinned commit's. New rows in
+`tools/credits-new-rows.csv` cite **pinned-file line numbers**
+(verifiable against commit `86a3719`); §10's numbers are left as-is
+for the first build's audit trail. If the project wants one consistent
+citation base, re-derive §10 from the pinned file — not done here.
+

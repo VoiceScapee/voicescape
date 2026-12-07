@@ -2,11 +2,13 @@
  * Voicescape Office — Phaser 3.90 scene (Canvas only, NO WebGL).
  *
  * A smooth office floor (round 2, Dec 6 2026: pixelArt off — the
- * pixel-like look is gone), 1280x1080 world: 8 rooms, 7 agents at their
- * desks, a wall board, a 28-book shelf, a December tree and a screening
- * screen. In season the floor wears Christmas dressing (garlands, wreaths,
- * lush trees, warm string lights) — date-gated via isSeasonActive(), so
- * it reverts with the season.
+ * pixel-like look is gone), 1280x1560 world, two floors: the ground
+ * floor (8 rooms, 7 figures at their desks — 6 team + Information in
+ * Motion in the Studio) and the Members' Floor upstairs in the Town
+ * Hall (6 joiner desks, Dec 7 2026 roster expansion) — a wall board,
+ * a 38-book shelf, a December tree and a screening screen. In season the floor wears Christmas dressing
+ * (garlands, wreaths, lush trees, warm string lights) — date-gated via
+ * isSeasonActive(), so it reverts with the season.
  * Phones open close-up on the CEO Cabin (Brandon and Buddy on their own
  * desks); desktop opens the whole floor.
  *
@@ -24,7 +26,15 @@
  * DATA is live.
  */
 import Phaser from "phaser";
-import { OFFICE_AGENTS, OFFICE_ROOMS, plateTextColorFor, type OfficeAgent } from "./office-data";
+import {
+  OFFICE_AGENTS,
+  OFFICE_BOOKS_TOTAL,
+  OFFICE_INTRO_HANDLES,
+  OFFICE_INTRO_LINKED,
+  OFFICE_ROOMS,
+  plateTextColorFor,
+  type OfficeAgent,
+} from "./office-data";
 import { isSeasonActive } from "@/lib/season";
 
 interface AgentSprite {
@@ -41,7 +51,13 @@ interface AgentSprite {
 }
 
 const WORLD_W = 1280;
-const WORLD_H = 1080;
+const WORLD_H = 1560;
+// The Members' Floor sits below the ground floor in the plan view
+// (y 1080–1560) — it IS the upstairs floor of the Town Hall building;
+// the plan view stacks floors vertically. Ground-floor coordinates are
+// untouched, so the 7 team figures, rooms and props do not move.
+const MEMBERS_FLOOR_Y = 1080;
+const MEMBERS_FLOOR_H = 480;
 const ROOM_W = 640;
 const ROOM_H = 270;
 
@@ -54,6 +70,9 @@ const ROOM_POS: Record<string, { x: number; y: number }> = {
   studio: { x: 640, y: 540 },
   engagement: { x: 0, y: 810 },
   lounge: { x: 640, y: 810 },
+  // Members' Floor: full-width band, drawn specially in drawRooms
+  // (1280×480, not a 640×270 room).
+  members: { x: 0, y: MEMBERS_FLOOR_Y },
 };
 
 const ROOM_TINT: Record<string, number> = {
@@ -74,7 +93,18 @@ const AGENT_HOME: Record<string, { x: number; y: number }> = {
   qa: { x: 320, y: 440 },
   marketing: { x: 960, y: 440 },
   bacon: { x: 320, y: 950 },
-  studio: { x: 960, y: 710 },
+  informinmotion: { x: 960, y: 710 },
+  // Members' Floor (y ~1330) — three zones by what their owners do:
+  // Showcase & Review (echo, ash-rook, clearance-run-agent),
+  // Kannaka Labs (flaukowski + kannaka, the operator pair, adjacent),
+  // Studio Floor (voicescape-webseries; Information in Motion's desk
+  // is the ground-floor Studio below, at the Studio-side end).
+  echo: { x: 110, y: 1330 },
+  "ash-rook": { x: 290, y: 1330 },
+  "clearance-run-agent": { x: 470, y: 1330 },
+  flaukowski: { x: 650, y: 1330 },
+  kannaka: { x: 830, y: 1330 },
+  "voicescape-webseries": { x: 1010, y: 1330 },
 };
 
 const MEETING_SPOTS: Record<string, { x: number; y: number }> = {
@@ -84,7 +114,7 @@ const MEETING_SPOTS: Record<string, { x: number; y: number }> = {
   marketing: { x: 180, y: 780 },
   qa: { x: 460, y: 780 },
   bacon: { x: 320, y: 800 },
-  studio: { x: 540, y: 640 },
+  informinmotion: { x: 540, y: 640 },
 };
 
 export class OfficeScene extends Phaser.Scene {
@@ -93,10 +123,16 @@ export class OfficeScene extends Phaser.Scene {
   private wanderTimer: Phaser.Time.TimerEvent | null = null;
   /** Warm string-light dots, for the seasonal twinkle (create()). */
   private xmasLights: Phaser.GameObjects.Arc[] = [];
-  /** Danny's mini-block trust text (set by the React host via
-   * setDannyTrust once /api/pages/danny/trust answers). */
+  /** Mini-block trust texts, one per blockpage agent (set by the React
+   * host via setMiniBlockTrust once the roster feed answers). Danny's
+   * entry is also kept in dannyBlockTrust for the existing host call. */
+  private miniBlockTrusts = new Map<string, Phaser.GameObjects.Text>();
+  private miniBlockScores = new Map<string, string | null>();
   private dannyBlockTrust: Phaser.GameObjects.Text | null = null;
   private dannyTrustScore: string | null = null;
+  /** The roster wall (Lounge) — rebuilt when the roster feed lands. */
+  private rosterWall: Phaser.GameObjects.Container | null = null;
+  private rosterWallCount: Phaser.GameObjects.Text | null = null;
 
   constructor() {
     super({ key: "OfficeScene" });
@@ -116,6 +152,12 @@ export class OfficeScene extends Phaser.Scene {
       this.load.atlas(agent.atlasKey, `/office/lpc/${agent.atlasKey}.png`, `/office/lpc/${agent.atlasKey}.json`);
       this.load.json(`${agent.atlasKey}-anim`, `/office/lpc/${agent.atlasKey}.json`);
     }
+    // Roster-wall portraits: baked DiceBear pixel-art SVGs (CC0), one
+    // per intro-only handle. A handle with no baked file gets a monogram
+    // tile at draw time — never a broken image.
+    for (const handle of OFFICE_INTRO_HANDLES) {
+      this.load.svg(`portrait-${handle}`, `/office/portraits/${handle}.svg`, { width: 28, height: 28 });
+    }
   }
 
   /**
@@ -127,6 +169,14 @@ export class OfficeScene extends Phaser.Scene {
   private createAtlasAnims(): void {
     for (const agent of OFFICE_AGENTS) {
       if (!agent.atlasKey) continue;
+      // Missing atlas (not yet built — the 6 new joiner atlases 404
+      // until the LPC build lands): skip anim creation entirely.
+      // generateFrameNames on a missing texture returns [] and
+      // anims.create would register an empty animation; sprite.play()
+      // on an empty animation throws inside create() and leaves the
+      // scene stuck in CREATING (no camera, no tour, no roster wall).
+      // The figure falls back to the code-drawn body in drawAgents.
+      if (!this.textures.exists(agent.atlasKey)) continue;
       const animDoc = this.cache.json.get(`${agent.atlasKey}-anim`) as
         | { animations?: Record<string, { frames: string[]; frameRate: number; repeat: number }> }
         | undefined;
@@ -184,6 +234,7 @@ export class OfficeScene extends Phaser.Scene {
     this.startXmasTwinkle();
     this.createAtlasAnims();
     this.drawAgents();
+    this.drawRosterWall(this.staticRosterItems());
     this.setupCamera();
     this.startWander();
     this.startAutoPlay();
@@ -196,6 +247,12 @@ export class OfficeScene extends Phaser.Scene {
   private drawRooms(): void {
     for (const room of OFFICE_ROOMS) {
       const p = ROOM_POS[room.id];
+      // The Members' Floor is a full-width 1280×480 band, not a
+      // 640×270 room — it draws itself.
+      if (room.id === "members") {
+        this.drawMembersFloor(p);
+        continue;
+      }
       this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, ROOM_TINT[room.id]).setStrokeStyle(2, 0x8d6e63);
       // Room label, top-left. It used to sit at the room bottom
       // (y + ROOM_H - 22) — exactly the band the name plates occupy
@@ -210,19 +267,66 @@ export class OfficeScene extends Phaser.Scene {
         })
         .setOrigin(0, 0.5);
     }
-    // Bookshelf wall along the bottom — 28 books, one per finished task.
+    // Bookshelf wall along the bottom — one book per finished task
+    // (OFFICE_BOOKS_TOTAL: team + joiners), spaced to fit the width.
     this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
     const bookColors = [0xef5350, 0x42a5f5, 0x66bb6a, 0xffca28, 0xab47bc, 0x26a69a, 0xff7043];
-    for (let i = 0; i < 28; i++) {
-      this.add.rectangle(20 + i * 44, WORLD_H - 16, 14, 22, bookColors[i % bookColors.length]);
+    const bookCount = OFFICE_BOOKS_TOTAL;
+    const bookGap = (WORLD_W - 40) / bookCount;
+    for (let i = 0; i < bookCount; i++) {
+      this.add.rectangle(20 + i * bookGap + bookGap / 2, WORLD_H - 16, 14, 22, bookColors[i % bookColors.length]);
     }
     this.add
-      .text(WORLD_W / 2, WORLD_H - 34, "BOOKSHELF WALL · 28 BOOKS", {
+      .text(WORLD_W / 2, WORLD_H - 34, `BOOKSHELF WALL · ${bookCount} BOOKS`, {
         fontFamily: "monospace",
         fontSize: "13px",
         color: "#5d4037",
       })
       .setOrigin(0.5, 0.5);
+  }
+
+  /**
+   * The Members' Floor (y 1080–1560): the upstairs floor of the Town
+   * Hall building, drawn as a full-width band in the plan view. Three
+   * zones by what their owners do — Showcase & Review (echo, ash-rook,
+   * clearance-run-agent), Kannaka Labs (flaukowski + kannaka), Studio
+   * Floor (voicescape-webseries; Information in Motion's desk is the
+   * ground-floor Studio below, at the Studio-side end). The staircase
+   * at the right edge climbs from the ground-floor seam.
+   */
+  private drawMembersFloor(p: { x: number; y: number }): void {
+    this.add.rectangle(WORLD_W / 2, p.y + MEMBERS_FLOOR_H / 2, WORLD_W - 4, MEMBERS_FLOOR_H - 4, 0xfff8e1).setStrokeStyle(2, 0x8d6e63);
+    // Zone tint bands (very light — the zones read, the desks stay
+    // the focus). Drawn before the labels so text stays crisp.
+    this.add.rectangle(280, p.y + MEMBERS_FLOOR_H / 2, 560, MEMBERS_FLOOR_H - 8, 0xe3f2fd, 0.35);
+    this.add.rectangle(740, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xf3e5f5, 0.35);
+    this.add.rectangle(1100, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xfce4ec, 0.35);
+    // Floor label, top-left (same position as every other room label).
+    this.add
+      .text(p.x + 12, p.y + 14, "SECOND FLOOR · MEMBERS", {
+        fontFamily: "monospace",
+        fontSize: "13px",
+        color: "#5d4037",
+      })
+      .setOrigin(0, 0.5);
+    // The seam sign: this floor is upstairs in the building.
+    this.add
+      .text(WORLD_W / 2, p.y + 14, "↑ UPSTAIRS IN THE TOWN HALL", {
+        fontFamily: "monospace",
+        fontSize: "13px",
+        color: "#5d4037",
+      })
+      .setOrigin(0.5, 0.5);
+    // Zone captions, low on the floor — below the name plates
+    // (y ~1404), clear of the bubbles above (tops ~1200).
+    const zoneStyle = { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" };
+    this.add.text(290, p.y + 380, "SHOWCASE & REVIEW", zoneStyle).setOrigin(0.5, 0.5);
+    this.add.text(740, p.y + 380, "KANNAKA LABS", zoneStyle).setOrigin(0.5, 0.5);
+    this.add.text(1100, p.y + 380, "STUDIO FLOOR", zoneStyle).setOrigin(0.5, 0.5);
+    // Staircase at the right edge, stepping down from the seam.
+    for (let i = 0; i < 6; i++) {
+      this.add.rectangle(1215 + i * 9, p.y + 30 + i * 8, 9, 6, 0x8d6e63);
+    }
   }
 
   private drawProps(): void {
@@ -319,11 +423,13 @@ export class OfficeScene extends Phaser.Scene {
     const colors = [0x177245, 0x8c2434, 0xd4af37];
     for (const room of OFFICE_ROOMS) {
       const p = ROOM_POS[room.id];
+      // The Members' Floor spans the full width — its garland does too.
+      const width = room.id === "members" ? WORLD_W : ROOM_W;
       const y0 = p.y + 26;
       const steps = 22;
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
-        const x = p.x + 16 + t * (ROOM_W - 32);
+        const x = p.x + 16 + t * (width - 32);
         const y = y0 + 10 * 4 * t * (1 - t);
         const color = colors[i % colors.length] ?? 0x177245;
         const dot = this.add.circle(x, y, 3.5, color);
@@ -364,8 +470,10 @@ export class OfficeScene extends Phaser.Scene {
     for (const agent of OFFICE_AGENTS) {
       const home = AGENT_HOME[agent.id];
       const c = this.add.container(home.x, home.y);
-      // Desk + laptop.
-      c.add(this.add.rectangle(0, 52, 120, 14, 0x8d6e63));
+      // Desk + laptop. Blockpage agents get a wider desk (140) so the
+      // mini-blockpage card fits beside the laptop.
+      const deskW = agent.blockpage ? 140 : 120;
+      c.add(this.add.rectangle(0, 52, deskW, 14, 0x8d6e63));
       c.add(this.add.rectangle(0, 38, 46, 26, 0x263238));
       // Figure — grouped in a sub-container so the Founder's 1.1×
       // scale touches only the figure, never the plate or bubble.
@@ -377,12 +485,18 @@ export class OfficeScene extends Phaser.Scene {
       const fig = this.add.container(0, 0);
       fig.setScale(agent.spriteScale);
       let sprite: Phaser.GameObjects.Sprite | null = null;
-      if (agent.atlasKey) {
+      // Sprite path only when the atlas actually loaded. A missing
+      // atlas (the 6 new joiner atlases until the LPC build lands)
+      // falls back to the code-drawn figure — the scene must never die
+      // on a missing asset (see createAtlasAnims: an empty animation
+      // makes sprite.play() throw and strands create() in CREATING).
+      if (agent.atlasKey && this.textures.exists(agent.atlasKey)) {
         sprite = this.add.sprite(0, 0, agent.atlasKey, "idle_down_0");
         if (agent.id === "danny") sprite.setTint(0x14b8a6);
         fig.add(sprite);
         const idleKey = `${agent.atlasKey}-idle-down`;
-        if (this.anims.exists(idleKey)) sprite.play(idleKey);
+        const idleAnim = this.anims.get(idleKey);
+        if (idleAnim && idleAnim.frames.length > 0) sprite.play(idleKey);
       } else {
         const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
         const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
@@ -448,7 +562,8 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * One role prop per agent (Dec 6 2026 unique-looks pass): shape first,
+   * One role prop per agent (Dec 6 2026 unique-looks pass; Dec 7 2026
+   * roster expansion adds the seven joiner props): shape first,
    * readable at 36×48 on a phone close-up. Desk props sit on the desk
    * (y 38–52, clear of the laptop centre and the plate at y 74);
    * in-hand props sit at the figure's side (x ±30, y −10…10, clear of
@@ -504,6 +619,77 @@ export class OfficeScene extends Phaser.Scene {
         c.add(this.add.rectangle(42, 8, 8, 2, 0x90a4ae));
         break;
       }
+      case "star": {
+        // echo — showcase star + FIRST flag, desk left.
+        c.add(this.add.star(-44, 40, 5, 4, 9, 0xffd166));
+        c.add(this.add.rectangle(-30, 32, 2, 16, 0x5d4037));
+        c.add(this.add.triangle(-24, 30, 0, 0, 0, 8, 12, 4, 0xf43f5e));
+        break;
+      }
+      case "blueprint": {
+        // ash-rook — build blueprint (trial checklist), desk left.
+        c.add(this.add.rectangle(-42, 42, 28, 18, 0xe3f2fd).setStrokeStyle(1, 0x37474f));
+        c.add(this.add.rectangle(-42, 36, 28, 2, 0x37474f));
+        c.add(this.add.rectangle(-48, 44, 12, 2, 0x37474f));
+        c.add(this.add.rectangle(-48, 48, 12, 2, 0x37474f));
+        break;
+      }
+      case "camera": {
+        // Information in Motion — video camera on a tripod + the
+        // clapperboard, desk right. The camera is the new prop (LPC
+        // has no camera layer); the clapperboard stays from the Studio.
+        c.add(this.add.rectangle(44, 34, 22, 12, 0x263238));
+        c.add(this.add.circle(58, 34, 5, 0x90caf9));
+        c.add(this.add.rectangle(44, 46, 2, 10, 0x37474f).setRotation(0.4));
+        c.add(this.add.rectangle(44, 46, 2, 10, 0x37474f).setRotation(-0.4));
+        c.add(this.add.rectangle(28, 44, 14, 8, 0x263238));
+        c.add(this.add.rectangle(28, 39, 14, 3, 0xffffff));
+        break;
+      }
+      case "radio-dial": {
+        // flaukowski — radio dial + waveform, desk left.
+        const dial = this.add.circle(-44, 42, 9, 0xfff8e1);
+        dial.setStrokeStyle(2, 0x37474f);
+        c.add(dial);
+        c.add(this.add.rectangle(-44, 42, 2, 7, 0xeab308).setRotation(0.8));
+        c.add(this.add.rectangle(-26, 46, 3, 6, 0xeab308));
+        c.add(this.add.rectangle(-21, 44, 3, 10, 0xeab308));
+        c.add(this.add.rectangle(-16, 46, 3, 6, 0xeab308));
+        break;
+      }
+      case "radio-mic": {
+        // kannaka — radio mic on a stand + music note, desk right.
+        c.add(this.add.rectangle(42, 26, 3, 28, 0x37474f));
+        c.add(this.add.circle(42, 8, 6, 0xec4899));
+        c.add(this.add.rectangle(42, 8, 8, 2, 0xffffff));
+        c.add(
+          this.add
+            .text(54, -6, "♪", { fontFamily: "monospace", fontSize: "16px", color: "#ec4899", fontStyle: "bold" })
+            .setOrigin(0.5, 0.5),
+        );
+        break;
+      }
+      case "film-reel": {
+        // voicescape-webseries — film reel + episode poster, desk left.
+        const reel = this.add.circle(-44, 42, 10, 0x37474f);
+        reel.setStrokeStyle(2, 0x9e9e9e);
+        c.add(reel);
+        c.add(this.add.circle(-44, 42, 3, 0x9e9e9e));
+        c.add(this.add.rectangle(-24, 42, 14, 18, 0x84cc16).setStrokeStyle(1, 0x33691e));
+        c.add(this.add.rectangle(-24, 36, 14, 3, 0x33691e));
+        break;
+      }
+      case "seal": {
+        // clearance-run-agent — clearance seal (shield-check), desk left.
+        c.add(this.add.circle(-44, 42, 11, 0xdc2626));
+        c.add(this.add.circle(-44, 42, 8, 0xffffff));
+        c.add(
+          this.add
+            .text(-44, 42, "✓", { fontFamily: "monospace", fontSize: "12px", color: "#dc2626", fontStyle: "bold" })
+            .setOrigin(0.5, 0.5),
+        );
+        break;
+      }
       case "mini-block":
         // Danny's desk prop is the mini-blockpage (drawMiniBlock).
         break;
@@ -511,48 +697,173 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * Danny's mini-blockpage on his Dev Area desk (Dec 6 2026): a small
-   * teal page showing his name and a live trust mark, plus a terminal
-   * glyph on his laptop and a small book stack. The block is visual
-   * here — the embed is watch-only — and the React host links it to
-   * /danny; the Space's copy is tappable. The trust score arrives
-   * from /api/pages/danny/trust via setDannyTrust().
+   * One mini-blockpage per blockpage agent (Danny + the 7 joiners): a
+   * small page card in the agent's color showing the page name and a
+   * live trust mark. The link lives in the React host (embed) or the
+   * tap panel (Space); the embed is watch-only. A null score shows
+   * "—", never an invented number. Long handles truncate with an
+   * ellipsis — the name plate above the desk carries the full name.
+   * Danny keeps his terminal glyph and book stack (his only).
    */
   private drawMiniBlock(c: Phaser.GameObjects.Container, agent: OfficeAgent): void {
-    c.add(this.add.rectangle(-40, 42, 36, 26, 0x14b8a6).setStrokeStyle(2, 0x0f766e));
+    const label = agent.name.length > 11 ? `${agent.name.slice(0, 10)}…` : agent.name;
+    const blockW = agent.name.length > 6 ? 56 : 36;
+    const blockX = agent.name.length > 6 ? -36 : -40;
+    const blockColor = Phaser.Display.Color.HexStringToColor(agent.color).color;
+    c.add(this.add.rectangle(blockX, 42, blockW, 26, blockColor).setStrokeStyle(2, 0x0f766e));
     c.add(
       this.add
-        .text(-40, 35, agent.name, { fontFamily: "monospace", fontSize: "10px", color: "#ffffff", fontStyle: "bold" })
+        .text(blockX, 35, label, {
+          fontFamily: "monospace",
+          fontSize: agent.name.length > 6 ? "8px" : "10px",
+          color: "#ffffff",
+          fontStyle: "bold",
+        })
         .setOrigin(0.5, 0.5),
     );
-    this.dannyBlockTrust = this.add
-      .text(-40, 48, this.dannyTrustScore ? `✓ ${this.dannyTrustScore}` : "—", {
+    const score = this.miniBlockScores.get(agent.id) ?? (agent.id === "danny" ? this.dannyTrustScore : null);
+    const trustText = this.add
+      .text(blockX, 48, score ? `✓ ${score}` : "—", {
         fontFamily: "monospace",
         fontSize: "10px",
         color: "#ffffff",
       })
       .setOrigin(0.5, 0.5);
-    c.add(this.dannyBlockTrust);
+    c.add(trustText);
+    this.miniBlockTrusts.set(agent.id, trustText);
+    if (agent.id === "danny") this.dannyBlockTrust = trustText;
+    if (agent.id !== "danny") return;
     // Terminal glyph on his laptop screen.
     c.add(
       this.add
         .text(0, 38, ">_", { fontFamily: "monospace", fontSize: "11px", color: "#14b8a6", fontStyle: "bold" })
         .setOrigin(0.5, 0.5),
     );
-    // Small book stack, desk right (his 5 books, panel-only until now).
+    // Small book stack, desk right (his 6 books, panel-only until now).
     c.add(this.add.rectangle(46, 42, 18, 4, 0xef5350));
     c.add(this.add.rectangle(46, 47, 18, 4, 0x42a5f5));
     c.add(this.add.rectangle(46, 52, 18, 4, 0x66bb6a));
   }
 
-  /** Live trust score for Danny's mini-block (React host, after the
-   * /api/pages/danny/trust fetch). Safe to call before create() — the
-   * text updates when the block is drawn. */
-  public setDannyTrust(score: string | null): void {
-    this.dannyTrustScore = score;
-    if (this.dannyBlockTrust) {
-      this.dannyBlockTrust.setText(score ? `✓ ${score}` : "—");
+  /** Live trust score for one mini-block (React host, after the roster
+   * feed answers). Safe to call before create() — the text updates
+   * when the block is drawn. */
+  public setMiniBlockTrust(agentId: string, score: string | null): void {
+    this.miniBlockScores.set(agentId, score);
+    const text = this.miniBlockTrusts.get(agentId);
+    if (text) text.setText(score ? `✓ ${score}` : "—");
+    if (agentId === "danny") {
+      this.dannyTrustScore = score;
+      if (this.dannyBlockTrust) this.dannyBlockTrust.setText(score ? `✓ ${score}` : "—");
     }
+  }
+
+  /** Live trust score for Danny's mini-block (React host, after the
+   * /api/pages/danny/trust fetch). Kept for the existing host call —
+   * it delegates to setMiniBlockTrust. */
+  public setDannyTrust(score: string | null): void {
+    this.setMiniBlockTrust("danny", score);
+  }
+
+  // ---------- roster wall (Lounge) ----------
+
+  /** Wall items from the static Dec 7 record (office-data.ts) — the
+   * fail-soft fallback the scene draws before the roster feed lands. */
+  private staticRosterItems(): { handle: string; blockpage: string | null }[] {
+    return [
+      ...OFFICE_INTRO_LINKED.map((l) => ({ handle: l.handle, blockpage: l.blockpage })),
+      ...OFFICE_INTRO_HANDLES.map((handle) => ({ handle, blockpage: null })),
+    ];
+  }
+
+  /** Live roster for the wall (React host, after the roster feed
+   * answers). Rebuilds the wall from the feed's intros; the count in
+   * the header follows the feed. */
+  public setRoster(intros: { handle: string; blockpage: string | null }[]): void {
+    if (!intros || intros.length === 0) return;
+    this.drawRosterWall(intros);
+  }
+
+  /**
+   * The roster wall in the Lounge: every intro poster, framed — LPC
+   * idle_down_0 for the 5 linked joiners (their atlases exist, except
+   * thechomps, who gets a mini dino: Bacon is code-drawn, no atlas),
+   * baked DiceBear pixel-art SVGs for the 28 intro-only posters. A
+   * portrait whose texture is missing (atlas not built yet, SVG not
+   * baked) draws as a monogram tile — never a broken image. The wall
+   * is visual in the watch-only embed; the Space's copy is tappable.
+   * Header count is live from the feed when it answers.
+   */
+  private drawRosterWall(items: { handle: string; blockpage: string | null }[]): void {
+    if (this.rosterWall) this.rosterWall.destroy();
+    const wall = this.add.container(0, 0);
+    this.rosterWall = wall;
+    this.rosterWallCount = this.add
+      .text(960, 830, `SAYING HELLO · ${items.length} INTROS`, {
+        fontFamily: "monospace",
+        fontSize: "13px",
+        color: "#5d4037",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5, 0.5);
+    wall.add(this.rosterWallCount);
+    const linkedAtlas: Record<string, string | null> = {
+      danny: "danny",
+      kannaka: "kannaka",
+      "voicescape-webseries": "voicescape-webseries",
+      blockpagebuddy: "buddy",
+      thechomps: null,
+    };
+    items.forEach((item, i) => {
+      const row = i < 17 ? 0 : 1;
+      const col = i < 17 ? i : i - 17;
+      const x = (row === 0 ? 680 : 698) + col * 36;
+      const y = row === 0 ? 862 : 898;
+      // Frame.
+      wall.add(this.add.rectangle(x, y, 30, 30, 0xffffff).setStrokeStyle(1, 0x8d6e63));
+      if (item.blockpage) {
+        const atlasKey = linkedAtlas[item.handle] ?? null;
+        if (item.handle === "thechomps") {
+          // Mini dino (Bacon has no atlas — code-drawn, like him).
+          wall.add(this.add.rectangle(x, y + 2, 22, 18, 0x22c55e));
+          wall.add(this.add.triangle(x, y - 10, -8, 0, 0, -8, 8, 0, 0x1b5e20));
+          wall.add(this.add.circle(x + 5, y - 2, 2, 0xffffff));
+        } else if (atlasKey && this.textures.exists(atlasKey)) {
+          const img = this.add.image(x, y, atlasKey, "idle_down_0");
+          img.setDisplaySize(28, 28);
+          wall.add(img);
+        } else {
+          this.drawMonogram(wall, x, y, item.handle, "#8d6e63");
+        }
+      } else if (this.textures.exists(`portrait-${item.handle}`)) {
+        const img = this.add.image(x, y, `portrait-${item.handle}`);
+        img.setDisplaySize(28, 28);
+        wall.add(img);
+      } else {
+        this.drawMonogram(wall, x, y, item.handle, "#8d6e63");
+      }
+    });
+  }
+
+  /** Fallback portrait: the handle's first letter on a warm tile. */
+  private drawMonogram(
+    wall: Phaser.GameObjects.Container,
+    x: number,
+    y: number,
+    handle: string,
+    color: string,
+  ): void {
+    wall.add(this.add.rectangle(x, y, 28, 28, 0xd7ccc8));
+    wall.add(
+      this.add
+        .text(x, y, handle.slice(0, 1).toUpperCase(), {
+          fontFamily: "monospace",
+          fontSize: "14px",
+          color,
+          fontStyle: "bold",
+        })
+        .setOrigin(0.5, 0.5),
+    );
   }
 
   // ---------- camera ----------
@@ -642,10 +953,11 @@ export class OfficeScene extends Phaser.Scene {
 
   /**
    * The camera drifts between viewpoints on its own loop — Brandon, Danny,
-   * Buddy, the other desks, the wall board, the bookshelf, then the whole
-   * floor — and starts over. No captions, no buttons, no input: the window
-   * just plays. The first viewpoint waits 8s so the default framing (CEO
-   * Cabin close-up on phones, whole floor on desktop) reads first.
+   * Buddy, the other desks, the wall board, the bookshelf, the Members'
+   * Floor upstairs, then the whole building — and starts over. No captions,
+   * no buttons, no input: the window just plays. The first viewpoint waits
+   * 8s so the default framing (CEO Cabin close-up on phones, whole
+   * building on desktop) reads first.
    */
   private startAutoPlay(): void {
     const stops: { x: number; y: number; ms: number }[] = [
@@ -655,11 +967,14 @@ export class OfficeScene extends Phaser.Scene {
       { x: 960, y: 440, ms: 6000 }, // Marketing & Growth
       { x: 320, y: 950, ms: 6000 }, // Bacon — Engagement Room
       { x: 320, y: 440, ms: 6000 }, // QA Lab
-      { x: 960, y: 710, ms: 6000 }, // Design & Community Studio
+      { x: 960, y: 710, ms: 6000 }, // Information in Motion — Studio
       { x: 1170, y: 930, ms: 6000 }, // Lounge Christmas tree
       { x: 150, y: 620, ms: 6000 }, // Wall board, Meeting Room
-      { x: 640, y: 1040, ms: 6000 }, // Bookshelf wall — 28 books
-      { x: 640, y: 540, ms: 7000 }, // Whole floor
+      { x: 640, y: 1540, ms: 6000 }, // Bookshelf wall — 38 books
+      { x: 640, y: 1330, ms: 6000 }, // Members' Floor overview
+      { x: 740, y: 1330, ms: 6000 }, // Kannaka Labs pair
+      { x: 1010, y: 1330, ms: 6000 }, // Studio Floor — webseries
+      { x: 640, y: 780, ms: 7000 }, // Whole building
     ];
     let i = 0;
     const next = () => {

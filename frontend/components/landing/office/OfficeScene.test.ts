@@ -127,3 +127,52 @@ describe("office Christmas dressing (Dec 6 2026 round 2)", () => {
     expect(data).toContain("Founder");
   });
 });
+
+describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () => {
+  it("grows the world to two floors with the Members' Floor below the ground floor", () => {
+    expect(scene).toContain("const WORLD_H = 1560;");
+    expect(scene).toContain("MEMBERS_FLOOR_Y");
+    expect(scene).toContain("SECOND FLOOR · MEMBERS");
+    expect(scene).toContain("UPSTAIRS IN THE TOWN HALL");
+  });
+
+  it("draws one role prop per joiner and a mini-block on every blockpage desk", () => {
+    for (const prop of ["star", "blueprint", "camera", "radio-dial", "radio-mic", "film-reel", "seal"]) {
+      expect(scene).toContain(`"${prop}"`);
+    }
+    expect(scene).toContain("setMiniBlockTrust(");
+    expect(scene).toContain("miniBlockTrusts");
+    // The mini-block is generic over the agent now, not Danny-only.
+    expect(scene).toContain("drawMiniBlock(c, agent)");
+  });
+
+  it("draws the roster wall in the Lounge from the feed, with a static fallback", () => {
+    expect(scene).toContain("drawRosterWall(");
+    expect(scene).toContain("SAYING HELLO");
+    expect(scene).toContain("OFFICE_INTRO_HANDLES");
+    expect(scene).toContain("OFFICE_INTRO_LINKED");
+    expect(scene).toContain("setRoster(");
+    // A missing portrait never breaks the wall — monogram fallback.
+    expect(scene).toContain("drawMonogram(");
+  });
+
+  it("runs the auto-play tour through the Members' Floor, then the whole building", () => {
+    expect(scene).toContain("Members' Floor overview");
+    expect(scene).toContain("Kannaka Labs pair");
+    expect(scene).toContain("Whole building");
+    expect(scene).toContain("{ x: 640, y: 780, ms: 7000 }");
+  });
+
+  it("draws the bookshelf from the live books total, not a hardcoded 28", () => {
+    expect(scene).toContain("OFFICE_BOOKS_TOTAL");
+    expect(scene).not.toContain("BOOKSHELF WALL · 28 BOOKS");
+    expect(scene).not.toContain("i < 28; i++");
+  });
+
+  it("the React host feeds the roster trust marks and the wall from /api/office/roster", () => {
+    expect(embed).toContain("/api/office/roster");
+    expect(embed).toContain("setMiniBlockTrust(");
+    expect(embed).toContain("setRoster(");
+    expect(embed).toContain("Thirteen of us work here now");
+  });
+});
