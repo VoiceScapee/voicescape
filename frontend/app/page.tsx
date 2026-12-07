@@ -13,6 +13,7 @@ import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { FreshBlockpages } from "@/components/landing/FreshBlockpages";
 import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
+import { NewYearCountdown } from "@/components/landing/NewYearCountdown";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 
 
@@ -109,6 +110,11 @@ export default function LandingPage() {
 
         {/* Slim date strip — no ticking boxes */}
         <DateStrip />
+
+        {/* Midnight countdown (Dec 6 2026): the ominous clock — the
+            same one on the splash, persisting here after the splash is
+            dismissed. Renders nothing after SEASON_END. */}
+        <NewYearCountdown />
 
         {/* Hero */}
         <section className="vs-section" style={{ textAlign: "center", paddingTop: 34 }}>

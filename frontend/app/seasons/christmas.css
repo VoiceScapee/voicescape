@@ -512,6 +512,12 @@ html[data-season="christmas"] .xmas-tree-g4 {
   html[data-season="christmas"] .xmas-tree-light {
     animation: none;
   }
+  /* The countdown's seconds pulse goes static too. This block must
+   * stay the last reduced-motion block in the file — the tree-lights
+   * test slices from the last occurrence. */
+  html[data-season="christmas"] .xmas-countdown-secs {
+    animation: none;
+  }
 }
 
 /* ---- Sovereignty guard -------------------------------------------------
@@ -562,3 +568,92 @@ html[data-season="christmas"] [data-sovereign] {
 html[data-season="christmas"] [data-sovereign] .vs-btn-primary {
   animation: none;
 }
+
+/* Midnight countdown (Dec 6 2026, Brandon): an ominous ticking clock
+ * on the splash and the homepage. Midnight in the golden-age palette:
+ * a deep-pine band, antique-gold mono digits, a slow pulse on the
+ * seconds — dramatic, not loud. The band is the dark element on the
+ * cream skin; it reads as midnight, not as a second Christmas card.
+ * All classes are scoped to the season, so the styles die with the
+ * skin on Jan 2 — the component itself returns null off-season too. */
+html[data-season="christmas"] .xmas-countdown {
+  background: linear-gradient(180deg, #122b1a 0, #0d1f14 100%);
+  border: 1px solid rgba(255, 217, 122, 0.28);
+  border-radius: 12px;
+  padding: 14px 18px 12px;
+  text-align: center;
+}
+html[data-season="christmas"] .xmas-countdown--compact {
+  padding: 10px 14px 9px;
+  border-radius: 10px;
+  width: min(420px, 100%);
+}
+html[data-season="christmas"] .xmas-countdown-digits {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* Candle glow as text — ONLY on the deep-pine band below (the
+   * sanctioned dark-green pairing from the file header: #ffd97a on
+   * #0d1f14 is ~12.6:1, AA/AAA). Referenced via the --vs-candle token,
+   * never as a bare hex, so the palette guard's literal check holds. */
+  color: var(--vs-candle);
+  /* Tabular figures so the ticking seconds never reflow the row. */
+  font-variant-numeric: tabular-nums;
+}
+html[data-season="christmas"] .xmas-countdown-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+html[data-season="christmas"] .xmas-countdown-value {
+  font-size: clamp(1.5rem, 6.5vw, 2rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+}
+html[data-season="christmas"] .xmas-countdown--compact .xmas-countdown-value {
+  font-size: clamp(1.15rem, 5vw, 1.4rem);
+}
+html[data-season="christmas"] .xmas-countdown-colon {
+  font-size: clamp(1.5rem, 6.5vw, 2rem);
+  font-weight: 700;
+  line-height: 1.1;
+  color: rgba(255, 217, 122, 0.45);
+  padding: 0 3px;
+}
+html[data-season="christmas"] .xmas-countdown--compact .xmas-countdown-colon {
+  font-size: clamp(1.15rem, 5vw, 1.4rem);
+}
+html[data-season="christmas"] .xmas-countdown-unit {
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(255, 217, 122, 0.62);
+}
+/* The whisper: cryptic, small, quiet — it suggests, never explains. */
+html[data-season="christmas"] .xmas-countdown-whisper {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgba(247, 239, 221, 0.6);
+}
+/* Slow pulse on the seconds — the tick you can feel. */
+@keyframes xmasCountdownPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+html[data-season="christmas"] .xmas-countdown-secs {
+  animation: xmasCountdownPulse 2s ease-in-out infinite;
+}
+/* No separate reduced-motion block for the countdown: its static rule
+ * lives in the tree-lights reduced-motion block above, which must stay
+ * the last such block in the file (see the note there). */
