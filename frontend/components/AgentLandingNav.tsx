@@ -30,7 +30,15 @@ export default function AgentLandingNav({ current }: { current: string }) {
       className="vs-landing-nav"
       style={{
         borderBottom: "1px solid rgba(130, 89, 239, 0.18)",
-        background: "rgba(10, 8, 24, 0.6)",
+        // Gate fix (Dec 8 2026 vibe pass): the strip was a hardcoded
+        // dark translucent navy (rgba(10, 8, 24, 0.6)) — legible on the
+        // old dark base, where --vs-muted was light grey, but the
+        // evergreen promotion made --vs-muted dark brown (#6b5d4f), so
+        // every link read ~1.4:1 on the dark strip. The strip now uses
+        // the shell panel token, so the token-driven link colors
+        // (--vs-text / --vs-muted) read dark-on-cream like everywhere
+        // else, in every season.
+        background: "var(--vs-panel)",
         backdropFilter: "blur(8px)",
         // position/top/zIndex live in globals.css (.vs-landing-nav) so
         // the phone media query can un-stick the nav — an inline
