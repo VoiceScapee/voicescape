@@ -312,28 +312,6 @@ export class OfficeScene extends Phaser.Scene {
    */
   public onSelect: ((sel: OfficeSelection | null) => void) | null = null;
 
-  /**
-   * Overview (diagram) mode — Dec 7 2026 eye-strain P0, ported into
-   * this branch so the new materials are diagram-safe from the
-   * start. When the camera shows (nearly) the whole plan, every word
-   * in it renders sub-legible (13px room labels ≈ 9px at 0.70× zoom)
-   * while ~10% of pixels keep moving, so the scene becomes a diagram
-   * instead: the small text hides, 3 large floor labels show, and
-   * ambient motion freezes. Driven by the camera zoom, not by who
-   * asked for the view — the embed's desktop open, the tour's
-   * whole-building stop and the Space's whole-building button all
-   * land here the same way.
-   */
-  private overviewMode = false;
-  /** The current tour stop's focus list — restored when overview ends. */
-  private currentFocus: string[] | undefined = undefined;
-  /** Big structural labels, visible only in diagram mode. */
-  private diagramLabels: Phaser.GameObjects.Text[] = [];
-  /** Small texts hidden in diagram mode (room labels, prop captions,
-   * mini-block texts). The roster wall hides as a whole container. */
-  private overviewHidden: Phaser.GameObjects.Text[] = [];
-  /** Seasonal twinkle tweens, paused while the overview is calm. */
-  private xmasTwinkleTweens: Phaser.Tweens.Tween[] = [];
   /** Calm ambient tweens (figure idle bob, reel turn), paused while
    * the overview is calm or the visitor prefers reduced motion. */
   private calmTweens: Phaser.Tweens.Tween[] = [];
