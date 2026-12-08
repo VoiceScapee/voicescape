@@ -5,6 +5,11 @@ import { dirname, join } from "node:path";
 import {
   blockedLegendText,
   blockerMetaFor,
+  formatBuildLine,
+  formatCommunityLine,
+  formatDeployLine,
+  formatFeedStamp,
+  formatGatesLine,
   OFFICE_AGENTS,
   OFFICE_BLOCKERS,
   OFFICE_BOOKS,
@@ -12,11 +17,17 @@ import {
   OFFICE_DISCUSSION,
   OFFICE_INTRO_HANDLES,
   OFFICE_INTRO_LINKED,
+  OFFICE_INTROS_DEC7,
   OFFICE_ROOM_LINKS,
   OFFICE_ROOMS,
   OFFICE_STATIONS,
   OFFICE_TASKS,
   OFFICE_WAITING_COUNT,
+  parseBuildFeed,
+  parseColonyKarma,
+  parseCommunityFeed,
+  parseDeployFeed,
+  parseGatesFeed,
   plateTextColorFor,
   SERIES_WALLET_BASELINE_HBAR,
   tasksForStation,
@@ -475,5 +486,125 @@ describe("office unsourced gate counts — stripped, never reintroduced (Dec 8 2
     expect(src).not.toContain("4,130");
     expect(src).not.toContain("4,229");
     expect(OFFICE_BOOKS).toHaveLength(OFFICE_BOOKS_TOTAL);
+  });
+});
+
+describe("office station feeds — live lines + honest quiet states (Dec 8 2026, F1/F2/F3/F5)", () => {
+  it("the Dec 7 intro count is derived from the record's own lists, never typed in", () => {
+    expect(OFFICE_INTROS_DEC7).toBe(33);
+    expect(OFFICE_INTROS_DEC7).toBe(OFFICE_INTRO_HANDLES.length + OFFICE_INTRO_LINKED.length);
+  });
+
+  it("formats a feed stamp as 'Dec 8 09:14' in local time", () => {
+    expect(formatFeedStamp(new Date(2026, 11, 8, 9, 14).toISOString())).toBe("Dec 8 09:14");
+    expect(formatFeedStamp(undefined)).toBe("");
+    expect(formatFeedStamp("not-a-date")).toBe("");
+  });
+
+  it("parses Colony karma top-level and { user }-wrapped, nulls on anything else", () => {
+    expect(parseColonyKarma({ karma: 63 })).toBe(63);
+    expect(parseColonyKarma({ user: { karma: 70 } })).toBe(70);
+    expect(parseColonyKarma({ username: "danny_devito" })).toBeNull();
+    expect(parseColonyKarma({ karma: "63" })).toBeNull();
+    expect(parseColonyKarma(null)).toBeNull();
+  });
+
+  it("community line: live halves render with source + timestamp; absent feed is quiet with its date", () => {
+    const live = parseCommunityFeed({
+      live: true,
+      intros: 33,
+      introsAt: "2026-12-08T14:14:00.000Z",
+      karma: 64,
+      karmaSource: "Colony",
+      karmaAt: new Date(2026, 11, 8, 9, 14).toISOString(),
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatCommunityLine(live)).toBe("Intros: 33 · Karma: 64 (Colony, Dec 8 09:14)");
+    // Karma half missing: only the answered half renders, never a bare number.
+    const half = parseCommunityFeed({ live: true, intros: 34, checkedAt: "2026-12-08T14:14:00.000Z" });
+    expect(formatCommunityLine(half)).toBe("Intros: 34");
+    // Feed absent / failing: the Dec 7 record with its date, no invented karma.
+    expect(formatCommunityLine(null)).toBe("Intros: 33 — counted Dec 7, 2026 · community feed unavailable");
+    expect(formatCommunityLine(parseCommunityFeed({ live: false, checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("counted Dec 7, 2026");
+    expect(formatCommunityLine(null)).not.toContain("Karma");
+  });
+
+  it("build line: running / ready / quiet — never a fake", () => {
+    expect(
+      formatBuildLine(parseBuildFeed({ live: true, status: "building", branch: "danny/office-feeds-dec08", checkedAt: "2026-12-08T14:14:00.000Z" })),
+    ).toBe("Build running: danny/office-feeds-dec08");
+    expect(
+      formatBuildLine(parseBuildFeed({ live: true, status: "ready", createdAt: new Date(2026, 11, 8, 9, 12).toISOString(), checkedAt: "2026-12-08T14:14:00.000Z" })),
+    ).toBe("Last build ready Dec 8 09:12");
+    expect(formatBuildLine(null)).toBe("Last build Dec 7, 2026 — checking…");
+    expect(formatBuildLine(parseBuildFeed({ live: false, checkedAt: "2026-12-08T14:14:00.000Z" }))).toBe("Last build Dec 7, 2026 — checking…");
+    // A mistyped status drops to the quiet state, never a crash.
+    expect(formatBuildLine(parseBuildFeed({ live: true, status: "flying", checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("checking…");
+  });
+
+  it("gates line: green only when everything passes, unknown renders as unknown, never as a pass", () => {
+    const green = parseGatesFeed({
+      live: true,
+      tsc: "pass",
+      vitest: { passed: 5015, total: 5015 },
+      build: "pass",
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatGatesLine(green)).toBe("Gate green: tsc clean, vitest 5,015/5,015, build passed");
+    const red = parseGatesFeed({
+      live: true,
+      tsc: "fail",
+      vitest: { passed: 5013, total: 5015 },
+      build: "pass",
+      failingFiles: ["a.ts", "b.ts"],
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatGatesLine(red)).toBe("Gate red: 2 failures — a.ts, b.ts");
+    // Unknown tsc + null vitest: renders as unknown, never green, never a count.
+    const unknown = parseGatesFeed({
+      live: true,
+      tsc: "unknown",
+      vitest: null,
+      build: "unknown",
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatGatesLine(unknown)).toBe("No gate run since Dec 7, 2026 — checking…");
+    const partial = parseGatesFeed({
+      live: true,
+      tsc: "pass",
+      vitest: null,
+      build: "pass",
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatGatesLine(partial)).toBe("Gate: tsc clean, vitest unknown, build passed");
+    expect(formatGatesLine(null)).toBe("No gate run since Dec 7, 2026 — checking…");
+  });
+
+  it("deploy line: live sha + time, deploying, quiet — never a fake", () => {
+    const ready = parseDeployFeed({
+      live: true,
+      deploymentId: "dpl_abc",
+      commitSha: "ca67fa4deadbeef",
+      createdAt: new Date(2026, 11, 8, 9, 14).toISOString(),
+      state: "READY",
+      checkedAt: "2026-12-08T14:14:00.000Z",
+    });
+    expect(formatDeployLine(ready)).toBe("Live now: ca67fa4 — Dec 8 09:14");
+    expect(
+      formatDeployLine(parseDeployFeed({ live: true, state: "BUILDING", checkedAt: "2026-12-08T14:14:00.000Z" })),
+    ).toBe("Deploying…");
+    expect(formatDeployLine(null)).toBe("Deploy status unknown — checking…");
+  });
+
+  it("parsers reject non-feeds and drop mistyped fields instead of crashing", () => {
+    expect(parseCommunityFeed(null)).toBeNull();
+    expect(parseCommunityFeed({ live: "yes", checkedAt: "2026-12-08T14:14:00.000Z" })).toBeNull();
+    expect(parseCommunityFeed({ live: true })).toBeNull();
+    const dropped = parseCommunityFeed({ live: true, intros: "33", karma: 64, checkedAt: "2026-12-08T14:14:00.000Z" });
+    expect(dropped?.intros).toBeUndefined();
+    expect(dropped?.karma).toBe(64);
+    expect(parseBuildFeed({ live: true, status: 42, checkedAt: "2026-12-08T14:14:00.000Z" })?.status).toBeUndefined();
+    expect(parseGatesFeed({ live: true, vitest: { passed: "many", total: 5015 }, checkedAt: "2026-12-08T14:14:00.000Z" })?.vitest).toBeUndefined();
+    expect(parseDeployFeed({ live: true, state: "FLYING", checkedAt: "2026-12-08T14:14:00.000Z" })?.state).toBeUndefined();
   });
 });
