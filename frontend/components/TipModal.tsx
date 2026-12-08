@@ -54,6 +54,7 @@ import { TxConfirming, TxReceipt, type TxReceiptLine } from "@/components/TxConf
 import TipCelebration from "@/components/TipCelebration";
 import { useDialogA11y } from "@/components/useDialogA11y";
 import { pushToast } from "@/lib/toasts";
+import { getAuthHeaders } from "@/lib/auth-client";
 import {
   TIP_NETWORK_FEE_HBAR,
   TIP_NETWORK_FEE_USD_APPROX,
@@ -91,6 +92,51 @@ export default function TipModal({
 }) {
   const { account, connect, getTxSender } = useWallet();
   const { session, signOut } = useSession();
+  // Tip-with-a-note (Idea C): after a tip settles, one extra step writes
+  // a guestbook note on the recipient's page with the settled tx id as
+  // the join key. No second signature, no gas — the note is off-chain
+  // by design (there is no memo field in tipPage or TipSent); the
+  // receipt link beside it is the on-chain part. The tip never waits on
+  // the note, and declining it leaves a clean settled tip.
+  const [noteName, setNoteName] = useState(
+    () => session?.username ?? "",
+  );
+  const [noteBody, setNoteBody] = useState("");
+  const [notePosting, setNotePosting] = useState(false);
+  const [notePosted, setNotePosted] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const postTipNote = async () => {
+    const cleanBody = noteBody.trim();
+    if (!cleanBody || notePosting || !txId || !noteAmountHbar) return;
+    setNotePosting(true);
+    setNoteError(null);
+    try {
+      const res = await fetch(
+        `/api/guest-comments/${encodeURIComponent(author)}/general`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...getAuthHeaders() },
+          body: JSON.stringify({
+            name: noteName.trim() || "a tipper",
+            body: cleanBody,
+            tip_tx_id: txId,
+            tip_amount_hbar: noteAmountHbar,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.error === "string" ? data.error : "couldn't post your note",
+        );
+      }
+      setNotePosted(true);
+    } catch (e) {
+      setNoteError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setNotePosting(false);
+    }
+  };
   // Dialog a11y (Escape, focus trap, focus return, scroll lock) — overlay
   // only; the inline embed render is not a dialog.
   const dialogRef = useDialogA11y(onClose, !inline);
@@ -190,6 +236,17 @@ export default function TipModal({
   const [receiptLines, setReceiptLines] = useState<TxReceiptLine[]>([]);
   // Creator's 98% cut for the success toast — snapshotted with receiptLines.
   const [receiptCreatorHbar, setReceiptCreatorHbar] = useState<string | null>(null);
+  // Gross tipped amount in HBAR, for the tip-note metadata (the receipt
+  // lines carry the split; the note carries what was sent). Null until
+  // the tip confirms — the note step only renders on a settled tip.
+  const noteAmountHbar =
+    txId !== null
+      ? isHbar
+        ? String(hbarAmount)
+        : price
+          ? (usd / price).toFixed(4)
+          : null
+      : null;
   const chain = getActiveChain();
 
   // Human-readable tip preview (display only): the money moment BEFORE the
@@ -517,6 +574,9 @@ export default function TipModal({
     setError(null);
     setEvmPending(null);
     setEvmBusy(false);
+    setNoteBody("");
+    setNotePosted(false);
+    setNoteError(null);
     // Fresh dwell flow for the next attempt (T1 re-stamped on open).
     dwellReset();
     void dwellFlowOpen(surface);
@@ -554,6 +614,67 @@ export default function TipModal({
               onAgain={reset}
               onDone={onClose}
             />
+            {noteAmountHbar !== null && (
+              <div style={{ marginTop: 16 }}>
+                {notePosted ? (
+                  <p className="th-note" role="status">
+                    ✓ Note posted on{" "}
+                    <a
+                      className="th-identity-link"
+                      href={`/${author}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      @{author}&apos;s page
+                    </a>{" "}
+                    — it shows in their intros thread with the receipt.
+                  </p>
+                ) : (
+                  <>
+                    <h4 style={{ margin: "0 0 6px", fontSize: 15, fontWeight: 700 }}>
+                      Add a note to this tip
+                    </h4>
+                    <p className="th-muted" style={{ margin: "0 0 8px" }}>
+                      Optional — a guestbook note on @{author}&apos;s page
+                      (off-chain), linked to this tip&apos;s receipt. No
+                      second signature, no gas.
+                    </p>
+                    <input
+                      className="vs-input"
+                      value={noteName}
+                      onChange={(e) => setNoteName(e.target.value)}
+                      placeholder="Your name"
+                      maxLength={24}
+                      aria-label="Your name for the note"
+                      style={{ marginBottom: 8 }}
+                    />
+                    <textarea
+                      className="vs-input"
+                      value={noteBody}
+                      onChange={(e) => setNoteBody(e.target.value)}
+                      placeholder="Say something nice…"
+                      rows={2}
+                      maxLength={500}
+                      aria-label="Note on your tip"
+                      style={{ marginBottom: 8 }}
+                    />
+                    <button
+                      type="button"
+                      className="vs-btn vs-btn-ghost th-btn-block"
+                      onClick={postTipNote}
+                      disabled={notePosting || !noteBody.trim()}
+                    >
+                      {notePosting ? "Posting note…" : "Post note with this tip"}
+                    </button>
+                    {noteError && (
+                      <p className="th-error" role="alert">
+                        Couldn&apos;t post your note: {noteError}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </>
         ) : submittedTxId ? (
           <div className="th-tip-done">

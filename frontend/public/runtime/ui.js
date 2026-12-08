@@ -799,10 +799,10 @@ export function mountApp(root, { engine, trace, manifest }) {
     try {
       if (c.kind === "remote") {
         const u = new URL(refDisplay(ref));
-        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: u.host, role: "partner network", icon: "🏢", kind: "remote", origin: u.origin });
+        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: u.host, role: "partner network", icon: "🏢", kind: "remote", origin: u.origin, blurb: "" });
       } else if (c.kind === "mcp") {
         const u = new URL(refDisplay(ref));
-        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: "Destination service", role: "hosted MCP server", icon: "🌐", kind: "mcp", origin: u.origin });
+        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: "Destination service", role: "hosted MCP server", icon: "🌐", kind: "mcp", origin: u.origin, blurb: "" });
       }
     } catch {}
   }
@@ -811,6 +811,16 @@ export function mountApp(root, { engine, trace, manifest }) {
   const statusEl = root.querySelector("#ns-status");
   const statusText = root.querySelector("#ns-status-text");
   const labelOf = (host) => nodeMeta.get(host)?.label || host;
+  // One-line blurb, cut at 140 chars like the picker's peerBlurb: the
+  // same rule, the same source (the peer's published manifest).
+  const cutBlurb = (text) => {
+    const description = typeof text === "string" ? text.trim() : "";
+    if (!description) return "";
+    if (description.length <= 140) return description;
+    const cut = description.slice(0, 140);
+    const lastSpace = cut.lastIndexOf(" ");
+    return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+  };
   const ensureRemoteNode = (host, { brand = "", network = "" } = {}) => {
     if (!host || host === localHost) return null;
     let meta = nodeMeta.get(host);
@@ -823,6 +833,7 @@ export function mountApp(root, { engine, trace, manifest }) {
         icon: b.icon || "🏢",
         kind: "remote",
         origin: host.startsWith("http") ? host : `http://${host}`,
+        blurb: "",
       };
       nodeMeta.set(host, meta);
     } else if (brand || network) {
@@ -833,6 +844,16 @@ export function mountApp(root, { engine, trace, manifest }) {
     return meta;
   };
 
+  // The wall shows only desks in this conversation: the local concierge
+  // plus any peer actually contacted (its nodeStatus entry exists because
+  // setActive ran for it). Everything else collapses behind "Show all
+  // N…" which scrolls to the desk picker — the picker is the full list,
+  // with its group filter and search. Labels come from manifests fetched
+  // with consent during a hand-off (the remote_fetch "end" handler
+  // below); a desk with no shipped name shows its slug or host, never an
+  // invented name. No pre-consent fetch happens here. The always-visible
+  // list is capped at ~10 rows.
+  const ANODES_VISIBLE_CAP = 10;
   function renderANodes() {
     anodesEl.innerHTML = "";
     // Help Desk Hall (Dec 7 2026) + intros plan §4: the strip shows only
@@ -847,13 +868,14 @@ export function mountApp(root, { engine, trace, manifest }) {
         meta.kind === "local" ||
         nodeStatus.get(host) === "active" ||
         nodeStatus.get(host) === "done",
-    );
+    ).slice(0, ANODES_VISIBLE_CAP);
     for (const [host, meta] of contacted) {
       const st = nodeStatus.get(host) || "idle";
       const el = document.createElement("div");
       el.className = "ns-anode " + st;
+      const sub = meta.blurb || meta.role;
       el.innerHTML = `<span class="ns-aicon">${escapeHtml(meta.icon)}</span>` +
-        `<div class="ns-ameta"><div class="ns-aname">${escapeHtml(meta.label)}</div><div class="ns-arole">${escapeHtml(meta.role)}</div></div>` +
+        `<div class="ns-ameta"><div class="ns-aname">${escapeHtml(meta.label)}</div><div class="ns-arole">${escapeHtml(sub)}</div></div>` +
         `<span class="ns-adot" title="${st}"></span>`;
       el.addEventListener("click", () => openInspector(host));
       anodesEl.appendChild(el);
@@ -908,6 +930,8 @@ export function mountApp(root, { engine, trace, manifest }) {
     } else if (ev.phase === "end" && ev.kind === "remote_fetch") {
       // The peer was just fetched (after the user consented). Upgrade its label
       // from the now-available published brand — no pre-consent network call.
+      // The blurb comes from the same fetched manifest (first network's
+      // description), cut the same way the picker cuts it.
       const host = ev.peerOrigin;
       const meta = ensureRemoteNode(host, { brand: ev.brand, network: ev.network });
       if (meta) {
@@ -916,6 +940,8 @@ export function mountApp(root, { engine, trace, manifest }) {
           meta.label = b.label || ev.network || meta.label;
           meta.icon = b.icon;
         }
+        const blurb = cutBlurb(ev.description);
+        if (blurb) meta.blurb = blurb;
         renderANodes();
       }
     } else if (ev.phase === "end" && ev.kind === "run") {

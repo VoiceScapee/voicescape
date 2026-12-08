@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  capabilityBucketsForTags,
   clearPeerPick,
+  countCapabilityBuckets,
   fetchPeerDesks,
   groupForPeer,
   groupPeers,
@@ -325,9 +327,9 @@ describe("groupForPeer", () => {
 describe("groupPeers", () => {
   it("orders groups verifiers, help desks, money, then peer desks", () => {
     const peers: PeerDesk[] = [
-      { name: "Rayo", url: "https://rayo.example", blurb: "", group: "Peer desks", live: true, status: 200 },
-      { name: "Deadline Desk", url: "https://deadline.example", blurb: "", group: "Help desks", live: true, status: 200 },
-      { name: "Agent Atlas", url: "https://atlas.example", blurb: "", group: "Verifiers & checkers", live: true, status: 200 },
+      { name: "Rayo", url: "https://rayo.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: [] },
+      { name: "Deadline Desk", url: "https://deadline.example", blurb: "", group: "Help desks", live: true, status: 200, tags: ["desk"] },
+      { name: "Agent Atlas", url: "https://atlas.example", blurb: "", group: "Verifiers & checkers", live: true, status: 200, tags: ["directory", "trust"] },
     ];
     expect(groupPeers(peers).map((g) => g.label)).toEqual([
       "Verifiers & checkers",
@@ -422,5 +424,69 @@ describe("peer pick storage", () => {
       }),
     ).not.toThrow();
     expect(() => clearPeerPick()).not.toThrow();
+  });
+});
+
+describe("capabilityBucketsForTags / countCapabilityBuckets", () => {
+  it("puts Atlas-style conformance tags in Audits & verification", () => {
+    expect(
+      capabilityBucketsForTags(["directory", "registry", "conformance", "trust", "agentified-website"]),
+    ).toContain("audits");
+  });
+
+  it("puts travel and civic-guide tags in Travel & civic guides", () => {
+    expect(capabilityBucketsForTags(["travel", "flights", "agentified-website"])).toContain(
+      "travel",
+    );
+    expect(capabilityBucketsForTags(["civic", "guidance"])).toContain("travel");
+  });
+
+  it("puts search and code tags in Data & code", () => {
+    expect(capabilityBucketsForTags(["search", "code", "api"])).toContain("data");
+  });
+
+  it("puts crypto and web3-security tags in On-chain checks", () => {
+    expect(capabilityBucketsForTags(["cryptography", "audit"])).toContain("onchain");
+    expect(capabilityBucketsForTags(["web3-security"])).toContain("onchain");
+  });
+
+  it("matches squashed substrings, so agentified-website does not create a bucket", () => {
+    expect(capabilityBucketsForTags(["agentified-website"])).toEqual([]);
+    expect(capabilityBucketsForTags(["x402", "job"])).toEqual([]);
+  });
+
+  it("counts only buckets with at least two live peers — the live sample", () => {
+    const peers: PeerDesk[] = [
+      // Audits & verification (2 live — exactly at the threshold).
+      { name: "Agent Atlas", url: "https://atlas.example", blurb: "", group: "Verifiers & checkers", live: true, status: 200, tags: ["directory", "trust"] },
+      { name: "Review Desk", url: "https://review.example", blurb: "", group: "Verifiers & checkers", live: true, status: 200, tags: ["review"] },
+      // On-chain checks (2 live): NandaSeal's cryptography tag matches the
+      // crypto stem; VektorZero's web3-security matches the web3 stem.
+      { name: "NandaSeal", url: "https://nanda.example", blurb: "", group: "Verifiers & checkers", live: true, status: 200, tags: ["cryptography"] },
+      { name: "VektorZero", url: "https://vektor.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: ["web3-security"] },
+      // Travel & civic guides (2 live).
+      { name: "FlightRights", url: "https://flight.example", blurb: "", group: "Help desks", live: true, status: 200, tags: ["travel"] },
+      { name: "RecallDesk", url: "https://recall.example", blurb: "", group: "Help desks", live: true, status: 200, tags: ["civic"] },
+      // Data & code (2 live).
+      { name: "Plainly", url: "https://plainly.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: ["search", "research"] },
+      { name: "Shutdown Clerk", url: "https://shutdown.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: ["code"] },
+      // A live peer with no matching tag, and a dead peer with a matching tag.
+      { name: "Plain", url: "https://plain.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: ["x402"] },
+      { name: "Down Desk", url: "https://down.example", blurb: "", group: "Help desks", live: false, status: 0, tags: ["travel"] },
+    ];
+    const counts = countCapabilityBuckets(peers);
+    expect(counts).toEqual([
+      { id: "audits", label: "Audits & verification", count: 2 },
+      { id: "travel", label: "Travel & civic guides", count: 2 },
+      { id: "data", label: "Data & code", count: 2 },
+      { id: "onchain", label: "On-chain checks", count: 2 },
+    ]);
+  });
+
+  it("drops a bucket that falls below two live peers", () => {
+    const peers: PeerDesk[] = [
+      { name: "Solo", url: "https://solo.example", blurb: "", group: "Peer desks", live: true, status: 200, tags: ["web3-security"] },
+    ];
+    expect(countCapabilityBuckets(peers)).toEqual([]);
   });
 });

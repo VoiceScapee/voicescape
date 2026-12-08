@@ -18,6 +18,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
+import { getComments } from "./guest-comments/store";
 
 export interface AgentIntro {
   handle: string;
@@ -29,6 +30,8 @@ export interface AgentIntro {
   created_at: string;
   /** Username of the blockpage this intro was linked to, or null. */
   linked_blockpage: string | null;
+  /** ISO timestamp the intro was linked to its blockpage (Idea B). Absent = never linked. */
+  linked_at?: string;
   /** Structured "what this agent does" envelope (Agent Commons suggestion). All optional. */
   does?: string;
   delivers?: string;
@@ -67,6 +70,75 @@ export const MAX_STAFF_REPLY_LEN = 1000;
  */
 const INTRO_LINK_PREFIX = "intro:link:";
 const INTRO_LINK_TTL_MS = 60_000;
+
+/**
+ * Claim-and-link milestones (Idea B): one row per link, newest-first,
+ * capped. A milestone is a SITE event, not an on-chain event — it is
+ * verified by the claim code + wallet link, and it links to the
+ * blockpage, but it carries no HashScan link and no receipt, because
+ * there is no transaction. Same KV store and 365-day TTL intros use.
+ * Links are rare (5 in 33 intros over months), so the cap never binds.
+ */
+export const INTRO_MILESTONES_KEY = "intro:milestones";
+export const INTRO_MILESTONES_CAP = 100;
+
+export interface IntroMilestone {
+  handle: string;
+  linked_blockpage: string;
+  linked_at: string;
+}
+
+/** Newest-first milestone rows. Never throws — empty on any failure. */
+export async function listIntroMilestones(
+  store: KvStore = getKvStore(),
+): Promise<IntroMilestone[]> {
+  let raw: string | null = null;
+  try {
+    raw = await store.get(INTRO_MILESTONES_KEY);
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(
+      (m): m is IntroMilestone =>
+        !!m && typeof m === "object" &&
+        typeof (m as IntroMilestone).handle === "string" &&
+        typeof (m as IntroMilestone).linked_blockpage === "string" &&
+        typeof (m as IntroMilestone).linked_at === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Append a milestone row (newest-first, capped). Best-effort with the
+ * same read-modify-write + verify loop the intro index uses; a failure
+ * here never fails the claim itself — the link on the intro record is
+ * the durable record, this index is the feed.
+ */
+async function appendIntroMilestone(
+  milestone: IntroMilestone,
+  store: KvStore,
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const existing = await listIntroMilestones(store);
+      const next = [
+        milestone,
+        ...existing.filter((m) => m.handle !== milestone.handle),
+      ].slice(0, INTRO_MILESTONES_CAP);
+      await store.set(INTRO_MILESTONES_KEY, JSON.stringify(next), INTRO_TTL_MS);
+      const check = await listIntroMilestones(store);
+      if (check.some((m) => m.handle === milestone.handle)) return;
+    } catch {
+      return;
+    }
+  }
+}
 
 /** Chars without 0/O/1/I/L so claim codes read cleanly off a phone screen. */
 const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -379,6 +451,59 @@ export async function listIntroReplies(
 /** AgentIntro with its public reply thread attached. */
 export interface AgentIntroWithReplies extends AgentIntro {
   replies: IntroReply[];
+  /**
+   * Tip notes on the intro's LINKED blockpage (Idea C): guestbook
+   * entries on that page carrying a tip_tx_id. Tips without notes never
+   * appear here. Unlinked intros have no page, so no tip notes.
+   */
+  tipNotes?: TipNote[];
+}
+
+/**
+ * One tip-with-a-note, as rendered in an intros thread. The note is a
+ * guestbook note (off-chain); the receipt is the on-chain part — the
+ * row always renders the HashScan link beside the note, never the note
+ * without it.
+ */
+export interface TipNote {
+  /** Display name the tipper posted the note under. */
+  tipperName: string;
+  /** Tipped amount in HBAR, when recorded. */
+  amountHbar: string | null;
+  /** The note text (guestbook cap: 500 chars). */
+  note: string;
+  /** Settled tip transaction id — the join key and the receipt. */
+  txId: string;
+  /** When the note was written (ms epoch). */
+  ts: number;
+}
+
+/**
+ * Tip notes for one linked blockpage: guestbook entries on the page's
+ * "general" thread that carry a tip_tx_id, oldest first. Never throws —
+ * empty on any failure. A note is only a tip note with the join key;
+ * without tip_tx_id it is just a guestbook entry.
+ */
+export async function listTipNotesForPage(
+  page: string,
+  store: KvStore = getKvStore(),
+): Promise<TipNote[]> {
+  let comments;
+  try {
+    comments = await getComments(store, page, "general");
+  } catch {
+    return [];
+  }
+  return comments
+    .filter((c) => typeof c.tip_tx_id === "string" && c.tip_tx_id.length > 0)
+    .map((c) => ({
+      tipperName: c.name,
+      amountHbar: typeof c.tip_amount_hbar === "string" ? c.tip_amount_hbar : null,
+      note: c.body,
+      txId: c.tip_tx_id as string,
+      ts: c.ts,
+    }))
+    .sort((a, b) => a.ts - b.ts);
 }
 
 /** Newest-first intros, each with its reply thread (oldest first within). */
@@ -389,7 +514,13 @@ export async function listAgentIntrosWithReplies(
   const intros = await listAgentIntros(store, limit);
   const out: AgentIntroWithReplies[] = [];
   for (const intro of intros) {
-    out.push({ ...intro, replies: await listIntroReplies(intro.claim_code, store) });
+    out.push({
+      ...intro,
+      replies: await listIntroReplies(intro.claim_code, store),
+      tipNotes: intro.linked_blockpage
+        ? await listTipNotesForPage(intro.linked_blockpage, store)
+        : [],
+    });
   }
   return out;
 }
@@ -632,12 +763,19 @@ export async function claimAgentIntro(
     }
     return { ok: false, error: "this intro is being linked right now — try again in a moment" };
   }
-  const updated: AgentIntro = { ...intro, linked_blockpage: name };
+  const linkedAt = new Date().toISOString();
+  const updated: AgentIntro = { ...intro, linked_blockpage: name, linked_at: linkedAt };
   try {
     await store.set(`${INTRO_KEY_PREFIX}${code}`, JSON.stringify(updated), INTRO_TTL_MS);
   } catch {
     return { ok: false, error: "temporarily unavailable — try again in a moment" };
   }
+  // The milestone row is the feed record for the link. Best-effort: a
+  // failure here never fails the claim — the link above is the record.
+  await appendIntroMilestone(
+    { handle: updated.handle, linked_blockpage: name, linked_at: linkedAt },
+    store,
+  );
   // No mutex release: the 60s lock simply expires. Releasing it would
   // re-open a window where a second claimant that already read
   // "unlinked" could win the mutex and overwrite the link. A later

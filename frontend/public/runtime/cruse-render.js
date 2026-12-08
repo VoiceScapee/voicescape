@@ -32,7 +32,14 @@ function safeLink(value) {
 }
 
 function inline(el, text) {
-  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]\n]+)\]\(([^\s)]+)\))/g;
+  // Bare URLs autolink too: desk answers carry receipts as plain
+  // HashScan / registry URLs (e.g. the tip-verification answer), and a
+  // receipt that renders as plain text is not a receipt the reader can
+  // open. Markdown [text](url) still wins where it appears (it starts
+  // earlier), and code spans are consumed first, so a URL inside
+  // backticks stays literal. Trailing sentence punctuation is not part
+  // of the link.
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]\n]+)\]\(([^\s)]+)\)|(https?:\/\/[^\s<>\[\]()]+))/g;
   let end = 0;
   for (const match of text.matchAll(re)) {
     el.append(document.createTextNode(text.slice(end, match.index)));
@@ -42,6 +49,14 @@ function inline(el, text) {
       const a = node(href ? "a" : "span", match[2]);
       if (href) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; }
       el.append(a);
+    } else if (match[4]) {
+      const raw = match[4].replace(/[.,;:!?]+$/, "");
+      const tail = match[4].slice(raw.length);
+      const href = safeLink(raw);
+      const a = node(href ? "a" : "span", raw);
+      if (href) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      el.append(a);
+      if (tail) el.append(document.createTextNode(tail));
     } else if (token.startsWith("`")) el.append(node("code", token.slice(1, -1)));
     else if (token.startsWith("**")) el.append(node("strong", token.slice(2, -2)));
     else el.append(node("em", token.slice(1, -1)));

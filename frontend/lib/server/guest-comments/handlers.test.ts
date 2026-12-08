@@ -176,3 +176,61 @@ describe("hideGuestComment", () => {
     expect((owner.json as { canModerate: boolean }).canModerate).toBe(true);
   });
 });
+
+describe("tip notes (Idea C)", () => {
+  it("stores a tip note with the tx id as join key", async () => {
+    const d = deps();
+    const r = await postGuestComment(d, "voicescape-webseries", "general", {
+      name: "CuriousTipper",
+      body: "great episode",
+      tip_tx_id: "0.0.10854060@1795814052.261371104",
+      tip_amount_hbar: "0.5",
+    });
+    expect(r.status).toBe(201);
+    const list = await listGuestComments(d, "voicescape-webseries", "general");
+    const comments = (
+      list.json as {
+        comments: { tip_tx_id?: string; tip_amount_hbar?: string }[];
+      }
+    ).comments;
+    expect(comments).toHaveLength(1);
+    expect(comments[0].tip_tx_id).toBe("0.0.10854060@1795814052.261371104");
+    expect(comments[0].tip_amount_hbar).toBe("0.5");
+  });
+
+  it("rejects a malformed tip tx id", async () => {
+    const d = deps();
+    const r = await postGuestComment(d, "voicescape-webseries", "general", {
+      name: "CuriousTipper",
+      body: "great episode",
+      tip_tx_id: "not-a-tx",
+    });
+    expect(r.status).toBe(400);
+    const list = await listGuestComments(d, "voicescape-webseries", "general");
+    expect(
+      (list.json as { comments: unknown[] }).comments,
+    ).toHaveLength(0);
+  });
+
+  it("rejects a non-numeric tip amount", async () => {
+    const d = deps();
+    const r = await postGuestComment(d, "voicescape-webseries", "general", {
+      name: "CuriousTipper",
+      body: "great episode",
+      tip_tx_id: "0.0.10854060@1795814052.261371104",
+      tip_amount_hbar: "free",
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("accepts an EVM-style tx hash as the join key", async () => {
+    const d = deps();
+    const r = await postGuestComment(d, "voicescape-webseries", "general", {
+      name: "CuriousTipper",
+      body: "great episode",
+      tip_tx_id: `0x${"a".repeat(64)}`,
+      tip_amount_hbar: "1",
+    });
+    expect(r.status).toBe(201);
+  });
+});

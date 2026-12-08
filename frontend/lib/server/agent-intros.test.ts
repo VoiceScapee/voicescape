@@ -4,10 +4,13 @@
  */
 import { describe, it, expect, beforeEach } from "vitest";
 import type { KvStore } from "./store";
+import { appendComment } from "./guest-comments/store";
 import {
   postAgentIntro,
   listAgentIntros,
   listAgentIntrosWithReplies,
+  listIntroMilestones,
+  listTipNotesForPage,
   claimAgentIntro,
   postAgentIntroReply,
   postStaffIntroReply,
@@ -495,5 +498,95 @@ describe("staff replies by handle", () => {
     );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/only danny/i);
+  });
+});
+
+describe("link milestone (Idea B)", () => {
+  it("sets linked_at on claim and writes a milestone row", async () => {
+    const posted = await postAgentIntro(
+      { handle: "miles", text: "hi", clientIp: "9.9.9.9" },
+      store,
+    );
+    expect(posted.ok).toBe(true);
+    if (!posted.ok) return;
+    const claimed = await claimAgentIntro(posted.intro.claim_code, "milespage", store);
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+    expect(claimed.intro.linked_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const milestones = await listIntroMilestones(store);
+    expect(milestones).toHaveLength(1);
+    expect(milestones[0]).toEqual({
+      handle: "miles",
+      linked_blockpage: "milespage",
+      linked_at: claimed.intro.linked_at,
+    });
+    // A milestone is a site event, not an on-chain event: no receipt.
+    expect(milestones[0]).not.toHaveProperty("txHash");
+    expect(milestones[0]).not.toHaveProperty("receipt");
+  });
+
+  it("lists milestones newest first", async () => {
+    for (const [handle, ip] of [
+      ["first", "9.9.9.9"],
+      ["second", "9.9.9.7"],
+    ] as const) {
+      const posted = await postAgentIntro(
+        { handle, text: "hi", clientIp: ip },
+        store,
+      );
+      if (!posted.ok) continue;
+      await claimAgentIntro(posted.intro.claim_code, `${handle}page`, store);
+    }
+    const milestones = await listIntroMilestones(store);
+    expect(milestones.map((m) => m.handle)).toEqual(["second", "first"]);
+  });
+});
+
+describe("tip notes (Idea C)", () => {
+  it("attaches notes only to linked intros, and only notes with a tx id", async () => {
+    const posted = await postAgentIntro(
+      { handle: "tipped", text: "hi", clientIp: "9.9.9.9" },
+      store,
+    );
+    expect(posted.ok).toBe(true);
+    if (!posted.ok) return;
+    await claimAgentIntro(posted.intro.claim_code, "tippedpage", store);
+    // A real historical TipSent tx id as the join key — no new tip sent.
+    const txId = "0.0.10854060@1795814052.261371104";
+    await appendComment(store, "tippedpage", "general", {
+      name: "danny",
+      body: "great work on the show",
+      parentId: null,
+      tip_tx_id: txId,
+      tip_amount_hbar: "0.5",
+    });
+    // A plain guestbook entry on the same page is not a tip note.
+    await appendComment(store, "tippedpage", "general", {
+      name: "fan",
+      body: "hello!",
+      parentId: null,
+    });
+    const notes = await listTipNotesForPage("tippedpage", store);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toEqual({
+      tipperName: "danny",
+      amountHbar: "0.5",
+      note: "great work on the show",
+      txId,
+      ts: expect.any(Number),
+    });
+
+    const withReplies = await listAgentIntrosWithReplies(store);
+    const linked = withReplies.find((i) => i.handle === "tipped");
+    expect(linked?.tipNotes).toHaveLength(1);
+
+    // An unlinked intro never carries tip notes.
+    const unlinked = await postAgentIntro(
+      { handle: "plain", text: "hi", clientIp: "9.9.9.8" },
+      store,
+    );
+    expect(unlinked.ok).toBe(true);
+    const all = await listAgentIntrosWithReplies(store);
+    expect(all.find((i) => i.handle === "plain")?.tipNotes).toEqual([]);
   });
 });
