@@ -24,6 +24,7 @@ function groups(): PeerGroup[] {
           group: "Verifiers & checkers",
           live: false,
           status: 402,
+          tags: ["directory", "registry", "conformance", "trust"],
         },
       ],
     },
@@ -37,6 +38,7 @@ function groups(): PeerGroup[] {
           group: "Help desks",
           live: true,
           status: 200,
+          tags: ["desk"],
         },
       ],
     },
@@ -179,6 +181,7 @@ describe("desk floor rooms and counts", () => {
                 group: "Mixed room",
                 live: true,
                 status: 200,
+                tags: [],
               },
               {
                 name: "Down One",
@@ -187,6 +190,7 @@ describe("desk floor rooms and counts", () => {
                 group: "Mixed room",
                 live: false,
                 status: 500,
+                tags: [],
               },
             ],
           },
@@ -292,5 +296,34 @@ describe("/intros renders the picker through the Help Desk Hall", () => {
     expect(page).toContain("<IntrosTabs");
     expect(page).not.toContain("<HelpDeskHall");
     expect(page).not.toContain("<PeerPicker />");
+  });
+});
+
+describe("PeerPickerCards emptyNote", () => {
+  it("shows the custom note when every group is filtered out", () => {
+    const html = renderToStaticMarkup(
+      <PeerPickerCards
+        groups={[]}
+        selectedUrl={null}
+        loading={false}
+        loadError={null}
+        onSelect={() => {}}
+        emptyNote="No desks match those filters."
+      />,
+    );
+    expect(html).toContain("No desks match those filters.");
+  });
+
+  it("shows the default note without a custom one", () => {
+    const html = renderToStaticMarkup(
+      <PeerPickerCards
+        groups={[]}
+        selectedUrl={null}
+        loading={false}
+        loadError={null}
+        onSelect={() => {}}
+      />,
+    );
+    expect(html).toContain("No peer desks are wired in yet");
   });
 });

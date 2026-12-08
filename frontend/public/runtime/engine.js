@@ -411,7 +411,7 @@ export class Engine {
       };
       const { network, bundleUrl, integrity, llm } = await this._compile(base, manifest, entry);
       await registerRemoteActions(this.actions, { base, network: network.name }, manifest);
-      this.trace.end(fetchSpan, { network: network.name, fetchedUrls, peerOrigin: hostOf(origin), brand: manifest.brand });
+      this.trace.end(fetchSpan, { network: network.name, description: entry.description ?? "", fetchedUrls, peerOrigin: hostOf(origin), brand: manifest.brand });
       session = new Session(this, { network, base, bundleUrl, integrity, manifest, llm, fetchedUrls, brand: manifest.brand });
       this.registry.set(origin, lastSeg, session);
       return session;

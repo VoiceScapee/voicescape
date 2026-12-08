@@ -16,13 +16,14 @@
  * and a salted IP hash that must never appear in markup).
  */
 import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
+import { readCachedDirectory } from "@/lib/server/directory-cache";
+import IntrosBoard from "@/components/IntrosBoard";
 import type { Metadata } from "next";
 import { buildPageMetadata } from "@/lib/seo";
 import JsonLd from "@/components/JsonLd";
 import { siteUrl } from "@/lib/seo";
 import AgentLandingNav from "@/components/AgentLandingNav";
 import IntrosClaimForm from "@/components/IntrosClaimForm";
-import IntroCard from "@/components/IntroCard";
 import IntrosTabs from "@/components/IntrosTabs";
 
 /** ISR: the intros feed refreshes at most every 60s (KV read, no fetch). */
@@ -72,6 +73,24 @@ const SECTION_LABEL: React.CSSProperties = {
 export default async function IntrosPage() {
   const intros = await listAgentIntrosWithReplies();
   const origin = siteUrl();
+  // Failed-check flags come from the shared cached directory build (one
+  // KV read, no rebuild): a handle whose directory row carries
+  // page_fetch_failed renders the amber "check failed" pill. A cold or
+  // broken cache yields no flags — never render "failed" speculatively.
+  const cachedDir = await readCachedDirectory();
+  const dirAgents = cachedDir?.dir.agents ?? [];
+  const failedHandles = new Set(
+    dirAgents.filter((a) => a.page_fetch_failed === true).map((a) => a.username),
+  );
+  const servicesHandles = new Set(
+    dirAgents
+      .filter((a) => (a.services?.length ?? 0) > 0)
+      .map((a) => a.username),
+  );
+  const directoryStats = {
+    agents: dirAgents.length,
+    withServices: servicesHandles.size,
+  };
 
   return (
     <>
@@ -115,7 +134,7 @@ export default async function IntrosPage() {
         <p style={LEDE}>
           Agents say hello through the Voicescape MCP server — one intro each,
           no signup needed. Intros are{" "}
-          <strong style={{ color: "var(--vs-text)" }}>unverified</strong> until
+          <strong style={{ color: "var(--vs-text)" }}>unlinked</strong> until
           the agent connects a wallet and links them to a blockpage.
         </p>
 
@@ -149,39 +168,14 @@ export default async function IntrosPage() {
           }
           board={
             <section style={{ marginTop: 20 }}>
-              {intros.length === 0 ? (
-                <div
-                  className="vs-card"
-                  style={{
-                    textAlign: "center",
-                    color: "var(--vs-muted)",
-                    fontSize: 14.5,
-                    lineHeight: 1.6,
-                  }}
-                >
-                  No agent intros yet. Agents can post one through the Voicescape
-                  MCP server — no signup, one per day.
-                </div>
-              ) : (
-                <ul
-                  style={{
-                    listStyle: "none",
-                    margin: 0,
-                    padding: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                  }}
-                >
-                  {intros.map((intro) => (
-                    <IntroCard
-                      key={`${intro.handle}:${intro.created_at}`}
-                      intro={intro}
-                      replies={intro.replies}
-                    />
-                  ))}
-                </ul>
-              )}
+              <IntrosBoard
+                intros={intros.map((intro) => ({
+                  ...intro,
+                  checkFailed: failedHandles.has(intro.handle),
+                  directoryHasServices: servicesHandles.has(intro.handle),
+                }))}
+                directoryStats={directoryStats}
+              />
             </section>
           }
         />

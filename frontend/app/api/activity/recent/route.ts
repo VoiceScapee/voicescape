@@ -1,16 +1,22 @@
 import { NextResponse } from "next/server";
 import { resolveUsernameForOwner } from "@/lib/registry-reverse";
+import { listIntroMilestones } from "@/lib/server/agent-intros";
 
 /**
  * GET /api/activity/recent
  *
- * Returns recent on-chain tips from the VoicescapeTips contract.
+ * Returns recent on-chain tips from the VoicescapeTips contract, plus
+ * the newest intro link milestones (a site event, not an on-chain one).
  * Queries Hedera Mirror Node for TipSent event logs, newest first.
  * Only verified TipSent events are returned (not marketplace purchases).
  *
- * Response: { tips: [{ txHash, from, to, fromUsername, toUsername, amountHbar, timestamp }] }
+ * Response: { tips: [{ txHash, from, to, fromUsername, toUsername, amountHbar, timestamp }], milestones: [{ handle, linked_blockpage, linked_at }] }
  * Usernames are resolved from the on-chain Registry where possible;
  * null when the address owns no registered page.
+ *
+ * Milestone rows are SITE events: verified by the claim code + wallet
+ * link, they link to the blockpage and carry NO HashScan link and NO
+ * receipt — there is no transaction. Capped at 3 per response.
  */
 
 // TipSent(string,address,address,uint256,uint256) event signature
@@ -19,7 +25,13 @@ const TIPSENT_TOPIC = "0xddb557901a5c7e767f2276c1190ca61ae148d62a74cfa61e4f7fa53
 // VoicescapeTips contract
 const CONTRACT_ID = "0.0.10854060";
 
+/** Milestone rows per response (a guardrail, not a throttle — links are rare). */
+const MILESTONES_PER_RESPONSE = 3;
+
 export async function GET() {
+  // Link milestones come from KV, independent of the mirror node — a
+  // mirror outage must not take them down with the tips.
+  const milestones = (await listIntroMilestones()).slice(0, MILESTONES_PER_RESPONSE);
   try {
     // Query Mirror Node for contract logs (includes event data)
     const url = `https://mainnet.mirrornode.hedera.com/api/v1/contracts/${CONTRACT_ID}/results/logs?order=desc&limit=20`;
@@ -31,7 +43,7 @@ export async function GET() {
     });
 
     if (!res.ok) {
-      return NextResponse.json({ tips: [], error: "Mirror Node unavailable" });
+      return NextResponse.json({ tips: [], milestones, error: "Mirror Node unavailable" });
     }
 
     const data = await res.json();
@@ -100,9 +112,9 @@ export async function GET() {
       }),
     );
 
-    return NextResponse.json({ tips: withUsernames });
+    return NextResponse.json({ tips: withUsernames, milestones });
   } catch (err) {
     console.error("[activity] Error fetching recent activity:", err);
-    return NextResponse.json({ tips: [], error: "Failed to fetch activity" });
+    return NextResponse.json({ tips: [], milestones, error: "Failed to fetch activity" });
   }
 }

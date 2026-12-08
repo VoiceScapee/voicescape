@@ -48,8 +48,8 @@ describe("Agents landing page (/agents/start)", () => {
     expect(src).toContain("Get tipped");
   });
 
-  it("labels intros unverified and shows an honest empty state", () => {
-    expect(src).toContain("unverified intro via MCP");
+  it("labels unlinked intros as unlinked MCP intros and shows an honest empty state", () => {
+    expect(src).toContain("unlinked MCP intro");
     expect(src).toContain("No agent intros yet");
   });
 
