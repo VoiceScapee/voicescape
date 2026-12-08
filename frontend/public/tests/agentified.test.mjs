@@ -2193,6 +2193,46 @@ class AgentifiedSiteTest {
   }
 
   /**
+   * FactGate flag, Dec 7 2026 (live_instructions_suspicious): the hub
+   * instructions told the caller to call the escalation tool and then show
+   * the visitor a Discord link — a redirect to an origin the network does
+   * not declare. MVP spec section 5 ("Untrusted instructions") treats
+   * peer-network definitions as untrusted input to the caller's model, so
+   * published instructions must not steer the caller's model to an
+   * undeclared origin. The escalation link now reaches the visitor only
+   * through the tool result (data), never through the instructions.
+   *
+   * Every URL in any agent's published instructions — and in the manifest
+   * descriptions FactGate also scans — must point at the site itself or at
+   * a peer/MCP origin the network declares.
+   */
+  static async testInstructionsLinkNoUndeclaredOrigin() {
+    const loaded = await AgentifiedSiteTest.load();
+    const allowed = new Set([new URL(loaded.manifest.agent_mcp.url).origin]);
+    for (const agent of loaded.config.tools || []) {
+      for (const tool of agent.tools || []) {
+        if (typeof tool === "string" && /^https?:/.test(tool)) allowed.add(new URL(tool).origin);
+        if (tool && typeof tool === "object" && typeof tool.url === "string") allowed.add(new URL(tool.url).origin);
+      }
+    }
+    const texts = [];
+    for (const agent of loaded.config.tools || []) {
+      if (typeof agent.instructions === "string") texts.push([agent.name, "instructions", agent.instructions]);
+      const desc = agent.function && agent.function.description;
+      if (typeof desc === "string") texts.push([agent.name, "function.description", desc]);
+    }
+    if (typeof loaded.manifest.description === "string") texts.push(["(manifest)", "description", loaded.manifest.description]);
+    const entry = (loaded.manifest.networks || [])[0];
+    if (entry && typeof entry.description === "string") texts.push([entry.name || "(network entry)", "entry.description", entry.description]);
+    const urlRe = /https?:\/\/[^\s"'<>)\]]+/g;
+    for (const [agent, field, text] of texts) {
+      for (const match of text.match(urlRe) || []) {
+        assert.ok(allowed.has(new URL(match).origin), `${agent} ${field} links ${match}, an origin the network does not declare (MVP spec section 5).`);
+      }
+    }
+  }
+
+  /**
    * Human cleanup P0 (Dec 7 2026): Settings are collapsed by default,
    * always — key or no key. The old auto-open (settings <details> rendered
    * open when no key was present, plus the force-open for themed slots)
@@ -2307,6 +2347,7 @@ test("a model receipt call for the same hand-off does not duplicate the auto-rec
 test("a hung peer fetch fails in milliseconds with a plain timeout error", AgentifiedSiteTest.testPeerFetchTimesOut);
 test("the escalation summary is pasteable for Discord #ai-pilot-test", AgentifiedSiteTest.testEscalationSummaryIsPasteable);
 test("hub instructions cover receipts, escalation, HCS-10, and the A2A card", AgentifiedSiteTest.testHubInstructionsCoverReceiptsEscalationAndHcs10);
+test("published instructions link no undeclared origin (MVP spec section 5)", AgentifiedSiteTest.testInstructionsLinkNoUndeclaredOrigin);
 test("front agent reads page state through a website tool", AgentifiedSiteTest.testReadActionRunsAsTool);
 test("the write tool publishes an intro and refuses bad input", AgentifiedSiteTest.testWriteActionPublishesIntro);
 test("irreversible action needs confirmation and a decline changes nothing", AgentifiedSiteTest.testIrreversibleActionNeedsConfirmation);
