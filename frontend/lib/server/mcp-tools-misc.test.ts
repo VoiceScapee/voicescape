@@ -198,8 +198,10 @@ const ACTIVE_LISTING = {
 };
 
 function priceFetch() {
+  // $0.20/HBAR — a realistic mainnet price, so a $1 listing is 5 HBAR
+  // (under the 100 HBAR per-transaction policy cap).
   return mockFetch([
-    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 20, hbar_equivalent: 100 } })],
+    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 2000, hbar_equivalent: 100 } })],
   ]);
 }
 
@@ -210,7 +212,7 @@ function priceFetch() {
  */
 function purchaseFetch(pages: Record<string, { owner: string; ipfsHash?: string }>) {
   return mockFetch([
-    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 20, hbar_equivalent: 100 } })],
+    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 2000, hbar_equivalent: 100 } })],
     [
       /contracts\/call$/,
       (url, init) => {
@@ -251,12 +253,21 @@ describe("prepare_purchase", () => {
       value_tinybar: string;
       value_hbar: string;
       contract: string;
+      policy: { allowed: boolean; code: string; rule: string; remainingDailyHbar: string | null };
       instructions: string;
     };
     expect(res.contract).toBe("0.0.10854060");
-    // $1.00 at $0.002/HBAR → 500 HBAR = 50_000_000_000 tinybar
-    expect(res.value_tinybar).toBe("50000000000");
-    expect(res.value_hbar).toBe("500.00000000");
+    // $1.00 at $0.20/HBAR → 5 HBAR = 500_000_000 tinybar
+    expect(res.value_tinybar).toBe("500000000");
+    expect(res.value_hbar).toBe("5.00000000");
+    // Spending policy (additive): default policy allows the purchase.
+    expect(res.policy).toEqual({
+      allowed: true,
+      code: "SPEND_OK",
+      reason: "Purchase of 5 HBAR is within policy (per-transaction cap 100 HBAR).",
+      rule: "ok",
+      remainingDailyHbar: null,
+    });
     const decoded = BUY_IFACE.decodeFunctionData("buyListing", res.unsigned_calldata);
     expect((decoded[0] as string).toLowerCase()).toBe(OWNER_B);
     expect(decoded[1]).toBe("badge-1");
@@ -334,6 +345,17 @@ describe("prepare_purchase", () => {
     expect((res as { error: string }).error).toMatch(/seller mismatch/);
   });
 
+  it("refuses a purchase over the per-transaction policy cap", async () => {
+    // $100 at $0.20/HBAR → 500 HBAR, over the 100 HBAR default cap.
+    const res = await preparePurchaseTool(
+      { listing_id: "badge-1" },
+      purchaseDeps({ ...ACTIVE_LISTING, priceUsdCents: 10000 }),
+      priceFetch(),
+    );
+    expect("error" in res).toBe(true);
+    expect((res as { error: string }).error).toMatch(/SPEND_OVER_PER_TX_CAP/);
+  });
+
   it("prepares without the cross-check when the seller page cannot be resolved", async () => {
     const res = (await preparePurchaseTool(
       { listing_id: "badge-1" },
@@ -371,6 +393,7 @@ describe("prepare_tip", () => {
       contract: string;
       function: string;
       recipient: { username: string };
+      policy: { allowed: boolean; code: string; rule: string; remainingDailyHbar: string | null };
       instructions: string;
     };
     expect(res.contract).toBe("0.0.10854060");
@@ -384,6 +407,14 @@ describe("prepare_tip", () => {
     expect(decoded[0]).toBe("creator-bob");
     expect(res.function_selector).toBe(TIP_IFACE.getFunction("tipPage")!.selector);
     expect(res.recipient.username).toBe("creator-bob");
+    // Spending policy (additive): default policy allows the tip.
+    expect(res.policy).toEqual({
+      allowed: true,
+      code: "SPEND_OK",
+      reason: "Tip of 1 HBAR is within policy (per-transaction cap 100 HBAR).",
+      rule: "ok",
+      remainingDailyHbar: null,
+    });
     expect(res.instructions).toMatch(/UNSIGNED/);
     expect(res.instructions).toMatch(/YOUR OWN Hedera key/);
     expect(res.instructions).toMatch(/verify_tip/);
@@ -441,6 +472,23 @@ describe("prepare_tip", () => {
   it("allows the tip when sender_account_id is a different account", async () => {
     const res = await prepareTipTool(
       { recipient: "creator-bob", amount_hbar: "1", sender_account_id: "0.0.12345" },
+      registryFetch(TIP_PAGES),
+    );
+    expect("error" in res).toBe(false);
+  });
+
+  it("refuses a tip over the per-transaction policy cap", async () => {
+    const res = await prepareTipTool(
+      { recipient: "creator-bob", amount_hbar: "101" },
+      registryFetch(TIP_PAGES),
+    );
+    expect("error" in res).toBe(true);
+    expect((res as { error: string }).error).toMatch(/SPEND_OVER_PER_TX_CAP/);
+  });
+
+  it("allows a tip exactly at the per-transaction policy cap", async () => {
+    const res = await prepareTipTool(
+      { recipient: "creator-bob", amount_hbar: "100" },
       registryFetch(TIP_PAGES),
     );
     expect("error" in res).toBe(false);

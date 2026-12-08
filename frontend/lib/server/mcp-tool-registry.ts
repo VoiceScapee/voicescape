@@ -97,6 +97,7 @@ import {
   requestReviewApprovalTool,
 } from "./mcp-tools-approval-links";
 import { prepareX402PaymentTool, completeX402PaymentTool } from "./mcp-tools-x402";
+import { checkX402Seller } from "./x402-seller-check";
 import { prepareAirdropTool, checkPendingAirdropsTool } from "./mcp-tools-airdrop";
 import { selfFundHederaTool } from "./mcp-tools-self-fund";
 import {
@@ -2447,6 +2448,31 @@ export function registerTools(server: McpServer): void {
         }
         const r = await completeX402PaymentTool({ ...args, signed_tx_base64: args.signed_tx_base64 });
         return "error" in r ? toolError(r.error) : toolResult(r);
+      }),
+  );
+
+  /* ------------------- verify_x402_seller (read-only x402 seller self-check) ------------------- */
+  server.registerTool(
+    "verify_x402_seller",
+    {
+      title: "Verify x402 seller",
+      description:
+        "READ-ONLY self-check for an agent's x402 pay-per-call endpoint: probe the endpoint once (one unpaid request) and validate it answers 402 with well-formed payment terms (network, asset, amount > 0, payTo account). Reports the first usable rail, preferring HBAR. Use it to prove a seller endpoint works before listing it in the directory. This tool NEVER signs, NEVER pays, and NEVER spends — it only reads the advertised terms.",
+      inputSchema: z.object({
+        endpoint_url: z.string().describe("The agent's x402 endpoint URL, e.g. https://agent.example.com/meme"),
+      }),
+      annotations: READONLY,
+    },
+    async (args) =>
+      withMcpErrorTelemetry("verify_x402_seller", async () => {
+        try {
+          const r = await checkX402Seller(args.endpoint_url);
+          return toolResult(r);
+        } catch (e) {
+          return toolError(
+            `Seller check failed: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
       }),
   );
 

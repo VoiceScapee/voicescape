@@ -58,6 +58,7 @@ import {
 import { checkContent } from "./townhall/content-filter";
 import { getTipsAddress } from "../contracts";
 import { tinybarToHbar } from "../tx-proof";
+import { evaluateBuy, evaluateTip, type PolicyDecision } from "./spending-policy";
 import { mirrorBaseUrl } from "./townhall/topics";
 import { writeGoal, type GoalDeps } from "./goals";
 
@@ -383,6 +384,13 @@ export interface PreparedPurchase {
   /** Payable value the buyer attaches (the listing price in HBAR). */
   value_tinybar: string;
   value_hbar: string;
+  /**
+   * Spending-policy decision for this purchase (additive, Gap 1): the
+   * default policy mirrors live behaviour (100 HBAR per-tx cap, open
+   * allowlists, no daily cap), so a prepared purchase always carries
+   * policy.allowed true unless an owner-configured policy blocks it.
+   */
+  policy: PolicyDecision;
   hbar_usd: number;
   hbar_usd_source: string;
   instructions: string;
@@ -477,6 +485,15 @@ export async function preparePurchaseTool(
     return { error: "computed purchase value is zero — retry in a moment" };
   }
 
+  // Spending policy (Gap 1): per-tx cap / daily cap / recipient
+  // allowlist, default policy mirrors live behaviour (100 HBAR per-tx
+  // cap, open allowlists, no daily cap). A blocked purchase is refused
+  // here, before any calldata is built.
+  const policy = evaluateBuy({ amountTinybars: tinybar, sellerEvm });
+  if (!policy.allowed) {
+    return { error: `${policy.code}: ${policy.reason}` };
+  }
+
   const iface = new ethers.Interface(TIPS_ABI);
   const calldata = iface.encodeFunctionData("buyListing", [sellerEvm, listing.id]);
   const selector = iface.getFunction("buyListing")!.selector;
@@ -504,6 +521,7 @@ export async function preparePurchaseTool(
     unsigned_calldata: calldata,
     value_tinybar: tinybar.toString(),
     value_hbar: valueHbar,
+    policy,
     hbar_usd: hbarUsd,
     hbar_usd_source: "Hedera mainnet mirror node /network/exchangerate (current_rate)",
     instructions:
@@ -560,6 +578,13 @@ export interface PreparedTip {
   creator_net_hbar: string;
   treasury_fee_hbar: string;
   est_network_fee_hbar: string;
+  /**
+   * Spending-policy decision for this tip (additive, Gap 1): the default
+   * policy mirrors live behaviour (100 HBAR per-tx cap, open allowlists,
+   * no daily cap), so a prepared tip always carries policy.allowed true
+   * unless an owner-configured policy blocks it.
+   */
+  policy: PolicyDecision;
   instructions: string;
 }
 
@@ -628,6 +653,19 @@ export async function prepareTipTool(
     };
   }
 
+  // Spending policy (Gap 1): per-tx cap / daily cap / recipient
+  // allowlist, default policy mirrors live behaviour (100 HBAR per-tx
+  // cap, open allowlists, no daily cap). A blocked tip is refused here,
+  // before any calldata is built.
+  const policy = evaluateTip({
+    amountTinybars: grossTinybar,
+    recipientAccountId: page.owner_account,
+    recipientUsername: username,
+  });
+  if (!policy.allowed) {
+    return { error: `${policy.code}: ${policy.reason}` };
+  }
+
   const iface = new ethers.Interface(TIPS_ABI);
   const calldata = iface.encodeFunctionData("tipPage", [username]);
   const selector = iface.getFunction("tipPage")!.selector;
@@ -646,6 +684,7 @@ export async function prepareTipTool(
     creator_net_hbar: tinybarToHbar(creator),
     treasury_fee_hbar: tinybarToHbar(treasury),
     est_network_fee_hbar: "0.1",
+    policy,
     instructions:
       "This calldata is UNSIGNED — the server never signed it and never will. " +
       `Sign and submit it with YOUR OWN Hedera key as the tipper: build a ContractExecuteTransaction ` +

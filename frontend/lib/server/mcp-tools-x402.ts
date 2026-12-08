@@ -42,6 +42,7 @@ import type { ClientHederaSigner } from "@x402/hedera";
 import { isHbarAsset } from "@x402/hedera";
 import { probeX402, payX402, type X402Rail } from "../x402-core";
 import { HASHSCAN_TX_BASE } from "../tx-proof";
+import { evaluateX402 } from "./spending-policy";
 
 type FetchFn = typeof fetch;
 
@@ -174,6 +175,29 @@ export async function prepareX402PaymentTool(
     }
   } else {
     rail = probe.rails.find((r) => r.kind === "HBAR") ?? probe.rails[0];
+  }
+
+  // Spending policy (Gap 1): independent cap / allowlist above the
+  // advertised rail, default policy mirrors live behaviour (100 HBAR
+  // per-tx cap, open allowlists, no daily cap). Rail amounts are in the
+  // asset's smallest units — for HBAR that IS tinybars (8 decimals), so
+  // the per-tx cap applies exactly there; for token rails the raw
+  // smallest-unit count is checked against the same numeric cap as a
+  // coarse guard, while the endpoint/payee allowlist applies exactly to
+  // every rail. A blocked payment is refused before any bytes are built.
+  let amountTinybars: bigint;
+  try {
+    amountTinybars = BigInt(rail.amount);
+  } catch {
+    return { error: `the selected rail amount "${rail.amount}" is not a number` };
+  }
+  const policy = evaluateX402({
+    amountTinybars,
+    endpoint: endpointUrl,
+    payTo: rail.payTo,
+  });
+  if (!policy.allowed) {
+    return { error: `${policy.code}: ${policy.reason}` };
   }
 
   let unsignedTxBase64: string;

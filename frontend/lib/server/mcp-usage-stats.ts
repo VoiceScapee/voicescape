@@ -98,6 +98,7 @@ export const KNOWN_MCP_TOOLS = [
   "prepare_purchase",
   "prepare_tip",
   "pay_x402_service",
+  "verify_x402_seller",
   "prepare_airdrop",
   "check_pending_airdrops",
   "request_purchase_approval",

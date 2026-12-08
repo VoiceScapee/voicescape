@@ -141,6 +141,23 @@ describe("buildTipTransaction", () => {
     ).toThrow(/tips contract/i);
   });
 
+  it("throws a policy error for tips over the per-transaction cap", () => {
+    expect(() =>
+      buildTipTransaction(
+        { kind: "tip", amountHbar: MAX_HBAR_PER_OP + 1, targetUsername: "brandon" },
+        { ...TEST_CTX, tipsContractAddress: TIPS },
+      ),
+    ).toThrow(/SPEND_OVER_PER_TX_CAP/);
+  });
+
+  it("allows a tip exactly at the per-transaction cap", () => {
+    const built = buildTipTransaction(
+      { kind: "tip", amountHbar: MAX_HBAR_PER_OP, targetUsername: "brandon" },
+      { ...TEST_CTX, tipsContractAddress: TIPS },
+    );
+    expect(built.txType).toBe("ContractExecuteTransaction");
+  });
+
   it("throws on a malformed tips contract address", () => {
     expect(() =>
       buildTipTransaction(
@@ -200,6 +217,14 @@ describe("buildBuyTransaction", () => {
         { ...TEST_CTX, tipsContractAddress: tips },
       ),
     ).toThrow(/exceeds/i);
+  });
+
+  it("allows a purchase exactly at the per-transaction cap", () => {
+    const built = buildBuyTransaction(
+      { kind: "buy", listingRef: "item-1", sellerAddress: seller, priceHbar: MAX_HBAR_PER_OP },
+      { ...TEST_CTX, tipsContractAddress: tips },
+    );
+    expect(built.txType).toBe("ContractExecuteTransaction");
   });
 
   it("throws without a contract address", () => {

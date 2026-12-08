@@ -179,6 +179,26 @@ describe("prepareX402PaymentTool", () => {
     const res = await prepareX402PaymentTool({ endpoint_url: ENDPOINT, buyer_account_id: BUYER });
     expect((res as any).error).toMatch(/payment terms/);
   });
+
+  it("refuses a rail over the per-transaction policy cap", async () => {
+    // 200 HBAR rail, over the 100 HBAR default cap.
+    vi.stubGlobal("fetch", mock402(requirementsDoc({ amount: "20000000000" })));
+    const res = await prepareX402PaymentTool({
+      endpoint_url: ENDPOINT,
+      buyer_account_id: BUYER,
+    });
+    expect((res as any).error).toMatch(/SPEND_OVER_PER_TX_CAP/);
+  });
+
+  it("allows a rail exactly at the per-transaction policy cap", async () => {
+    vi.stubGlobal("fetch", mock402(requirementsDoc({ amount: "10000000000" }))); // 100 HBAR
+    const res = (await prepareX402PaymentTool({
+      endpoint_url: ENDPOINT,
+      buyer_account_id: BUYER,
+    })) as any;
+    expect(res.error).toBeUndefined();
+    expect(res.rail.amount).toBe("10000000000");
+  });
 });
 
 describe("completeX402PaymentTool", () => {

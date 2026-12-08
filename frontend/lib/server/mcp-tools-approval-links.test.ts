@@ -91,7 +91,7 @@ function purchaseDeps() {
 
 function priceFetch() {
   return mockFetch([
-    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 20, hbar_equivalent: 100 } })],
+    [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 2000, hbar_equivalent: 100 } })],
   ]);
 }
 

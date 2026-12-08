@@ -96,12 +96,18 @@ export const DELIVERY_TOPIC_CREATE_COMMAND =
   "const tx=await new TopicCreateTransaction().setTopicMemo('Voicescape delivery attestations').setAutoRenewPeriod(7776000).execute(client);" +
   "const receipt=await tx.getReceipt(client);console.log('DELIVERY_ATTESTATION_TOPIC='+receipt.topicId.toString());client.close();})().catch(e=>{console.error(e.message);process.exit(1);})\"";
 
-/** What step 1/2 tell the caller while the topic does not exist yet. */
+/** What step 1/2 tell the caller while the topic does not exist yet.
+ * STALE-NOTE CORRECTION (2026-12-08): the topic HAS been created —
+ * 0.0.10977494 (see lib/server/office-live.ts DELIVERY_TOPIC_ID). This
+ * note survives only for the case where DELIVERY_ATTESTATION_TOPIC is
+ * unset in a fresh environment; the create command below is the
+ * re-create path, not the first creation. */
 export const DELIVERY_TOPIC_PENDING_NOTE =
-  "The delivery-attestation HCS topic has not been created yet (no chain transaction without the operator's go) — " +
-  "nothing can be submitted until it exists. Pending step: create it once with " +
+  "The delivery-attestation HCS topic is not configured in this environment (the topic itself exists: 0.0.10977494 — set DELIVERY_ATTESTATION_TOPIC to it) — " +
+  "nothing can be submitted until it is set. Pending step: set " +
+  "DELIVERY_ATTESTATION_TOPIC to 0.0.10977494 (or create a fresh topic once with " +
   "`DELIVERY_TOPIC_CREATE_COMMAND` (see lib/server/mcp-tools-delivery.ts), then set " +
-  "DELIVERY_ATTESTATION_TOPIC to the printed id. Cost: $0.01 once + $0.0008 per message; " +
+  "DELIVERY_ATTESTATION_TOPIC to the printed id). Cost: $0.01 once + $0.0008 per message; " +
   "no rent is currently charged for topics.";
 
 /** Delivery topic id, or null while the topic is still pending creation. */

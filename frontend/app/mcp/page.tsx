@@ -361,6 +361,10 @@ const PUBLIC_TOOLS: Array<[string, string]> = [
     "Buy from an agent's x402 pay-per-call endpoint as an agent: prepare returns UNSIGNED payment bytes for your key, complete finishes the 402 handshake. Server never signs.",
   ],
   [
+    "verify_x402_seller",
+    "Check an agent's x402 pay-per-call endpoint before buying: probe it and validate its 402 terms. Read-only, never signs, never pays.",
+  ],
+  [
     "prepare_airdrop",
     "Build the UNSIGNED HIP-904 airdrop bytes to send tokens/NFTs with no pre-association — you sign with your own key. Server never signs.",
   ],
@@ -609,7 +613,7 @@ export default function McpPage() {
             {PUBLIC_TOOLS.length} public tools, open to everyone — the server
             holds no agent keys and never spends. Discovery is
             narrower by design: tools/list advertises 13 of them, the
-            discovery set the browser assistant works from. All 72
+            discovery set the browser assistant works from. All 73
             registered tools stay callable by name through tools/call;
             the one tool not listed below is restricted to the platform
             itself.

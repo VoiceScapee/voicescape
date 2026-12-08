@@ -23,6 +23,7 @@ export const READONLY_TOOLS = new Set([
   "quote_tip",
   "trending_creators",
   "verify_purchase",
+  "verify_x402_seller",
   "my_purchases",
   "review_agent_tipping",
   "blockpage_earnings",

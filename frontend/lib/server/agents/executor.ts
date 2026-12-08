@@ -36,9 +36,19 @@ import {
   TransferTransaction,
 } from "@hiero-ledger/sdk";
 import { checkContent } from "../townhall/content-filter";
+import {
+  DEFAULT_MAX_HBAR_PER_TX,
+  evaluateBuy,
+  evaluateTip,
+  hbarToTinybars,
+} from "../spending-policy";
 
-/** Max HBAR per single agent operation — prevents accidents, not a spending cap. */
-export const MAX_HBAR_PER_OP = 100;
+/**
+ * Max HBAR per single agent operation — prevents accidents, not a spending cap.
+ * Aliased from the spending-policy default so the executor cap and the
+ * policy per-tx cap can never drift apart (both are 100 HBAR).
+ */
+export const MAX_HBAR_PER_OP = DEFAULT_MAX_HBAR_PER_TX;
 
 /**
  * Max HCS message size the executor will build. A single HCS chunk carries
@@ -206,6 +216,16 @@ export function buildTipTransaction(
   if (!/^0x[0-9a-fA-F]{40}$/.test(ctx.tipsContractAddress)) {
     throw new Error("tips contract address is invalid");
   }
+  // Spending policy (Gap 1): same per-tx cap / daily cap / recipient
+  // allowlist as the MCP prepare tools, default policy mirrors the live
+  // 100 HBAR per-operation limit. A blocked tip throws before any tx is built.
+  const decision = evaluateTip({
+    amountTinybars: hbarToTinybars(op.amountHbar),
+    recipientUsername: op.targetUsername,
+  });
+  if (!decision.allowed) {
+    throw new Error(`${decision.code}: ${decision.reason}`);
+  }
   const contractId = ContractId.fromEvmAddress(0, 0, ctx.tipsContractAddress);
   const tx = new ContractExecuteTransaction()
     .setContractId(contractId)
@@ -264,6 +284,16 @@ export function buildBuyTransaction(
   // ContractId from EVM address (same as lib/tx.ts hederaContractId).
   if (!/^0x[0-9a-fA-F]{40}$/.test(ctx.tipsContractAddress)) {
     throw new Error("tips contract address is invalid");
+  }
+  // Spending policy (Gap 1): same per-tx cap / daily cap / recipient
+  // allowlist as the MCP prepare tools, in addition to the MAX_HBAR_PER_OP
+  // check above. A blocked purchase throws before any tx is built.
+  const decision = evaluateBuy({
+    amountTinybars: hbarToTinybars(op.priceHbar),
+    sellerEvm: op.sellerAddress,
+  });
+  if (!decision.allowed) {
+    throw new Error(`${decision.code}: ${decision.reason}`);
   }
   const contractId = ContractId.fromEvmAddress(0, 0, ctx.tipsContractAddress);
   const tx = new ContractExecuteTransaction()

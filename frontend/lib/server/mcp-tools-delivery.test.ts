@@ -147,7 +147,7 @@ describe("attest_delivery — topic pending", () => {
     const r = await withCtx(() => attestDeliveryTool(GOOD_ARGS, injected()));
     expect("error" in r).toBe(true);
     if ("error" in r) {
-      expect(r.error).toMatch(/not been created yet/);
+      expect(r.error).toMatch(/not configured in this environment/);
       expect(r.error).toMatch(/\$0\.01 once \+ \$0\.0008 per message/);
     }
   });
