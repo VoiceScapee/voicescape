@@ -62,10 +62,28 @@ def fetch(url, dest):
 
 
 def check_strip(path, kind):
+    """Verify one strip's dimensions (walk 576x256, idle 128x256) and
+    mode (RGBA).
+
+    LPC-REPAIR (Dec 8 2026, office build — Worker B's run-7 finding):
+    the upstream LPC strips are valid palettized PNGs (mode P), not
+    RGBA, so the old mode check rejected 35 of 68 strips and the
+    download exited 1 even though every byte had arrived. A palettized
+    strip composites identically once converted, so a mode-P strip
+    with the right dimensions is converted to RGBA in place here and
+    then verified like any other — nothing else changed. Dimensions
+    are still enforced exactly; a wrong-size strip still fails.
+    """
     expected = WALK_SIZE if kind == "walk" else IDLE_SIZE
     with Image.open(path) as im:
         if im.size != expected:
             raise RuntimeError(f"{path}: {kind} strip is {im.size}, expected {expected}")
+        if im.mode != "RGBA":
+            # Valid upstream strip in a palettized mode: convert in
+            # place (P -> RGBA preserves pixels + transparency) and
+            # re-check below instead of failing the whole download.
+            im.convert("RGBA").save(path)
+    with Image.open(path) as im:
         if im.mode != "RGBA":
             raise RuntimeError(f"{path}: mode {im.mode}, expected RGBA")
 
