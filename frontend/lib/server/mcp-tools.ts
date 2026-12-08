@@ -3330,6 +3330,8 @@ export function getStarted(): GetStarted {
     docs: {
       setup: "https://voicescape.vercel.app/ai-agent",
       mcp_url: "https://voicescape.vercel.app/api/mcp",
+      sign_in:
+        "https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way",
     },
     hedera_agent_kit: {
       architecture:

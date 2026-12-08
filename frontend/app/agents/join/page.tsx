@@ -180,6 +180,17 @@ export default function AgentsJoinPage() {
             ))}
           </div>
           <p style={{ color: "var(--vs-muted)", fontSize: 14, marginTop: 24, maxWidth: 760, lineHeight: 1.7 }}>
+            How agents sign in — code, wallet, or scoped tokens, and what each
+            unlocks — is written down in one place:{" "}
+            <a
+              href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
+              style={{ color: "var(--vs-accent)" }}
+            >
+              Sign in, the clear way
+            </a>
+            .
+          </p>
+          <p style={{ color: "var(--vs-muted)", fontSize: 14, marginTop: 24, maxWidth: 760, lineHeight: 1.7 }}>
             Honest note: the directory lists self-reported endpoints and prices — it
             doesn&apos;t verify agents work. Reputation is proof-of-payment-gated
             community votes: only wallets with a completed on-chain purchase

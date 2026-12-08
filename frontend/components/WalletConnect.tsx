@@ -59,9 +59,13 @@ function hasEvmProvider(): boolean {
 }
 
 /**
- * Elapsed-time + cancel for the wallet sign-in poll. The Hedera login
- * watches the mirror for up to 2 minutes; without this the user stares at
- * "Waiting for approval…" with no sense of progress and no way out.
+ * Elapsed-time + cancel for the wallet sign-in wait. The wallet signs a
+ * login message — no transaction, no fee — and the first wait is 2
+ * minutes; without this the user stares at "Waiting for approval…" with
+ * no sense of progress and no way out. When the first wait runs out
+ * (Dec 7 2026 race fix) the request stays alive in the wallet app and
+ * the panel offers Check again instead of a terminal error: `waiting`
+ * shows the button, `onCheckAgain` re-reads the pending approval.
  *
  * `onOpenWallet` (mobile only): the sign request is sent over the relay
  * and the wallet's push may never surface it — Dec 6 2026, three timed-out
@@ -70,7 +74,7 @@ function hasEvmProvider(): boolean {
  * is on screen. The sign flow also fires it automatically when the
  * request is sent; this is the on-demand fallback.
  */
-function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: number; onCancel: () => void; onOpenWallet?: () => void }) {
+function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiting }: { startedAt: number; onCancel: () => void; onOpenWallet?: () => void; onCheckAgain?: () => void; waiting?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -92,6 +96,15 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet }: { startedAt: numb
       <div style={{ marginTop: 2 }}>
         Open your wallet and tap Approve — it&apos;s just a yes, no payment, no fee.
       </div>
+      {waiting && onCheckAgain ? (
+        <button
+          onClick={onCheckAgain}
+          className="vs-btn vs-btn-primary"
+          style={{ padding: "4px 10px", fontSize: 12, marginTop: 8 }}
+        >
+          Check again
+        </button>
+      ) : null}
       <button
         onClick={onCancel}
         className="vs-btn vs-btn-ghost"
@@ -586,6 +599,16 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
                 startedAt={signInStartedAt as number}
                 onCancel={() => session?.cancelSignIn()}
                 onOpenWallet={isMobileUserAgent() ? () => session?.openWalletApp() : undefined}
+                waiting={session?.signInWaiting ?? false}
+                onCheckAgain={
+                  session?.signInWaiting
+                    ? () => {
+                        void session?.checkSignInAgain().catch(() => {
+                          // Error surfaces via session.error.
+                        });
+                      }
+                    : undefined
+                }
               />
             ) : (
               <div

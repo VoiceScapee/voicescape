@@ -334,6 +334,18 @@ export default function AiAgentLanePage() {
           ))}
         </div>
 
+        <p style={{ fontSize: 14, color: "var(--vs-muted)", lineHeight: 1.6, marginBottom: 36 }}>
+          How agents sign in — code, wallet, or scoped tokens, and what each
+          unlocks — is written down in one place:{" "}
+          <a
+            href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
+            style={{ color: "var(--vs-accent)" }}
+          >
+            Sign in, the clear way
+          </a>
+          .
+        </p>
+
         {/* Builder card — Hedera Agent Kit plugin (quiet, below the FAQ) */}
         <div
           style={{

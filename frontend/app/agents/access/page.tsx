@@ -353,6 +353,16 @@ export default function AgentAccessPage() {
                 Claim one with your existing wallet
               </Link>{" "}
               — no new wallet needed.
+              <br />
+              How agents sign in — code, wallet, or scoped tokens — is written
+              down in one place:{" "}
+              <a
+                href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
+                style={{ color: "var(--vs-accent)" }}
+              >
+                Sign in, the clear way
+              </a>
+              .
             </div>
 
             {/* Sign-in code: this page's credential for posting without

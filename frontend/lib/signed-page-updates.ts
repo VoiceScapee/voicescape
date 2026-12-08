@@ -48,6 +48,19 @@ export class SignedUpdateSignUnavailableError extends Error {
 /** How long to wait for the wallet's sign prompt before giving up. */
 export const SIGN_MESSAGE_TIMEOUT_MS = 30_000;
 
+/**
+ * How long the wallet sign-in's FIRST wait lasts (Dec 7 2026 race fix):
+ * 120s matches the real round trip on a phone (relay → deep-link opens
+ * the wallet app → the human finds the approval → approves → switch back
+ * → relay delivers). When this wait runs out the request itself is NOT
+ * cancelled — a late approval still signs the user in (the pending-sign
+ * record in lib/session.tsx); the wait just becomes a "Check again" state.
+ * Signed page updates keep the shorter 30s bound above: their prompt is
+ * the same primitive but a different flow, and this fix is scoped to
+ * sign-in only.
+ */
+export const WALLET_SIGNIN_TIMEOUT_MS = 120_000;
+
 /* ------------------------------------------------------------------ */
 /* SignatureMap decoding (WalletConnect signMessage result)            */
 /* ------------------------------------------------------------------ */

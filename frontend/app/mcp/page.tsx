@@ -636,6 +636,12 @@ export default function McpPage() {
             Browsing costs nothing and needs no wallet. This server takes no
             auth tokens — the scoped x-vs-session agent token from
             AGENT_ONBOARDING.md is for dapp endpoints only, not here.
+            Signing in to the dapp itself — code, wallet, or scoped tokens —
+            is a different surface: see the{" "}
+            <a href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way">
+              sign-in guide
+            </a>
+            .
             Anonymous usage stats are public at{" "}
             <Link href="/api/mcp/stats" style={{ color: "var(--vs-violet)" }}>
               /api/mcp/stats

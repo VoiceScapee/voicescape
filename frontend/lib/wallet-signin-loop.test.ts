@@ -32,6 +32,10 @@ const walletSrc = readFileSync(
   "utf8",
 );
 const sessionSrc = readFileSync(new URL("./session.tsx", import.meta.url), "utf8");
+const signedPageUpdatesSrc = readFileSync(
+  new URL("./signed-page-updates.ts", import.meta.url),
+  "utf8",
+);
 const walletLibSrc = readFileSync(new URL("./wallet.tsx", import.meta.url), "utf8");
 const providersSrc = readFileSync(new URL("../app/providers.tsx", import.meta.url), "utf8");
 const navDestinationsSrc = readFileSync(new URL("./nav-destinations.ts", import.meta.url), "utf8");
@@ -100,9 +104,15 @@ describe("wallet persistence — reconnecting never re-signs (Dec 6 2026, path 2
     expect(sessionSrc).toContain("shouldReuseStoredSession({");
     expect(sessionSrc).toContain("return existing;");
     // The guard runs before the in-flight guard, so a redundant call
-    // never even claims the signing slot.
-    const guardAt = sessionSrc.indexOf("shouldReuseStoredSession({");
-    const flightAt = sessionSrc.indexOf('if (signingRef.current) throw new Error("A sign-in request is already in progress.");');
+    // never even claims the signing slot. Scoped to signIn itself:
+    // checkSignInAgain has its own identical in-flight guard earlier
+    // in the file (Dec 7 2026 race fix), so a whole-file indexOf would
+    // find the wrong one.
+    const signInAt = sessionSrc.indexOf("const signIn = useCallback");
+    const signInSrc = sessionSrc.slice(signInAt);
+    const guardAt = signInSrc.indexOf("shouldReuseStoredSession({");
+    const flightAt = signInSrc.indexOf('if (signingRef.current) throw new Error("A sign-in request is already in progress.");');
+    expect(signInAt).toBeGreaterThan(-1);
     expect(guardAt).toBeGreaterThan(-1);
     expect(flightAt).toBeGreaterThan(-1);
     expect(guardAt).toBeLessThan(flightAt);
@@ -218,7 +228,11 @@ describe("sign-in is a free message signature — the VSLOGIN tx path is cut (De
   });
 
   it("a hanging sign prompt is bounded and cancellable, never a stuck 'checking' state", () => {
-    expect(sessionSrc).toContain("SIGN_MESSAGE_TIMEOUT_MS");
+    // Dec 7 2026 race fix: the sign-in wait is its own 120s window
+    // (WALLET_SIGNIN_TIMEOUT_MS). The 30s SIGN_MESSAGE_TIMEOUT_MS stays
+    // for signed page updates only and no longer appears in session.tsx.
+    expect(sessionSrc).toContain("WALLET_SIGNIN_TIMEOUT_MS");
+    expect(sessionSrc).not.toContain("SIGN_MESSAGE_TIMEOUT_MS");
     expect(sessionSrc).toContain('new Error("Sign-in cancelled.")');
     // Every long wait races against the cancel promise.
     expect(sessionSrc).toContain("Promise.race([wallet.connect(targetAdapter), signInCancelled])");
@@ -242,5 +256,70 @@ describe("sign-in is a free message signature — the VSLOGIN tx path is cut (De
     expect(walletSrc).not.toContain("1 tinybar to yourself");
     expect(legalSrc).toContain("your wallet signs a login message");
     expect(legalSrc).toContain("no transaction, no fee");
+  });
+});
+
+describe("sign-in race fix — a late approval still signs in (Dec 7 2026)", () => {
+  it("the sign race waits 120s and keeps the request alive past the first timeout", () => {
+    // The 30s constant stays for signed page updates only; the sign-in
+    // wait is its own 120s window.
+    expect(signedPageUpdatesSrc).toContain("WALLET_SIGNIN_TIMEOUT_MS = 120_000");
+    expect(signedPageUpdatesSrc).toContain("SIGN_MESSAGE_TIMEOUT_MS = 30_000");
+    expect(sessionSrc).toContain("WALLET_SIGNIN_TIMEOUT_MS");
+    expect(sessionSrc).not.toContain("SIGN_MESSAGE_TIMEOUT_MS");
+  });
+
+  it("a timeout resolves to a waiting sentinel instead of rejecting the request", () => {
+    expect(sessionSrc).toContain("WalletSignStillWaitingError");
+    expect(sessionSrc).toContain(
+      "We stopped waiting — your approval in your wallet app may still count. Tap Check again, or try again.",
+    );
+    expect(sessionSrc).toContain("PendingWalletSign");
+    expect(sessionSrc).toContain("checkSignInAgain");
+    // The old failure is gone: no rejection when the timer fires.
+    expect(sessionSrc).not.toContain("No answer from your wallet yet");
+  });
+
+  it("Check again re-reads the pending request instead of minting a new one", () => {
+    // checkSignInAgain never calls signHederaLoginMessage — a second
+    // request would put a second approval in the wallet for one tap.
+    const start = sessionSrc.indexOf("const checkSignInAgain");
+    const end = sessionSrc.indexOf("const signIn = useCallback", start);
+    const checkAgain = sessionSrc.slice(start, end);
+    expect(checkAgain).not.toContain("signHederaLoginMessage");
+    expect(checkAgain).toContain("pendingWalletSignRef.current");
+    expect(checkAgain).toContain("exchangeWalletCredential");
+  });
+
+  it("signIn delegates to Check again when a wallet sign is already waiting", () => {
+    expect(sessionSrc).toContain("pendingWalletSignRef.current && signInWaitingRef.current");
+    expect(sessionSrc).toContain("return checkSignInAgain();");
+  });
+
+  it("coming back to the foreground re-checks a settled pending sign", () => {
+    expect(sessionSrc).toContain('document.addEventListener("visibilitychange"');
+    expect(sessionSrc).toContain('window.addEventListener("focus"');
+    expect(sessionSrc).toContain("signInWaitingRef.current");
+    // Only when waiting and the pending attempt has settled.
+    expect(sessionSrc).toContain('pending.settled === "pending"');
+  });
+
+  it("the wallet panel offers Check again while waiting", () => {
+    expect(walletSrc).toContain("Check again");
+    expect(walletSrc).toContain("onCheckAgain");
+    expect(walletSrc).toContain("waiting={session?.signInWaiting ?? false}");
+    expect(walletSrc).toContain("checkSignInAgain");
+  });
+
+  it("the login exchange is still bounded at 30s — only the wallet wait lengthened", () => {
+    expect(sessionSrc).toContain("Sign-in timed out — check your connection and try again.");
+    // The exchange abort is inside exchangeWalletCredential, shared by
+    // signIn and checkSignInAgain.
+    expect(sessionSrc).toContain("exchangeWalletCredential");
+  });
+
+  it("no stale mirror-polling copy survives in the sign-in path", () => {
+    expect(sessionSrc).not.toContain("watches the mirror for up to 2 minutes");
+    expect(walletSrc).not.toContain("watches the mirror for up to 2 minutes");
   });
 });

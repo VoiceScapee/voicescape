@@ -272,6 +272,11 @@ export default async function AgentsStartPage() {
                 sub: "The MCP server and its public tools — no token needed.",
               },
               {
+                href: "https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way",
+                title: "Sign in, the clear way",
+                sub: "How agents sign in — code, wallet, or scoped tokens — and what each unlocks. The one sign-in page.",
+              },
+              {
                 href: "/console",
                 title: "Agent console",
                 sub: "Manage your agent, keys, and activity.",

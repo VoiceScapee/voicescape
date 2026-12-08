@@ -48,7 +48,7 @@ import { recordConversionEvent } from "./metrics";
 // never imports this module.
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import DisplayOnceCodes from "@/components/DisplayOnceCodes";
-import { bytesToHex, decodeSignatureMap, SIGN_MESSAGE_TIMEOUT_MS } from "./signed-page-updates";
+import { bytesToHex, decodeSignatureMap, WALLET_SIGNIN_TIMEOUT_MS } from "./signed-page-updates";
 import {
   SESSION_HEADER,
   SESSION_TTL_MS,
@@ -277,11 +277,25 @@ export interface SessionContextValue {
   /** Sign out of the code session only (the wallet session is untouched). */
   signOutCode: () => Promise<void>;
   /**
-   * Abort an in-flight signIn (the Hedera login polls the mirror for up to
-   * 2 minutes). No-op when nothing is signing. Cancellation is quiet — it
-   * returns to "connected", not an error state.
+   * Abort an in-flight signIn, or clear a sign-in that is still waiting
+   * on a late wallet approval (Dec 7 2026 race fix). No-op when nothing
+   * is signing or waiting. Cancellation is quiet — it returns to
+   * "connected", not an error state.
    */
   cancelSignIn: () => void;
+  /**
+   * Re-read a wallet sign request that outlived the first wait — the
+   * "Check again" button and the foreground re-check. If the approval
+   * already landed, the sign-in completes exactly as if it had arrived
+   * on time; if the wallet still hasn't answered, the wait continues.
+   * Never mints a new sign request. Throws when nothing is waiting.
+   */
+  checkSignInAgain: () => Promise<StoredSession>;
+  /**
+   * True while a wallet sign-in is waiting on a late approval — the
+   * panel shows the Check again button instead of a terminal error.
+   */
+  signInWaiting: boolean;
   /**
    * Open the wallet app for a pending sign request (mobile only) — the
    * manual "Open wallet to approve" button while signing. No-op when no
@@ -382,6 +396,60 @@ function writeStoredPasskey(s: StoredSession | null) {
   }
 }
 
+/**
+ * Thrown when the first wait for a wallet approval runs out (Dec 7 2026
+ * race fix). This is NOT a failure: the request is still alive in the
+ * wallet app, and a late approval still signs the user in. The sign-in
+ * catch turns this into the waiting state (status stays "signing", the
+ * panel shows Check again) instead of the old terminal error.
+ */
+class WalletSignStillWaitingError extends Error {
+  constructor() {
+    super(
+      "We stopped waiting — your approval in your wallet app may still count. Tap Check again, or try again.",
+    );
+    this.name = "WalletSignStillWaitingError";
+  }
+}
+
+/**
+ * Read the signature out of a WalletConnect signMessage result. The map
+ * lives under `.result.signatureMap`; some connectors return it unwrapped
+ * at runtime despite the type. Shared by the live race and by the
+ * re-check path so both read the result the same way.
+ */
+function extractSignCredential(
+  result: unknown,
+  message: string,
+): { message: string; signature: string } {
+  const map =
+    (result as { result?: { signatureMap?: unknown }; signatureMap?: unknown } | null)?.result
+      ?.signatureMap ?? (result as { signatureMap?: unknown } | null)?.signatureMap;
+  if (typeof map !== "string" || !map) {
+    throw new Error("Your wallet didn't send back its approval — try again.");
+  }
+  const signatureHex = bytesToHex(decodeSignatureMap(map));
+  return { message, signature: `0x${signatureHex}` };
+}
+
+/**
+ * A wallet sign request that outlived the first wait. The connector
+ * promise is never cancelled — HashPack may still deliver the approval
+ * after the timeout — so the attempt is kept here with its settlement
+ * recorded, and a foreground return or "Check again" re-reads it
+ * instead of minting a new request (Dec 7 2026 race fix).
+ */
+type PendingWalletSign = {
+  accountId: string;
+  adapterId: WalletAdapterId;
+  message: string;
+  /** The raw connector promise; settled by the recorder attached to it. */
+  promise: Promise<unknown>;
+  settled: "pending" | "ok" | "error";
+  credential?: { message: string; signature: string };
+  error?: Error;
+};
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const wallet = useWallet();
   const chain = getActiveChain();
@@ -399,9 +467,41 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    */
   const signInCancelRef = useRef<(() => void) | null>(null);
   const [signInStartedAt, setSignInStartedAt] = useState<number | null>(null);
-  const cancelSignIn = useCallback(() => {
-    signInCancelRef.current?.();
+  /**
+   * A wallet sign request that outlived the first wait (Dec 7 2026 race
+   * fix) — the connector promise, kept alive with its settlement
+   * recorded, so a late approval is never discarded. Null when no sign
+   * is waiting.
+   */
+  const pendingWalletSignRef = useRef<PendingWalletSign | null>(null);
+  /**
+   * Whether a wallet sign-in is in the waiting state. Mirrored in a ref
+   * so callbacks and the foreground listener read it without stale
+   * closures; the state drives the panel's Check again button.
+   */
+  const [signInWaiting, setSignInWaiting] = useState(false);
+  const signInWaitingRef = useRef(false);
+  const setSignInWaitingBoth = useCallback((v: boolean) => {
+    signInWaitingRef.current = v;
+    setSignInWaiting(v);
   }, []);
+  const cancelSignIn = useCallback(() => {
+    // Waiting state (Dec 7 2026 race fix): the sign-in already returned
+    // with the soft timeout, so there is no live cancel race left —
+    // clear the pending attempt and the waiting UI instead. The
+    // underlying wallet request is simply abandoned; the wallet may
+    // still show the approval, and approving it then does nothing.
+    if (signInWaitingRef.current) {
+      pendingWalletSignRef.current = null;
+      setSignInWaitingBoth(false);
+      setSignInStartedAt(null);
+      setError(null);
+      if (sessionRef.current) setStatus("authenticated");
+      else setStatus(wallet.account ? "connected" : "anonymous");
+      return;
+    }
+    signInCancelRef.current?.();
+  }, [wallet.account, setSignInWaitingBoth]);
   /**
    * Manual deep link for a pending sign request (the "Open wallet to
    * approve" button while signing). Same helper the sign flow fires
@@ -623,12 +723,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * transition; the client never mints one.
    *
    * Known limit, bounded: `hedera_signMessage` hangs in HashPack's
-   * in-app browser (prompt never appears). The request races against
-   * a 30s timeout, and `onCancel` rejects it immediately — it can
-   * never stick on "Waiting for approval…" the way the old flow did. The
-   * in-app browser can't load the app at all since the Dec 3 framing
-   * headers, so the hang case is unreachable on the supported path
-   * (Chrome + WalletConnect → HashPack app).
+   * in-app browser (prompt never appears). The in-app browser can't
+   * load the app at all since the Dec 3 framing headers, so the hang
+   * case is unreachable on the supported path (Chrome + WalletConnect
+   * → HashPack app).
+   *
+   * The first wait is 120s (WALLET_SIGNIN_TIMEOUT_MS) — and when it
+   * runs out the request is NOT cancelled (Dec 7 2026 race fix): the
+   * attempt is kept in the pending-sign record, a late approval still
+   * signs the user in, and the panel offers Check again plus a
+   * foreground re-check. Before this fix the 30s timeout orphaned the
+   * request — a good signature approved a second late was discarded
+   * (Brandon's phone, Dec 6–7 2026, three times). `onCancel` still
+   * rejects immediately, so the wait can never stick on "Waiting for
+   * approval…" with no way out.
    *
    * Dec 6 2026 (Pixel video): the request CAN hang on the supported
    * path too — pairing worked every time, but the sign request never
@@ -644,6 +752,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signHederaLoginMessage = useCallback(
     async (
       accountId: string,
+      adapterId: WalletAdapterId,
       onCancel: Promise<never>,
     ): Promise<{ message: string; signature: string }> => {
       const pairing = getHederaPairing();
@@ -678,28 +787,60 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         if (isMobileUserAgent()) {
           openWalletForSignRequest(pairing.hc, accountId);
         }
-        const result = (await Promise.race([
-          signPromise,
-          new Promise<never>((_, reject) => {
+        // Record the attempt BEFORE racing it (Dec 7 2026 race fix):
+        // if the first wait runs out, the request is still alive in
+        // the wallet app — the recorder below catches the late approval
+        // into this record instead of discarding it, and Check again /
+        // foreground return completes the sign-in from it.
+        const pending: PendingWalletSign = {
+          accountId,
+          adapterId,
+          message,
+          promise: signPromise,
+          settled: "pending",
+        };
+        pendingWalletSignRef.current = pending;
+        signPromise.then(
+          (raw) => {
+            try {
+              pending.credential = extractSignCredential(raw, message);
+              pending.settled = "ok";
+            } catch (e) {
+              pending.settled = "error";
+              pending.error =
+                e instanceof Error
+                  ? e
+                  : new Error("Your wallet didn't send back its approval — try again.");
+            }
+          },
+          (e) => {
+            pending.settled = "error";
+            pending.error =
+              e instanceof Error
+                ? e
+                : new Error("Your wallet didn't send back its approval — try again.");
+          },
+        );
+        // The timeout resolves to a sentinel instead of rejecting: a
+        // timed-out wait is a state, not a failure — the request keeps
+        // running and the caller turns the sentinel into the waiting
+        // state. Only an explicit cancel rejects the race.
+        const outcome = (await Promise.race([
+          signPromise.then((raw) => ({ kind: "signed" as const, raw })),
+          new Promise<{ kind: "timeout" }>((resolve) => {
             timer = setTimeout(
-              () => reject(new Error("No answer from your wallet yet — open the wallet app to check for a pending approval, then try again.")),
-              SIGN_MESSAGE_TIMEOUT_MS,
+              () => resolve({ kind: "timeout" as const }),
+              WALLET_SIGNIN_TIMEOUT_MS,
             );
           }),
           onCancel,
-        ])) as unknown as {
-          result?: { signatureMap?: unknown };
-          signatureMap?: unknown;
-        } | null;
-        // SignMessageResult is a JsonRpcResult: the map lives under
-        // `.result.signatureMap`. Read the flat shape too — some
-        // connectors return it unwrapped at runtime despite the type.
-        const map = result?.result?.signatureMap ?? result?.signatureMap;
-        if (typeof map !== "string" || !map) {
-          throw new Error("Your wallet didn't send back its approval — try again.");
+        ])) as { kind: "signed"; raw: unknown } | { kind: "timeout" };
+        if (outcome.kind === "timeout") {
+          throw new WalletSignStillWaitingError();
         }
-        const signatureHex = bytesToHex(decodeSignatureMap(map));
-        return { message, signature: `0x${signatureHex}` };
+        // Settled in time: nothing left to re-check.
+        pendingWalletSignRef.current = null;
+        return extractSignCredential(outcome.raw, message);
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -721,6 +862,230 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
     return signature;
   }, []);
+
+  /**
+   * Exchange a fresh wallet signature for a session token (POST
+   * /api/auth/login). Shared by signIn() and by the re-check path
+   * (checkSignInAgain) so a late approval completes exactly like a
+   * prompt one — same verification, same session, same status. The
+   * 30s abort here bounds the server exchange only, not the wallet
+   * wait (that wait is WALLET_SIGNIN_TIMEOUT_MS in the sign step).
+   * Throws on verification/network failure; the caller decides the UI.
+   */
+  const exchangeWalletCredential = useCallback(
+    async (
+      credential: { message: string; signature: string },
+      activeAdapter: WalletAdapterId,
+      activeAccount: string,
+    ): Promise<StoredSession> => {
+      const canonical = canonicalAddress(activeAccount);
+      if (!canonical) throw new Error("Unsupported wallet address format.");
+      // Exchange the fresh wallet signature for a session token: the
+      // server verifies the signature (Hedera keys are checked against
+      // the mirror node), binds the nonce, and returns a long-lived HMAC
+      // token (valid until sign-out — no time expiry in practice). This
+      // is what surfaces connect-only wallets with a clear error instead
+      // of a session that 401s on every write. The client never sends
+      // the raw signature again.
+      let token: string;
+      let expiresAtMs: number;
+      try {
+        // Bounded (Dec 6 2026 builder stuck state): an untimed login
+        // exchange leaves the sign-in stuck on "Waiting for approval…"
+        // forever when the connection stalls — a hung fetch is a dead
+        // end the user can only escape by reloading. 30s: the server
+        // verifies against the mirror node, which can take a few
+        // seconds; a timeout here surfaces as a retryable error
+        // instead of a hang.
+        // Cancel (SignInButton) aborts the fetch too, so the user can
+        // always back out — a user cancel surfaces as "Sign-in
+        // cancelled." and the catch below handles it quietly.
+        const ctrl = new AbortController();
+        let userCancelled = false;
+        signInCancelRef.current = () => {
+          userCancelled = true;
+          ctrl.abort();
+        };
+        const timer = setTimeout(() => ctrl.abort(), 30_000);
+        let loginRes: Response;
+        try {
+          loginRes = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ credential }),
+            signal: ctrl.signal,
+          });
+        } catch (e) {
+          if (userCancelled) throw new Error("Sign-in cancelled.");
+          if (e instanceof Error && e.name === "AbortError") {
+            throw new Error("Sign-in timed out — check your connection and try again.");
+          }
+          throw e;
+        } finally {
+          clearTimeout(timer);
+        }
+        const loginJson = (await loginRes.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          token?: string;
+          session?: { address?: string; chainId?: number; expiresAtMs?: number };
+        } | null;
+        if (!loginRes.ok || !loginJson?.ok || typeof loginJson.token !== "string") {
+          throw new Error(loginJson?.error ?? "Wallet sign-in could not be verified.");
+        }
+        token = loginJson.token;
+        expiresAtMs = loginJson.session?.expiresAtMs ?? 0;
+      } catch (e) {
+        if (e instanceof Error) throw e;
+        throw new Error("Wallet sign-in could not be verified — check your connection and try again.");
+      }
+      const created = createSession({
+        token,
+        address: canonical,
+        chainId: chain.chainId,
+        adapterId: activeAdapter,
+        expiresAtMs,
+      });
+      setSessionBoth(created);
+      writeStored(created);
+      setStatus("authenticated");
+      return created;
+    },
+    [chain.chainId, setSessionBoth],
+  );
+
+  /**
+   * Re-read a wallet sign request that outlived the first wait (Dec 7
+   * 2026 race fix) — the "Check again" button and the foreground
+   * re-check. If the approval already landed, the sign-in completes
+   * exactly as if it had arrived on time. If the wallet still hasn't
+   * answered, the wait continues (still-waiting error, same state). If
+   * the wallet rejected, the rejection surfaces and the wait ends.
+   * Never mints a new sign request: the same message/nonce is reused,
+   * so HashPack never shows a second approval for one tap.
+   */
+  const checkSignInAgain = useCallback(async (): Promise<StoredSession> => {
+    const pending = pendingWalletSignRef.current;
+    if (!pending) throw new Error("No sign-in is waiting for your wallet.");
+    if (signingRef.current) throw new Error("A sign-in request is already in progress.");
+    signingRef.current = true;
+    // Nudge the wallet app to the foreground on mobile (Dec 6 2026):
+    // the pending approval may be sitting there unnoticed.
+    if (isMobileUserAgent()) {
+      const pairing = getHederaPairing();
+      if (pairing) openWalletForSignRequest(pairing.hc, pending.accountId);
+    }
+    const priorSession = sessionRef.current;
+    const finishWaiting = () => {
+      pendingWalletSignRef.current = null;
+      setSignInWaitingBoth(false);
+      setSignInStartedAt(null);
+    };
+    try {
+      // Already settled? Complete from the record — no new wait.
+      if (pending.settled === "ok" && pending.credential) {
+        finishWaiting();
+        setError(null);
+        return await exchangeWalletCredential(pending.credential, pending.adapterId, pending.accountId);
+      }
+      if (pending.settled === "error") {
+        finishWaiting();
+        throw pending.error ?? new Error("Your wallet didn't send back its approval — try again.");
+      }
+      // Still pending: give the wallet one more bounded window. The
+      // request itself is untouched — this only bounds the wait.
+      const settled = await Promise.race([
+        pending.promise.then(
+          () => true,
+          () => true,
+        ),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30_000)),
+      ]);
+      if (!settled) throw new WalletSignStillWaitingError();
+      // The promise settled — the recorder has the credential (or the
+      // error) by now; re-read the record.
+      if (pending.settled === "ok" && pending.credential) {
+        finishWaiting();
+        setError(null);
+        return await exchangeWalletCredential(pending.credential, pending.adapterId, pending.accountId);
+      }
+      finishWaiting();
+      throw pending.error ?? new Error("Your wallet didn't send back its approval — try again.");
+    } catch (e) {
+      if (e instanceof WalletSignStillWaitingError) {
+        // Still waiting: keep the waiting state exactly as it is — the
+        // same pending attempt, the same truthful message.
+        setError(e.message);
+        throw e;
+      }
+      // A deliberate cancel — the pairing modal was dismissed, or the
+      // user hit Cancel on the re-check. Back to the pre-sign-in state
+      // quietly: no error banner, no failure telemetry.
+      const msg = e instanceof Error ? e.message : "Sign-in failed.";
+      if (isPairingCancelled(e) || msg === "Sign-in cancelled.") {
+        setError(null);
+        if (priorSession && priorSession.chainId === chain.chainId) {
+          setSessionBoth(priorSession);
+          setStatus("authenticated");
+        } else {
+          setSessionBoth(null);
+          writeStored(null);
+          setStatus(account ? "connected" : "anonymous");
+        }
+        throw e instanceof Error ? e : new Error(msg);
+      }
+      // A real failure (rejection, bad signature, exchange failure):
+      // end the wait, restore any prior session, surface the reason.
+      pendingWalletSignRef.current = null;
+      setSignInWaitingBoth(false);
+      setSignInStartedAt(null);
+      const rejected = /user (rejected|denied)|rejected the request/i.test(msg);
+      reportError(e, "sign-in", { action: "sign-in-check-again", walletState: "connected" });
+      recordConversionEvent("signin_failed");
+      setError(rejected ? "Signature request was dismissed in the wallet." : friendlyWalletError(msg));
+      if (priorSession && priorSession.chainId === chain.chainId) {
+        setSessionBoth(priorSession);
+        setStatus("authenticated");
+      } else {
+        setSessionBoth(null);
+        writeStored(null);
+        setStatus(account && !isStaleConnectionError(msg) ? "connected" : "anonymous");
+      }
+      throw e instanceof Error ? e : new Error(msg);
+    } finally {
+      signingRef.current = false;
+      signInCancelRef.current = null;
+    }
+  }, [chain.chainId, account, exchangeWalletCredential, setSessionBoth, setSignInWaitingBoth]);
+
+  /**
+   * Foreground re-check (Dec 7 2026 race fix): when the tab comes back
+   * to the foreground while a wallet sign is still waiting, a late
+   * approval that already landed completes the sign-in without another
+   * tap. Only acts when a pending attempt has settled — an unsettled
+   * attempt just keeps waiting (the next return or Check again catches
+   * it). The app-update banner's own visibilitychange handler is
+   * separate and untouched.
+   */
+  useEffect(() => {
+    const recheck = () => {
+      if (!signInWaitingRef.current) return;
+      const pending = pendingWalletSignRef.current;
+      if (!pending || pending.settled === "pending") return;
+      void checkSignInAgain().catch(() => {
+        // The error (if any) is already in session.error.
+      });
+    };
+    const onVisible = () => {
+      if (!document.hidden) recheck();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [checkSignInAgain]);
 
   const signIn = useCallback(
     async (targetAdapter?: WalletAdapterId): Promise<StoredSession> => {
@@ -746,6 +1111,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setStatus("authenticated");
         return existing;
       }
+      // A wallet sign is still waiting on a late approval (Dec 7 2026
+      // race fix): re-read the pending result instead of minting a new
+      // request — a second request would put a second approval in
+      // HashPack for one tap.
+      if (pendingWalletSignRef.current && signInWaitingRef.current) {
+        return checkSignInAgain();
+      }
       if (signingRef.current) throw new Error("A sign-in request is already in progress.");
       signingRef.current = true;
       // A failed or cancelled re-sign must not destroy the session the
@@ -766,6 +1138,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       });
       signInCancelled.catch(() => {});
       signInCancelRef.current = () => cancelSignInStep?.();
+      // Tracks whether this attempt ended in the waiting state, so the
+      // finally below keeps the progress clock running (Dec 7 2026).
+      let stillWaiting = false;
       try {
         let activeAdapter = adapterId;
         let activeAccount = account;
@@ -791,7 +1166,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           // simplification). No transaction, no fee — the wallet signs
           // the login message and the server verifies it against the
           // mirror-node key.
-          credential = await signHederaLoginMessage(activeAccount, signInCancelled);
+          credential = await signHederaLoginMessage(activeAccount, activeAdapter, signInCancelled);
         } else {
           const now = new Date();
           const message = buildSignInMessage({
@@ -818,79 +1193,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           credential = { message, signature };
         }
 
-        const canonical = canonicalAddress(activeAccount);
-        if (!canonical) throw new Error("Unsupported wallet address format.");
-        // Exchange the fresh wallet signature for a session token: the
-        // server verifies the signature (Hedera keys are checked against
-        // the mirror node), binds the nonce, and returns a long-lived HMAC
-        // token (valid until sign-out — no time expiry in practice). This
-        // is what surfaces connect-only wallets with a clear error instead
-        // of a session that 401s on every write. The client never sends
-        // the raw signature again.
-        let token: string;
-        let expiresAtMs: number;
-        try {
-          // Bounded (Dec 6 2026 builder stuck state): an untimed login
-          // exchange leaves the sign-in stuck on "Waiting for approval…"
-          // forever when the connection stalls — a hung fetch is a dead
-          // end the user can only escape by reloading. 30s: the server
-          // verifies against the mirror node, which can take a few
-          // seconds; a timeout here surfaces as a retryable error
-          // instead of a hang.
-          // Cancel (SignInButton) aborts the fetch too, so the user can
-          // always back out — a user cancel surfaces as "Sign-in
-          // cancelled." and the catch below handles it quietly.
-          const ctrl = new AbortController();
-          let userCancelled = false;
-          signInCancelRef.current = () => {
-            userCancelled = true;
-            ctrl.abort();
-          };
-          const timer = setTimeout(() => ctrl.abort(), 30_000);
-          let loginRes: Response;
-          try {
-            loginRes = await fetch("/api/auth/login", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ credential }),
-              signal: ctrl.signal,
-            });
-          } catch (e) {
-            if (userCancelled) throw new Error("Sign-in cancelled.");
-            if (e instanceof Error && e.name === "AbortError") {
-              throw new Error("Sign-in timed out — check your connection and try again.");
-            }
-            throw e;
-          } finally {
-            clearTimeout(timer);
-          }
-          const loginJson = (await loginRes.json().catch(() => null)) as {
-            ok?: boolean;
-            error?: string;
-            token?: string;
-            session?: { address?: string; chainId?: number; expiresAtMs?: number };
-          } | null;
-          if (!loginRes.ok || !loginJson?.ok || typeof loginJson.token !== "string") {
-            throw new Error(loginJson?.error ?? "Wallet sign-in could not be verified.");
-          }
-          token = loginJson.token;
-          expiresAtMs = loginJson.session?.expiresAtMs ?? 0;
-        } catch (e) {
-          if (e instanceof Error) throw e;
-          throw new Error("Wallet sign-in could not be verified — check your connection and try again.");
-        }
-        const created = createSession({
-          token,
-          address: canonical,
-          chainId: chain.chainId,
-          adapterId: activeAdapter,
-          expiresAtMs,
-        });
-        setSessionBoth(created);
-        writeStored(created);
-        setStatus("authenticated");
-        return created;
+        return await exchangeWalletCredential(credential, activeAdapter, activeAccount);
       } catch (e) {
+        // Still waiting (Dec 7 2026 race fix): the first wait ran out
+        // but the wallet request is still alive — a late approval
+        // completes the sign-in via Check again / foreground return.
+        // Keep status "signing" and the started-at clock so the panel
+        // keeps showing the progress UI; touch nothing else, and do
+        // NOT report this as a failure — it isn't one.
+        if (e instanceof WalletSignStillWaitingError) {
+          stillWaiting = true;
+          setSignInWaitingBoth(true);
+          setError(e.message);
+          throw e;
+        }
         const msg = e instanceof Error ? e.message : "Sign-in failed.";
         // A deliberate cancel — the pairing modal was dismissed, or the
         // user hit Cancel on a hanging prompt. Back to the pre-sign-in
@@ -943,10 +1259,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       } finally {
         signingRef.current = false;
         signInCancelRef.current = null;
-        setSignInStartedAt(null);
+        // Still waiting: keep the clock running so the progress UI (and
+        // its Check again button) stays on screen.
+        if (!stillWaiting) setSignInStartedAt(null);
       }
     },
-    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginMessage, wallet],
+    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginMessage, wallet, checkSignInAgain, exchangeWalletCredential],
   );
 
   /**
@@ -1639,6 +1957,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       refreshSession,
       signOutCode,
       cancelSignIn,
+      checkSignInAgain,
+      signInWaiting,
       openWalletApp,
       signInStartedAt,
       signOut,
@@ -1646,7 +1966,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       token,
       requireSession,
     }),
-    [status, effectiveSession, codeSession, passkeySession, signer, account, error, signIn, signInWithCode, signInWithPasskey, signUpWithCode, recoverWithCode, enrollPasskey, listPasskeys, removePasskey, signOutPasskey, signOutEverywhere, attachWallet, refreshSession, signOutCode, cancelSignIn, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
+    [status, effectiveSession, codeSession, passkeySession, signer, account, error, signIn, signInWithCode, signInWithPasskey, signUpWithCode, recoverWithCode, enrollPasskey, listPasskeys, removePasskey, signOutPasskey, signOutEverywhere, attachWallet, refreshSession, signOutCode, cancelSignIn, checkSignInAgain, signInWaiting, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

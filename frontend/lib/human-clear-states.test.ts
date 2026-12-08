@@ -32,10 +32,14 @@ const dictionariesSrc = readFileSync(
 describe("human-clear sign-in states", () => {
   it("the sign timeout says what happened and what to do, in plain words", () => {
     expect(sessionSrc).toContain(
-      "No answer from your wallet yet — open the wallet app to check for a pending approval, then try again.",
+      "We stopped waiting — your approval in your wallet app may still count. Tap Check again, or try again.",
     );
     expect(sessionSrc).not.toContain("Your wallet didn't answer the sign request");
     expect(sessionSrc).not.toContain("sign request — try again");
+    // Dec 7 2026 race fix: the old copy claimed the wallet never
+    // answered; the request was still alive and a late approval was
+    // discarded. The timeout is now a waiting state, not a failure.
+    expect(sessionSrc).not.toContain("No answer from your wallet yet");
   });
 
   it("no sign-in copy says 'Check your wallet' with no action", () => {
