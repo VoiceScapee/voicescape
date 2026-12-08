@@ -12,6 +12,10 @@
  * stand-up on a timer) until the visitor takes over; Reset view hands
  * it back. The frame is warm mid-tone wood, not near-black chrome
  * around a pale field (Dec 7 eye-strain P0: soften the sandwich).
+ * The window leads with the building itself — the facade first (Dec 7
+ * 2026, Brandon's call: Information in Motion built the Town Hall, so
+ * the office opens on it, exactly as in the Town Hall Ep 1 zoom-out).
+ * The floor plan below keeps the P0 diagram rules.
  *
  * The same Phaser 3.90 (Canvas only, NO WebGL) pixel office as the Office
  * Space: 8 rooms + the Members' Floor, 13 figures, wall board, 38-book
@@ -502,6 +506,56 @@ export default function OfficeEmbed() {
             {liveLabel}
           </span>
         </div>
+
+        {/* Whole building — the facade first (Dec 7 2026, Brandon's
+            call: Information in Motion "spent alot of time building
+            our voicescape building", so the office opens on it, as in
+            the Town Hall Ep 1 zoom-out). The photo IS the Ep 1 still
+            (Georgian brick, warm lit arched windows, clock tower, dusk
+            sky) with the Voicescape + IIM logos together as in the
+            video; the lockup + credit under it are real text, so they
+            stay legible at 375px where the photo's burned-in small
+            print cannot. The floor plan below keeps the P0 diagram
+            rules. */}
+        <figure style={{ margin: 0, background: "#6d4c41" }}>
+          <img
+            src="/office/town-hall-facade.jpg"
+            alt="Voicescape Town Hall at dusk — Georgian brick, warm lit arched windows, clock tower. Voicescape, in partnership with Information in Motion."
+            loading="lazy"
+            style={{ display: "block", width: "100%", height: "auto" }}
+          />
+          <figcaption
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              padding: "10px 14px",
+              background: "#6d4c41",
+              color: "#f5efe0",
+            }}
+          >
+            <span style={{ lineHeight: 1.35 }}>
+              <span style={{ display: "block", fontWeight: 700, fontSize: 16 }}>Voicescape</span>
+              <span
+                className="vs-mono"
+                style={{ display: "block", fontSize: 11, color: "#e8dcc3", letterSpacing: "0.08em" }}
+              >
+                IN PARTNERSHIP WITH INFORMATION IN MOTION
+              </span>
+              <span style={{ display: "block", fontSize: 12, color: "#e8dcc3", marginTop: 2 }}>
+                The Town Hall was built by Information in Motion — Town Hall Ep 1
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              style={{ ...ZOOM_BTN, width: "auto", padding: "0 12px", fontSize: 12, marginLeft: "auto", background: "#f5efe0", color: "#4e342e", border: "1px solid #f5efe0" }}
+            >
+              Enter the Town Hall ↓
+            </button>
+          </figcaption>
+        </figure>
 
         {/* Stage — the canvas. touch-action none: drag pans the
             office and pinch zooms it on touch; the page scrolls from

@@ -508,4 +508,18 @@ describe("office interactivity — zoom, pan, tap to somewhere real (Dec 7 2026)
     expect(embed).toContain("hashscanAccount(REGISTRY_ID)");
     expect(embed).toContain("Drag to explore");
   });
+
+  it("a tap selects by kind priority — figure, then object, then room (run-6 fix)", () => {
+    // hitTestPointer returns the room zone first (it sits under the
+    // figures in the input list), so first-hit-wins opened the room
+    // card for every figure tap. Priority is explicit now.
+    expect(scene).toContain("hitTestPointer returns");
+    expect(scene).toContain('sel.kind === "agent" ? 0 : sel.kind === "object" ? 1 : 2');
+    expect(scene).toContain("tagged.sort((a, b) => rank(a) - rank(b))");
+    expect(scene).toContain("this.onSelect?.(tagged[0])");
+  });
+
+  it("a tap stops the auto-play tour, so it never yanks the camera while the card is read", () => {
+    expect(scene).toContain("this.userTakeover();\n    if (tagged.length === 0)");
+  });
 });

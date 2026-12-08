@@ -1934,18 +1934,30 @@ export class OfficeScene extends Phaser.Scene {
     this.startAutoPlay();
   }
 
-  /** Topmost tagged object under the pointer wins; empty floor
-   * clears the card (onSelect(null)). */
+  /** A tap selects by kind priority — figure, then object, then
+   * room — NOT by hit-test order. Phaser's hitTestPointer returns
+   * the room zone first (it sits under the figures in the input
+   * list), so taking the first hit opened the room card for every
+   * figure tap (caught Dec 7 2026, verify run 6: all 13 figure taps
+   * landed on their room, and the board/clock/door/stair taps did
+   * too). Empty floor clears the card (onSelect(null)). Any tap is
+   * the visitor taking over: stop the auto-play tour so it never
+   * yanks the camera away while they read the card. */
   private dispatchTap(p: Phaser.Input.Pointer): void {
     const hits = this.input.hitTestPointer(p);
+    const tagged: OfficeSelection[] = [];
     for (const obj of hits) {
       const sel = (obj as Phaser.GameObjects.GameObject).getData?.("officeSel") as OfficeSelection | undefined;
-      if (sel) {
-        this.onSelect?.(sel);
-        return;
-      }
+      if (sel) tagged.push(sel);
     }
-    this.onSelect?.(null);
+    this.userTakeover();
+    if (tagged.length === 0) {
+      this.onSelect?.(null);
+      return;
+    }
+    const rank = (sel: OfficeSelection): number => (sel.kind === "agent" ? 0 : sel.kind === "object" ? 1 : 2);
+    tagged.sort((a, b) => rank(a) - rank(b));
+    this.onSelect?.(tagged[0]);
   }
 
   /**
