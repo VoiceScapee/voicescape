@@ -1,11 +1,15 @@
-/* Town Hall layer — mobile-first, matches the Voicescape design system. */
+/* Town Hall layer — mobile-first, matches the Voicescape design system.
+ * Evergreen (Dec 7 2026 vibe pass): active states and gradients read the
+ * evergreen accent tokens (pine/cranberry); the old hardcoded violet
+ * hexes were hand-edited out — they do not follow a token change. Live
+ * is the one live green (--vs-live-ok); "good/yes" is the deep blue. */
 
 .th-shell {
   min-height: 100vh;
   min-height: 100dvh; /* iOS Safari: 100vh sits behind the toolbar */
   background:
-    radial-gradient(900px 480px at 12% -8%, rgba(130, 89, 239, 0.14), transparent 60%),
-    radial-gradient(760px 420px at 92% 4%, rgba(145, 168, 255, 0.1), transparent 60%),
+    radial-gradient(900px 480px at 12% -8%, rgba(23, 114, 69, 0.14), transparent 60%),
+    radial-gradient(760px 420px at 92% 4%, rgba(217, 119, 6, 0.1), transparent 60%),
     var(--vs-bg);
 }
 
@@ -42,13 +46,13 @@
 
 .th-nav-link:hover {
   color: var(--vs-text);
-  background: rgba(130, 89, 239, 0.12);
+  background: rgba(23, 114, 69, 0.12);
 }
 
 .th-nav-link.is-active {
   color: var(--vs-text);
-  background: rgba(130, 89, 239, 0.22);
-  box-shadow: inset 0 0 0 1px rgba(130, 89, 239, 0.4);
+  background: rgba(23, 114, 69, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(23, 114, 69, 0.4);
 }
 
 /* Identity bar */
@@ -139,8 +143,8 @@
 }
 
 .th-card-link:hover {
-  border-color: rgba(130, 89, 239, 0.55);
-  box-shadow: 0 0 22px rgba(130, 89, 239, 0.18);
+  border-color: rgba(23, 114, 69, 0.55);
+  box-shadow: 0 0 22px rgba(23, 114, 69, 0.18);
 }
 
 .th-card h3 {
@@ -176,7 +180,7 @@
 }
 
 .th-error {
-  color: #f87171;
+  color: var(--vs-error);
   font-size: 13.5px;
 }
 
@@ -293,7 +297,7 @@
 
 .th-action.is-tip:hover {
   border-color: var(--vs-violet);
-  color: #d8c7ff;
+  color: #14532d;
 }
 
 .th-action.is-danger {
@@ -301,8 +305,8 @@
 }
 
 .th-action.is-danger:hover {
-  border-color: #f87171;
-  color: #f87171;
+  border-color: var(--vs-error);
+  color: var(--vs-error);
 }
 
 .th-action:disabled {
@@ -317,7 +321,7 @@
   padding: 10px 18px;
   border-radius: 999px;
   border: 1px solid var(--vs-violet);
-  background: rgba(130, 89, 239, 0.18);
+  background: rgba(23, 114, 69, 0.18);
   color: var(--vs-text);
   font-family: var(--vs-font);
   font-size: 13px;
@@ -348,10 +352,10 @@
 /* Dust fee gate */
 .th-dust {
   margin-top: 12px;
-  border: 1px dashed rgba(130, 89, 239, 0.6);
+  border: 1px dashed rgba(23, 114, 69, 0.6);
   border-radius: 12px;
   padding: 14px 16px;
-  background: rgba(130, 89, 239, 0.08);
+  background: rgba(23, 114, 69, 0.08);
   animation: vsFadeUp 0.3s ease both;
 }
 
@@ -391,15 +395,15 @@
 }
 
 .th-rep.is-good {
-  color: #91a8ff;
-  border-color: rgba(145, 168, 255, 0.4);
-  background: rgba(145, 168, 255, 0.08);
+  color: #1d4ed8;
+  border-color: rgba(29, 78, 216, 0.4);
+  background: rgba(29, 78, 216, 0.08);
 }
 
 .th-rep.is-bad {
-  color: #fca5a5;
-  border-color: rgba(252, 165, 165, 0.4);
-  background: rgba(252, 165, 165, 0.08);
+  color: var(--vs-error);
+  border-color: rgba(185, 28, 28, 0.4);
+  background: rgba(185, 28, 28, 0.08);
 }
 
 .th-rep.is-compact {
@@ -430,7 +434,7 @@
 }
 
 .th-vote.is-active {
-  color: #090b12;
+  color: #fff;
   background: linear-gradient(135deg, var(--vs-violet), var(--vs-cyan));
   border-color: transparent;
   font-weight: 700;
@@ -510,8 +514,8 @@
 
 .th-chip.is-active {
   border-color: var(--vs-violet);
-  background: rgba(130, 89, 239, 0.18);
-  box-shadow: 0 0 14px rgba(130, 89, 239, 0.3);
+  background: rgba(23, 114, 69, 0.18);
+  box-shadow: 0 0 14px rgba(23, 114, 69, 0.3);
 }
 
 /* USD | HBAR currency toggle above the post tip presets. */
@@ -539,7 +543,7 @@
 }
 
 .th-cur.is-active {
-  background: linear-gradient(118deg, #8259ef, #4f46e5 44%, #0031ff);
+  background: var(--vs-gradient);
   color: #fff;
 }
 
@@ -551,7 +555,7 @@
 }
 
 .th-tip-done svg {
-  color: #91a8ff;
+  color: #1d4ed8;
   margin-bottom: 8px;
 }
 
@@ -580,13 +584,13 @@
 }
 
 .th-tally-item.is-yes {
-  color: #91a8ff;
-  border-color: rgba(145, 168, 255, 0.4);
+  color: #1d4ed8;
+  border-color: rgba(29, 78, 216, 0.4);
 }
 
 .th-tally-item.is-no {
-  color: #fca5a5;
-  border-color: rgba(252, 165, 165, 0.4);
+  color: var(--vs-error);
+  border-color: rgba(185, 28, 28, 0.4);
 }
 
 .th-countdown {
@@ -624,8 +628,8 @@
 }
 
 .th-chat-msg.is-mine {
-  border-color: rgba(130, 89, 239, 0.5);
-  background: rgba(130, 89, 239, 0.1);
+  border-color: rgba(23, 114, 69, 0.5);
+  background: rgba(23, 114, 69, 0.1);
 }
 
 .th-chat-head {
@@ -650,11 +654,11 @@
 }
 
 .th-chat-status.is-live {
-  color: #91a8ff;
+  color: var(--vs-live-ok);
 }
 
 .th-chat-status.is-retry {
-  color: #ffca72;
+  color: #92400e;
 }
 
 .th-composer-row {
@@ -715,17 +719,17 @@
 
 .th-badge.is-physical {
   color: var(--vs-cyan);
-  border-color: rgba(145, 168, 255, 0.4);
+  border-color: rgba(29, 78, 216, 0.4);
 }
 
 .th-badge.is-digital {
   color: var(--vs-magenta);
-  border-color: rgba(145, 168, 255, 0.4);
+  border-color: rgba(29, 78, 216, 0.4);
 }
 
 .th-badge.is-sold {
-  color: #fca5a5;
-  border-color: rgba(252, 165, 165, 0.45);
+  color: var(--vs-error);
+  border-color: rgba(185, 28, 28, 0.45);
 }
 
 .th-form {
@@ -754,7 +758,7 @@
 }
 
 .th-segment button.is-active {
-  background: rgba(130, 89, 239, 0.2);
+  background: rgba(23, 114, 69, 0.2);
   color: var(--vs-text);
 }
 
@@ -790,7 +794,7 @@
 .th-presence {
   font-size: 12.5px;
   font-family: var(--vs-mono);
-  color: #91a8ff;
+  color: var(--vs-live-ok);
   white-space: nowrap;
 }
 
@@ -812,7 +816,7 @@
   flex: none;
   font-size: 12px;
   font-family: var(--vs-mono);
-  color: #91a8ff;
+  color: var(--vs-live-ok);
   animation: th-pulse 2s ease-in-out infinite;
 }
 
@@ -881,7 +885,7 @@
   transition: background 0.16s ease;
 }
 .th-nav-link.is-active::after {
-  background: linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%);
+  background: var(--vs-gradient);
 }
 
 .th-card {
@@ -889,5 +893,5 @@
 }
 .th-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(130, 89, 239, 0.45);
+  border-color: rgba(23, 114, 69, 0.45);
 }

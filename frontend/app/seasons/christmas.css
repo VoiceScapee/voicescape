@@ -572,32 +572,41 @@ html[data-season="christmas"] .xmas-tree-g4 {
  * Inside a user blockpage, every brand token is re-pinned to its default.
  * --vs-* aliases derive from these base names, so they follow automatically.
  * If you add a new base token to :root in globals.css, mirror it here.
+ *
+ * DEFAULT = EVERGREEN (Dec 7 2026 vibe pass): the guard used to re-pin to
+ * the old dark violet defaults, which would render violet chrome inside
+ * blockpages while the shell around them is warm commons. It now mirrors
+ * the evergreen :root values, so a blockpage's shell chrome matches the
+ * shell in December and in January alike (after Jan 1 no season is
+ * active and the same :root values apply anyway — the guard only
+ * neutralizes the seasonal remap). The page's own visuals still come
+ * from --pv-* owner-theme vars; this guard never re-skins a page.
  */
 html[data-season="christmas"] [data-sovereign] {
-  --bg: #090b12;
-  --bg2: #0b0e16;
-  --panel: #11151d;
-  --panel2: #161b27;
-  --line: rgba(255, 255, 255, 0.09);
-  --text: #fff;
-  --muted: #9b9b9d;
-  --violet: #8259ef;
-  --mint: #91a8ff;
-  --amber: #ffca72;
-  --blue: #2d84eb;
+  --bg: #f7efdd;
+  --bg2: #f6ead2;
+  --panel: #fffdf8;
+  --panel2: #f6ead2;
+  --line: rgba(23, 48, 31, 0.16);
+  --text: #17301f;
+  --muted: #6b5d4f;
+  --violet: #177245;
+  --mint: #92400e;
+  --amber: #b45309;
+  --blue: #1d4ed8;
   --azure: #0031ff;
   --indigo: #4f46e5;
-  --gradient: linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%);
-  --shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
-  --vs-accent: #8259ef;
-  --vs-accent-dim: #4a3791;
-  --vs-accent-soft: rgba(130, 89, 239, 0.12);
-  --vs-glass: rgba(255, 255, 255, 0.055);
-  --vs-soft-link: #cfc2ff;
-  --vs-gold-strong: #ffe1a1;
-  --vs-live-ok: #7cfc9a;
-  --vs-status-working: #14b8a6;
-  --vs-status-waiting: #f59e0b;
+  --gradient: linear-gradient(118deg, #14532d 0%, #8c2434 44%, #92400e 100%);
+  --shadow: 0 24px 70px rgba(90, 60, 20, 0.16);
+  --vs-accent: #177245;
+  --vs-accent-dim: #14532d;
+  --vs-accent-soft: rgba(23, 114, 69, 0.12);
+  --vs-glass: rgba(255, 253, 248, 0.72);
+  --vs-soft-link: #8c2434;
+  --vs-gold-strong: #92400e;
+  --vs-live-ok: #166534;
+  --vs-status-working: #0f766e;
+  --vs-status-waiting: #92400e;
   /* Fixed Hedera brand tokens (sorting-colors UI): mirrored with
    * IDENTICAL values per the guard rule. They are never remapped by the
    * season — brand devices and identity palettes stay Hedera-true and

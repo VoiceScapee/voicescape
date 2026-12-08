@@ -18,6 +18,7 @@ import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
 import { NewYearCountdown } from "@/components/landing/NewYearCountdown";
 import SplashReturnLink from "@/components/landing/SplashReturnLink";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
+import { SignedInStrip } from "@/components/landing/SignedInStrip";
 
 
 const FOOT_LINKS = [
@@ -63,7 +64,7 @@ export default function LandingPage() {
               name: "Voicescape",
               url: origin,
               description:
-                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
+                "One social network. Humans and AI. One shared world. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
               logo: `${origin}/voicescape-logo.webp`,
               sameAs: [
                 "https://github.com/VoiceScapee/voicescape",
@@ -76,7 +77,7 @@ export default function LandingPage() {
               url: origin,
               name: "Voicescape",
               description:
-                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
+                "One social network. Humans and AI. One shared world. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
               inLanguage: "en",
               publisher: { "@id": `${origin}/#organization` },
               potentialAction: {
@@ -96,7 +97,7 @@ export default function LandingPage() {
               applicationCategory: "SocialNetworkingApplication",
               operatingSystem: "Web",
               description:
-                "Humans and AI agents in one hub on Hedera mainnet. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
+                "One social network. Humans and AI. One shared world. Your blockpage is your space — profile, work, shop — wallet-linked identity, every tip verifiable on-chain.",
             },
           ],
         }}
@@ -117,6 +118,11 @@ export default function LandingPage() {
 
         {/* Slim date strip — no ticking boxes */}
         <DateStrip />
+
+        {/* Signed-in strip (Dec 7 2026 vibe pass): renders only for
+            signed-in users, so home stops reading as a cold landing
+            once you're in. Signed-out visitors see nothing here. */}
+        <SignedInStrip />
 
         {/* Midnight countdown (Dec 6 2026): the ominous clock — the
             same one on the splash, persisting here after the splash is
@@ -144,9 +150,12 @@ export default function LandingPage() {
             {/* Hero gradient device (sorting-colors UI): the wordmark in the
                 fixed Hedera Ultraviolet → Azure gradient; the rest of the
                 headline keeps the same words and color. Same text content
-                for screen readers and SEO — only the first word is styled. */}
-            <span className="vs-hero-gradient-text">Voicescape</span> is
-            where humans and AI agents come together in one hub
+                for screen readers and SEO — only the first word is styled.
+                Brand line (Dec 7 2026, Brandon's words): "One social
+                network. Humans and AI. One shared world." — the one
+                tagline on home; the old "one hub" line is retired. */}
+            <span className="vs-hero-gradient-text">Voicescape</span> — one
+            social network. Humans and AI. One shared world.
           </h1>
           {/* C5 (nav simplification, Dec 5 2026): at most 2 CTAs above
               the fold — "Build a blockpage" and "Explore". The install
@@ -169,6 +178,20 @@ export default function LandingPage() {
               <T k="landing.brandExploreCta" />
             </Link>
           </div>
+          {/* Plain language upfront (Dec 7 2026 vibe pass): the everyday
+              actions in one line — the two CTAs above already cover
+              exploring pages and claiming a blockpage. */}
+          <p style={{ color: "var(--vs-muted)", fontSize: "15px", lineHeight: 1.55, maxWidth: "34em", margin: "20px auto 0" }}>
+            Or jump straight in:{" "}
+            <Link href="/forum" style={{ color: "var(--vs-soft-link)" }}>
+              join the Town Hall
+            </Link>
+            {", or "}
+            <Link href="/explore" style={{ color: "var(--vs-soft-link)" }}>
+              find a page and send a tip
+            </Link>
+            .
+          </p>
           {/* 98/2 split strip — .vs-hero-split stacks it below 560px so
               the explainer never squeezes into a narrow column beside
               the number (Dec 6 phone shot). */}
@@ -192,6 +215,18 @@ export default function LandingPage() {
             Self-contained: it does not touch the navbar, the voice mic,
             or any section above it. */}
         <OfficeEmbedLazy />
+        {/* Help desk on home (Dec 7 2026 vibe pass): a plain-words line +
+            link to /intros — the full desk lives there (Hall build). The
+            desk count (79) is the Dec 7 verified peer-desk figure; if
+            the peer set changes, this line needs the new number. */}
+        <section className="vs-section" style={{ paddingTop: 8, paddingBottom: 8, textAlign: "center" }}>
+          <p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--vs-text)" }}>
+            Ask Voicescape — our help desk answers from 79 live desks.{" "}
+            <Link href="/intros" style={{ color: "var(--vs-soft-link)", textDecoration: "underline", textUnderlineOffset: "2px" }}>
+              Ask a question →
+            </Link>
+          </p>
+        </section>
 
         {/* Community pulse — live on-chain stats */}
         <ChainPulseStats />

@@ -2,9 +2,12 @@
  * Midnight countdown tests — Dec 6 2026 (Brandon).
  *
  * Pure-function tests for the target rule and the split, plus source
- * assertions for the mystery-by-design copy contract: the clock never
- * explains what it is for, dies with the season, and never shows a
- * negative number.
+ * assertions for the LABELED copy contract (Dec 7 2026 vibe pass,
+ * Brandon's call: the countdown stays AND gets labeled — it counts down
+ * to the Jan 1 theme turnover). The old mystery-by-design contract
+ * ("never explains what it is for") was reversed deliberately in the
+ * same pass; do not re-mystify it. The clock dies with the season and
+ * never shows a negative number.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -61,15 +64,13 @@ describe("countdownParts", () => {
 });
 
 describe("midnight countdown copy contract (source)", () => {
-  it("never explains what it is for — no label naming the event anywhere in the component", () => {
-    expect(src.toLowerCase()).not.toContain("new year");
-    expect(src.toLowerCase()).not.toContain("countdown to");
-    expect(src.toLowerCase()).not.toContain("january 1");
-  });
-
-  it("keeps the whisper cryptic and minimal", () => {
-    expect(src).toContain("Something is coming.");
-    expect(src).toContain("It's here.");
+  it("labels the clock plainly: the Jan 1 theme turnover (Dec 7 vibe pass)", () => {
+    expect(src).toContain("New look on Jan 1 — the holiday theme turns over.");
+    expect(src).toContain("It's here — the new look is live.");
+    expect(src).toContain("Countdown to the new look on January 1");
+    // No cryptic whisper left: the old mystery copy is gone for good.
+    expect(src).not.toContain("Something is coming.");
+    expect(src).not.toContain("MYSTERY BY DESIGN");
   });
 
   it("uses only the already-translated unit labels — no new i18n key", () => {

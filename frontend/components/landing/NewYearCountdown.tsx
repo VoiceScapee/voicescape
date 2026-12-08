@@ -3,24 +3,26 @@
 /**
  * Midnight countdown — Dec 6 2026 (Brandon).
  *
- * An ominous ticking clock on the landing splash AND on the homepage
+ * A ticking clock on the landing splash AND on the homepage
  * (persisting after the splash is dismissed — same clock, two surfaces).
  * It counts down to local midnight at the start of Jan 1, 2027: the
  * year turns at local midnight, so the target is built in the visitor's
  * own timezone (new Date(y, m, d) is local), never a UTC instant.
  *
- * MYSTERY BY DESIGN: it never says what it is for. No label, no
- * explainer — just the ticking clock and one cryptic whisper line.
- * The whisper is hardcoded English, the same precedent as the splash's
- * own "Merry Christmas" line: seasonal copy, not interface copy. The
- * unit labels (days/hrs/min/sec) use the existing translated keys, so
- * no new i18n key is needed anywhere.
+ * LABELED, NOT A MYSTERY (Dec 7 2026, Brandon's call: the countdown
+ * stays AND gets labeled): the clock says plainly what it is for — the
+ * Jan 1 theme turnover, when the holiday theme turns over to the new
+ * look. Do NOT re-mystify it: no cryptic whisper, no "something is
+ * coming". The label is hardcoded English, the same precedent as the
+ * splash's own "Merry Christmas" line: seasonal copy, not interface
+ * copy. The unit labels (days/hrs/min/sec) use the existing translated
+ * keys, so no new i18n key is needed anywhere.
  *
  * Dies with the season: the component renders nothing once
  * isSeasonActive() is false (Jan 2 onward), so the clock can never
  * linger as a broken or negative timer. On Jan 1 itself the season is
- * still live and the clock sits at 00:00:00:00 with the whisper
- * flipped to "It's here."
+ * still live and the clock sits at 00:00:00:00 with the label flipped
+ * to "It's here."
  *
  * Look: midnight in the golden-age Christmas palette — deep pine band,
  * antique-gold mono digits, a slow pulse on the seconds. The seconds
@@ -80,7 +82,7 @@ export function NewYearCountdown({ compact = false }: { compact?: boolean }) {
       className="vs-mono xmas-countdown-digits"
       role="timer"
       aria-live="off"
-      aria-label="A countdown"
+      aria-label="Countdown to the new look on January 1 — the holiday theme turns over"
     >
       {groups.map((g, i) => (
         <Fragment key={g.label}>
@@ -106,9 +108,13 @@ export function NewYearCountdown({ compact = false }: { compact?: boolean }) {
     </div>
   );
 
+  // Plain label (Dec 7 2026): the clock counts down to the Jan 1 theme
+  // turnover — the holiday theme turns over to the new look. No mystery.
   const whisper = (
     <p className="xmas-countdown-whisper">
-      {p.live ? "It's here." : "Something is coming."}
+      {p.live
+        ? "It's here — the new look is live."
+        : "New look on Jan 1 — the holiday theme turns over."}
     </p>
   );
 

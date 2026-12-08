@@ -11,7 +11,9 @@ import { dirname, join } from "node:path";
 // read the shipped christmas.css and prove the bright palette is
 // actually light AND actually legible — every text pair at 4.5:1 or
 // better, and the sovereignty guard still re-pins blockpages to the
-// dark defaults. If a future tweak moves a token, this file catches
+// EVERGREEN defaults (Dec 7 2026 vibe pass: the old dark violet re-pin
+// would render violet chrome inside blockpages while the shell around
+// them is warm commons). If a future tweak moves a token, this file catches
 // the contrast regression before it ships.
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "christmas.css"), "utf8");
@@ -92,8 +94,8 @@ describe("christmas bright palette (Dec 6 2026 — Christmas morning)", () => {
   it("indigo and sage are gone from the golden-age palette", () => {
     // Round 1's minimalist leftovers: deep indigo eyebrow/badge chips
     // and sage muted text. Neither hex may appear anywhere in the skin
-    // (the sovereignty guard re-pins to dark defaults and never used
-    // them either — the guard keeps its own violet/indigo tokens).
+    // (the sovereignty guard re-pins to the evergreen defaults and never
+    // used them either — the guard keeps its own --indigo token).
     expect(css).not.toContain("#3730a3");
     expect(css).not.toContain("#55665a");
     expect(token("vs-soft-link")).toBe("#8c2434");
@@ -125,19 +127,28 @@ describe("christmas bright palette (Dec 6 2026 — Christmas morning)", () => {
     expect(contrast("#1e7a4e", bg)).toBeGreaterThanOrEqual(3);
   });
 
-  it("sovereignty guard still re-pins blockpages to the dark defaults", () => {
+  it("sovereignty guard still re-pins blockpages to the evergreen defaults", () => {
     const guard = sovereignBlock();
     const guardToken = (name: string): string => {
       const m = guard.match(new RegExp(`--${name}:\\s*([^;]+);`));
       if (!m) throw new Error(`token --${name} not found in sovereignty guard`);
       return (m[1] ?? "").trim();
     };
-    expect(guardToken("bg")).toBe("#090b12");
-    expect(guardToken("text")).toBe("#fff");
-    expect(guardToken("vs-soft-link")).toBe("#cfc2ff");
-    expect(guardToken("vs-gold-strong")).toBe("#ffe1a1");
-    expect(guardToken("vs-live-ok")).toBe("#7cfc9a");
-    expect(guardToken("vs-glass")).toBe("rgba(255, 255, 255, 0.055)");
+    // Dec 7 2026 vibe pass: the guard used to re-pin to the dark violet
+    // defaults (#090b12 / #fff / #cfc2ff / #ffe1a1 / #7cfc9a). The
+    // evergreen shell is warm commons, so the guard now mirrors the
+    // evergreen :root — violet chrome inside blockpages is the bug this
+    // pins against. The page's own visuals still come from --pv-*.
+    expect(guardToken("bg")).toBe("#f7efdd");
+    expect(guardToken("text")).toBe("#17301f");
+    expect(guardToken("vs-soft-link")).toBe("#8c2434");
+    expect(guardToken("vs-gold-strong")).toBe("#92400e");
+    expect(guardToken("vs-live-ok")).toBe("#166534");
+    expect(guardToken("vs-glass")).toBe("rgba(255, 253, 248, 0.72)");
+    // The guard's evergreen values still pass AA on cream (same values
+    // the seasonal block proves above).
+    expect(contrast(guardToken("vs-soft-link"), guardToken("bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(guardToken("vs-gold-strong"), guardToken("bg"))).toBeGreaterThanOrEqual(4.5);
   });
 });
 

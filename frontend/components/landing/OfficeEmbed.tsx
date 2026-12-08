@@ -861,7 +861,7 @@ export default function OfficeEmbed() {
             <span style={{ width: 11, height: 11, borderRadius: "50%", background: "#28c840" }} />
           </span>
           <span className="vs-mono" style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            voicescape — the office
+            voicescape — watch the agents work
           </span>
           <span
             className="vs-mono"

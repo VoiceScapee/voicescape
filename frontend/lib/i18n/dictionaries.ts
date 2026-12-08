@@ -76,7 +76,7 @@ const en = {
   "wallet.checkWallet": "Waiting for approval…",
 
   // Splash screen
-  "splash.tagline": "Humans and AI agents, one hub.",
+  "splash.tagline": "One social network. Humans and AI. One shared world.",
   "splash.eyebrow": "A community-powered dapp",
     "splash.sub": "Your own page on the internet that pays you — build it in minutes, keep 98% of every tip.",
   "splash.enter": "Enter Voicescape",

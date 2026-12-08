@@ -6,6 +6,15 @@
  * drift off the approved system (e.g. reintroducing the artifact's
  * misnamed --green violet token).
  *
+ * TRIPWIRE MOVED ON PURPOSE (Dec 7 2026 vibe pass, Brandon's call):
+ * the approved palette is now the evergreen warm commons — cream base,
+ * pine accent, cranberry secondary, bronze the only gold for small text
+ * (the Christmas golden-age warmth carried forward WITHOUT the seasonal
+ * decorations). The old near-black navy / violet values below were the
+ * pre-pass tripwire; they were updated deliberately in this same pass,
+ * not drifted. If a future pass moves the palette again, update these
+ * assertions deliberately too — never silently, never by deletion.
+ *
  * TYPE UPDATE (sorting-colors UI, Brandon-approved 2026-10-21): the
  * type system standardized on Montserrat for display AND body (Hedera's
  * own published free replacement; Styrene is licensed and never used).
@@ -23,22 +32,60 @@ const css = readFileSync(join(here, "globals.css"), "utf8");
 const layout = readFileSync(join(here, "layout.tsx"), "utf8");
 
 describe("design-system tokens", () => {
-  it("defines the approved near-black navy page base", () => {
-    expect(css).toMatch(/--bg:\s*#090b12/);
-    expect(css).toMatch(/--panel:\s*#11151d/);
-    expect(css).toMatch(/--panel2:\s*#161b27/);
-    expect(css).toMatch(/--line:\s*rgba\(255,\s*255,\s*255,\s*0?\.09\)/);
+  it("defines the approved warm-commons cream page base (evergreen, Dec 7 vibe pass)", () => {
+    expect(css).toMatch(/--bg:\s*#f7efdd/);
+    expect(css).toMatch(/--panel:\s*#fffdf8/);
+    expect(css).toMatch(/--panel2:\s*#f6ead2/);
+    expect(css).toMatch(/--line:\s*rgba\(23,\s*48,\s*31,\s*0?\.16\)/);
+    expect(css).toMatch(/--text:\s*#17301f/);
+    expect(css).toMatch(/--muted:\s*#6b5d4f/);
   });
 
-  it("defines the signature palette (violet primary, mint, amber, blue, azure)", () => {
-    expect(css).toMatch(/--violet:\s*#8259ef/);
-    expect(css).toMatch(/--mint:\s*#91a8ff/);
-    expect(css).toMatch(/--amber:\s*#ffca72/);
-    expect(css).toMatch(/--blue:\s*#2d84eb/);
+  it("defines the signature palette (pine accent, deep gold-brown, cranberry secondary)", () => {
+    // --violet is a legacy token NAME: it now holds pine, the accent
+    // role. --mint now holds the deep gold-brown. The names lie; the
+    // values are the evergreen palette.
+    expect(css).toMatch(/--violet:\s*#177245/);
+    expect(css).toMatch(/--mint:\s*#92400e/);
+    expect(css).toMatch(/--amber:\s*#b45309/);
+    expect(css).toMatch(/--blue:\s*#1d4ed8/);
     expect(css).toMatch(/--azure:\s*#0031ff/);
     expect(css).toMatch(
-      /--gradient:\s*linear-gradient\(118deg,\s*#8259ef 0%,\s*#4f46e5 44%,\s*#0031ff 100%\)/
+      /--gradient:\s*linear-gradient\(118deg,\s*#14532d 0%,\s*#8c2434 44%,\s*#92400e 100%\)/
     );
+  });
+
+  it("defines the evergreen depth tokens (warm commons, Dec 7 vibe pass)", () => {
+    expect(css).toMatch(/--vs-burgundy:\s*#7a1f2b/);
+    expect(css).toMatch(/--vs-bronze:\s*#755a1d/);
+    expect(css).toMatch(/--vs-candle:\s*#ffd97a/);
+    expect(css).toMatch(/--vs-gold-display:\s*#c9a24b/);
+    expect(css).toMatch(/--vs-gold-antique:\s*#d4af37/);
+    expect(css).toMatch(/--vs-pine:\s*#177245/);
+    expect(css).toMatch(/--vs-cranberry:\s*#8c2434/);
+    // Antique gold / candle glow are display/ornament only — never body
+    // copy on cream (fails AA). No `color:` rule may use them.
+    expect(css).not.toMatch(/color:\s*#c9a24b/);
+    expect(css).not.toMatch(/color:\s*#d4af37/);
+    expect(css).not.toMatch(/color:\s*#ffd97a/);
+  });
+
+  it("defines one live color (deep green) and the dark-shell twins", () => {
+    expect(css).toMatch(/--vs-live-ok:\s*#166534/);
+    expect(css).toMatch(/--vs-status-working:\s*#0f766e/);
+    expect(css).toMatch(/--vs-status-waiting:\s*#92400e/);
+    // Error red that passes AA on cream (the old #f87171 was drawn for
+    // the dark shell).
+    expect(css).toMatch(/--vs-error:\s*#b91c1c/);
+    // The old near-black shell survives only as distinct dark-surface
+    // tokens — never overloaded onto the light tokens.
+    expect(css).toMatch(/--vs-dark-bg:\s*#090b12/);
+    expect(css).toMatch(/--vs-dark-panel:\s*#11151d/);
+    expect(css).toMatch(/--vs-live-on-dark:\s*#7cfc9a/);
+    // Every live dot reads the one live color.
+    expect(css).toMatch(/\.vs-live-dot\s*{[^}]*background:\s*var\(--vs-live-ok\)/);
+    expect(css).toMatch(/\.tx-live-dot\s*{[^}]*background:\s*var\(--vs-live-ok\)/);
+    expect(css).toMatch(/\.vs-stat-live-dot\s*{[^}]*background:\s*var\(--vs-live-ok\)/);
   });
 
   it("never defines a --green token (the artifact's violet was misnamed)", () => {
@@ -60,12 +107,25 @@ describe("design-system tokens", () => {
       "--vs-accent",
       "--vs-font",
       "--vs-mono",
+      "--vs-pine",
+      "--vs-cranberry",
+      "--vs-bronze",
+      "--vs-gold-display",
+      "--vs-live-ok",
+      "--vs-status-working",
+      "--vs-status-waiting",
+      "--vs-error",
+      "--vs-dark-bg",
+      "--vs-live-on-dark",
     ]) {
       expect(css, `missing ${token}`).toMatch(new RegExp(`${token}\\s*:`));
     }
   });
 
   it("maps the legacy --vs-cyan alias to mint (not emerald)", () => {
+    // Mint is now the warm deep-gold brown (#92400e), not the old mint
+    // blue — the alias mapping is unchanged, the value moved with the
+    // evergreen palette. Still never emerald.
     expect(css).toMatch(/--vs-cyan:\s*var\(--mint\)/);
     expect(css).not.toMatch(/#10b981|#34d399|#6ee7b7/);
   });
@@ -103,6 +163,9 @@ describe("design-system behavior surface", () => {
     expect(css).toContain(".vs-avatar-agent");
     expect(css).toContain(".vs-badge-agent");
     expect(css).toContain(".vs-agent-panel");
+    // The hazard strip is a FIXED Hedera-brand device (amber →
+    // ultraviolet → cobalt), not the evergreen accent — it keeps the
+    // Hedera hexes deliberately (Dec 7 vibe pass).
     expect(css).toMatch(
       /\.vs-hazard\s*{[^}]*linear-gradient\(90deg,\s*#ffca72,\s*#8259ef,\s*#2d84eb\)/
     );
