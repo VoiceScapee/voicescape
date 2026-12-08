@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { PeerPickerCards, type PeerGroup } from "./PeerPicker";
+import { filterPeersByQuery } from "@/lib/peer-picker";
 
 /**
  * The peer picker cards: a live desk is a tappable button that says Live;
@@ -149,16 +150,135 @@ describe("PeerPickerCards", () => {
   });
 });
 
-describe("/intros renders the picker in the assistant section", () => {
-  it("mounts <PeerPicker /> inside the assistant section", () => {
+describe("desk floor rooms and counts", () => {
+  it("opens the first group by default and keeps the rest collapsed", () => {
+    const html = render(null);
+    // First group open: aria-expanded=true, its room div not hidden.
+    expect(html).toMatch(
+      /aria-expanded="true"[^>]*>[\s\S]*?Verifiers &amp; checkers/,
+    );
+    // Second group closed: aria-expanded=false and its room hidden.
+    expect(html).toMatch(
+      /aria-expanded="false"[^>]*>[\s\S]*?Help desks/,
+    );
+    expect(html).toContain('id="desk-room-help-desks" hidden');
+    expect(html).not.toContain('id="desk-room-verifiers-checkers" hidden');
+  });
+
+  it("shows live counts per room, honestly, when a room is mixed", () => {
+    const html = renderToStaticMarkup(
+      <PeerPickerCards
+        groups={[
+          {
+            label: "Mixed room",
+            peers: [
+              {
+                name: "Live One",
+                url: "https://live-one.example",
+                blurb: "",
+                group: "Mixed room",
+                live: true,
+                status: 200,
+              },
+              {
+                name: "Down One",
+                url: "https://down-one.example",
+                blurb: "",
+                group: "Mixed room",
+                live: false,
+                status: 500,
+              },
+            ],
+          },
+        ]}
+        selectedUrl={null}
+        loading={false}
+        loadError={null}
+        onSelect={() => {}}
+      />,
+    );
+    expect(html).toContain("1 of 2 live");
+  });
+
+  it("shows the whole count when every desk in a room is live", () => {
+    const html = render(null);
+    expect(html).toContain("1 live");
+  });
+
+  it("filters by name or blurb while searching and says how many match", () => {
+    const html = renderToStaticMarkup(
+      <PeerPickerCards
+        groups={groups()}
+        selectedUrl={null}
+        loading={false}
+        loadError={null}
+        onSelect={() => {}}
+        query="deadline"
+      />,
+    );
+    expect(html).toContain("Deadline Desk Assistant");
+    expect(html).not.toContain("Agent Atlas");
+    expect(html).toContain("1 matching");
+    // A searching room opens even when it is not the first group.
+    expect(html).toMatch(/aria-expanded="true"[^>]*>[\s\S]*?Help desks/);
+  });
+
+  it("says plainly when nothing matches the search", () => {
+    const html = renderToStaticMarkup(
+      <PeerPickerCards
+        groups={groups()}
+        selectedUrl={null}
+        loading={false}
+        loadError={null}
+        onSelect={() => {}}
+        query="zzz-no-such-desk"
+      />,
+    );
+    expect(html).toContain("No desks match");
+    expect(html).not.toContain("Deadline Desk Assistant");
+  });
+
+  it("keeps collapsed rooms in the DOM, hidden", () => {
+    const html = render(null);
+    // The closed room's desk is still present in the markup.
+    expect(html).toContain("Deadline Desk Assistant");
+    expect(html).toContain('id="desk-room-help-desks" hidden');
+  });
+});
+
+describe("filterPeersByQuery", () => {
+  it("matches name or blurb, case-insensitively, and keeps order", () => {
+    const peers = groups()[0].peers.concat(groups()[1].peers);
+    expect(filterPeersByQuery(peers, "atlas").map((p) => p.name)).toEqual([
+      "Agent Atlas",
+    ]);
+    expect(filterPeersByQuery(peers, "HACKATHON").map((p) => p.name)).toEqual([
+      "Deadline Desk Assistant",
+    ]);
+    expect(filterPeersByQuery(peers, "").map((p) => p.name)).toEqual([
+      "Agent Atlas",
+      "Deadline Desk Assistant",
+    ]);
+    expect(filterPeersByQuery(peers, "  ").map((p) => p.name)).toEqual([
+      "Agent Atlas",
+      "Deadline Desk Assistant",
+    ]);
+  });
+});
+
+describe("/intros renders the picker through the Help Desk Hall", () => {
+  it("mounts <HelpDeskHall /> in the page, before the board, and the Hall mounts <PeerPicker />", () => {
     const page = readFileSync(join(__dirname, "..", "app", "intros", "page.tsx"), "utf8");
-    expect(page).toContain('import PeerPicker from "@/components/PeerPicker"');
-    expect(page).toContain("<PeerPicker />");
-    const assistantAt = page.indexOf('id="assistant"');
-    const pickerAt = page.indexOf("<PeerPicker />");
-    const introsAt = page.indexOf("{intros.map");
-    expect(assistantAt).toBeGreaterThan(-1);
-    expect(pickerAt).toBeGreaterThan(assistantAt);
-    expect(pickerAt).toBeLessThan(introsAt);
+    expect(page).toContain('import HelpDeskHall from "@/components/HelpDeskHall"');
+    expect(page).toContain("<HelpDeskHall />");
+    expect(page).not.toContain("<PeerPicker />");
+    const hallAt = page.indexOf("<HelpDeskHall />");
+    const boardAt = page.indexOf("{intros.map");
+    expect(hallAt).toBeGreaterThan(-1);
+    expect(hallAt).toBeLessThan(boardAt);
+    const hall = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
+    expect(hall).toContain('id="assistant"');
+    expect(hall).toContain("<PeerPicker");
+    expect(hall).toContain('id="agent-app"');
   });
 });
