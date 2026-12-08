@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import {
   OFFICE_AGENTS,
   OFFICE_BOOKS,
@@ -9,6 +12,9 @@ import {
   OFFICE_WORKING_COUNT,
 } from "./office/office-data";
 import { normalizeTxId, parseAccount, parseLatestTip, parseTopicMessages, tinybarToHbar } from "@/lib/server/office-live";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const embed = readFileSync(join(here, "OfficeEmbed.tsx"), "utf8");
 
 describe("homepage office embed — Dec 7 record", () => {
   it("has 13 figures, 9 departments, 38 books — not 38 agents", () => {
@@ -87,5 +93,40 @@ describe("office live parsing — never invents a number", () => {
       count: 1,
       latest: "1796500000.000000000",
     });
+  });
+});
+
+describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
+  it("wires onSelect on the scene instance BEFORE new Phaser.Game", () => {
+    // The SceneManager only registers the configured scenes on the
+    // game's first tick, so game.scene.getScene("OfficeScene") right
+    // after `new Phaser.Game(...)` is not ready yet — the old
+    // post-boot assignment silently no-opped inside try/catch and
+    // taps never reported (verified live: scene.onSelect was null).
+    expect(embed).toContain("const officeScene = new OfficeScene();");
+    expect(embed).toContain("officeScene.onSelect = (sel) => setSelection(sel);");
+    expect(embed).toContain("scene: [officeScene],");
+    expect(embed).not.toContain("getScene(\"OfficeScene\") as unknown as OfficeScene).onSelect");
+  });
+
+  it("carries Danny's trust score on the same pre-boot instance", () => {
+    expect(embed).toContain("officeScene.setDannyTrust(dannyTrustRef.current);");
+  });
+});
+
+describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Brandon's call)", () => {
+  it("shows the Ep 1 still above the floor-plan stage, with both logos together", () => {
+    expect(embed).toContain('src="/office/town-hall-facade.jpg"');
+    expect(embed).toContain("Voicescape Town Hall at dusk");
+    expect(embed).toContain("in partnership with Information in Motion");
+    // The facade figure sits before the stage in the same Town Hall
+    // frame, so "Whole building" leads with the building, not the plan.
+    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf('role="img"'));
+  });
+
+  it("credits Information in Motion visibly, in real text legible at 375px", () => {
+    expect(embed).toContain("IN PARTNERSHIP WITH INFORMATION IN MOTION");
+    expect(embed).toContain("The Town Hall was built by Information in Motion — Town Hall Ep 1");
+    expect(embed).toContain("Enter the Town Hall");
   });
 });

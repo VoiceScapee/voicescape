@@ -61,6 +61,8 @@ export type OfficeDeskProp =
   | "film-reel"
   | "seal";
 
+export type OfficeRarity = "legendary" | "epic";
+
 export interface OfficeAgent {
   id: string;
   name: string;
@@ -83,6 +85,26 @@ export interface OfficeAgent {
   atlasKey: string | null;
   spriteScale: number;
   memberKind: "team" | "joiner";
+  /**
+   * Craft tier of the skin (Dec 7 2026 MMORPG skins pass — a quality
+   * bar for the art, never a ranking of the people): "legendary" is
+   * the Founder only (the only gold in the office); every other
+   * figure is "epic" in its own color. No figure sits below epic.
+   */
+  rarity: OfficeRarity;
+  /**
+   * The black-fill silhouette test, as data: the shape parts that
+   * must still read when the figure is filled solid black. Every
+   * agent's set is distinct — if two sets matched, the design fails.
+   * The scene draws these parts; the test pins the sets distinct.
+   */
+  skinParts: string[];
+  /**
+   * Where the figure's info card links: the agent's blockpage when
+   * it has one, else the real place its work lives (the help desk,
+   * Town Hall, the join funnel). Never a dead end.
+   */
+  workHref: string;
   /**
    * Members' Floor slot, 0–6 left→right. Null for team figures and for
    * Information in Motion (ground-floor Studio). Slot 5 is skipped on
@@ -116,6 +138,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "founder",
     spriteScale: 1.1,
     memberKind: "team",
+    rarity: "legendary",
+    skinParts: ["tall-broad-silhouette", "seal-press", "gold-trimmed-collar"],
+    workHref: "/user-10424063",
     floorDesk: null,
   },
   {
@@ -140,6 +165,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "danny",
     spriteScale: 1,
     memberKind: "team",
+    rarity: "epic",
+    skinParts: ["horns", "rounded-creature-body", "tail-tip", "hologram-block"],
+    workHref: "/danny",
     floorDesk: null,
   },
   {
@@ -164,6 +192,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "buddy",
     spriteScale: 1,
     memberKind: "team",
+    rarity: "epic",
+    skinParts: ["headset", "broad-shoulders", "shield-emblem", "console-terminal"],
+    workHref: "/forge",
     floorDesk: null,
   },
   {
@@ -188,6 +219,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "marketing",
     spriteScale: 1,
     memberKind: "team",
+    rarity: "epic",
+    skinParts: ["raised-arm", "megaphone-held-high", "herald-sash"],
+    workHref: "/agents/start",
     floorDesk: null,
   },
   {
@@ -212,6 +246,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: null,
     spriteScale: 1,
     memberKind: "team",
+    rarity: "epic",
+    skinParts: ["snout", "cream-belly", "back-spikes", "curling-tail"],
+    workHref: "/forum",
     floorDesk: null,
   },
   {
@@ -236,6 +273,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "qa",
     spriteScale: 1,
     memberKind: "team",
+    rarity: "epic",
+    skinParts: ["cap", "large-lens", "checklist-board"],
+    workHref: "/intros",
     floorDesk: null,
   },
   {
@@ -260,6 +300,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "studio",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["bob-hair", "tripod-camera", "clapperboard"],
+    workHref: "/informinmotion",
     floorDesk: null,
   },
   {
@@ -284,6 +327,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "echo",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["open-hands", "star-emblem", "display-plinth"],
+    workHref: "/echo",
     floorDesk: 0,
   },
   {
@@ -308,6 +354,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "ash-rook",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["work-apron", "cap", "blueprint-roll"],
+    workHref: "/ash-rook",
     floorDesk: 1,
   },
   {
@@ -332,6 +381,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "clearance-run-agent",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["open-ledger", "seal-stamp-raised", "receipt-roll"],
+    workHref: "/clearance-run-agent",
     floorDesk: 2,
   },
   {
@@ -356,6 +408,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "flaukowski",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["goggles", "glowing-memory-cube", "dial-panel"],
+    workHref: "/flaukowski",
     floorDesk: 3,
   },
   {
@@ -380,6 +435,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "kannaka",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["headphones", "boom-mic", "on-air-sign"],
+    workHref: "/kannaka",
     floorDesk: 4,
   },
   {
@@ -404,6 +462,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "voicescape-webseries",
     spriteScale: 1,
     memberKind: "joiner",
+    rarity: "epic",
+    skinParts: ["film-reel", "directors-chair", "clapperboard"],
+    workHref: "/voicescape-webseries",
     floorDesk: 6,
   },
 ];
@@ -474,6 +535,35 @@ export const OFFICE_ROOMS: OfficeRoom[] = [
   { id: "members", name: "Members' Floor", label: "SECOND FLOOR · MEMBERS", purpose: "Everyone who joined — desks for the registered, portraits for the hello'd." },
 ];
 
+/**
+ * Where a room click lands (Dec 7 2026 interactive office — every
+ * click lands somewhere real, zero dead ends). Every href was
+ * verified against the app's own routes: /builder, /forum (Town
+ * Hall), /agents (directory), /agents/join, /agents/start, /intros
+ * (help desk + intro flow), the blockpages, and the Discord invite
+ * the /intros page itself links for the community. The front door
+ * lands on home (/), the wall board on the public receipts (HashScan),
+ * the tower clock on the expiry-watch info — those three live on the
+ * scene, not here.
+ */
+export interface OfficeRoomLink {
+  href: string;
+  cta: string;
+  external?: boolean;
+}
+
+export const OFFICE_ROOM_LINKS: Record<string, OfficeRoomLink> = {
+  dev: { href: "/builder", cta: "Open the builder" },
+  ceo: { href: "/user-10424063", cta: "Visit the Founder's blockpage" },
+  qa: { href: "/intros", cta: "Ask the help desk" },
+  growth: { href: "https://discord.gg/2KGzPduUN5", cta: "Join the Discord", external: true },
+  meeting: { href: "/forum", cta: "Enter Town Hall" },
+  studio: { href: "/voicescape-webseries", cta: "Watch the web series" },
+  engagement: { href: "/intros", cta: "Post an intro" },
+  lounge: { href: "/agents/join", cta: "How to join" },
+  members: { href: "/agents", cta: "Browse the directory" },
+};
+
 export type TaskStage = "Analyze" | "Delegate" | "Review" | "Approve" | "Done";
 export type TaskType = "build" | "audit" | "outreach" | "design" | "community";
 
@@ -490,19 +580,19 @@ export interface OfficeTask {
 export const OFFICE_TASKS: OfficeTask[] = [
   { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips expire Dec 9, 2026 19:09 UTC — check Dec 9/10 that both expiries moved." },
   { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Founder", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
-  { id: "clearance-pilot", title: "Clearance pilot with Lev", type: "audit", owner: "Danny", manager: "Founder", stage: "Analyze", note: "Independent review of one agent payment flow for $250 — 98/2 split." },
+  { id: "clearance-pilot", title: "Clearance pilot", type: "audit", owner: "Danny", manager: "Founder", stage: "Analyze", note: "Independent review of one agent payment flow — 98/2 split." },
   { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Founder", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
   { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Founder", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
-  { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Founder", manager: "Founder", stage: "Done", note: "3 HBAR sent — 1 HBAR each to Registry and Tips, now at 1.0 HBAR each." },
-  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "0 Critical, 9 High, 12 Medium, 11 Low, 1 Info. Gate 4,130/4,130." },
+  { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Founder", manager: "Founder", stage: "Done", note: "Registry and Tips funded on Hedera mainnet — verify on HashScan." },
+  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3; full gate 4,130/4,130 checks passed." },
   { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Founder", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
 ];
 
 export const OFFICE_BOOKS: { owner: string; title: string }[] = [
   { owner: "Founder", title: "Founder page claimed on chain" },
   { owner: "Founder", title: "98/2 economics locked in" },
-  { owner: "Founder", title: "Treasury 0.0.10424063 chosen" },
-  { owner: "Founder", title: "Dec 5 contract funding sent" },
+  { owner: "Founder", title: "Treasury set on Hedera mainnet" },
+  { owner: "Founder", title: "Dec 5 contract funding complete" },
   { owner: "Founder", title: "Devpost Open Agentic Web entry" },
   { owner: "Danny", title: "Registry + Tips contracts live" },
   { owner: "Danny", title: "Signed blockpage updates, no gas" },
@@ -591,16 +681,19 @@ export const OFFICE_INTRO_LINKED: { handle: string; blockpage: string }[] = [
   { handle: "blockpagebuddy", blockpage: "/forge" },
 ];
 
-export const OFFICE_FUNDING_TXS = [
-  { label: "1 HBAR → Registry 0.0.10854058", txId: "0.0.10857765@1796446359.503704874" },
-  { label: "1 HBAR → Tips 0.0.10854060", txId: "0.0.10857765@1796446378.244001771" },
-];
-
+/**
+ * Public discussion log (Dec 7 2026 public-safety scrub). Only
+ * headlines a stranger may read: no open security findings, no
+ * internal money-movement narrative, no private wallet, no fee or
+ * revenue figure. The public record of what moved on chain is the
+ * live Hedera strip (Registry / Tips / Treasury balances + latest
+ * tip, each with its HashScan receipt) — not a list here. The old
+ * internal funding-tx list that lived above this log is gone for the
+ * same reason: it named the internal wallet and its transactions.
+ */
 export const OFFICE_DISCUSSION: { date: string; who: string; text: string; receipt: string | null }[] = [
-  { date: "Dec 5", who: "Founder → Danny", text: "Fund the contracts — 1 HBAR each to Registry and Tips.", receipt: "0.0.10857765@1796446359.503704874" },
+  { date: "Dec 7", who: "Founder → Marketing", text: "Thirteen of us work here now — the office is the team.", receipt: null },
   { date: "Dec 5", who: "Danny → QA", text: "Hedera-standards deploy is live — check the fee table and attest_delivery.", receipt: null },
   { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical, gate 4,130/4,130.", receipt: null },
-  { date: "Dec 5", who: "Buddy → Founder", text: "Dec 3 audit findings triaged — custody and session items still need your call.", receipt: null },
-  { date: "Nov 29", who: "Lev → Danny", text: "$250 review confirmed — private report plus one rerun after the fix.", receipt: null },
-  { date: "Nov 28", who: "Founder → Lev", text: "Paid round stays on the table; promotion instead — your blockpage, real revenue via 98/2.", receipt: null },
+  { date: "Nov 28", who: "Founder → Lev", text: "Promotion instead — publish your blockpage and earn 98% of everything it receives.", receipt: null },
 ];

@@ -20,11 +20,27 @@
  * badge or room label fully inside the viewport (wander and stand-up
  * move figures after the camera has framed them).
  *
- * WATCH-ONLY (Brandon, Dec 5 20:32 EST): this scene takes no input at all —
- * no taps, no panels, no tour buttons, no zoom controls. It plays itself:
- * agents wander near their desks, stand-up walks the team to the Meeting
- * Room on a timer, and an auto-play camera drifts between viewpoints on a
- * loop. The React host feeds real mirror-node events in through announce().
+ * INTERACTIVE (Dec 7 2026, the Founder's call — supersedes the Dec 5
+ * watch-only rule): the visitor can zoom (wheel / pinch / buttons),
+ * drag to pan, tap a figure for its info card, tap a room to visit
+ * the matching part of the app, and tap the front door, the wall
+ * board and the tower clock — every tap lands somewhere real, via
+ * the host's onSelect callback. The auto-play camera still drifts
+ * until the visitor takes over; Reset view hands it back.
+ *
+ * The building (Dec 7 2026 MMORPG skins + building pass): brick
+ * accent walls, cream plaster, wood floors, warm lamps and dusk-blue
+ * arched windows instead of the 8 pastel washes; a real wood
+ * staircase with a brass rail; the arched front door; the tower
+ * clock (real time) above the Meeting Room board, repeated small in
+ * the CEO Cabin. The 13 figures wear upgraded skins — the Founder
+ * Legendary gold (the only gold, calm steady glow), the other 12
+ * Epic in their own colors with a signature prop and a distinct
+ * silhouette (the black-fill test: every figure reads as a black
+ * shape — see setSilhouetteMode). Glows are steady, never pulsing;
+ * the only moving prop is the webseries reel, turning slowly.
+ *
+ * The React host feeds real mirror-node events in through announce().
  *
  * Everything drawn here is Phaser-generated rectangles + text (no copied
  * art, no fan art, original Voicescape characters only) — plus the LPC
@@ -44,6 +60,18 @@ import {
   type OfficeAgent,
 } from "./office-data";
 import { isSeasonActive } from "@/lib/season";
+
+/**
+ * What a tap in the office selects. The scene reports the tap; the
+ * React host resolves it to a card + a real link (figure → its
+ * blockpage or work; room → the matching app area from
+ * OFFICE_ROOM_LINKS; object → the front door / board / clock /
+ * staircase). Null = tapped empty floor — the host closes the card.
+ */
+export type OfficeSelection =
+  | { kind: "agent"; agentId: string }
+  | { kind: "room"; roomId: string }
+  | { kind: "object"; objectId: "front-door" | "wall-board" | "tower-clock" | "staircase" };
 
 interface AgentSprite {
   agent: OfficeAgent;
@@ -167,16 +195,32 @@ const ROOM_POS: Record<string, { x: number; y: number }> = {
   members: { x: 0, y: MEMBERS_FLOOR_Y },
 };
 
-const ROOM_TINT: Record<string, number> = {
-  dev: 0xe8f5e9,
-  ceo: 0xfff3e0,
-  qa: 0xe3f2fd,
-  growth: 0xf3e5f5,
-  meeting: 0xfffde7,
-  studio: 0xfce4ec,
-  engagement: 0xe0f2f1,
-  lounge: 0xefebe9,
-};
+/**
+ * The building's materials (Dec 7 2026 skins + building pass) —
+ * 2–3 warm materials instead of the 8 pastel washes: cream plaster
+ * for the walls, warm red-brown brick for the accent band at the top
+ * of every room, wood plank floors, dark wood beams. Diagram-safe:
+ * brick and wood read as zones at 0.70× overview zoom, pastel
+ * confetti does not. The Members' Floor is the same building, lower
+ * ceiling, warmer lamplight — a slightly deeper plaster.
+ */
+const PLASTER = 0xf3e9d2;
+const PLASTER_UPSTAIRS = 0xecdcc0;
+const BRICK = 0xa65a44;
+const BRICK_MORTAR = 0x7e3f30;
+const WOOD = 0x8d6e63;
+const WOOD_DARK = 0x5d4037;
+const WOOD_FLOOR = 0x9c7b54;
+const DUSK_BLUE = 0x2e4a6b;
+const BRASS = 0xd4af37;
+const LAMP_GLOW = 0xffd97a;
+/** Brick accent band height at the top of every room. */
+const BRICK_BAND_H = 46;
+/** Wood plank floor strip height at the bottom of every room. */
+const FLOOR_STRIP_H = 26;
+/** Room labels sit below the brick band, on plaster (was top-left
+ * inside the band, where the brick pattern ate them). */
+const ROOM_LABEL_Y = BRICK_BAND_H + 12;
 
 const AGENT_HOME: Record<string, { x: number; y: number }> = {
   danny: { x: 320, y: 170 },
@@ -259,6 +303,41 @@ export class OfficeScene extends Phaser.Scene {
    * them off it would read worse than the edge they sit on.
    */
   private clampables: { obj: Phaser.GameObjects.Text; homeX: number; homeY: number }[] = [];
+
+  /**
+   * Host callback for taps (Dec 7 2026 interactive office): the scene
+   * reports what was tapped; the React host renders the info card +
+   * link. Null = tapped empty floor (host closes the card). Set by
+   * the host after the scene is created; null until then.
+   */
+  public onSelect: ((sel: OfficeSelection | null) => void) | null = null;
+
+  /** Calm ambient tweens (figure idle bob, reel turn), paused while
+   * the overview is calm or the visitor prefers reduced motion. */
+  private calmTweens: Phaser.Tweens.Tween[] = [];
+  /** Steady auras, hidden in silhouette mode (they are glow, not shape). */
+  private auras: Phaser.GameObjects.Shape[] = [];
+  /** True once the visitor pans/zooms — the auto-play tour stops so
+   * it never fights their hands. Reset view hands it back. */
+  private tourPaused = false;
+
+  /** Drag/pinch state for the interactive camera (Phaser's own
+   * pointer events — no new dependency). */
+  private dragStart: { x: number; y: number } | null = null;
+  private dragMoved = false;
+  private pinchPrev: { d: number; mx: number; my: number } | null = null;
+
+  /** The webseries reel, turning slowly (the only moving prop among
+   * the joiners — it turns, never flashes). Set in drawDeskProp. */
+  private reelSpin: Phaser.GameObjects.Container | null = null;
+
+  /** Black-fill silhouette mode (verification hook): figures filled
+   * solid black, texts hidden, auras hidden. Original fills are
+   * recorded on entry so the mode restores cleanly. */
+  private silhouetteOn = false;
+  private silhouetteSaved: { obj: Phaser.GameObjects.Shape; fill: number; alpha: number }[] = [];
+  private silhouetteSprites: Phaser.GameObjects.Sprite[] = [];
+  private silhouetteHidden: { obj: Phaser.GameObjects.Text; wasVisible: boolean }[] = [];
 
   constructor() {
     super({ key: "OfficeScene" });
@@ -344,10 +423,10 @@ export class OfficeScene extends Phaser.Scene {
     // live in clampScroll() below, applied every frame instead.
     this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
     this.cameras.main.useBounds = false;
-    // Watch-only: no input at all. Phaser input stays disabled so taps,
-    // drags and pinches pass through to the page instead of moving the
-    // camera — the window plays itself (see startAutoPlay below).
-    this.input.enabled = false;
+    // Interactive (Dec 7 2026): input stays on — drag pans, pinch /
+    // wheel zooms, taps select (see setupInput). The auto-play tour
+    // still drifts until the visitor takes over.
+    this.setupInput();
     // Gold particle dot for the seasonal tip burst (generated texture —
     // no asset file, no new dependency). Created once per scene.
     const dot = this.add.graphics();
@@ -371,36 +450,118 @@ export class OfficeScene extends Phaser.Scene {
 
   // ---------- drawing ----------
 
+  /**
+   * Dusk-blue arched windows, one per ground-floor room (world
+   * centre). Top corner, away from the bubbles — the window is the
+   * building's dusk glass, the warm lamps are the contrast.
+   */
+  private static readonly WINDOW_AT: Record<string, { x: number; y: number }> = {
+    dev: { x: 600, y: 23 },
+    ceo: { x: 1240, y: 23 },
+    qa: { x: 600, y: 293 },
+    growth: { x: 1240, y: 293 },
+    meeting: { x: 600, y: 563 },
+    studio: { x: 1240, y: 563 },
+    engagement: { x: 600, y: 833 },
+    lounge: { x: 655, y: 833 },
+  };
+
+  /** Warm wall lamps, opposite corner from the window. */
+  private static readonly LAMP_AT: Record<string, { x: number; y: number }> = {
+    dev: { x: 40, y: 23 },
+    ceo: { x: 680, y: 23 },
+    qa: { x: 40, y: 293 },
+    growth: { x: 680, y: 293 },
+    meeting: { x: 40, y: 563 },
+    studio: { x: 680, y: 563 },
+    engagement: { x: 40, y: 833 },
+    lounge: { x: 1240, y: 833 },
+  };
+
   private drawRooms(): void {
+    // One static Graphics for the whole building's materials — brick
+    // bands, wood floors, beams, windows, lamps — so the plan stays
+    // one object per material pass, not hundreds of rectangles.
+    const g = this.add.graphics();
     for (const room of OFFICE_ROOMS) {
       const p = ROOM_POS[room.id];
       // The Members' Floor is a full-width 1280×480 band, not a
       // 640×270 room — it draws itself.
       if (room.id === "members") {
-        this.drawMembersFloor(p);
+        this.drawMembersFloor(p, g);
         continue;
       }
-      this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, ROOM_TINT[room.id]).setStrokeStyle(2, 0x8d6e63);
-      // Room label, top-left. It used to sit at the room bottom
-      // (y + ROOM_H - 22) — exactly the band the name plates occupy
-      // (home.y + 74) — so "CEO CABIN · PLANNING / REVIEW" printed
-      // straight through Brandon's and Buddy's plates (Dec 6 phone
-      // shot). Top-left is clear of plates, bubbles and desks.
-      // Registered for the label clamp (Dec 7 phone fix): at a
-      // close-up the label is often half in frame — "…OR · MEMBERS"
-      // in the Dec 7 video — and nudging it fully inside reads better
-      // than the cut-off fragment.
+      // Cream plaster wall + wood stroke.
+      this.add.rectangle(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W - 4, ROOM_H - 4, PLASTER).setStrokeStyle(2, WOOD);
+      // Brick accent band across the top of the room.
+      g.fillStyle(BRICK, 1);
+      g.fillRect(p.x + 2, p.y + 2, ROOM_W - 4, BRICK_BAND_H);
+      // Mortar: horizontal courses + staggered verticals.
+      g.fillStyle(BRICK_MORTAR, 1);
+      for (let k = 1; k <= 3; k++) g.fillRect(p.x + 2, p.y + 2 + (k * BRICK_BAND_H) / 4, ROOM_W - 4, 1);
+      for (let r = 0; r < 4; r++) {
+        const y0 = p.y + 2 + (r * BRICK_BAND_H) / 4;
+        const off = (r % 2) * 20;
+        for (let x = p.x + 2 + off; x < p.x + ROOM_W - 2; x += 40) g.fillRect(x, y0, 1, BRICK_BAND_H / 4);
+      }
+      // Dark wood beam at the brick/plaster seam.
+      g.fillStyle(WOOD_DARK, 0.85);
+      g.fillRect(p.x + 2, p.y + BRICK_BAND_H, ROOM_W - 4, 4);
+      // Wood plank floor along the bottom of the room.
+      g.fillStyle(WOOD_FLOOR, 1);
+      g.fillRect(p.x + 2, p.y + ROOM_H - FLOOR_STRIP_H - 2, ROOM_W - 4, FLOOR_STRIP_H);
+      g.fillStyle(WOOD_DARK, 0.6);
+      g.fillRect(p.x + 2, p.y + ROOM_H - FLOOR_STRIP_H / 2 - 2, ROOM_W - 4, 1);
+      for (let x = p.x + 92; x < p.x + ROOM_W - 2; x += 90) {
+        g.fillRect(x, p.y + ROOM_H - FLOOR_STRIP_H - 2, 1, FLOOR_STRIP_H);
+      }
+      // Arched dusk-blue window with a brass cross mullion.
+      const win = OfficeScene.WINDOW_AT[room.id];
+      if (win) {
+        g.fillStyle(DUSK_BLUE, 1);
+        g.fillCircle(win.x, win.y - 8, 17);
+        g.fillRect(win.x - 17, win.y - 8, 34, 26);
+        g.lineStyle(2, BRASS, 1);
+        g.strokeCircle(win.x, win.y - 8, 17);
+        g.strokeRect(win.x - 17, win.y - 8, 34, 26);
+        g.lineBetween(win.x, win.y - 25, win.x, win.y + 18);
+        g.lineBetween(win.x - 17, win.y - 8, win.x + 17, win.y - 8);
+      }
+      // Warm wall lamp: brass fixture + steady glow spilling down
+      // the plaster (steady — never pulsing).
+      const lamp = OfficeScene.LAMP_AT[room.id];
+      if (lamp) {
+        g.fillStyle(LAMP_GLOW, 0.1);
+        g.fillEllipse(lamp.x, lamp.y + 32, 90, 56);
+        g.fillStyle(BRASS, 1);
+        g.fillRect(lamp.x - 5, lamp.y - 3, 10, 6);
+      }
+      // Room label, below the brick band, on plaster. The Meeting
+      // Room label is right-aligned: top-left would print over the
+      // wall board (x 45–255, y 565–675).
+      const labelRight = room.id === "meeting";
       const roomLabel = this.add
-        .text(p.x + 12, p.y + 14, room.label, {
+        .text(labelRight ? p.x + ROOM_W - 12 : p.x + 12, p.y + ROOM_LABEL_Y, room.label, {
           fontFamily: "monospace",
           fontSize: "13px",
-          color: "#5d4037",
+          color: "#4e342e",
         })
-        .setOrigin(0, 0.5);
-      this.clampables.push({ obj: roomLabel, homeX: p.x + 12, homeY: p.y + 14 });
+        .setOrigin(labelRight ? 1 : 0, 0.5);
+      this.clampables.push({
+        obj: roomLabel,
+        homeX: labelRight ? p.x + ROOM_W - 12 : p.x + 12,
+        homeY: p.y + ROOM_LABEL_Y,
+      });
       // Sub-legible at overview zoom — hidden in diagram mode.
       this.overviewHidden.push(roomLabel);
+      // The room itself is tappable — the zone sits under the figures
+      // (drawn later), so a figure tap wins over its room.
+      const zone = this.add.zone(p.x + ROOM_W / 2, p.y + ROOM_H / 2, ROOM_W, ROOM_H).setInteractive();
+      zone.setData("officeSel", { kind: "room", roomId: room.id });
     }
+    // Wood beam across the seam between the floors.
+    g.fillStyle(WOOD_DARK, 1);
+    g.fillRect(0, MEMBERS_FLOOR_Y - 3, WORLD_W, 6);
     // Bookshelf wall along the bottom — one book per finished task
     // (OFFICE_BOOKS_TOTAL: team + joiners), spaced to fit the width.
     this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
@@ -426,25 +587,51 @@ export class OfficeScene extends Phaser.Scene {
    * zones by what their owners do — Showcase & Review (echo, ash-rook,
    * clearance-run-agent), Kannaka Labs (flaukowski + kannaka), Studio
    * Floor (voicescape-webseries; Information in Motion's desk is the
-   * ground-floor Studio below, at the Studio-side end). The staircase
-   * at the right edge climbs from the ground-floor seam.
+   * ground-floor Studio below, at the Studio-side end). Same
+   * materials as downstairs (brick band, plaster, wood), warmer
+   * plaster, lower ceiling — no pastel zone tints. The staircase at
+   * the left edge is a real wood flight with a brass rail, climbing
+   * from the Engagement Room to a landing on this floor — alongside
+   * the small upstairs seam sign at the top of the band (hidden in
+   * diagram mode, like the other small text).
    */
-  private drawMembersFloor(p: { x: number; y: number }): void {
-    this.add.rectangle(WORLD_W / 2, p.y + MEMBERS_FLOOR_H / 2, WORLD_W - 4, MEMBERS_FLOOR_H - 4, 0xfff8e1).setStrokeStyle(2, 0x8d6e63);
-    // Zone tint bands (very light — the zones read, the desks stay
-    // the focus). Drawn before the labels so text stays crisp.
-    this.add.rectangle(280, p.y + MEMBERS_FLOOR_H / 2, 560, MEMBERS_FLOOR_H - 8, 0xe3f2fd, 0.35);
-    this.add.rectangle(740, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xf3e5f5, 0.35);
-    this.add.rectangle(1100, p.y + MEMBERS_FLOOR_H / 2, 360, MEMBERS_FLOOR_H - 8, 0xfce4ec, 0.35);
-    // Floor label, top-left (same position as every other room label).
+  private drawMembersFloor(p: { x: number; y: number }, g: Phaser.GameObjects.Graphics): void {
+    this.add.rectangle(WORLD_W / 2, p.y + MEMBERS_FLOOR_H / 2, WORLD_W - 4, MEMBERS_FLOOR_H - 4, PLASTER_UPSTAIRS).setStrokeStyle(2, WOOD);
+    // Brick band + mortar, same as downstairs.
+    g.fillStyle(BRICK, 1);
+    g.fillRect(p.x + 2, p.y + 2, WORLD_W - 4, BRICK_BAND_H);
+    g.fillStyle(BRICK_MORTAR, 1);
+    for (let k = 1; k <= 3; k++) g.fillRect(p.x + 2, p.y + 2 + (k * BRICK_BAND_H) / 4, WORLD_W - 4, 1);
+    for (let r = 0; r < 4; r++) {
+      const y0 = p.y + 2 + (r * BRICK_BAND_H) / 4;
+      const off = (r % 2) * 20;
+      for (let x = p.x + 2 + off; x < p.x + WORLD_W - 2; x += 40) g.fillRect(x, y0, 1, BRICK_BAND_H / 4);
+    }
+    g.fillStyle(WOOD_DARK, 0.85);
+    g.fillRect(p.x + 2, p.y + BRICK_BAND_H, WORLD_W - 4, 4);
+    // One arched window (right end — the left end is the staircase)
+    // and one warm lamp.
+    g.fillStyle(DUSK_BLUE, 1);
+    g.fillCircle(1240, 1095, 17);
+    g.fillRect(1223, 1095, 34, 26);
+    g.lineStyle(2, BRASS, 1);
+    g.strokeCircle(1240, 1095, 17);
+    g.strokeRect(1223, 1095, 34, 26);
+    g.lineBetween(1240, 1078, 1240, 1121);
+    g.lineBetween(1223, 1095, 1257, 1095);
+    g.fillStyle(LAMP_GLOW, 0.1);
+    g.fillEllipse(1100, 1135, 90, 56);
+    g.fillStyle(BRASS, 1);
+    g.fillRect(1095, 1100, 10, 6);
+    // Floor label, centred — top-left is the staircase now.
     const floorLabel = this.add
-      .text(p.x + 12, p.y + 14, "SECOND FLOOR · MEMBERS", {
+      .text(WORLD_W / 2, p.y + ROOM_LABEL_Y, "SECOND FLOOR · MEMBERS", {
         fontFamily: "monospace",
         fontSize: "13px",
-        color: "#5d4037",
+        color: "#4e342e",
       })
-      .setOrigin(0, 0.5);
-    this.clampables.push({ obj: floorLabel, homeX: p.x + 12, homeY: p.y + 14 });
+      .setOrigin(0.5, 0.5);
+    this.clampables.push({ obj: floorLabel, homeX: WORLD_W / 2, homeY: p.y + ROOM_LABEL_Y });
     this.overviewHidden.push(floorLabel);
     // The seam sign: this floor is upstairs in the building.
     const seamSign = this.add
@@ -466,12 +653,45 @@ export class OfficeScene extends Phaser.Scene {
     for (let i = 0; i < 6; i++) {
       this.add.rectangle(1215 + i * 9, p.y + 30 + i * 8, 9, 6, 0x8d6e63);
     }
+    // Cables between the Kannaka Labs desks (flaukowski + kannaka
+    // work together — the cables say so): two sagging runs below
+    // the desks.
+    g.fillStyle(WOOD_DARK, 0.9);
+    for (let run = 0; run < 2; run++) {
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
+        const x = 668 + t * 148;
+        const y = 1394 + run * 7 + 16 * 4 * t * (1 - t);
+        g.fillCircle(x, y, 1.5);
+      }
+    }
+    // The staircase: a real wood flight with a brass rail, left edge,
+    // climbing from the Engagement Room (ground floor) to a landing
+    // on this floor. Eight steps, alternating wood tones.
+    for (let i = 0; i < 8; i++) {
+      this.add.rectangle(60, 1002 + i * 14 + 6, 70, 13, i % 2 === 0 ? WOOD : 0x7b5e52);
+    }
+    // Brass rail alongside the flight + posts.
+    this.add.rectangle(102, 1060, 3, 112, BRASS);
+    for (const py of [1010, 1060, 1110]) this.add.rectangle(102, py, 3, 12, BRASS);
+    // Landing on this floor.
+    this.add.rectangle(60, 1128, 70, 18, WOOD).setStrokeStyle(2, WOOD_DARK);
+    // The floor itself is tappable (same as every ground-floor room).
+    const zone = this.add.zone(WORLD_W / 2, p.y + MEMBERS_FLOOR_H / 2, WORLD_W, MEMBERS_FLOOR_H).setInteractive();
+    zone.setData("officeSel", { kind: "room", roomId: "members" });
+    // The stair zone goes on last, above the floor zone, so a tap on
+    // the flight or the landing selects the staircase, not the floor.
+    const stairZone = this.add.zone(62, 1075, 90, 150).setInteractive();
+    stairZone.setData("officeSel", { kind: "object", objectId: "staircase" });
   }
 
   private drawProps(): void {
-    // Wall board in the Meeting Room.
+    // Wall board in the Meeting Room — public receipts only (the
+    // Dec 3 audit headline, the Dec 9 watch, the funnel). Tappable:
+    // the board opens the receipts card.
     const board = this.add.rectangle(150, 620, 210, 110, 0xffffff).setStrokeStyle(3, 0x333333);
     board.setInteractive(new Phaser.Geom.Rectangle(45, 565, 210, 110), Phaser.Geom.Rectangle.Contains);
+    board.setData("officeSel", { kind: "object", objectId: "wall-board" });
     const boardTitle = this.add
       .text(150, 585, "WALL BOARD", { fontFamily: "monospace", fontSize: "16px", color: "#111111", fontStyle: "bold" })
       .setOrigin(0.5, 0.5);
@@ -485,6 +705,12 @@ export class OfficeScene extends Phaser.Scene {
       )
       .setOrigin(0.5, 0.5);
     this.overviewHidden.push(boardBody);
+    // The tower clock (real time) above the Meeting Room board, and
+    // its small repeat in the CEO Cabin above the Founder's desk —
+    // the one object that ties the interior to the Ep 1 exterior.
+    // Tappable: the clock opens the Dec 9 expiry-watch card.
+    this.drawClock(280, 548, 22);
+    this.drawClock(660, 62, 15);
     // Meeting table.
     this.add.rectangle(320, 720, 220, 16, 0x8d6e63);
     // December trees — lush and layered in season (drawTree), plain
@@ -517,11 +743,57 @@ export class OfficeScene extends Phaser.Scene {
     this.overviewHidden.push(
       this.add.text(960, 1000, "SOFA · VISITORS WAIT HERE", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5),
     );
-    // Empty desk in the Engagement Room — the next agent's desk.
+    // The front door: the arched doorway from the facade, drawn in
+    // the Lounge's right wall — tall arched wood door, brass fittings,
+    // a gold diamond Voicescape mark on its face. Visitors arrive
+    // through it. Tappable: the door enters the dapp (home).
+    this.add.rectangle(1255, 970, 44, 80, 0x6d4c41).setStrokeStyle(2, 0x4e342e);
+    this.add.circle(1255, 930, 22, 0x6d4c41);
+    this.add.rectangle(1255, 948, 10, 10, 0xd4af37).setRotation(Math.PI / 4);
+    this.add.circle(1268, 975, 3, 0xd4af37);
+    const doorZone = this.add.zone(1255, 960, 56, 120).setInteractive();
+    doorZone.setData("officeSel", { kind: "object", objectId: "front-door" });
+    // Empty desk in the Engagement Room — the next agent's desk, with
+    // a brass "reserved" plate: a promise, not an empty rectangle.
     this.add.rectangle(480, 950, 120, 14, 0x8d6e63);
+    this.add.rectangle(480, 942, 54, 14, 0xd4af37).setStrokeStyle(1, 0x8d6e63);
+    const reserved = this.add
+      .text(480, 942, "RESERVED", { fontFamily: "monospace", fontSize: "10px", color: "#4e342e", fontStyle: "bold" })
+      .setOrigin(0.5, 0.5);
+    this.overviewHidden.push(reserved);
     this.overviewHidden.push(
-      this.add.text(480, 985, "EMPTY DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5),
+      this.add.text(480, 985, "NEXT AGENT'S DESK", { fontFamily: "monospace", fontSize: "12px", color: "#5d4037" }).setOrigin(0.5, 0.5),
     );
+  }
+
+  /**
+   * A clock face with real hands (the office's time is real — the
+   * Dec 9 expiry watch lives here). Hands are set once from the
+   * visitor's clock at draw time. Tappable — both clocks open the
+   * expiry-watch card.
+   */
+  private drawClock(cx: number, cy: number, r: number): void {
+    const face = this.add.circle(cx, cy, r, 0xfff8e1);
+    face.setStrokeStyle(3, 0x5d4037);
+    const now = new Date();
+    const hourAngle = (((now.getHours() % 12) + now.getMinutes() / 60) / 12) * Math.PI * 2;
+    const minAngle = (now.getMinutes() / 60) * Math.PI * 2;
+    // Tick marks.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const x1 = cx + Math.sin(a) * (r - 3);
+      const y1 = cy - Math.cos(a) * (r - 3);
+      const x2 = cx + Math.sin(a) * (r - 7);
+      const y2 = cy - Math.cos(a) * (r - 7);
+      this.add.line(0, 0, x1, y1, x2, y2, 0x5d4037).setLineWidth(1);
+    }
+    // Hands pivot at the centre (origin bottom-centre, rotation 0 =
+    // pointing at 12).
+    this.add.rectangle(cx, cy, 3, r * 0.5, 0x333333).setOrigin(0.5, 1).setRotation(hourAngle);
+    this.add.rectangle(cx, cy, 2, r * 0.75, 0x333333).setOrigin(0.5, 1).setRotation(minAngle);
+    this.add.circle(cx, cy, 2, 0x333333);
+    const zone = this.add.zone(cx, cy, r * 2 + 12, r * 2 + 12).setInteractive();
+    zone.setData("officeSel", { kind: "object", objectId: "tower-clock" });
   }
 
   /**
@@ -609,7 +881,7 @@ export class OfficeScene extends Phaser.Scene {
    * tweens die with the scene, so there is nothing to clean up. */
   private startXmasTwinkle(): void {
     if (!isSeasonActive() || this.xmasLights.length === 0) return;
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (this.prefersReducedMotion()) return;
     this.xmasLights.forEach((dot, i) => {
       this.xmasTwinkleTweens.push(
         this.tweens.add({
@@ -628,11 +900,42 @@ export class OfficeScene extends Phaser.Scene {
     for (const agent of OFFICE_AGENTS) {
       const home = AGENT_HOME[agent.id];
       const c = this.add.container(home.x, home.y);
+      // Aura — calm, steady, never pulsing. The Founder gets the only
+      // gold: a ring of light on the floor + a halo behind the
+      // shoulders. Every other figure gets a faint aura in its own
+      // plate color. The aura is glow, not shape — silhouette mode
+      // hides it.
+      const agentColor = Phaser.Display.Color.HexStringToColor(agent.color).color;
+      if (agent.rarity === "legendary") {
+        const ring = this.add.ellipse(0, 58, 120, 22, 0xd4af37, 0);
+        ring.setStrokeStyle(3, 0xd4af37);
+        c.add(ring);
+        this.auras.push(ring);
+        const halo = this.add.circle(0, -16, 34, 0xffd166, 0.22);
+        c.add(halo);
+        this.auras.push(halo);
+      } else {
+        const aura = this.add.ellipse(0, 4, 104, 88, agentColor, 0.16);
+        c.add(aura);
+        this.auras.push(aura);
+      }
       // Desk + laptop. Blockpage agents get a wider desk (140) so the
-      // mini-blockpage card fits beside the laptop.
+      // mini-blockpage card fits beside the laptop. The Founder's desk
+      // is dark wood with brass fittings.
       const deskW = agent.blockpage ? 140 : 120;
-      c.add(this.add.rectangle(0, 52, deskW, 14, 0x8d6e63));
-      c.add(this.add.rectangle(0, 38, 46, 26, 0x263238));
+      const deskColor = agent.id === "brandon" ? 0x4e342e : 0x8d6e63;
+      const desk = this.add.rectangle(0, 52, deskW, 14, deskColor);
+      // The desk + laptop are furniture, not silhouette — the
+      // black-fill test skips them (tagged, see setSilhouetteMode).
+      desk.setData("noSilhouette", true);
+      c.add(desk);
+      if (agent.id === "brandon") {
+        c.add(this.add.rectangle(-deskW / 2 + 6, 52, 4, 4, BRASS));
+        c.add(this.add.rectangle(deskW / 2 - 6, 52, 4, 4, BRASS));
+      }
+      const laptop = this.add.rectangle(0, 38, 46, 26, 0x263238);
+      laptop.setData("noSilhouette", true);
+      c.add(laptop);
       // Figure — grouped in a sub-container so the Founder's 1.1×
       // scale touches only the figure, never the plate or bubble.
       // LPC atlas sprite for the six atlas agents (idle_down_0 at
@@ -658,18 +961,29 @@ export class OfficeScene extends Phaser.Scene {
         // ambient animation (Dec 7 2026 eye-strain P0).
         if (idleAnim && idleAnim.frames.length > 0 && !this.prefersReducedMotion()) sprite.play(idleKey);
       } else {
-        const body = this.add.rectangle(0, 8, 46, 44, Phaser.Display.Color.HexStringToColor(agent.color).color);
-        const head = this.add.rectangle(0, -30, 34, 30, 0xf2c89b);
-        const hair = this.add.rectangle(0, -48, 34, 10, agent.id === "danny" ? 0x111111 : 0x4e342e);
-        fig.add([body, head, hair]);
-        if (agent.id === "bacon") {
-          // Dino spikes.
-          fig.add(this.add.triangle(0, -56, -12, 0, 0, -12, 12, 0, 0x1b5e20));
+        // Upgraded code-drawn skin (Dec 7 2026 MMORPG pass): a
+        // distinct silhouette per agent, not the old flat rectangle.
+        this.drawCodeFigure(fig, agent);
+        // Calm idle: a slow 2px bob, frozen at overview zoom and
+        // under reduced motion (see setCalm).
+        if (!this.prefersReducedMotion()) {
+          this.calmTweens.push(
+            this.tweens.add({ targets: fig, y: -2, duration: 2400, yoyo: true, repeat: -1, ease: "Sine.inOut" }),
+          );
         }
       }
       c.add(fig);
       // One role prop per agent, code-drawn, on the desk or in hand.
       this.drawDeskProp(c, agent);
+      // The webseries reel turns slowly and calmly (the only moving
+      // prop among the joiners — it turns, never flashes). Frozen at
+      // overview zoom and under reduced motion (see setCalm).
+      if (this.reelSpin && !this.prefersReducedMotion()) {
+        this.calmTweens.push(
+          this.tweens.add({ targets: this.reelSpin, angle: 360, duration: 14000, repeat: -1, ease: "Linear" }),
+        );
+        this.reelSpin = null;
+      }
       // Danny's mini-blockpage on his desk (live trust mark; the link
       // lives in the React host — the embed is watch-only).
       if (agent.blockpage) this.drawMiniBlock(c, agent);
@@ -706,8 +1020,8 @@ export class OfficeScene extends Phaser.Scene {
       // fix) alongside the bubble and plate: the "?" is a label too,
       // and it clipped at the frame edge in the Dec 7 video. What it
       // means is explained by the host's status-bar legend
-      // (blockedLegendText) — the embed is watch-only, so the badge
-      // itself cannot be tapped.
+      // (blockedLegendText) — and by tapping the figure, which opens
+      // its card (the badge's blocker is the card's first line).
       let badge: Phaser.GameObjects.Text | null = null;
       if (agent.blockedNote) {
         badge = this.add
@@ -723,12 +1037,100 @@ export class OfficeScene extends Phaser.Scene {
         this.clampables.push({ obj: badge, homeX: 34, homeY: -60 });
       }
       c.setInteractive(new Phaser.Geom.Rectangle(-70, -120, 140, 220), Phaser.Geom.Rectangle.Contains);
+      // Tapping the figure opens its info card (host resolves the
+      // link from the agent record).
+      c.setData("officeSel", { kind: "agent", agentId: agent.id });
       this.sprites.push({ agent, container: c, figure: fig, sprite, bubble, plate, badge, home, walking: false });
       // Bubble + plate join the label clamp (Dec 7 phone fix): a
       // wandering or stand-up figure can carry its labels to the
       // viewport edge after the camera has framed the stop.
       this.clampables.push({ obj: bubble, homeX: 0, homeY: -100 });
       this.clampables.push({ obj: plate, homeX: 0, homeY: 74 });
+    }
+  }
+
+  /**
+   * The upgraded code-drawn skin (Dec 7 2026 MMORPG pass) — one
+   * distinct silhouette per agent, drawn from the agent's skinParts
+   * (office-data.ts). The black-fill test: fill the figure black and
+   * a human must still tell who it is by shape alone. Bacon gets a
+   * proper little dino (snout, cream belly, back spikes, curling
+   * tail); the six joiners get their signature shape (open hands,
+   * apron + cap, open ledger, goggles, headphones, reel + chair).
+   * LPC figures never reach this path — their sprites carry the
+   * silhouette.
+   */
+  private drawCodeFigure(fig: Phaser.GameObjects.Container, agent: OfficeAgent): void {
+    const color = Phaser.Display.Color.HexStringToColor(agent.color).color;
+    const skin = 0xf2c89b;
+    if (agent.id === "bacon") {
+      // Proper little dino: green body, cream belly, snout, a row of
+      // back spikes, a tail curling behind the desk, one dark eye.
+      fig.add(this.add.circle(-28, 16, 7, 0x22c55e));
+      fig.add(this.add.circle(-38, 22, 5, 0x22c55e));
+      fig.add(this.add.circle(-46, 28, 4, 0x22c55e));
+      fig.add(this.add.ellipse(0, 10, 52, 40, 0x22c55e));
+      fig.add(this.add.ellipse(4, 18, 30, 22, 0xfff3e0));
+      fig.add(this.add.rectangle(26, -8, 18, 14, 0x22c55e));
+      fig.add(this.add.rectangle(26, 4, 14, 6, 0x1b5e20));
+      fig.add(this.add.circle(30, -12, 2, 0x111111));
+      for (const sx of [-20, -8, 4, 14]) {
+        fig.add(this.add.triangle(sx, -12, -5, 0, 0, -10, 5, 0, 0x1b5e20));
+      }
+      return;
+    }
+    // Humanoid base: body in the agent color, skin-tone head, hair.
+    fig.add(this.add.rectangle(0, 8, 46, 44, color));
+    fig.add(this.add.rectangle(0, -30, 34, 30, skin));
+    const hair = this.add.rectangle(0, -48, 34, 10, 0x4e342e);
+    fig.add(hair);
+    switch (agent.id) {
+      case "echo":
+        // Open hands, palms up, presenting — the only figure with
+        // both hands forward — plus the star emblem on the chest.
+        fig.add(this.add.circle(-30, 6, 6, skin));
+        fig.add(this.add.circle(30, 6, 6, skin));
+        fig.add(this.add.star(0, 4, 5, 3, 7, 0xffd166));
+        break;
+      case "ash-rook":
+        // Work apron over the shirt, a cap (replacing the hair bar),
+        // a blueprint roll under one arm.
+        fig.add(this.add.rectangle(0, 14, 30, 30, 0xcfd8dc));
+        hair.setFillStyle(0x37474f);
+        fig.add(this.add.rectangle(0, -40, 40, 4, 0x37474f));
+        fig.add(this.add.rectangle(34, 10, 8, 22, 0xe3f2fd).setStrokeStyle(1, 0x37474f));
+        break;
+      case "clearance-run-agent":
+        // A ledger held open in front — the only figure with a
+        // book-shaped silhouette — and the seal stamp raised.
+        fig.add(this.add.rectangle(-12, 8, 20, 14, 0xffffff).setStrokeStyle(1, 0x37474f).setRotation(-0.25));
+        fig.add(this.add.rectangle(12, 8, 20, 14, 0xffffff).setStrokeStyle(1, 0x37474f).setRotation(0.25));
+        fig.add(this.add.circle(30, -28, 7, 0xdc2626));
+        fig.add(this.add.rectangle(30, -18, 3, 8, 0x5d4037));
+        break;
+      case "flaukowski":
+        // Goggles pushed up on the forehead, a tool belt.
+        fig.add(this.add.rectangle(0, -38, 34, 2, 0x37474f));
+        fig.add(this.add.circle(-9, -38, 5, 0x37474f));
+        fig.add(this.add.circle(9, -38, 5, 0x37474f));
+        fig.add(this.add.rectangle(0, 24, 46, 6, 0x5d4037));
+        break;
+      case "kannaka":
+        // Headphones: band over the head, ear cups at the sides.
+        fig.add(this.add.rectangle(-18, -38, 4, 10, 0x37474f));
+        fig.add(this.add.rectangle(18, -38, 4, 10, 0x37474f));
+        fig.add(this.add.rectangle(0, -46, 40, 4, 0x37474f));
+        fig.add(this.add.rectangle(-21, -30, 6, 12, 0x37474f));
+        fig.add(this.add.rectangle(21, -30, 6, 12, 0x37474f));
+        break;
+      case "voicescape-webseries":
+        // The show-runner: the reel is on the desk (desk prop) — the
+        // figure carries the clapperboard at its side.
+        fig.add(this.add.rectangle(-30, 6, 16, 12, 0x263238));
+        fig.add(this.add.rectangle(-30, -1, 16, 4, 0xffffff));
+        break;
+      default:
+        break;
     }
   }
 
@@ -744,30 +1146,38 @@ export class OfficeScene extends Phaser.Scene {
   private drawDeskProp(c: Phaser.GameObjects.Container, agent: OfficeAgent): void {
     switch (agent.deskProp) {
       case "stamp": {
-        // Founder — decision stamp / gavel on the desk, right side.
-        c.add(this.add.rectangle(44, 38, 18, 7, 0x3e2723));
+        // Founder — the seal press, enlarged into the signature item:
+        // brass press on the desk + a gold wax seal beside it.
+        c.add(this.add.rectangle(44, 38, 22, 8, 0x3e2723));
         c.add(this.add.rectangle(50, 47, 4, 12, 0x5d4037));
+        c.add(this.add.circle(30, 44, 6, 0xd4af37));
+        c.add(this.add.star(30, 44, 5, 2, 4, 0x8d6e63));
         break;
       }
       case "console": {
-        // Buddy — support console with a shield-check, desk left.
-        c.add(this.add.rectangle(-42, 40, 28, 16, 0x1e3a5f));
-        c.add(this.add.text(-42, 40, "✓", { fontFamily: "monospace", fontSize: "12px", color: "#ffffff", fontStyle: "bold" }).setOrigin(0.5, 0.5));
+        // Buddy — support console with a shield-check, desk left,
+        // enlarged: the terminal is the guardian's desk.
+        c.add(this.add.rectangle(-42, 40, 34, 20, 0x1e3a5f));
+        c.add(this.add.text(-42, 40, "✓", { fontFamily: "monospace", fontSize: "14px", color: "#ffffff", fontStyle: "bold" }).setOrigin(0.5, 0.5));
         break;
       }
       case "megaphone": {
-        // Marketing — megaphone in the right hand.
-        c.add(this.add.triangle(34, -2, -10, -9, -10, 9, 12, -1, 0xfbc02d));
-        c.add(this.add.rectangle(24, 6, 4, 9, 0x5d4037));
+        // Marketing — the megaphone held high, enlarged into the
+        // signature item, with a soft violet wash behind the cone
+        // (steady, never pulsing).
+        c.add(this.add.ellipse(36, -2, 40, 24, 0x8b5cf6, 0.15));
+        c.add(this.add.triangle(36, -2, -12, -11, -12, 11, 14, -1, 0xfbc02d));
+        c.add(this.add.rectangle(24, 8, 4, 10, 0x5d4037));
         break;
       }
       case "magnifier": {
-        // QA — magnifier in hand, clipboard under the arm, green-check
+        // QA — the large lens held up (the only figure with a circle
+        // in front of the face), clipboard under the arm, green-check
         // checklist on the desk.
-        const lens = this.add.circle(32, -8, 9, 0xe3f2fd);
+        const lens = this.add.circle(32, -8, 12, 0xe3f2fd);
         lens.setStrokeStyle(3, 0x37474f);
         c.add(lens);
-        c.add(this.add.rectangle(40, 4, 3, 12, 0x37474f).setRotation(0.6));
+        c.add(this.add.rectangle(42, 6, 3, 14, 0x37474f).setRotation(0.6));
         c.add(this.add.rectangle(-32, 8, 16, 20, 0xeceff1).setStrokeStyle(1, 0x37474f));
         c.add(this.add.rectangle(-32, 2, 10, 2, 0x37474f));
         c.add(this.add.rectangle(-32, 7, 10, 2, 0x37474f));
@@ -784,33 +1194,39 @@ export class OfficeScene extends Phaser.Scene {
         break;
       }
       case "mic": {
-        // Bacon — Town Hall mic on a stand, desk right.
+        // Bacon — Town Hall mic on a stand, desk right, with a warm
+        // green glow around the mic (steady).
+        c.add(this.add.ellipse(42, 8, 30, 30, 0x22c55e, 0.18));
         c.add(this.add.rectangle(42, 26, 3, 28, 0x37474f));
         c.add(this.add.circle(42, 8, 6, 0x455a64));
         c.add(this.add.rectangle(42, 8, 8, 2, 0x90a4ae));
         break;
       }
       case "star": {
-        // echo — showcase star + FIRST flag, desk left.
+        // echo — showcase star on its display plinth + FIRST flag,
+        // desk left.
+        c.add(this.add.rectangle(-44, 50, 22, 6, 0x8d6e63));
         c.add(this.add.star(-44, 40, 5, 4, 9, 0xffd166));
         c.add(this.add.rectangle(-30, 32, 2, 16, 0x5d4037));
         c.add(this.add.triangle(-24, 30, 0, 0, 0, 8, 12, 4, 0xf43f5e));
         break;
       }
       case "blueprint": {
-        // ash-rook — build blueprint (trial checklist), desk left.
+        // ash-rook — build blueprint (trial checklist), desk left,
+        // with the rolled plan beside it.
         c.add(this.add.rectangle(-42, 42, 28, 18, 0xe3f2fd).setStrokeStyle(1, 0x37474f));
         c.add(this.add.rectangle(-42, 36, 28, 2, 0x37474f));
         c.add(this.add.rectangle(-48, 44, 12, 2, 0x37474f));
         c.add(this.add.rectangle(-48, 48, 12, 2, 0x37474f));
+        c.add(this.add.rectangle(-14, 44, 16, 6, 0xffffff).setStrokeStyle(1, 0x37474f));
         break;
       }
       case "camera": {
         // Information in Motion — video camera on a tripod + the
         // clapperboard, desk right. The camera is the new prop (LPC
         // has no camera layer); the clapperboard stays from the Studio.
-        c.add(this.add.rectangle(44, 34, 22, 12, 0x263238));
-        c.add(this.add.circle(58, 34, 5, 0x90caf9));
+        c.add(this.add.rectangle(44, 34, 26, 14, 0x263238));
+        c.add(this.add.circle(60, 34, 5, 0x90caf9));
         c.add(this.add.rectangle(44, 46, 2, 10, 0x37474f).setRotation(0.4));
         c.add(this.add.rectangle(44, 46, 2, 10, 0x37474f).setRotation(-0.4));
         c.add(this.add.rectangle(28, 44, 14, 8, 0x263238));
@@ -818,7 +1234,8 @@ export class OfficeScene extends Phaser.Scene {
         break;
       }
       case "radio-dial": {
-        // flaukowski — radio dial + waveform, desk left.
+        // flaukowski — radio dial + waveform, desk left, and the
+        // glowing memory core (a small cube, steady glow).
         const dial = this.add.circle(-44, 42, 9, 0xfff8e1);
         dial.setStrokeStyle(2, 0x37474f);
         c.add(dial);
@@ -826,10 +1243,14 @@ export class OfficeScene extends Phaser.Scene {
         c.add(this.add.rectangle(-26, 46, 3, 6, 0xeab308));
         c.add(this.add.rectangle(-21, 44, 3, 10, 0xeab308));
         c.add(this.add.rectangle(-16, 46, 3, 6, 0xeab308));
+        c.add(this.add.ellipse(-8, 36, 22, 22, 0xeab308, 0.2));
+        c.add(this.add.rectangle(-8, 36, 9, 9, 0xffd54f).setStrokeStyle(1, 0x8d6e63));
         break;
       }
       case "radio-mic": {
-        // kannaka — radio mic on a stand + music note, desk right.
+        // kannaka — radio mic on a stand + music note, desk right,
+        // and the boom arm overhead (the only figure with a boom
+        // shape above the desk).
         c.add(this.add.rectangle(42, 26, 3, 28, 0x37474f));
         c.add(this.add.circle(42, 8, 6, 0xec4899));
         c.add(this.add.rectangle(42, 8, 8, 2, 0xffffff));
@@ -838,27 +1259,44 @@ export class OfficeScene extends Phaser.Scene {
             .text(54, -6, "♪", { fontFamily: "monospace", fontSize: "16px", color: "#ec4899", fontStyle: "bold" })
             .setOrigin(0.5, 0.5),
         );
+        c.add(this.add.rectangle(50, -12, 3, 44, 0x37474f));
+        c.add(this.add.rectangle(36, -32, 30, 3, 0x37474f));
+        c.add(this.add.circle(24, -26, 5, 0xec4899));
         break;
       }
       case "film-reel": {
-        // voicescape-webseries — film reel + episode poster, desk left.
-        const reel = this.add.circle(-44, 42, 10, 0x37474f);
+        // voicescape-webseries — film reel on its stand (turning
+        // slowly and calmly — the only moving prop among the joiners)
+        // + episode poster + the director's chair, desk right.
+        const reelC = this.add.container(-44, 42);
+        const reel = this.add.circle(0, 0, 10, 0x37474f);
         reel.setStrokeStyle(2, 0x9e9e9e);
-        c.add(reel);
-        c.add(this.add.circle(-44, 42, 3, 0x9e9e9e));
+        reelC.add(reel);
+        reelC.add(this.add.rectangle(0, 0, 3, 18, 0x9e9e9e));
+        reelC.add(this.add.rectangle(0, 0, 18, 3, 0x9e9e9e));
+        reelC.add(this.add.circle(0, 0, 3, 0x9e9e9e));
+        c.add(reelC);
+        this.reelSpin = reelC;
         c.add(this.add.rectangle(-24, 42, 14, 18, 0x84cc16).setStrokeStyle(1, 0x33691e));
         c.add(this.add.rectangle(-24, 36, 14, 3, 0x33691e));
+        c.add(this.add.rectangle(40, 34, 18, 4, 0x5d4037));
+        c.add(this.add.rectangle(48, 16, 4, 20, 0x5d4037));
+        c.add(this.add.rectangle(40, 46, 3, 8, 0x5d4037));
         break;
       }
       case "seal": {
-        // clearance-run-agent — clearance seal (shield-check), desk left.
-        c.add(this.add.circle(-44, 42, 11, 0xdc2626));
-        c.add(this.add.circle(-44, 42, 8, 0xffffff));
+        // clearance-run-agent — clearance seal (shield-check), desk
+        // left, and the receipt roll spilling off the desk.
+        c.add(this.add.circle(-44, 42, 13, 0xdc2626));
+        c.add(this.add.circle(-44, 42, 9, 0xffffff));
         c.add(
           this.add
-            .text(-44, 42, "✓", { fontFamily: "monospace", fontSize: "12px", color: "#dc2626", fontStyle: "bold" })
+            .text(-44, 42, "✓", { fontFamily: "monospace", fontSize: "13px", color: "#dc2626", fontStyle: "bold" })
             .setOrigin(0.5, 0.5),
         );
+        c.add(this.add.rectangle(-18, 46, 24, 8, 0xffffff).setStrokeStyle(1, 0x9e9e9e));
+        c.add(this.add.rectangle(-18, 44, 16, 1, 0x37474f));
+        c.add(this.add.rectangle(-18, 48, 16, 1, 0x37474f));
         break;
       }
       case "mini-block":
@@ -992,8 +1430,9 @@ export class OfficeScene extends Phaser.Scene {
       const col = i < 17 ? i : i - 17;
       const x = (row === 0 ? 680 : 698) + col * 36;
       const y = row === 0 ? 862 : 898;
-      // Frame.
-      wall.add(this.add.rectangle(x, y, 30, 30, 0xffffff).setStrokeStyle(1, 0x8d6e63));
+      // Wooden frame (Dec 7 2026 building pass — the roster wall is a
+      // wall of people in wooden frames, not a confetti strip).
+      wall.add(this.add.rectangle(x, y, 30, 30, 0xefebe9).setStrokeStyle(2, 0x6d4c41));
       if (item.blockpage) {
         const atlasKey = linkedAtlas[item.handle] ?? null;
         if (item.handle === "thechomps") {
@@ -1167,12 +1606,12 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * Freeze / resume ambient motion: LPC idle anims, the wander timer
-   * and the seasonal twinkle. Figures hold the frame they are on;
-   * walks already in progress finish (a single figure gliding is not
-   * the churn — 13 idles + wander + bubbles are). Walk restarts are
-   * guarded separately (walkTo, standUp) so motion cannot creep back
-   * in while calm holds.
+   * Freeze / resume ambient motion: LPC idle anims, the wander timer,
+   * the seasonal twinkle, the figure bob and the reel turn. Figures
+   * hold the frame they are on; walks already in progress finish (a
+   * single figure gliding is not the churn — 13 idles + wander +
+   * bubbles are). Walk restarts are guarded separately (walkTo,
+   * standUp) so motion cannot creep back in while calm holds.
    */
   private setCalm(calm: boolean): void {
     for (const s of this.sprites) {
@@ -1186,6 +1625,7 @@ export class OfficeScene extends Phaser.Scene {
     }
     if (this.wanderTimer) this.wanderTimer.paused = calm;
     for (const t of this.xmasTwinkleTweens) t.paused = calm;
+    for (const t of this.calmTweens) t.paused = calm;
   }
 
   /**
@@ -1357,15 +1797,209 @@ export class OfficeScene extends Phaser.Scene {
     cam.zoomTo(f.zoom, 900);
   }
 
-  // ---------- auto-play camera (watch-only: the window drifts itself) ----------
+  // ---------- visitor input (interactive office, Dec 7 2026) ----------
+
+  /**
+   * Drag pans, pinch zooms, wheel zooms, a still tap selects — all on
+   * Phaser's own pointer events (no new dependency). A tap is a
+   * pointerup that barely moved (<6px): the topmost interactive
+   * object under the pointer wins (figure > object > room), and a tap
+   * on empty floor clears the card. Any pan/zoom is a takeover: the
+   * auto-play tour stops so it never fights the visitor's hands.
+   */
+  private setupInput(): void {
+    // Two pointers so pinch-zoom can track two fingers.
+    this.input.addPointer(1);
+    this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        this.pinchPrev = this.pinchState();
+      } else {
+        this.dragStart = { x: p.x, y: p.y };
+        this.dragMoved = false;
+      }
+    });
+    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
+      const p1 = this.input.pointer1;
+      const p2 = this.input.pointer2;
+      if (p1.isDown && p2.isDown) {
+        // Pinch: zoom by the finger-distance ratio, pan with the
+        // midpoint.
+        const cur = this.pinchState();
+        if (this.pinchPrev && cur.d > 0 && this.pinchPrev.d > 0) {
+          const cam = this.cameras.main;
+          cam.setZoom(Phaser.Math.Clamp(cam.zoom * (cur.d / this.pinchPrev.d), this.minZoom(), this.maxZoom()));
+          cam.scrollX -= cur.mx - this.pinchPrev.mx;
+          cam.scrollY -= cur.my - this.pinchPrev.my;
+          this.dragMoved = true;
+          this.userTakeover();
+        }
+        this.pinchPrev = cur;
+        return;
+      }
+      if (!this.dragStart || !p.isDown) return;
+      const dx = p.x - this.dragStart.x;
+      const dy = p.y - this.dragStart.y;
+      if (Math.abs(dx) + Math.abs(dy) > 6) this.dragMoved = true;
+      if (this.dragMoved) {
+        const cam = this.cameras.main;
+        cam.scrollX -= p.position.x - p.prevPosition.x;
+        cam.scrollY -= p.position.y - p.prevPosition.y;
+        this.userTakeover();
+      }
+    });
+    this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
+      this.pinchPrev = null;
+      if (this.dragMoved || !this.dragStart) {
+        this.dragStart = null;
+        return;
+      }
+      this.dragStart = null;
+      this.dispatchTap(p);
+    });
+    this.input.on("wheel", (_p: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
+      this.zoomBy(dy > 0 ? 0.88 : 1.14);
+    });
+  }
+
+  private pinchState(): { d: number; mx: number; my: number } {
+    const a = this.input.pointer1;
+    const b = this.input.pointer2;
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  }
+
+  private minZoom(): number {
+    return this.fitZoom() * 0.9;
+  }
+
+  private maxZoom(): number {
+    return this.closeZoom() * 1.8;
+  }
+
+  /** Zoom around the viewport centre (host buttons + wheel). */
+  private zoomBy(factor: number): void {
+    const cam = this.cameras.main;
+    const cx = cam.scrollX + cam.width / 2;
+    const cy = cam.scrollY + cam.height / 2;
+    cam.setZoom(Phaser.Math.Clamp(cam.zoom * factor, this.minZoom(), this.maxZoom()));
+    this.centerOnWorld(cx, cy);
+    this.userTakeover();
+  }
+
+  /** Host zoom buttons. */
+  public zoomIn(): void {
+    this.zoomBy(1.25);
+  }
+
+  public zoomOut(): void {
+    this.zoomBy(0.8);
+  }
+
+  /** The visitor took over: stop the auto-play camera so it never
+   * fights their hands. Reset view hands it back. */
+  private userTakeover(): void {
+    if (this.tourPaused) return;
+    this.tourPaused = true;
+    this.autoplayTimer?.remove(false);
+    this.autoplayTimer = null;
+  }
+
+  /** Host reset: back to the default framing, tour running again. */
+  public resetView(): void {
+    this.autoplayTimer?.remove(false);
+    this.autoplayTimer = null;
+    this.tourPaused = false;
+    this.setupCamera();
+    this.startAutoPlay();
+  }
+
+  /** A tap selects by kind priority — figure, then object, then
+   * room — NOT by hit-test order. Phaser's hitTestPointer returns
+   * the room zone first (it sits under the figures in the input
+   * list), so taking the first hit opened the room card for every
+   * figure tap (caught Dec 7 2026, verify run 6: all 13 figure taps
+   * landed on their room, and the board/clock/door/stair taps did
+   * too). Empty floor clears the card (onSelect(null)). Any tap is
+   * the visitor taking over: stop the auto-play tour so it never
+   * yanks the camera away while they read the card. */
+  private dispatchTap(p: Phaser.Input.Pointer): void {
+    const hits = this.input.hitTestPointer(p);
+    const tagged: OfficeSelection[] = [];
+    for (const obj of hits) {
+      const sel = (obj as Phaser.GameObjects.GameObject).getData?.("officeSel") as OfficeSelection | undefined;
+      if (sel) tagged.push(sel);
+    }
+    this.userTakeover();
+    if (tagged.length === 0) {
+      this.onSelect?.(null);
+      return;
+    }
+    const rank = (sel: OfficeSelection): number => (sel.kind === "agent" ? 0 : sel.kind === "object" ? 1 : 2);
+    tagged.sort((a, b) => rank(a) - rank(b));
+    this.onSelect?.(tagged[0]);
+  }
+
+  /**
+   * The black-fill silhouette test, as a live mode (verification
+   * hook): every figure's shapes fill solid black (LPC sprites take
+   * a black tint-fill), texts hide, auras hide, desks stay furniture.
+   * Restore returns every fill, tint and text to its recorded state.
+   */
+  public setSilhouetteMode(on: boolean): void {
+    if (on === this.silhouetteOn) return;
+    this.silhouetteOn = on;
+    if (on) {
+      this.silhouetteSaved = [];
+      this.silhouetteSprites = [];
+      this.silhouetteHidden = [];
+      for (const s of this.sprites) this.silhouetteBlacken(s.container);
+      for (const a of this.auras) a.setVisible(false);
+    } else {
+      for (const rec of this.silhouetteSaved) rec.obj.setFillStyle(rec.fill, rec.alpha);
+      for (const sp of this.silhouetteSprites) sp.clearTint();
+      for (const rec of this.silhouetteHidden) rec.obj.setVisible(rec.wasVisible);
+      for (const a of this.auras) a.setVisible(true);
+      this.silhouetteSaved = [];
+      this.silhouetteSprites = [];
+      this.silhouetteHidden = [];
+    }
+  }
+
+  /** Recursively black-fill one object (containers walked depth-first).
+   * Furniture tagged noSilhouette and the glow auras are skipped;
+   * texts are hidden (with their visibility recorded for restore). */
+  private silhouetteBlacken(obj: Phaser.GameObjects.GameObject): void {
+    if ((obj as Phaser.GameObjects.GameObject).getData?.("noSilhouette")) return;
+    if (this.auras.includes(obj as Phaser.GameObjects.Shape)) return;
+    if (obj instanceof Phaser.GameObjects.Container) {
+      for (const child of obj.list) this.silhouetteBlacken(child);
+      return;
+    }
+    if (obj instanceof Phaser.GameObjects.Sprite) {
+      this.silhouetteSprites.push(obj);
+      obj.setTintFill(0x000000);
+      return;
+    }
+    if (obj instanceof Phaser.GameObjects.Shape) {
+      this.silhouetteSaved.push({ obj, fill: obj.fillColor, alpha: obj.fillAlpha });
+      obj.setFillStyle(0x000000, 1);
+      return;
+    }
+    if (obj instanceof Phaser.GameObjects.Text) {
+      this.silhouetteHidden.push({ obj, wasVisible: obj.visible });
+      obj.setVisible(false);
+    }
+  }
+
+  // ---------- auto-play camera (the window drifts itself until the visitor takes over) ----------
 
   /**
    * The camera drifts between viewpoints on its own loop — Brandon, Danny,
    * Buddy, the other desks, the wall board, the bookshelf, the Members'
-   * Floor upstairs, then the whole building — and starts over. No captions,
-   * no buttons, no input: the window just plays. The first viewpoint waits
-   * 8s so the default framing (CEO Cabin pair close-up on phones, whole
-   * building on desktop) reads first.
+   * Floor upstairs, then the whole building — and starts over. No captions:
+   * the window just plays. The first viewpoint waits 8s so the default
+   * framing (CEO Cabin pair close-up on phones, whole building on desktop)
+   * reads first. The visitor's first pan/zoom stops the drift (see
+   * userTakeover); Reset view starts it again.
    *
    * Phones take PORTRAIT_STOPS (Dec 7 2026 phone fix): each stop frames
    * its labels instead of panning to a bare point, and the two overview
