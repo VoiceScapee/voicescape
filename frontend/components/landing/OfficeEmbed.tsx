@@ -838,6 +838,7 @@ export default function OfficeEmbed() {
         <div
           ref={stageRef}
           role="group"
+          data-office-stage
           tabIndex={0}
           onKeyDown={onStageKeyDown}
           aria-label="Voicescape office floor — drag to explore, tap a figure or a room to learn more. Arrow keys pan, plus and minus zoom, Escape closes the card."
