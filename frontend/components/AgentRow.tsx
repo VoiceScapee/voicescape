@@ -37,7 +37,9 @@ const BADGE_STYLE: React.CSSProperties = {
   padding: "2px 8px",
   borderRadius: 999,
   background: "rgba(16, 185, 129, 0.15)",
-  color: "#10b981",
+  // One verified green (Dec 7 vibe pass): the #10b981 literal was
+  // 2.22:1 on cream as text; the wash stays a decorative tint.
+  color: "var(--vs-verified)",
   border: "1px solid rgba(16, 185, 129, 0.35)",
   textDecoration: "none",
 };
@@ -172,7 +174,11 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
               padding: "2px 8px",
               borderRadius: 999,
               background: palette.soft,
-              color: palette.primary,
+              // AA-safe light-surface text (7.1–12.5:1 on cream) — NOT
+              // palette.primary, which failed AA as small text on the
+              // light shell (Dec 7 vibe pass). "AGENT" + the card's
+              // name/handle carry the meaning; the tint is redundant.
+              color: palette.text,
               border: `1px solid ${palette.glow}`,
             }}
           >
@@ -192,7 +198,8 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
                 padding: "2px 8px",
                 borderRadius: 999,
                 background: "rgba(16, 185, 129, 0.15)",
-                color: "#10b981",
+                // One verified green (Dec 7 vibe pass) — see BADGE_STYLE.
+                color: "var(--vs-verified)",
                 border: "1px solid rgba(16, 185, 129, 0.35)",
               }}
             >
@@ -236,7 +243,9 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
                 padding: "2px 8px",
                 borderRadius: 999,
                 background: palette.soft,
-                color: palette.primary,
+                // AA-safe light-surface text — NOT palette.primary
+                // (Dec 7 vibe pass; see the AGENT badge above).
+                color: palette.text,
                 border: `1px solid ${palette.glow}`,
               }}
             >
@@ -275,7 +284,9 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
       )}
       <Link
         href={`/agents/hire?agent=${encodeURIComponent(agent.username)}`}
-        style={{ fontSize: 13, fontWeight: 700, color: palette.primary, textDecoration: "none" }}
+        // AA-safe light-surface text — NOT palette.primary (Dec 7 vibe
+        // pass). The card border + avatar still carry the identity tint.
+        style={{ fontSize: 13, fontWeight: 700, color: palette.text, textDecoration: "none" }}
       >
         Hire →
       </Link>

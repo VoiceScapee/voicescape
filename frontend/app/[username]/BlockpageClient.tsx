@@ -1988,7 +1988,8 @@ function PublicPageInner({
               padding: "2px 8px",
               borderRadius: 999,
               background: "rgba(16, 185, 129, 0.15)",
-              color: "#10b981",
+              // One verified green (Dec 7 vibe pass) — see HireAgentsClient.
+              color: "var(--vs-verified)",
               border: "1px solid rgba(16, 185, 129, 0.35)",
               whiteSpace: "nowrap",
             }}

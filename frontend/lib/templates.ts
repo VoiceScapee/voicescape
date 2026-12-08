@@ -209,7 +209,11 @@ export const TEMPLATES: Template[] = [
       theme: {
         background: "#0c0c10",
         foreground: "#fafafa",
-        accent: "#f97316",
+        // Storefront pink (Dec 7 vibe pass): the old orange #f97316 was
+        // shared by three templates. Accents are template definitions
+        // only — a pick deep-clones the theme into the owner's page, so
+        // published pages never change. 7.37:1 on this dark bg.
+        accent: "#f472b6",
         fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
       },
     },
@@ -604,7 +608,9 @@ export const TEMPLATES: Template[] = [
       theme: {
         background: "#0f1b2d",
         foreground: "#f0f4f8",
-        accent: "#38bdf8",
+        // Indigo (Dec 7 vibe pass): the old sky #38bdf8 was shared with
+        // Business Card. 5.79:1 on this dark bg.
+        accent: "#818cf8",
         fontFamily: "'Helvetica Neue', Arial, sans-serif",
       },
       blocks: [
@@ -652,7 +658,9 @@ export const TEMPLATES: Template[] = [
       theme: {
         background: "#17171a",
         foreground: "#f4f4f5",
-        accent: "#f97316",
+        // Steel blue (Dec 7 vibe pass): the old orange #f97316 was
+        // shared by three templates. 7.68:1 on this dark bg.
+        accent: "#60a5fa",
         fontFamily: "Arial, Helvetica, sans-serif",
       },
       blocks: [
@@ -869,7 +877,9 @@ export const TEMPLATES: Template[] = [
         background:
           "radial-gradient(ellipse 70% 50% at 50% -10%, rgba(253,224,71,0.3), transparent 70%), radial-gradient(ellipse 45% 40% at 12% 80%, rgba(163,230,53,0.18), transparent 70%), linear-gradient(180deg, #1d3a1f 0%, #2c5a2e 60%, #16281a 100%)",
         foreground: "#f7fee7",
-        accent: "#a3e635",
+        // Deep leaf green (Dec 7 vibe pass): the old lime #a3e635 was
+        // shared with Gym & Fitness. 5.92:1 on the dark garden gradient.
+        accent: "#16a34a",
         fontFamily: "'Segoe UI', Verdana, Geneva, sans-serif",
       },
       blocks: [

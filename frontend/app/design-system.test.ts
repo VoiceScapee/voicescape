@@ -77,6 +77,10 @@ describe("design-system tokens", () => {
     // Error red that passes AA on cream (the old #f87171 was drawn for
     // the dark shell).
     expect(css).toMatch(/--vs-error:\s*#b91c1c/);
+    // Verified green (Dec 7 vibe pass, worker 3): one token for every
+    // "verified / on" mark. #047857 is 4.79:1 on cream; the old #10b981
+    // literal was 2.22:1 on cream as text.
+    expect(css).toMatch(/--vs-verified:\s*#047857/);
     // The old near-black shell survives only as distinct dark-surface
     // tokens — never overloaded onto the light tokens.
     expect(css).toMatch(/--vs-dark-bg:\s*#090b12/);
@@ -115,6 +119,7 @@ describe("design-system tokens", () => {
       "--vs-status-working",
       "--vs-status-waiting",
       "--vs-error",
+      "--vs-verified",
       "--vs-dark-bg",
       "--vs-live-on-dark",
     ]) {

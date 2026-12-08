@@ -327,7 +327,7 @@ export function mountApp(root, { engine, trace, manifest }) {
   const headerHtml = `
     <div class="ns-header">
       ${theme.logo ? `<img class="ns-logo" src="${theme.logo}" alt="logo">` : ""}
-      <div class="ns-title">${escapeHtml(manifest?.brand || net?.name || "neuro-san-web")}</div>
+      <div class="ns-title">${escapeHtml(asText(manifest?.brand) || asText(net?.name) || "neuro-san-web")}</div>
       ${engine.mockLLM
         ? `<div class="ns-llmbadge mock" title="The default router is a deterministic mock — it ignores the model name. Add a real key + router in ⚙ settings.">⚠ MOCK LLM — no real model</div>`
         : needsByok
@@ -782,16 +782,22 @@ export function mountApp(root, { engine, trace, manifest }) {
 
   // --- "Agents working for you" map (consumer transparency) ----------------
   const splitBrand = (brand) => {
-    const ch = Array.from(brand || "");
+    // typeof guard (vibe pass step 5): a non-string brand (object) must
+    // fall back to the host label, never be stringified into
+    // "[object Object]". Array.from on an object yields [] and the old
+    // `label: brand || ""` then handed the object itself to escapeHtml.
+    const text = asText(brand);
+    const ch = Array.from(text);
     if (ch[0] && ch[0].codePointAt(0) > 0x2000) return { icon: ch[0], label: ch.slice(1).join("").trim() };
-    return { icon: "🧭", label: brand || "" };
+    return { icon: "🧭", label: text };
   };
   const localHost = location.host;
   const nodeMeta = new Map(); // host -> {label, role, icon, kind, origin}
   const nodeStatus = new Map(); // host -> idle|active|done
   {
-    const b = splitBrand(manifest?.brand || net?.name);
-    nodeMeta.set(localHost, { label: b.label || net?.name, role: "your concierge", icon: b.icon, kind: "local" });
+    const localName = asText(manifest?.brand) || asText(net?.name);
+    const b = splitBrand(localName);
+    nodeMeta.set(localHost, { label: b.label || localName, role: "your concierge", icon: b.icon, kind: "local" });
   }
   const frontSpec = net?.getAgentSpec(net.findFrontMan());
   for (const ref of frontSpec?.tools || []) {
@@ -799,7 +805,9 @@ export function mountApp(root, { engine, trace, manifest }) {
     try {
       if (c.kind === "remote") {
         const u = new URL(refDisplay(ref));
-        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: u.host, role: "partner network", icon: "🏢", kind: "remote", origin: u.origin, blurb: "" });
+        // Plain readable name when the tool ref ships one (name/title);
+        // otherwise the host — never an invented name.
+        if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: refName(ref) || u.host, role: "partner network", icon: "🏢", kind: "remote", origin: u.origin, blurb: "" });
       } else if (c.kind === "mcp") {
         const u = new URL(refDisplay(ref));
         if (!nodeMeta.has(u.host)) nodeMeta.set(u.host, { label: "Destination service", role: "hosted MCP server", icon: "🌐", kind: "mcp", origin: u.origin, blurb: "" });
@@ -825,7 +833,9 @@ export function mountApp(root, { engine, trace, manifest }) {
     if (!host || host === localHost) return null;
     let meta = nodeMeta.get(host);
     if (!meta) {
-      const display = brand || network || host;
+      // Non-string brand/network fall through to the host (asText guard);
+      // a published brand or network name always beats the raw host.
+      const display = asText(brand) || asText(network) || host;
       const b = splitBrand(display);
       meta = {
         label: b.label || display,
@@ -837,9 +847,9 @@ export function mountApp(root, { engine, trace, manifest }) {
       };
       nodeMeta.set(host, meta);
     } else if (brand || network) {
-      const b = splitBrand(brand || network);
-      meta.label = b.label || network || meta.label;
-      if (brand) meta.icon = b.icon;
+      const b = splitBrand(asText(brand) || asText(network));
+      meta.label = b.label || asText(network) || meta.label;
+      if (asText(brand)) meta.icon = b.icon;
     }
     return meta;
   };
@@ -935,9 +945,9 @@ export function mountApp(root, { engine, trace, manifest }) {
       const host = ev.peerOrigin;
       const meta = ensureRemoteNode(host, { brand: ev.brand, network: ev.network });
       if (meta) {
-        if (ev.brand) {
+        if (asText(ev.brand)) {
           const b = splitBrand(ev.brand);
-          meta.label = b.label || ev.network || meta.label;
+          meta.label = b.label || asText(ev.network) || meta.label;
           meta.icon = b.icon;
         }
         const blurb = cutBlurb(ev.description);
@@ -1587,6 +1597,25 @@ function renderWidget(container, spec, onSubmit, turnId) {
   return card;
 }
 
+// Plain-text guard for peer labels (desk graph, Dec 7 vibe pass step 5):
+// peer metadata arrives from manifests, trace events, and tool refs —
+// any of them may carry a non-string (object) where a label is expected.
+// Rendering a raw object coerces to "[object Object]" (seen live on the
+// graph). Only strings ever reach a label; anything else falls back to
+// the next name available, then the host. Top-level so both mountApp
+// (the anodes wall) and renderNodes (the tree) can use it.
+function asText(v) {
+  return typeof v === "string" ? v.trim() : "";
+}
+// A tool ref may carry a plain readable name ({url, name, title, ...}):
+// prefer it over the raw host — the same rule as the /intros board's
+// plain partner labels. A desk with no shipped name shows its host,
+// never an invented name.
+function refName(ref) {
+  if (!ref || typeof ref !== "object") return "";
+  return asText(ref.name) || asText(ref.title);
+}
+
 // A tool ref may be a plain URL string or an object ({url, name, title, ...}).
 // Normalize to a display string first: rendering a raw object coerces to
 // "[object Object]" (seen live on the desk graph, where the MCP refs are
@@ -1631,9 +1660,9 @@ function renderNodes(el, net, activeAgents, activeOrigins = new Set()) {
       if (kind === "agent" && isAgent(ref)) {
         kids.push(`<li>${rendered.has(ref) ? box("leaf", "↩", ref, { title: "defined above" }) : node(ref)}</li>`);
       } else if (kind === "mcp") {
-        const h = refHost(ref); kids.push(`<li>${box("leaf", "🌐", h, { active: activeOrigins.has(h) })}</li>`);
+        const h = refHost(ref); kids.push(`<li>${box("leaf", "🌐", refName(ref) || h, { active: activeOrigins.has(h) })}</li>`);
       } else if (kind === "remote") {
-        const h = refHost(ref); kids.push(`<li>${box("leaf", "🏢", h, { active: activeOrigins.has(h) })}</li>`);
+        const h = refHost(ref); kids.push(`<li>${box("leaf", "🏢", refName(ref) || h, { active: activeOrigins.has(h) })}</li>`);
       } else if (kind === "link") {
         kids.push(`<li>${box("leaf", "🔗", refDisplay(ref), { title: "pending agent-network link" })}</li>`);
       } else if (kind === "coded" || kind === "toolbox") {
@@ -1665,8 +1694,8 @@ function rowLabel(ev) {
     }
     case "tool_call": detail = `${escapeHtml(ev.tool || "")} <span class="ns-meta">(${escapeHtml(ev.toolKind || "")})</span>`; break;
     case "rest_call": detail = `${escapeHtml(ev.method || "GET")} ${escapeHtml(ev.url || "")}`; break;
-    case "remote_fetch": detail = `${escapeHtml(ev.brand || ev.network || ev.peerOrigin || "")} <span class="ns-meta">${escapeHtml(ev.peerOrigin || ev.url || "")}</span>`; break;
-    case "remote_call": detail = `${escapeHtml(ev.brand || ev.network || ev.peerOrigin || "")} <span class="ns-meta">@ ${escapeHtml(ev.peerOrigin || "")} · via ${escapeHtml(ev.method || "")}</span>`; break;
+    case "remote_fetch": detail = `${escapeHtml(asText(ev.brand) || asText(ev.network) || asText(ev.peerOrigin) || "")} <span class="ns-meta">${escapeHtml(asText(ev.peerOrigin) || asText(ev.url) || "")}</span>`; break;
+    case "remote_call": detail = `${escapeHtml(asText(ev.brand) || asText(ev.network) || asText(ev.peerOrigin) || "")} <span class="ns-meta">@ ${escapeHtml(asText(ev.peerOrigin) || "")} · via ${escapeHtml(asText(ev.method) || "")}</span>`; break;
     case "mcp_call": detail = `${escapeHtml(ev.method || "")} <span class="ns-meta">@ ${escapeHtml(ev.peerOrigin || "")}</span>`; break;
     case "tool_result": detail = `${escapeHtml(ev.tool || "")} <span class="ns-meta">${escapeHtml((ev.preview || "").slice(0, 80))}</span>`; break;
     case "presentation_proposal": detail = `${escapeHtml(ev.agent || "")} <span class="ns-meta">${ev.presentation?.components?.length || 0} components</span>`; break;

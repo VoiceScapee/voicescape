@@ -54,4 +54,11 @@ describe("AgentMark", () => {
   it("is a client component (uses fetch + state)", () => {
     expect(src.startsWith('"use client"')).toBe(true);
   });
+
+  it("renders pill text in the AA-safe variant, never raw primary (Dec 7 vibe pass)", () => {
+    // palette.primary as 11px text was 1.7–4.2:1 on the light shell;
+    // palette.text is 7.1–12.5:1 on cream (see lib/identity-palette).
+    expect(src).toContain("color: palette.text");
+    expect(src).not.toMatch(/color:\s*palette\.primary/);
+  });
 });

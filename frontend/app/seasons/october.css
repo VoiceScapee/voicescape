@@ -156,6 +156,8 @@ html[data-season="october"] [data-sovereign] {
   --vs-live-ok: #166534;
   --vs-status-working: #0f766e;
   --vs-status-waiting: #92400e;
+  /* Verified green (Dec 7 vibe pass, worker 3): same value as :root. */
+  --vs-verified: #047857;
   /* Fixed Hedera brand tokens (sorting-colors UI): mirrored with
    * IDENTICAL values per the guard rule. They are never remapped by the
    * season — brand devices and identity palettes stay Hedera-true and

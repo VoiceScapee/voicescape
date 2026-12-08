@@ -123,6 +123,16 @@ describe("PeerPickerCards", () => {
     expect(html.indexOf("Verifiers")).toBeLessThan(html.indexOf("Help desks"));
   });
 
+  it("dots use the one live color and are always text-paired (Dec 7 vibe pass)", () => {
+    const html = render(null);
+    // Live is ONE color: the deep live green, never the old violet dot.
+    expect(html).toContain("background:var(--vs-live-ok)");
+    expect(html).toContain("background:var(--vs-muted)");
+    // Status is never color alone: each dot sits next to its word.
+    expect(html).toContain("Live");
+    expect(html).toContain("Down — unreachable right now");
+  });
+
   it("says plainly when the desk list could not be loaded", () => {
     const html = renderToStaticMarkup(
       <PeerPickerCards

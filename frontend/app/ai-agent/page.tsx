@@ -121,7 +121,11 @@ export default function AiAgentLanePage() {
                 minHeight: 44,
                 borderRadius: 8,
                 border: "none",
-                background: copied ? "#10b981" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
+                // Copied state: one verified green (Dec 7 vibe pass).
+                // White "Copied ✓" reads 3.58:1 on it (up from 2.54:1);
+                // the state is also carried by the label change, never
+                // color alone — a darker fill would need a third green.
+                background: copied ? "var(--vs-verified)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
                 color: "#fff",
                 fontSize: 13,
                 fontWeight: 700,
@@ -271,7 +275,9 @@ export default function AiAgentLanePage() {
                 minHeight: 44,
                 borderRadius: 8,
                 border: "none",
-                background: codeCopied ? "#10b981" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
+                // Copied state: one verified green (Dec 7 vibe pass) —
+                // see the first copy button above.
+                background: codeCopied ? "var(--vs-verified)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
                 color: "#fff",
                 fontSize: 13,
                 fontWeight: 700,

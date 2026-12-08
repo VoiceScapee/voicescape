@@ -68,6 +68,10 @@ html[data-season="christmas"] {
   --vs-live-ok: #166534;
   --vs-status-working: #0f766e;
   --vs-status-waiting: #92400e;
+  /* Verified green (Dec 7 vibe pass, worker 3): same value as :root —
+   * the seasonal block states it explicitly so the status set stays
+   * complete and testable in-season. */
+  --vs-verified: #047857;
 
   /* Bright morning sky: cream gradient, warm gold horizon glow, subtle
    * evergreen + gold sparkle (the stars are ornament light now, not
@@ -269,9 +273,11 @@ html[data-season="christmas"] .vs-btn-tip:hover {
   box-shadow: 0 0 18px rgba(23, 114, 69, 0.25);
 }
 
-/* Stat "LIVE" label: periwinkle on a light card is invisible. */
+/* Stat "LIVE" label: one live color (Dec 7 vibe pass, worker 3) — the
+ * old blue #1e40af was the last blue live mark while the base is now
+ * the deep live green. 6.23:1 on cream. */
 html[data-season="christmas"] .vs-stat-live {
-  color: #1e40af;
+  color: var(--vs-live-ok);
 }
 
 /* Live pulse dot: violet glow becomes an evergreen glow. */
@@ -607,6 +613,11 @@ html[data-season="christmas"] [data-sovereign] {
   --vs-live-ok: #166534;
   --vs-status-working: #0f766e;
   --vs-status-waiting: #92400e;
+  /* Verified green mirrors :root (Dec 7 vibe pass, worker 3). No
+   * verified mark renders inside [data-sovereign] today — this is
+   * belt-and-braces so a future one reads the shell value, not a
+   * seasonal remap. */
+  --vs-verified: #047857;
   /* Fixed Hedera brand tokens (sorting-colors UI): mirrored with
    * IDENTICAL values per the guard rule. They are never remapped by the
    * season — brand devices and identity palettes stay Hedera-true and

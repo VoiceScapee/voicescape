@@ -1871,7 +1871,12 @@ export default function AgentChat() {
                           style={{
                             fontSize: 11,
                             fontWeight: 700,
-                            color: BUDDY_PALETTE.primary,
+                            // Dark chat panel: the AA-safe dark-surface
+                            // variant (8.3–11.9:1 on dark) — NOT
+                            // palette.primary, which failed AA as small
+                            // text at the deep end of the agent band
+                            // (Dec 7 vibe pass).
+                            color: BUDDY_PALETTE.textOnDark,
                           }}
                         >
                           Buddy · AI agent

@@ -149,7 +149,7 @@ export default function FundraiserClient() {
           </Link>
         </div>
 
-        {error && <p style={{ color: "#f87171" }}>{t("fundraiser.error")}</p>}
+        {error && <p style={{ color: "var(--vs-error)" }}>{t("fundraiser.error")}</p>}
 
         {fundraisers === null ? (
           <p style={{ color: "var(--vs-muted)" }}>{t("fundraiser.loading")}</p>

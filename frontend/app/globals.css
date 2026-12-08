@@ -73,6 +73,14 @@
   /* Error red that passes AA on cream (the old #f87171 was drawn for
    * the dark shell — ~3:1 on cream). */
   --vs-error: #b91c1c;
+  /* Verified green, one token for every "verified / on" mark (Dec 7
+   * vibe pass, worker 3): #047857 is 4.79:1 on cream, 4.38:1 on the
+   * panel. The old bright-green literal was 2.22:1 on cream as text —
+   * it survives only as the translucent wash tint at the pill sites
+   * (decorative, never the text color). All verified marks sit on the
+   * light shell; no verified text renders on a dark surface, so there
+   * is no --vs-verified-on-dark twin. */
+  --vs-verified: #047857;
   /* Evergreen depth tokens (golden-age set): burgundy velvet
    * under-layer, bronze (the ONLY gold for small text), candle glow
    * (dark green only), antique gold (display/border/ornament only —
@@ -142,7 +150,10 @@
   border-top: 3px solid var(--id-primary, var(--vs-border)) !important;
 }
 .vs-identity-avatar {
-  background: var(--id-gradient, var(--vs-hedera-gradient));
+  /* Text-bearing gradient: darkened stops so the white initial passes
+   * AA everywhere (worst stop 4.61:1, Dec 7 vibe pass) — NOT
+   * --id-gradient, whose light primary end was 2.2–3.9:1 under white. */
+  background: var(--id-avatar-gradient, var(--id-gradient, var(--vs-hedera-gradient)));
   box-shadow: 0 0 0 2px var(--id-soft, transparent), 0 4px 16px var(--id-glow, transparent);
 }
 

@@ -119,6 +119,10 @@ describe("christmas bright palette (Dec 6 2026 — Christmas morning)", () => {
     expect(contrast(token("vs-live-ok"), panel2)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token("vs-status-working"), panel2)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token("vs-status-waiting"), panel2)).toBeGreaterThanOrEqual(4.5);
+    // Verified green (Dec 7 vibe pass, worker 3): one token, AA on
+    // cream — the old bright-green literal was 2.22:1 as text.
+    expect(token("vs-verified")).toBe("#047857");
+    expect(contrast(token("vs-verified"), bg)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("star fills read on the bright sky (non-text, 3:1)", () => {

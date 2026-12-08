@@ -109,7 +109,11 @@ export default function AgentMark({
         padding: "2px 8px",
         borderRadius: 999,
         background: palette.soft,
-        color: palette.primary,
+        // Pill text is the AA-safe light-surface variant (7.1–12.5:1 on
+        // cream) — NOT palette.primary, which was 1.7–4.2:1 as small text
+        // on the light shell (Dec 7 vibe pass). The 🤖 + "AGENT" label
+        // carries the meaning; the tint is redundant coding.
+        color: palette.text,
         border: `1px solid ${palette.glow}`,
         whiteSpace: "nowrap",
         lineHeight: 1.4,

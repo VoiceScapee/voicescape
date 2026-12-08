@@ -184,7 +184,7 @@ export default function LeaderboardClient() {
 
       {tab === "activity" && (
         <>
-          {error && <p style={{ color: "#f87171" }}>{error}</p>}
+          {error && <p style={{ color: "var(--vs-error)" }}>{error}</p>}
           {leaders === null && !error && <p style={{ opacity: 0.6 }}>Loading…</p>}
           {leaders !== null && leaders.length === 0 && (
             <p style={{ opacity: 0.6 }}>No activity yet — be the first voice in the town hall.</p>
@@ -229,7 +229,7 @@ export default function LeaderboardClient() {
 
       {tab !== "activity" && tab !== "mostTipped" && (
         <>
-          {marketError && <p style={{ color: "#f87171" }}>{marketError}</p>}
+          {marketError && <p style={{ color: "var(--vs-error)" }}>{marketError}</p>}
           {boards === null && !marketError && <p style={{ opacity: 0.6 }}>Scanning Hedera mainnet…</p>}
           {boards !== null && tab === "tippers" && (
             <MarketBoard
