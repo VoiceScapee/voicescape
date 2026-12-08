@@ -81,6 +81,7 @@ describe("applyFilters (unchanged behavior)", () => {
     pageUrl: "",
     capabilities: ["video"],
     services: [{ name: "edit", description: "video edit", priceUsdCents: 500, endpoint: "https://x" }],
+    want_next: null,
     reputation: null,
     verifiedReviews: null,
     trust: null,

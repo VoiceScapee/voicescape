@@ -77,6 +77,11 @@ import {
   type ValidatedToken,
 } from "./capability-tokens";
 import { writeAvailability } from "./agent-availability";
+// Type-only: the want-next reader is imported LAZILY inside
+// lookupBlockpage (see below). A static import would close a cycle —
+// mcp-tools -> trade-offers -> blockpage-load -> signed-page-updates
+// -> mcp-tools (lookupBlockpage) — so the reader stays a dynamic import.
+import type { PageWantNext } from "./trade-offers";
 import { checkContent } from "./townhall/content-filter";
 import { defaultDeps, getListingById, queryChatRooms, type TownhallDeps } from "./townhall/handlers";
 import { getTopicId, mirrorBaseUrl } from "./townhall/topics";
@@ -393,6 +398,15 @@ export interface BlockpageLookup {
   operator?: string;
   purpose?: string;
   /**
+   * "What I want next" — the page's peer-to-peer trade offer (exactly
+   * four fields: want, offer, valid_until, not_want). Best-effort read
+   * with a short timeout; when the page is slow or the field is empty
+   * this is { status: "unknown" } — which means "unknown, go ask the
+   * person", NEVER "wants nothing". No inference anywhere in this read.
+   * Present only when the page was found on-chain.
+   */
+  want_next?: PageWantNext;
+  /**
    * Soft-hold surface (reservable claims, converged spec v2, H3). Present
    * when the name is NOT registered on-chain but a handle reservation
    * exists. Soft hold, not a lock — a direct on-chain registerPage still
@@ -426,6 +440,19 @@ export interface BlockpageLookup {
 export async function lookupBlockpage(
   username: string,
   fetchFn: FetchFn = fetch,
+  opts: {
+    getWantNext?: (username: string) => Promise<PageWantNext>;
+    /**
+     * Read the page's "What I want next" offer. Default false:
+     * lookupBlockpage has many internal callers (availability, delivery,
+     * marketplace, …) and the offer read is a live page load (Registry
+     * + IPFS, up to 2s) — internal callers must not pay for a field they
+     * never use (verified Dec 7: reading it unconditionally times out
+     * the set_agent_availability tests, which call this 11 times).
+     * The public MCP lookup_blockpage tool opts in; tests pass a stub.
+     */
+    includeWantNext?: boolean;
+  } = {},
 ): Promise<BlockpageLookup> {
   const name = username.trim().toLowerCase();
   if (!USERNAME_RE.test(name)) {
@@ -472,6 +499,27 @@ export async function lookupBlockpage(
     /* keep null */
   }
 
+  // Best-effort: the page's "What I want next" trade offer — only when
+  // the caller asked for it (see includeWantNext above). Short timeout
+  // so a slow page load cannot stall the lookup; a timeout is unknown,
+  // never "wants nothing". Lazy import: a static import of
+  // ./trade-offers would close the mcp-tools -> blockpage-load ->
+  // signed-page-updates -> mcp-tools cycle (see the import note above).
+  let wantNext: PageWantNext | undefined;
+  if (opts.includeWantNext === true || opts.getWantNext !== undefined) {
+    try {
+      const read =
+        opts.getWantNext ??
+        (async (u: string) => {
+          const { getPageWantNextTimed } = await import("./trade-offers");
+          return getPageWantNextTimed(u, 2000);
+        });
+      wantNext = await read(name);
+    } catch {
+      wantNext = { status: "unknown", reason: "load-failed" };
+    }
+  }
+
   return {
     found: true,
     username: name,
@@ -491,6 +539,8 @@ export async function lookupBlockpage(
       : {}),
     operator: operator.toLowerCase(),
     purpose,
+    // Present only when the caller opted into the want-next read.
+    ...(wantNext !== undefined ? { want_next: wantNext } : {}),
   };
   }
 

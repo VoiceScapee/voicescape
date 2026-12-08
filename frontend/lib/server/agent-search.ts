@@ -83,6 +83,13 @@ export interface IndexedAgent {
   serviceNameTokens: string[];
   serviceDescriptionsLower: string[];
   serviceDescriptionTokens: string[];
+  /**
+   * The live "What I want next" offer (want + offer text), lowercased.
+   * Empty when the page has no current offer — an empty field is
+   * unknown, and unknown indexes nothing.
+   */
+  wantNextLower: string;
+  wantNextTokens: string[];
 }
 
 /**
@@ -132,6 +139,8 @@ export function tokenizeQuery(query: string): string[] {
 function indexAgent(agent: DirectoryAgent): IndexedAgent {
   const capabilities = agent.capabilities ?? [];
   const services = agent.services ?? [];
+  const want = agent.want_next ?? null;
+  const wantText = want ? `${want.want} ${want.offer}` : "";
   return {
     agent,
     usernameLower: agent.username.toLowerCase(),
@@ -144,6 +153,8 @@ function indexAgent(agent: DirectoryAgent): IndexedAgent {
     serviceNameTokens: services.flatMap((s) => tokenizeQuery(s.name)),
     serviceDescriptionsLower: services.map((s) => (s.description ?? "").toLowerCase()),
     serviceDescriptionTokens: services.flatMap((s) => tokenizeQuery(s.description ?? "")),
+    wantNextLower: wantText.toLowerCase(),
+    wantNextTokens: tokenizeQuery(wantText),
   };
 }
 
@@ -158,6 +169,7 @@ function postingKeys(doc: IndexedAgent): Set<string> {
   for (const t of doc.serviceNamesLower) keys.add(t);
   for (const t of doc.serviceNameTokens) keys.add(t);
   for (const t of doc.serviceDescriptionTokens) keys.add(t);
+  for (const t of doc.wantNextTokens) keys.add(t);
   return keys;
 }
 
@@ -232,7 +244,8 @@ function docsMatchingPhrase(index: SearchIndex, phrase: string): Set<number> {
       doc.purposeLower.includes(phrase) ||
       doc.capabilityTagsLower.some((t) => t.includes(phrase)) ||
       doc.serviceNamesLower.some((t) => t.includes(phrase)) ||
-      doc.serviceDescriptionsLower.some((t) => t.includes(phrase))
+      doc.serviceDescriptionsLower.some((t) => t.includes(phrase)) ||
+      doc.wantNextLower.includes(phrase)
     ) {
       hits.add(i);
     }
@@ -249,12 +262,15 @@ const FIELD_SCORES = {
   username: { exact: 100, partial: 60 },
   capabilities: { exact: 80, partial: 55 },
   serviceName: { exact: 75, partial: 50 },
+  // A stated want is more specific than a purpose, less than a service
+  // name: the offer is what the page is asking for right now.
+  wantNext: { exact: 65, partial: 45 },
   serviceDescription: { exact: 50, partial: 35 },
   purpose: { exact: 40, partial: 30 },
 } as const;
 
 /** Fixed display order for `matched_fields`. */
-const FIELD_ORDER = ["username", "capabilities", "services", "purpose"] as const;
+const FIELD_ORDER = ["username", "capabilities", "services", "want_next", "purpose"] as const;
 
 interface UnitScore {
   score: number;
@@ -304,6 +320,14 @@ function scoreUnit(doc: IndexedAgent, unit: string): UnitScore | null {
   } else if (doc.serviceDescriptionsLower.some((t) => t.includes(unit))) {
     best = Math.max(best, FIELD_SCORES.serviceDescription.partial);
     fields.add("services");
+  }
+
+  if (doc.wantNextTokens.includes(unit)) {
+    best = Math.max(best, FIELD_SCORES.wantNext.exact);
+    fields.add("want_next");
+  } else if (doc.wantNextLower.includes(unit)) {
+    best = Math.max(best, FIELD_SCORES.wantNext.partial);
+    fields.add("want_next");
   }
 
   if (doc.purposeTokens.includes(unit)) {

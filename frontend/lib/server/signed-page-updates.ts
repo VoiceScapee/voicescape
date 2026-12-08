@@ -39,6 +39,7 @@ import {
 } from "./townhall/auth";
 import { lookupBlockpage } from "./mcp-tools";
 import { fetchPageJson, validatePageJson } from "./publish.js";
+import { validateWantNext } from "../trade";
 import {
   buildPageUpdateMessage,
   parsePageUpdateMessage,
@@ -517,6 +518,42 @@ export async function submitSignedPageUpdate(
       code: "content-unverified",
       status: 422,
     };
+  }
+
+  // 7b. The "What I want next" field, when present, must hold exactly
+  // its four parts and a live date (Boardy, Dec 7 2026; D4: 30-day
+  // ceiling). This is the WRITE gate — the read path stays lenient so a
+  // field that later goes stale reads as stale, never as missing. At
+  // most one field per page: a second one is a builder bug, not a
+  // second offer.
+  const blocks = (content as { blocks?: unknown })?.blocks;
+  if (Array.isArray(blocks)) {
+    const fields = blocks.filter(
+      (b): b is Record<string, unknown> =>
+        !!b && typeof b === "object" && (b as Record<string, unknown>).type === "want-next",
+    );
+    if (fields.length > 1) {
+      return {
+        ok: false,
+        error: "a page holds one 'What I want next' field — remove the extra one and sign again",
+        code: "want-next-duplicate",
+        status: 422,
+      };
+    }
+    if (fields.length === 1) {
+      // The block carries its "type" key; the field itself is exactly
+      // the four parts — strip the type before the strict check.
+      const { type: _type, ...four } = fields[0];
+      const checked = validateWantNext(four, nowMs);
+      if (!checked.ok) {
+        return {
+          ok: false,
+          error: `your 'What I want next' field needs fixing: ${checked.error}`,
+          code: "want-next-invalid",
+          status: 422,
+        };
+      }
+    }
   }
 
   const record: SignedPageUpdateRecord = {

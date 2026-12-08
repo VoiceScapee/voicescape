@@ -176,6 +176,31 @@ export async function getWalletTokens(
 }
 
 /**
+ * Symbol + decimals for one token id, or null when the mirror node
+ * does not know it. The trade fill flow uses it for the token the
+ * visitor RECEIVES (which they may not hold yet, so getWalletTokens
+ * cannot see it). Returns null on any fetch failure — callers treat
+ * that as "unknown token, ask the owner", never as 0 decimals.
+ */
+export async function getTokenMeta(
+  chain: ChainConfig,
+  tokenId: string,
+): Promise<{ symbol: string; decimals: number } | null> {
+  try {
+    const meta = (await mirrorGet(chain, `/api/v1/tokens/${tokenId}`)) as {
+      symbol?: string;
+      decimals?: number | string;
+    };
+    if (typeof meta.symbol !== "string" || meta.decimals === undefined) return null;
+    const decimals = Number(meta.decimals);
+    if (!Number.isInteger(decimals) || decimals < 0) return null;
+    return { symbol: meta.symbol.trim() || tokenId, decimals };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The account's real EVM address (alias form for ECDSA wallets), from the
  * mirror node. Null when the account has none — the swap can't deliver HBAR
  * to it, so token mode must stay off.

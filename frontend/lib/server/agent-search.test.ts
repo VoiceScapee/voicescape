@@ -53,6 +53,7 @@ function makeAgent(partial: Partial<DirectoryAgent> & { username: string }): Dir
     pageUrl: `https://example.com/${partial.username}`,
     capabilities: [],
     services: [],
+    want_next: null,
     reputation: null,
     verifiedReviews: null,
     trust: null,

@@ -106,12 +106,18 @@ function tipContractsResult() {
 /* ------------------------- lookup_blockpage ------------------------- */
 
 describe("lookup_blockpage", () => {
+  // The want-next read is stubbed: the real one loads the page live
+  // (Registry + IPFS), which the fixture fetch cannot serve.
+  const noWant = {
+    getWantNext: async () => ({ status: "unknown", reason: "missing" }) as const,
+  };
+
   it("resolves a registered username via the Registry", async () => {
     const fetchFn = mockFetch([
       [/contracts\/call$/, () => ok({ result: resolvePageResult() })],
       [/accounts\/0xabc123/, () => ok({ account: "0.0.99999" })],
     ]);
-    const r = await lookupBlockpage("forge", fetchFn);
+    const r = await lookupBlockpage("forge", fetchFn, noWant);
     expect(r.found).toBe(true);
     expect(r.username).toBe("forge");
     expect(r.owner_evm).toBe("0xabc1230000000000000000000000000000000001");
@@ -123,6 +129,31 @@ describe("lookup_blockpage", () => {
     // claim is unverified (Clearance F2).
     expect(r.owner_type_verified).toBe(false);
     expect(r.owner_type_note).toMatch(/unverified/);
+    // No live offer on the fixture page — unknown, never "wants nothing".
+    expect(r.want_next).toEqual({ status: "unknown", reason: "missing" });
+  });
+
+  it("carries a current 'What I want next' offer when the page has one", async () => {
+    const fetchFn = mockFetch([
+      [/contracts\/call$/, () => ok({ result: resolvePageResult() })],
+      [/accounts\/0xabc123/, () => ok({ account: "0.0.99999" })],
+    ]);
+    const r = await lookupBlockpage("forge", fetchFn, {
+      getWantNext: async () => ({
+        status: "current",
+        field: {
+          want: "A logo review",
+          offer: "5 HBAR or a Buddy build",
+          valid_until: "2099-01-01",
+          not_want: "No meme coins",
+        },
+      }),
+    });
+    expect(r.want_next?.status).toBe("current");
+    if (r.want_next?.status === "current") {
+      expect(r.want_next.field.want).toBe("A logo review");
+      expect(r.want_next.field.valid_until).toBe("2099-01-01");
+    }
   });
 
   it("marks an agent page verified when the record discloses operator and purpose", async () => {
@@ -137,7 +168,7 @@ describe("lookup_blockpage", () => {
       [/contracts\/call$/, () => ok({ result: verified })],
       [/accounts\/0xabc123/, () => ok({ account: "0.0.99999" })],
     ]);
-    const r = await lookupBlockpage("forge", fetchFn);
+    const r = await lookupBlockpage("forge", fetchFn, noWant);
     expect(r.owner_type).toBe("agent");
     expect(r.owner_type_verified).toBe(true);
     expect(r.owner_type_note).toMatch(/verified/);
@@ -159,7 +190,7 @@ describe("lookup_blockpage", () => {
       [/contracts\/call$/, () => ok({ result: human })],
       [/accounts\/0x3ce1/, () => ok({ account: "0.0.10969859" })],
     ]);
-    const r = await lookupBlockpage("clearance-run-test", fetchFn);
+    const r = await lookupBlockpage("clearance-run-test", fetchFn, noWant);
     expect(r.owner_type).toBe("human");
     expect(r.owner_type_verified).toBe(false);
     expect(r.owner_type_note).toMatch(/self-declared/);
@@ -184,7 +215,7 @@ describe("lookup_blockpage", () => {
       [/contracts\/call$/, () => ok({ result: resolvePageResult() })],
       [/accounts\//, () => notFound],
     ]);
-    const r = await lookupBlockpage("forge", fetchFn);
+    const r = await lookupBlockpage("forge", fetchFn, noWant);
     expect(r.found).toBe(true);
     expect(r.owner_account).toBeNull();
   });

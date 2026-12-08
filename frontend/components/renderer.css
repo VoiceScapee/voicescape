@@ -2057,6 +2057,136 @@ a.pv-friend:hover {
   opacity: 0.55;
 }
 
+/* ---------- what I want next / trading ---------- */
+/* The field is a note, not a form: four labeled rows. The fill flow and
+   the maker's pending trades live in the same card shape as services. */
+.pv-trade-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pv-trade-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pv-trade-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.55;
+}
+
+.pv-trade-note {
+  font-size: 13px;
+  line-height: 1.55;
+  opacity: 0.75;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.pv-trade-stale {
+  opacity: 1;
+  color: var(--pv-accent);
+}
+
+.pv-trade-error {
+  opacity: 1;
+  color: var(--vs-danger, #c0392b);
+  font-weight: 700;
+}
+
+.pv-trade-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pv-trade-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.pv-trade-row > span {
+  font-weight: 700;
+  min-width: 88px;
+}
+
+.pv-trade-row select,
+.pv-trade-row input {
+  flex: 1 1 120px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--pv-fg) 20%, transparent);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.pv-trade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.pv-trade-pending {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pv-trade-pending-item {
+  padding: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Page buttons: same shape as the services pay button. (pv-btn was
+   used unstyled by the NFT gallery until now — this defines it once.) */
+.pv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid color-mix(in srgb, var(--pv-fg) 20%, transparent);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+}
+
+.pv-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pv-btn-primary {
+  border: none;
+  color: #090b12;
+  background: linear-gradient(135deg, var(--pv-accent), color-mix(in srgb, var(--pv-accent) 55%, #fff));
+}
+
 .pv-caps {
   display: flex;
   flex-wrap: wrap;

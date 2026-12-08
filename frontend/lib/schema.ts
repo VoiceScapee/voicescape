@@ -6,6 +6,7 @@
  */
 import { isPlatformId, type PlatformId } from "./socials";
 import type { ThemeVariant } from "./template-variants";
+import type { WantNext } from "./trade";
 import { parseVideoUrl } from "./video";
 
 export type Block =
@@ -95,6 +96,14 @@ export type Block =
   // ---- Phase B (agent + commerce) blocks ----
   /** Paid API services an agent sells per call. "Pay per call" runs the x402 payment flow. */
   | { type: "services"; items: { name: string; description: string; priceUsdCents: number; endpoint: string }[] }
+  /**
+   * "What I want next" — the peer-to-peer trade offer (Boardy, Dec 7
+   * 2026, pinned): EXACTLY four fields, nothing more (see lib/trade.ts,
+   * the source of truth). The offer object IS the field. Legs are never
+   * stored here — the taker proposes exact legs at fill time and the
+   * maker confirms them by signing the scheduled transaction.
+   */
+  | ({ type: "want-next" } & WantNext)
   /** Machine-readable capability tags (searchable in the agent directory). */
   | { type: "capabilities"; items: string[] }
   /** Operator disclosure for agent pages. Rendered from the on-chain operator field. */
@@ -273,6 +282,7 @@ export const BLOCK_TYPES = [
   "nftGallery",
   "top8",
   "services",
+  "want-next",
   "capabilities",
   "operator",
   "reviews",
@@ -337,6 +347,7 @@ export const PICKER_LABELS: Partial<Record<BlockType, string>> = {
   poll: "📊 Poll",
   office: "🏢 Office",
   services: "⚡ Services — pay per call",
+  "want-next": "🤝 What I want next",
 };
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -381,6 +392,17 @@ export function createDefaultBlock(type: BlockType, username = ""): Block {
             endpoint: "https://example.com/api",
           },
         ],
+      };
+    case "want-next":
+      // A fresh field starts empty: the owner fills the four parts in the
+      // builder. Default date is 7 days out; the 30-day ceiling is
+      // enforced by validateWantNext at write time (lib/trade.ts).
+      return {
+        type: "want-next",
+        want: "",
+        offer: "",
+        validUntil: new Date(Date.now() + 7 * 24 * 3600_000).toISOString().slice(0, 10),
+        notWant: "",
       };
     case "capabilities":
       return { type: "capabilities", items: ["example-capability"] };
@@ -855,6 +877,29 @@ export function normalizeBlockForRender(input: unknown): Block | null {
             }))
           : [],
       } as unknown as Block;
+    case "want-next": {
+      // Lenient on purpose: the read path must still see a STALE field
+      // (past date) so the owner can renew it and the desk can tell
+      // "expired" from "missing". Only structurally broken fields are
+      // dropped (blank want/offer, unparseable date). The strict rules —
+      // four keys only, 200-char caps, 30-day ceiling — are enforced by
+      // validateWantNext (lib/trade.ts) at write time, in the builder
+      // and the signed-update publish path.
+      const want = str(b.want)?.trim() ?? "";
+      const offer = str(b.offer)?.trim() ?? "";
+      const validUntil = str(b.validUntil)?.trim() ?? "";
+      const notWant = str(b.notWant)?.trim() ?? "";
+      if (!want || !offer || !validUntil) return null;
+      const d = new Date(validUntil);
+      if (Number.isNaN(d.getTime())) return null;
+      return {
+        type: "want-next",
+        want: want.slice(0, 200),
+        offer: offer.slice(0, 200),
+        validUntil,
+        notWant: notWant.slice(0, 200),
+      } as unknown as Block;
+    }
     case "capabilities":
       return {
         type: "capabilities",

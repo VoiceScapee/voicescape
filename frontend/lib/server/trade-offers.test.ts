@@ -1,0 +1,82 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getPageWantNext, getPageWantNextTimed } from "./trade-offers";
+import { loadBlockpage } from "./blockpage-load";
+
+vi.mock("./blockpage-load", () => ({ loadBlockpage: vi.fn() }));
+
+const mockedLoad = vi.mocked(loadBlockpage);
+
+function pageWith(blocks: unknown[]) {
+  return {
+    status: "resolved" as const,
+    resolved: { owner: "0x0000000000000000000000000000000000000001", ipfsHash: "", ownerType: 0, operator: "", purpose: "" },
+    page: { blocks },
+    signedUpdate: null,
+    registeredAt: null,
+    registrationTxId: null,
+  };
+}
+
+describe("getPageWantNext", () => {
+  beforeEach(() => {
+    mockedLoad.mockReset();
+  });
+
+  it("returns a current field verbatim", async () => {
+    mockedLoad.mockResolvedValue(
+      pageWith([
+        {
+          type: "want-next",
+          want: "A logo review",
+          offer: "5 HBAR or a Buddy build",
+          validUntil: "2099-01-01",
+          notWant: "No meme coins",
+        },
+      ]) as never,
+    );
+    const r = await getPageWantNext("helperbot");
+    expect(r.status).toBe("current");
+    if (r.status !== "current") throw new Error("expected current");
+    expect(r.field.want).toBe("A logo review");
+    expect(r.field.valid_until).toBe("2099-01-01");
+  });
+
+  it("missing page is unknown, never an inference", async () => {
+    mockedLoad.mockResolvedValue({ status: "not-registered" } as never);
+    expect(await getPageWantNext("nobody")).toEqual({ status: "unknown", reason: "missing" });
+  });
+
+  it("a load failure is unknown/load-failed", async () => {
+    mockedLoad.mockRejectedValue(new Error("boom"));
+    expect(await getPageWantNext("helperbot")).toEqual({
+      status: "unknown",
+      reason: "load-failed",
+    });
+  });
+
+  it("a stale field is reported stale with the words attached", async () => {
+    mockedLoad.mockResolvedValue(
+      pageWith([
+        {
+          type: "want-next",
+          want: "A logo review",
+          offer: "5 HBAR",
+          validUntil: "2020-01-01",
+          notWant: "",
+        },
+      ]) as never,
+    );
+    const r = await getPageWantNext("helperbot");
+    expect(r.status).toBe("stale");
+    if (r.status !== "stale") throw new Error("expected stale");
+    expect(r.expired_on).toBe("2020-01-01");
+  });
+
+  it("a slow load times out to unknown", async () => {
+    mockedLoad.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(pageWith([]) as never), 500)),
+    );
+    const r = await getPageWantNextTimed("helperbot", 50);
+    expect(r).toEqual({ status: "unknown", reason: "load-failed" });
+  });
+});

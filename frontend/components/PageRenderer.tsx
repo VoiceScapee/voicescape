@@ -45,6 +45,7 @@ import ChatBox from "@/components/ChatBox";
 import GuestComments from "@/components/GuestComments";
 import PollBlock from "@/components/PollBlock";
 import HeartbeatBlock from "@/components/HeartbeatBlock";
+import WantNextBlock from "@/components/WantNextBlock";
 import { parseVideoUrl, splitVideoTitle, videoEmbedUrl } from "@/lib/video";
 import NetworkPulse from "@/components/NetworkPulse";
 import { HolidayBadgesRow, HolidayBadgesShelf } from "@/components/HolidayBadges";
@@ -996,6 +997,10 @@ function BlockView({
             </span>
           ))}
         </div>
+      );
+    case "want-next":
+      return (
+        <WantNextBlock block={block} pageUsername={tipName} preview={preview} />
       );
     case "tabs":
       return (

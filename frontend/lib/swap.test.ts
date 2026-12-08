@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatTokenAmount,
+  getTokenMeta,
   parseTokenAmount,
   tokenIdToEvmAddress,
   weiToHbar,
@@ -75,5 +76,46 @@ describe("weiToHbar", () => {
   it("converts 18-decimal wei to HBAR", () => {
     expect(weiToHbar(1_000_000_000_000_000_000n)).toBe(1);
     expect(weiToHbar(500_000_000_000_000_000n)).toBe(0.5);
+  });
+});
+
+describe("getTokenMeta", () => {
+  // The mirror base is hardcoded mainnet; the chain arg is unused there.
+  const chain = {} as Parameters<typeof getTokenMeta>[0];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubToken(body: unknown, ok = true) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok, json: async () => body }) as Response),
+    );
+  }
+
+  it("returns symbol + decimals for a known token", async () => {
+    stubToken({ token_id: "0.0.123456", symbol: "TEST", decimals: 6 });
+    await expect(getTokenMeta(chain, "0.0.123456")).resolves.toEqual({
+      symbol: "TEST",
+      decimals: 6,
+    });
+  });
+
+  it("returns null when the mirror node does not know the token", async () => {
+    stubToken({}, false);
+    await expect(getTokenMeta(chain, "0.0.999999")).resolves.toBeNull();
+  });
+
+  it("returns null on a malformed mirror reply — never a 0-decimals guess", async () => {
+    stubToken({ token_id: "0.0.123456", symbol: "TEST" });
+    await expect(getTokenMeta(chain, "0.0.123456")).resolves.toBeNull();
+  });
+
+  it("returns null when the mirror is unreachable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("network down");
+    }));
+    await expect(getTokenMeta(chain, "0.0.123456")).resolves.toBeNull();
   });
 });

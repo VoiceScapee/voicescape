@@ -83,6 +83,7 @@ function fakeDirectoryAgent(username: string): DirectoryAgent {
     pageUrl: "https://test.local/agent",
     capabilities: [],
     services: [],
+    want_next: null,
     reputation: null,
     verifiedReviews: null,
     trust: null,

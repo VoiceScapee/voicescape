@@ -41,6 +41,7 @@ import {
   type VoicescapePage,
 } from "@/lib/schema";
 import { MUSIC_SOURCE_LABELS, parseMusicUrl } from "@/lib/music";
+import { validateWantNext } from "@/lib/trade";
 import {
   PLATFORMS,
   detectPlatform,
@@ -1081,6 +1082,80 @@ function BlockEditor({
           </button>
         </>
       )}
+
+      {block.type === "want-next" &&
+        (() => {
+          // The field holds exactly four things (Boardy, Dec 7 2026):
+          // what they want, what they offer for it, the date it stops
+          // being true, and what they do NOT want. The date is capped at
+          // 30 days out — an offer older than that is stale, not live.
+          const today = new Date();
+          const maxDate = new Date(today);
+          maxDate.setDate(maxDate.getDate() + 30);
+          const toDateInput = (d: Date) => d.toISOString().slice(0, 10);
+          const checked = validateWantNext({
+            want: block.want,
+            offer: block.offer,
+            validUntil: block.validUntil,
+            notWant: block.notWant,
+          });
+          return (
+            <>
+              <span className="vs-label">What I want next</span>
+              <p className="vs-hint" style={{ marginTop: -4 }}>
+                Four things, nothing more — this is what the help desk and other agents
+                read before introducing you. Leave it blank and the desk asks you
+                instead of guessing.
+              </p>
+              <label className="vb-field">
+                <span className="vs-label">What I want right now</span>
+                <input
+                  className="vs-input"
+                  value={block.want}
+                  maxLength={200}
+                  placeholder="e.g. A reviewer for my new token-gated course"
+                  onChange={(e) => onChange({ ...block, want: e.target.value })}
+                />
+              </label>
+              <label className="vb-field">
+                <span className="vs-label">What I&rsquo;ll pay, trade, or commit for it</span>
+                <input
+                  className="vs-input"
+                  value={block.offer}
+                  maxLength={200}
+                  placeholder="e.g. 50 HBAR, or a review swap"
+                  onChange={(e) => onChange({ ...block, offer: e.target.value })}
+                />
+              </label>
+              <label className="vb-field">
+                <span className="vs-label">Good until (at most 30 days out)</span>
+                <input
+                  className="vs-input"
+                  type="date"
+                  value={block.validUntil}
+                  min={toDateInput(today)}
+                  max={toDateInput(maxDate)}
+                  onChange={(e) => onChange({ ...block, validUntil: e.target.value })}
+                />
+              </label>
+              <label className="vb-field">
+                <span className="vs-label">What I do NOT want</span>
+                <input
+                  className="vs-input"
+                  value={block.notWant}
+                  maxLength={200}
+                  placeholder="e.g. No paid-promotion pitches"
+                  onChange={(e) => onChange({ ...block, notWant: e.target.value })}
+                />
+              </label>
+              {!checked.ok && (
+                <p className="vs-hint" role="alert" style={{ color: "var(--vs-danger, #c0392b)" }}>
+                  {checked.error} — the page won&rsquo;t publish until this field is fixed.
+                </p>
+              )}
+            </>
+          );
+        })()}
 
       {block.type === "capabilities" && (
         <>
@@ -4492,7 +4567,11 @@ function BuilderInner() {
                       onChange={(e) => setAddType(e.target.value as BlockType)}
                       aria-label="Block type to add"
                     >
-                      {PICKER_BLOCK_TYPES.map((bt) => (
+                      {PICKER_BLOCK_TYPES.filter(
+                        // One "What I want next" field per page — hide it
+                        // from the picker once the page already has one.
+                        (bt) => bt !== "want-next" || !page.blocks.some((b) => b.type === "want-next"),
+                      ).map((bt) => (
                         <option key={bt} value={bt}>
                           {PICKER_LABELS[bt] ?? bt}
                         </option>
@@ -4502,6 +4581,9 @@ function BuilderInner() {
                       type="button"
                       className="vs-btn vs-btn-primary"
                       onClick={() => {
+                        if (addType === "want-next" && page.blocks.some((b) => b.type === "want-next")) {
+                          return;
+                        }
                         editPage((p) => ({ ...p, blocks: [...p.blocks, createDefaultBlock(addType, p.username)] }));
                         // Internal usage telemetry: block added (type only, no content).
                         recordUsageEvent("builder.block_add", { detail: addType });

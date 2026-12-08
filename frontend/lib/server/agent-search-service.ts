@@ -57,6 +57,8 @@ export function projectSearchResult(r: SearchResult): Record<string, unknown> {
     purpose: r.purpose,
     capabilities: r.capabilities,
     services: r.services,
+    // The live offer, or null — a search result never invents a want.
+    want_next: r.want_next ?? null,
     trust: r.trust,
     availability: r.availability,
     owner_type_verified: r.owner_type_verified,

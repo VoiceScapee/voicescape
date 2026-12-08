@@ -44,6 +44,7 @@
 import { ethers } from "ethers";
 import { getActiveChain } from "../chains";
 import { getTipsAddress } from "@/lib/contracts";
+import { getTradePaymentStats } from "./trade-receipts";
 
 /* ------------------------------------------------------------------ */
 /* Public types                                                        */
@@ -291,6 +292,20 @@ export async function fetchPaymentStats(
   username: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PaymentStats> {
+  const detailed = await fetchPaymentStatsDetailed(username, fetchImpl);
+  return { txCount: detailed.txCount, uniquePayers: detailed.uniquePayers };
+}
+
+/**
+ * Same count as fetchPaymentStats, plus the payer addresses (EVM, lower-
+ * case) — needed to union tip payers with trade payers in
+ * computeTrustScore without double-counting one wallet across rails.
+ * fetchPaymentStats keeps its exact two-field shape (its tests pin it).
+ */
+export async function fetchPaymentStatsDetailed(
+  username: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PaymentStats & { payerAddresses: string[] }> {
   const chainKey = getActiveChain().key;
   if (chainKey !== "hedera-mainnet") {
     throw new Error(`trust score is mainnet-only (chain: ${chainKey})`);
@@ -313,7 +328,47 @@ export async function fetchPaymentStats(
     payers.add(payer);
     txCount += 1;
   }
-  return { txCount, uniquePayers: payers.size };
+  return { txCount, uniquePayers: payers.size, payerAddresses: [...payers] };
+}
+
+/**
+ * D5: merge settled trade HBAR receipts into the payment stats. The
+ * HBAR leg of a verified trade counts as a payment signal; token legs
+ * are recorded but not scored. Trade payers arrive as 0.0.x accounts;
+ * they are resolved to EVM addresses (mirror node, best-effort) so the
+ * union with tip payers does not double-count one wallet across rails.
+ * An unresolvable payer keeps its 0.0.x id as its key — it still counts
+ * as distinct, which can only over-count by that one wallet if it also
+ * tipped. Any failure here degrades to the tips-only stats, never to a
+ * broken score.
+ */
+async function mergeTradePaymentStats(
+  username: string,
+  base: PaymentStats & { payerAddresses: string[] },
+): Promise<PaymentStats & { payerAddresses: string[] }> {
+  try {
+    const trade = await getTradePaymentStats(username);
+    if (trade.txCount === 0) return base;
+    const keys = new Set(base.payerAddresses);
+    for (const accountId of trade.uniquePayers) {
+      let key = accountId;
+      try {
+        const res = await fetch(`https://mainnet.mirrornode.hedera.com/api/v1/accounts/${encodeURIComponent(accountId)}`);
+        if (res.ok) {
+          const data = (await res.json()) as { evm_address?: string };
+          if (typeof data.evm_address === "string" && data.evm_address) {
+            key = data.evm_address.toLowerCase();
+          }
+        }
+      } catch {
+        // Keep the 0.0.x id as the key (see doc above).
+      }
+      keys.add(key);
+    }
+    return { txCount: base.txCount + trade.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+  } catch {
+    return base;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -337,7 +392,8 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   let stats: PaymentStats = { txCount: 0, uniquePayers: 0 };
   let paymentsOk = true;
   try {
-    stats = await fetchPaymentStats(inputs.username);
+    const detailed = await fetchPaymentStatsDetailed(inputs.username);
+    stats = await mergeTradePaymentStats(inputs.username, detailed);
   } catch {
     paymentsOk = false;
   }

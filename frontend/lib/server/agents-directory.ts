@@ -74,6 +74,8 @@ import { getRegistryAddress } from "@/lib/contracts";
 import { readAvailability, type AgentAvailability } from "./agent-availability";
 import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
 import { resolveEffectivePageCid } from "./signed-page-updates";
+import { readWantNext } from "../trade";
+import type { WantNextWire } from "./trade-offers";
 import type { KvStore } from "./store";
 import { getKvStore } from "./store";
 import {
@@ -150,6 +152,14 @@ export interface DirectoryAgent {
   capabilities: string[];
   /** Self-reported paid services (from the agent's page JSON). */
   services: DirectoryService[];
+  /**
+   * "What I want next" — the page's peer-to-peer trade offer (exactly
+   * four fields). Present only when the field is CURRENT (want + offer
+   * present, date still in the future). Null when the field is missing,
+   * incomplete, or stale — a stale offer is not a live want, and an
+   * empty field is unknown, never "wants nothing".
+   */
+  want_next: WantNextWire | null;
   /**
    * True when the agent's page JSON could not be fetched from any IPFS
    * gateway during this build, so `capabilities`/`services` are empty
@@ -408,12 +418,26 @@ function extractCapabilitiesAndServices(pageJson: unknown): {
   services: DirectoryService[];
   /** Services dropped because their endpoint is a placeholder. */
   droppedPlaceholderEndpoints: number;
+  /** The live "What I want next" offer, or null (missing/stale/unknown). */
+  wantNext: WantNextWire | null;
 } {
   const capabilities: string[] = [];
   const services: DirectoryService[] = [];
   let droppedPlaceholderEndpoints = 0;
   const blocks = (pageJson as { blocks?: unknown })?.blocks;
-  if (!Array.isArray(blocks)) return { capabilities, services, droppedPlaceholderEndpoints };
+  if (!Array.isArray(blocks)) return { capabilities, services, droppedPlaceholderEndpoints, wantNext: null };
+  // The offer: exactly the four fields, current only. readWantNext does
+  // the no-inference read; anything but current is null here.
+  const read = readWantNext(blocks);
+  const wantNext: WantNextWire | null =
+    read.status === "current"
+      ? {
+          want: read.field.want,
+          offer: read.field.offer,
+          valid_until: read.field.validUntil,
+          not_want: read.field.notWant,
+        }
+      : null;
   for (const b of blocks as PageBlock[]) {
     if (!b || typeof b !== "object") continue;
     if (b.type === "capabilities" && Array.isArray(b.items)) {
@@ -447,7 +471,7 @@ function extractCapabilitiesAndServices(pageJson: unknown): {
       }
     }
   }
-  return { capabilities: capabilities.slice(0, 20), services, droppedPlaceholderEndpoints };
+  return { capabilities: capabilities.slice(0, 20), services, droppedPlaceholderEndpoints, wantNext };
 }
 
 /* ------------------------------------------------------------------ */
@@ -902,6 +926,7 @@ async function resolveAgent(
   const pageResult = await pagePromise;
   let capabilities: string[] = [];
   let services: DirectoryService[] = [];
+  let wantNext: WantNextWire | null = null;
   // A failed page fetch is a per-entry degradation, not an empty
   // directory: the entry is kept with empty capabilities/services and
   // flagged, so "page data unavailable" is distinguishable from "this
@@ -913,6 +938,7 @@ async function resolveAgent(
     const extracted = extractCapabilitiesAndServices(pageResult.data);
     capabilities = extracted.capabilities;
     services = extracted.services;
+    wantNext = extracted.wantNext;
     if (diagnostics) {
       diagnostics.gatewayOk.set(
         pageResult.gateway,
@@ -948,6 +974,7 @@ async function resolveAgent(
     pageUrl: `https://${host}/${encodeURIComponent(username)}`,
     capabilities,
     services,
+    want_next: wantNext,
     page_fetch_failed: pageFetchFailed,
     reputation,
     verifiedReviews,

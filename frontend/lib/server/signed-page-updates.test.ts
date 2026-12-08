@@ -396,3 +396,75 @@ describe("submitSignedPageUpdate — page history", () => {
     expect(res.ok).toBe(true);
   });
 });
+
+describe("submitSignedPageUpdate — 'What I want next' write gate", () => {
+  // NOW is 2026-12-05; a validUntil of 2026-12-20 is 15 days out (live),
+  // 2026-12-01 is past, 2027-01-20 is past the 30-day ceiling.
+  const goodField = {
+    type: "want-next",
+    want: "A reviewer for my new course",
+    offer: "50 HBAR, or a review swap",
+    validUntil: "2026-12-20",
+    notWant: "No paid-promotion pitches",
+  };
+
+  function fixtureWithContent(content: unknown): Fixture {
+    const f = makeFixture(makeWalletEd25519());
+    return {
+      ...f,
+      deps: {
+        ...f.deps,
+        fetchPageContent: async (cid: string) => (cid === NEW_CID ? content : null),
+      },
+    };
+  }
+
+  it("accepts a page whose field holds exactly the four parts", async () => {
+    const f = fixtureWithContent({ username: "danny", blocks: [goodField] });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(true);
+  });
+
+  it("accepts a page with no field at all", async () => {
+    const f = fixtureWithContent({ username: "danny", blocks: [{ type: "bio", text: "hi" }] });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects a field with a blank want — the write gate, not the lenient read path", async () => {
+    const f = fixtureWithContent({
+      username: "danny",
+      blocks: [{ ...goodField, want: "  " }],
+    });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("want-next-invalid");
+  });
+
+  it("rejects a field whose date has already passed", async () => {
+    const f = fixtureWithContent({
+      username: "danny",
+      blocks: [{ ...goodField, validUntil: "2026-12-01" }],
+    });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("want-next-invalid");
+  });
+
+  it("rejects a field dated past the 30-day ceiling", async () => {
+    const f = fixtureWithContent({
+      username: "danny",
+      blocks: [{ ...goodField, validUntil: "2027-01-20" }],
+    });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("want-next-invalid");
+  });
+
+  it("rejects a second 'What I want next' block — one field per page", async () => {
+    const f = fixtureWithContent({ username: "danny", blocks: [goodField, { ...goodField }] });
+    const res = await submitSignedPageUpdate(buildInput(f), f.deps);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("want-next-duplicate");
+  });
+});

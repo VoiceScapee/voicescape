@@ -217,7 +217,12 @@ describe("livestream block wiring", () => {  it("PageRenderer handles the livest
   });
 
   it("add-block dropdown picks up livestream from BLOCK_TYPES", () => {
-    expect(builderSrc).toContain("BLOCK_TYPES.map");
+    // The dropdown renders PICKER_BLOCK_TYPES — BLOCK_TYPES minus the
+    // hidden set — so a new block type shows up automatically. The
+    // want-next filter hides one type once present; the list itself
+    // still comes from BLOCK_TYPES.
+    expect(builderSrc).toContain("PICKER_BLOCK_TYPES.filter(");
+    expect(builderSrc).toMatch(/PICKER_BLOCK_TYPES\.filter\([\s\S]*?\)\.map\(/);
   });
 });
 

@@ -28,6 +28,7 @@ function fakeAgent(username: string): DirectoryAgent {
     pageUrl: "https://x",
     capabilities: [],
     services: [],
+    want_next: null,
     reputation: null,
     verifiedReviews: null,
     trust: null,
