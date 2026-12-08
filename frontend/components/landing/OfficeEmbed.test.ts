@@ -96,6 +96,29 @@ describe("office live parsing — never invents a number", () => {
   });
 });
 
+describe("office stage first frame — a still floor, live layer over it (Dec 8 2026, Step 2)", () => {
+  it("shows a still of the floor while the game loads, never a dead box", () => {
+    // <picture> picks the opening framing per viewport: the
+    // CEO-cabin close-up on phones, the whole building on desktop.
+    expect(embed).toContain('srcSet="/office/stage-first-frame-desktop.jpg"');
+    expect(embed).toContain('src="/office/stage-first-frame-375.jpg"');
+    // The still is a poster, not the live layer: it renders only
+    // while !loaded, and the canvas replaces it on mount.
+    expect(embed).toContain("{!loaded && (");
+    // No dead-box copy survives: no centered loading text, no
+    // implementation-speak about lazy loading.
+    expect(embed).not.toContain("Scroll to open the office");
+    expect(embed).not.toContain("it loads only when you reach it");
+    // The loading copy stays only as the still's caption, in plain words.
+    expect(embed).toContain("Opening the office — getting the latest numbers…");
+  });
+
+  it("the still files exist on disk", () => {
+    expect(() => readFileSync(join(here, "..", "..", "public", "office", "stage-first-frame-375.jpg"))).not.toThrow();
+    expect(() => readFileSync(join(here, "..", "..", "public", "office", "stage-first-frame-desktop.jpg"))).not.toThrow();
+  });
+});
+
 describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
   it("wires onSelect on the scene instance BEFORE new Phaser.Game", () => {
     // The SceneManager only registers the configured scenes on the

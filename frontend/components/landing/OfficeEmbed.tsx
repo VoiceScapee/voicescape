@@ -850,22 +850,43 @@ export default function OfficeEmbed() {
             touchAction: "none",
           }}
         >
+          {/* Static first frame (Dec 8 2026 office build, Step 2):
+              a still of the floor shows first, and the live layer
+              arrives over it — no dead loading box. The stills were
+              captured from the live build (Dec 8 2026) with the clock
+              held at Jan 2 2027, so they show the EVERGREEN floor and
+              can never show a dead season after the Jan 1 revert; the
+              live canvas replaces them within ~a second of mounting.
+              <picture> picks the opening framing per viewport: the
+              CEO-cabin close-up on phones, the whole building on
+              desktop. The loading copy stays only as the still's
+              caption, in plain words. */}
           {!loaded && (
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "#5d4037",
-                fontSize: 15,
-                padding: 20,
-                textAlign: "center",
-              }}
-            >
-              {inView ? "Opening the office…" : "Scroll to open the office — it loads only when you reach it."}
-            </div>
+            <>
+              <picture>
+                <source media="(min-width: 768px)" srcSet="/office/stage-first-frame-desktop.jpg" />
+                <img
+                  src="/office/stage-first-frame-375.jpg"
+                  alt="The Voicescape office floor as it opens — the team at their desks. The live view opens over this still."
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              </picture>
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  background: "rgba(245, 239, 224, 0.92)",
+                  color: "#5d4037",
+                  fontSize: 14,
+                  padding: "8px 14px",
+                  textAlign: "center",
+                }}
+              >
+                Opening the office — getting the latest numbers…
+              </div>
+            </>
           )}
           {loaded && (
             <div style={{ position: "absolute", top: 10, right: 10, display: "flex", gap: 6, zIndex: 2 }}>
