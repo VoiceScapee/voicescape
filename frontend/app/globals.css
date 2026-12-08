@@ -192,34 +192,71 @@ a {
   background: radial-gradient(circle, rgba(145, 168, 255, 0.26) 0%, transparent 65%);
 }
 
-/* Hero 98/2 split strip: number + explainer side by side on wide
- * screens; stacked and centred below 560px so the explainer never
- * squeezes into a 210px column beside the number (Dec 6 phone shot). */
-.vs-hero-split {
+/* 98/2 split bar (splash-home plan §4): the fixed on-chain split as a
+ * picture — gold creator segment, teal platform sliver, numerals only.
+ * The 2% sliver is ~13px wide at desktop width, so its label lives
+ * inside the sliver and overflows visibly beside it (min-width: 0 lets
+ * the flex item shrink below its content). Below 560px the bar stacks
+ * vertically: full-width gold row, then full-width teal row with its
+ * label inside. Colors are the site's own gold + teal vars — no new
+ * palette. The bar is aria-hidden; the explainer beneath carries the
+ * meaning (same as the old 98/2 number). */
+.vs-split-bar {
   display: flex;
-  gap: 10px;
-  justify-content: center;
-  align-items: center;
-  margin: 26px 0 6px;
-  flex-wrap: wrap;
+  align-items: stretch;
+  max-width: 640px;
+  height: 32px;
+  margin: 0 auto;
 }
-.vs-hero-split-explainer {
-  font-size: 13px;
-  color: var(--vs-muted);
-  max-width: 300px;
-  text-align: left;
-  line-height: 1.45;
+.vs-split-bar-creator {
+  flex: 98 1 0;
+  min-width: 0;
+  background: var(--vs-gold-strong);
+  color: #201606;
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  font-weight: 800;
+  font-size: 15px;
+  border-radius: 999px 0 0 999px;
+}
+.vs-split-bar-platform {
+  flex: 2 1 0;
+  min-width: 0;
+  background: var(--vs-status-working);
+  border-radius: 0 999px 999px 0;
+  display: flex;
+  align-items: center;
+}
+.vs-split-bar-platform-label {
+  margin-left: 10px;
+  color: var(--vs-status-working);
+  font-weight: 800;
+  font-size: 15px;
+  white-space: nowrap;
 }
 @media (max-width: 560px) {
-  .vs-hero-split {
+  .vs-split-bar {
     flex-direction: column;
+    height: auto;
     gap: 6px;
   }
-  .vs-hero-split-explainer {
-    max-width: 30em;
-    text-align: center;
-    font-size: 14px;
-    line-height: 1.55;
+  .vs-split-bar-creator {
+    flex: none;
+    width: 100%;
+    height: 32px;
+    border-radius: 999px;
+  }
+  .vs-split-bar-platform {
+    flex: none;
+    width: 100%;
+    height: 32px;
+    border-radius: 999px;
+    justify-content: center;
+  }
+  .vs-split-bar-platform-label {
+    margin-left: 0;
+    color: #06231f;
   }
 }
 

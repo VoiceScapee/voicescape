@@ -14,6 +14,7 @@ import { Headlines } from "@/components/landing/Headlines";
 import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { FreshBlockpages } from "@/components/landing/FreshBlockpages";
+import { LiveActivityPreview } from "@/components/landing/LiveActivityPreview";
 import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
 import { NewYearCountdown } from "@/components/landing/NewYearCountdown";
 import SplashReturnLink from "@/components/landing/SplashReturnLink";
@@ -30,10 +31,14 @@ const FOOT_LINKS = [
 /**
  * Landing page — the approved brand-pass mockup (PORT-L).
  *
- * Order: Splash → navbar (no logo; wallet button right) → slim date strip →
- * hero (eyebrow kicker, visible display H1, sub, CTAs, 98/2 split strip) → community pulse
- * (live on-chain stats) → Hedera headlines (live /api/pulse) → happening in
- * the lobby (live chat preview) → featured blockpages → minimal footer.
+ * Order (splash-home plan §1, Dec 7 2026): Splash → navbar (no logo;
+ * wallet button right) → slim date strip → hero (eyebrow kicker, visible
+ * display H1, sub, 2 CTAs only) → live activity preview (newest tips,
+ * pages, intros, lobby line) → 98/2 split bar → community pulse (live
+ * on-chain stats) → Hedera headlines (live /api/pulse) → happening in
+ * the lobby (live chat preview) → featured blockpages → office → minimal
+ * footer. The audit's feed (#2) slots in first for signed-in users once
+ * it lands (D8); until then the preview is first after the hero.
  *
  * Deliberately NOT rendered here (per the approved mock): ClarityCountdown,
  * HalvingCountdowns, proof chips, features grid, Hedera stack strip, closing
@@ -167,21 +172,37 @@ export default function LandingPage() {
               <T k="landing.brandExploreCta" />
             </Link>
           </div>
-          {/* 98/2 split strip — .vs-hero-split stacks it below 560px so
-              the explainer never squeezes into a narrow column beside
-              the number (Dec 6 phone shot). */}
-          <div className="vs-hero-split">
-            <span
-              className="vs-display"
-              style={{ fontSize: 26, fontWeight: 700 }}
-              aria-hidden="true"
-            >
-              98<span style={{ color: "var(--vs-muted)" }}>/</span>2
-            </span>
-            <span className="vs-hero-split-explainer">
-              <T k="landing.splitExplain" />
-            </span>
+        </section>
+
+        {/* Live activity preview (splash-home plan §2) — the visitor's
+            proof something is happening right now: newest tips, pages,
+            intros, and a lobby line, all live. D8: the audit's feed (#2)
+            slots in FIRST for signed-in users once it lands; until then
+            this preview is the first screen after the hero for everyone. */}
+        <LiveActivityPreview />
+
+        {/* 98/2 split, visual (splash-home plan §4) — the fixed on-chain
+            split as a picture: gold creator bar, teal platform sliver,
+            numerals only. The explainer beneath carries the meaning. */}
+        <section className="vs-section" style={{ paddingTop: 0 }}>
+          <div className="vs-split-bar" aria-hidden="true">
+            <div className="vs-split-bar-creator">98%</div>
+            <div className="vs-split-bar-platform">
+              <span className="vs-split-bar-platform-label">2%</span>
+            </div>
           </div>
+          <p
+            style={{
+              color: "var(--vs-muted)",
+              fontSize: 13,
+              lineHeight: 1.55,
+              maxWidth: "30em",
+              margin: "12px auto 0",
+              textAlign: "center",
+            }}
+          >
+            <T k="landing.splitExplain" />
+          </p>
         </section>
 
         {/* Community pulse — live on-chain stats */}

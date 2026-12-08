@@ -8,9 +8,11 @@
  * cache); (c) the 98% creator share is the fixed on-chain split (static).
  * Every stat carries the LIVE badge because the numbers are real.
  *
- * Honesty contract: while loading, show an honest shimmer skeleton with "—"
- * (never invented numbers); on error, the whole strip disappears — the page
- * never fabricates numbers.
+ * Honesty contract: while loading, show a shimmer skeleton block (never
+ * a dash glyph, never invented numbers); on error, the whole strip
+ * disappears — the page never fabricates numbers. The 98% creator share
+ * is a constant, so its card renders immediately and never shows a
+ * loading state.
  */
 import { useEffect, useState } from "react";
 import { T } from "@/components/T";
@@ -38,8 +40,16 @@ function Stat({
       </span>
       <div
         className={`vs-mono vs-stat-value${loading ? " vs-anim-shimmer" : ""}`}
+        aria-hidden={loading || undefined}
       >
-        {loading ? "—" : value}
+        {loading ? (
+          <span
+            aria-hidden="true"
+            style={{ display: "inline-block", width: "3ch", height: "1em" }}
+          />
+        ) : (
+          value
+        )}
       </div>
       <div className="vs-stat-label">
         <T k={labelKey} />
@@ -90,8 +100,11 @@ export function ChainPulseStats() {
     }
   };
   // stats only set when both lanes are non-null (nulls → failed → hidden).
-  const pagesValue = stats && stats.pages != null ? fmt(stats.pages) : "—";
-  const tipsValue = stats && stats.tips != null ? fmt(stats.tips) : "—";
+  // The "" fallbacks are unreachable once loading renders a skeleton and
+  // loaded values are always non-null — they exist only so no dash glyph
+  // can ever appear in this component.
+  const pagesValue = stats && stats.pages != null ? fmt(stats.pages) : "";
+  const tipsValue = stats && stats.tips != null ? fmt(stats.tips) : "";
 
   return (
     <section className="vs-section" style={{ paddingTop: 0 }}>
@@ -112,7 +125,9 @@ export function ChainPulseStats() {
         <Stat
           value="98%"
           labelKey="landing.pulseShare"
-          loading={loading}
+          // Static split (a constant) — renders immediately, never a
+          // loading state, even while the other two cards are fetching.
+          loading={false}
         />
       </div>
     </section>
