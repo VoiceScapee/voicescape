@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   blockedLegendText,
+  blockerMetaFor,
   OFFICE_AGENTS,
+  OFFICE_BLOCKERS,
   OFFICE_BOOKS,
   OFFICE_BOOKS_TOTAL,
   OFFICE_DISCUSSION,
@@ -12,9 +14,12 @@ import {
   OFFICE_INTRO_LINKED,
   OFFICE_ROOM_LINKS,
   OFFICE_ROOMS,
+  OFFICE_STATIONS,
   OFFICE_TASKS,
   OFFICE_WAITING_COUNT,
   plateTextColorFor,
+  SERIES_WALLET_BASELINE_HBAR,
+  tasksForStation,
 } from "./office-data";
 
 function luminance(hex: string): number {
@@ -409,12 +414,66 @@ describe("office public-safety scrub — nothing sensitive in the record (Dec 7 
     expect(src).not.toContain("3 HBAR sent");
   });
 
-  it("the audit task is the public headline only: 0 Critical + the gate, no open items", () => {
+  it("the audit task is the public headline only: 0 Critical, no gate count", () => {
     const audit = OFFICE_TASKS.find((t) => t.id === "audit-dec3");
-    expect(audit?.note).toBe(
-      "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3; full gate 4,130/4,130 checks passed.",
-    );
+    expect(audit?.note).toBe("Dec 3 security audit: 0 Critical, merged + deployed live Dec 3.");
     expect(OFFICE_DISCUSSION.some((d) => d.text.includes("custody"))).toBe(false);
     expect(OFFICE_DISCUSSION.some((d) => d.text.includes("triage"))).toBe(false);
+  });
+});
+
+describe("office assembly line — stations map every task, counts are the record (Dec 8 2026)", () => {
+  it("has four stations covering all five stages, with no task left out", () => {
+    expect(OFFICE_STATIONS.map((s) => s.id)).toEqual(["idea", "build", "verify", "ship"]);
+    const covered = OFFICE_STATIONS.flatMap((s) => tasksForStation(s.id));
+    expect(covered.map((t) => t.id).sort()).toEqual(OFFICE_TASKS.map((t) => t.id).sort());
+    expect(covered).toHaveLength(OFFICE_TASKS.length);
+  });
+
+  it("counts are the Dec 7 record: idea 1, build 2, verify 2, ship 3", () => {
+    expect(tasksForStation("idea")).toHaveLength(1);
+    expect(tasksForStation("build")).toHaveLength(2);
+    expect(tasksForStation("verify")).toHaveLength(2);
+    expect(tasksForStation("ship")).toHaveLength(3);
+  });
+
+  it("every station frames a real room", () => {
+    const roomIds = new Set(OFFICE_ROOMS.map((r) => r.id));
+    for (const station of OFFICE_STATIONS) {
+      expect(station.roomIds.length).toBeGreaterThan(0);
+      for (const roomId of station.roomIds) expect(roomIds.has(roomId)).toBe(true);
+    }
+  });
+});
+
+describe("office human vs AI agent badges — grounded in the record (Dec 8 2026)", () => {
+  it("marks 4 humans and 9 AI agents, never by color alone", () => {
+    const humans = OFFICE_AGENTS.filter((a) => a.being === "human").map((a) => a.id).sort();
+    const agents = OFFICE_AGENTS.filter((a) => a.being === "agent");
+    expect(humans).toEqual(["ash-rook", "brandon", "flaukowski", "informinmotion"]);
+    expect(agents).toHaveLength(9);
+    for (const a of OFFICE_AGENTS) expect(["human", "agent"]).toContain(a.being);
+  });
+});
+
+describe("office blocker metadata — proof layer only, threshold is the Dec 7 baseline (Dec 8 2026)", () => {
+  it("covers exactly the two blocked agents with a real threshold", () => {
+    expect(OFFICE_BLOCKERS.map((b) => b.agentId).sort()).toEqual(["bacon", "informinmotion"]);
+    expect(SERIES_WALLET_BASELINE_HBAR).toBe(0.16);
+    for (const b of OFFICE_BLOCKERS) {
+      expect(b.thresholdHbar).toBe(SERIES_WALLET_BASELINE_HBAR);
+      expect(b.reason).toContain("series-wallet top-up");
+      expect(blockerMetaFor(b.agentId)).toBe(b);
+    }
+    expect(blockerMetaFor("danny")).toBeNull();
+  });
+});
+
+describe("office unsourced gate counts — stripped, never reintroduced (Dec 8 2026)", () => {
+  it("no 4,130 or 4,229 figure survives anywhere in the record", () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "office-data.ts"), "utf8");
+    expect(src).not.toContain("4,130");
+    expect(src).not.toContain("4,229");
+    expect(OFFICE_BOOKS).toHaveLength(OFFICE_BOOKS_TOTAL);
   });
 });

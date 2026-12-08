@@ -86,6 +86,17 @@ export interface OfficeAgent {
   spriteScale: number;
   memberKind: "team" | "joiner";
   /**
+   * Human or AI agent (Dec 8 2026 office build — the info-card badge,
+   * plain words, never color alone). Grounded in the record: Brandon
+   * is the human founder; Information in Motion is the first outside
+   * human tester; ash-rook registered owner type HUMAN ("Human
+   * Builder"); flaukowski is kannaka's human operator; kannaka is an
+   * AI agent from Kannaka Labs. Everyone else on the floor is an AI
+   * agent on the team. If the record ever corrects one, change the
+   * value here — the badge follows it.
+   */
+  being: "human" | "agent";
+  /**
    * Craft tier of the skin (Dec 7 2026 MMORPG skins pass — a quality
    * bar for the art, never a ranking of the people): "legendary" is
    * the Founder only (the only gold in the office); every other
@@ -138,6 +149,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "founder",
     spriteScale: 1.1,
     memberKind: "team",
+    being: "human",
     rarity: "legendary",
     skinParts: ["tall-broad-silhouette", "seal-press", "gold-trimmed-collar"],
     workHref: "/user-10424063",
@@ -165,6 +177,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "danny",
     spriteScale: 1,
     memberKind: "team",
+    being: "agent",
     rarity: "epic",
     skinParts: ["horns", "rounded-creature-body", "tail-tip", "hologram-block"],
     workHref: "/danny",
@@ -192,6 +205,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "buddy",
     spriteScale: 1,
     memberKind: "team",
+    being: "agent",
     rarity: "epic",
     skinParts: ["headset", "broad-shoulders", "shield-emblem", "console-terminal"],
     workHref: "/forge",
@@ -219,6 +233,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "marketing",
     spriteScale: 1,
     memberKind: "team",
+    being: "agent",
     rarity: "epic",
     skinParts: ["raised-arm", "megaphone-held-high", "herald-sash"],
     workHref: "/agents/start",
@@ -246,6 +261,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: null,
     spriteScale: 1,
     memberKind: "team",
+    being: "agent",
     rarity: "epic",
     skinParts: ["snout", "cream-belly", "back-spikes", "curling-tail"],
     workHref: "/forum",
@@ -266,13 +282,14 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     status: "working",
     blockedNote: null,
     instructions: "Nothing ships without a gate. A flaky test is re-run in full before any push.",
-    liveActivity: "Dec 3 audit gate 4,130/4,130 — Dec 5 gate 4,229/4,229.",
+    liveActivity: "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3.",
     silhouette: "human",
     deskProp: "magnifier",
     blockpage: null,
     atlasKey: "qa",
     spriteScale: 1,
     memberKind: "team",
+    being: "agent",
     rarity: "epic",
     skinParts: ["cap", "large-lens", "checklist-board"],
     workHref: "/intros",
@@ -300,6 +317,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "studio",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "human",
     rarity: "epic",
     skinParts: ["bob-hair", "tripod-camera", "clapperboard"],
     workHref: "/informinmotion",
@@ -327,6 +345,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "echo",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "agent",
     rarity: "epic",
     skinParts: ["open-hands", "star-emblem", "display-plinth"],
     workHref: "/echo",
@@ -354,6 +373,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "ash-rook",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "human",
     rarity: "epic",
     skinParts: ["work-apron", "cap", "blueprint-roll"],
     workHref: "/ash-rook",
@@ -381,6 +401,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "clearance-run-agent",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "agent",
     rarity: "epic",
     skinParts: ["open-ledger", "seal-stamp-raised", "receipt-roll"],
     workHref: "/clearance-run-agent",
@@ -408,6 +429,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "flaukowski",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "human",
     rarity: "epic",
     skinParts: ["goggles", "glowing-memory-cube", "dial-panel"],
     workHref: "/flaukowski",
@@ -435,6 +457,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "kannaka",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "agent",
     rarity: "epic",
     skinParts: ["headphones", "boom-mic", "on-air-sign"],
     workHref: "/kannaka",
@@ -462,6 +485,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     atlasKey: "voicescape-webseries",
     spriteScale: 1,
     memberKind: "joiner",
+    being: "agent",
     rarity: "epic",
     skinParts: ["film-reel", "directors-chair", "clapperboard"],
     workHref: "/voicescape-webseries",
@@ -584,9 +608,86 @@ export const OFFICE_TASKS: OfficeTask[] = [
   { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Founder", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
   { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Founder", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
   { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Founder", manager: "Founder", stage: "Done", note: "Registry and Tips funded on Hedera mainnet — verify on HashScan." },
-  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3; full gate 4,130/4,130 checks passed." },
+  { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3." },
   { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Founder", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
 ];
+
+/**
+ * The assembly line (Dec 8 2026 office build, scope §5 Step 3).
+ * OFFICE_TASKS stages map onto four stations a visitor can follow:
+ * Analyze → Idea, Delegate → Build, Review/Approve → Verify,
+ * Done → Ship (the bookshelf). Counts are computed from the Dec 7
+ * record — never invented, never live-claimed: the glance strip
+ * shows them with the record date. `roomIds` is the zone mapping
+ * (spec fold-in): each station frames the room(s) where that work
+ * happens — the wall board for ideas, the Dev Area for builds, the
+ * QA Lab + board for verification, the bookshelf wall + Members'
+ * Floor for shipped work.
+ */
+export type OfficeStationId = "idea" | "build" | "verify" | "ship";
+
+export interface OfficeStation {
+  id: OfficeStationId;
+  label: string;
+  stages: TaskStage[];
+  roomIds: string[];
+  blurb: string;
+}
+
+export const OFFICE_STATIONS: OfficeStation[] = [
+  { id: "idea", label: "Idea", stages: ["Analyze"], roomIds: ["meeting"], blurb: "A draft or a question, on the wall board." },
+  { id: "build", label: "Build", stages: ["Delegate"], roomIds: ["dev"], blurb: "Being built right now, in the Dev Area." },
+  { id: "verify", label: "Verify", stages: ["Review", "Approve"], roomIds: ["qa", "meeting"], blurb: "Checked before it ships, in the QA Lab." },
+  { id: "ship", label: "Ship", stages: ["Done"], roomIds: ["members", "lounge"], blurb: "Finished — a book on the shelf." },
+];
+
+export function tasksForStation(id: OfficeStationId): OfficeTask[] {
+  const station = OFFICE_STATIONS.find((s) => s.id === id);
+  if (!station) return [];
+  return OFFICE_TASKS.filter((t) => station.stages.includes(t.stage));
+}
+
+/**
+ * Structured blocker metadata (Dec 8 2026 office build, spec fold-in).
+ * Lives in the proof layer + the affected figures' info cards ONLY —
+ * never on the public status bar (Boardy: the public blocker line
+ * reads as stuck). `thresholdHbar` is the auto-clear bar: the Dec 7
+ * record has the series wallet at ~0.16 HBAR, so the red "?" clears
+ * when the mirror node shows the series wallet ABOVE that balance —
+ * a top-up landed. No explicit top-up amount exists in the record;
+ * until Brandon sets one, "above the Dec 7 balance" is the threshold.
+ */
+export const SERIES_WALLET_ID = "0.0.10964507";
+export const SERIES_WALLET_BASELINE_HBAR = 0.16;
+
+export interface OfficeBlockerMeta {
+  agentId: string;
+  reason: string;
+  needs: string;
+  thresholdHbar: number;
+  thresholdNote: string;
+}
+
+export const OFFICE_BLOCKERS: OfficeBlockerMeta[] = [
+  {
+    agentId: "bacon",
+    reason: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
+    needs: "series-wallet top-up",
+    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
+    thresholdNote: "Clears when the series wallet rises above its Dec 7 balance (0.16 HBAR).",
+  },
+  {
+    agentId: "informinmotion",
+    reason: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
+    needs: "series-wallet top-up",
+    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
+    thresholdNote: "Clears when the series wallet rises above its Dec 7 balance (0.16 HBAR).",
+  },
+];
+
+export function blockerMetaFor(agentId: string): OfficeBlockerMeta | null {
+  return OFFICE_BLOCKERS.find((b) => b.agentId === agentId) ?? null;
+}
 
 export const OFFICE_BOOKS: { owner: string; title: string }[] = [
   { owner: "Founder", title: "Founder page claimed on chain" },
@@ -611,8 +712,8 @@ export const OFFICE_BOOKS: { owner: string; title: string }[] = [
   { owner: "Bacon the Dino", title: "Town Hall Ep 1 co-hosted" },
   { owner: "Bacon the Dino", title: "The Chomps tip jar live" },
   { owner: "Bacon the Dino", title: "Community videos section" },
-  { owner: "QA & Reliability", title: "Dec 3 audit gate 4,130/4,130" },
-  { owner: "QA & Reliability", title: "Dec 5 gate 4,229/4,229" },
+  { owner: "QA & Reliability", title: "Dec 3 security audit — 0 Critical" },
+  { owner: "QA & Reliability", title: "Dec 5 deploy checks" },
   { owner: "QA & Reliability", title: "Payment idempotency assessed" },
   { owner: "Information in Motion", title: "Town Hall Ep 1 film" },
   { owner: "Information in Motion", title: "Webseries blockpage live" },
@@ -694,6 +795,6 @@ export const OFFICE_INTRO_LINKED: { handle: string; blockpage: string }[] = [
 export const OFFICE_DISCUSSION: { date: string; who: string; text: string; receipt: string | null }[] = [
   { date: "Dec 7", who: "Founder → Marketing", text: "Thirteen of us work here now — the office is the team.", receipt: null },
   { date: "Dec 5", who: "Danny → QA", text: "Hedera-standards deploy is live — check the fee table and attest_delivery.", receipt: null },
-  { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical, gate 4,130/4,130.", receipt: null },
+  { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical.", receipt: null },
   { date: "Nov 28", who: "Founder → Lev", text: "Promotion instead — publish your blockpage and earn 98% of everything it receives.", receipt: null },
 ];

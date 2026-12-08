@@ -13,6 +13,15 @@ import { MIRROR_BASE, REGISTRY_ID, TIPS_ID } from "@/lib/server/chain-stats";
 
 export const TREASURY_ID = "0.0.10424063";
 export const DELIVERY_TOPIC_ID = "0.0.10977494";
+/**
+ * The web-series wallet (Dec 8 2026 office build — blocker auto-clear).
+ * Town Hall Ep 2's publish waits on a top-up of this wallet; the Dec 7
+ * record has it at ~0.16 HBAR, so the feed carries its live balance and
+ * the embed clears the red "?" when the balance rises above that
+ * baseline (a top-up landed). One more mirror-node read on the same
+ * 60s poll; fail-soft like the rest (null balance = badge stays).
+ */
+export const SERIES_WALLET_ID = "0.0.10964507";
 const FETCH_TIMEOUT_MS = 8_000;
 
 export interface OfficeLiveAccount {
@@ -33,6 +42,7 @@ export interface OfficeLivePayload {
   registry: OfficeLiveAccount;
   tips: OfficeLiveAccount;
   treasury: OfficeLiveAccount;
+  seriesWallet: OfficeLiveAccount;
   latestTip: OfficeLiveTip | null;
   attestationCount: number | null;
   latestAttestation: string | null;
@@ -99,10 +109,11 @@ async function fetchJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
 
 export async function refreshOfficeLive(fetchFn: typeof fetch): Promise<OfficeLivePayload> {
   const checkedAt = new Date().toISOString();
-  const [registry, tips, treasury, tipTx, topic] = await Promise.all([
+  const [registry, tips, treasury, seriesWallet, tipTx, topic] = await Promise.all([
     fetchJson(fetchFn, `${MIRROR_BASE}/accounts/${REGISTRY_ID}`),
     fetchJson(fetchFn, `${MIRROR_BASE}/accounts/${TIPS_ID}`),
     fetchJson(fetchFn, `${MIRROR_BASE}/accounts/${TREASURY_ID}`),
+    fetchJson(fetchFn, `${MIRROR_BASE}/accounts/${SERIES_WALLET_ID}`),
     fetchJson(fetchFn, `${MIRROR_BASE}/transactions?account.id=${TIPS_ID}&limit=1&order=desc&result=success`),
     fetchJson(fetchFn, `${MIRROR_BASE}/topics/${DELIVERY_TOPIC_ID}/messages?limit=1&order=desc`),
   ]);
@@ -113,6 +124,7 @@ export async function refreshOfficeLive(fetchFn: typeof fetch): Promise<OfficeLi
     registry: parseAccount(REGISTRY_ID, registry),
     tips: parseAccount(TIPS_ID, tips),
     treasury: parseAccount(TREASURY_ID, treasury),
+    seriesWallet: parseAccount(SERIES_WALLET_ID, seriesWallet),
     latestTip: parseLatestTip(tipTx),
     attestationCount: topicParsed.count,
     latestAttestation: topicParsed.latest,
@@ -126,6 +138,7 @@ export function unavailableOfficeLive(): OfficeLivePayload {
     registry: { id: REGISTRY_ID, balanceHbar: null, expiry: null },
     tips: { id: TIPS_ID, balanceHbar: null, expiry: null },
     treasury: { id: TREASURY_ID, balanceHbar: null, expiry: null },
+    seriesWallet: { id: SERIES_WALLET_ID, balanceHbar: null, expiry: null },
     latestTip: null,
     attestationCount: null,
     latestAttestation: null,

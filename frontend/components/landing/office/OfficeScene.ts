@@ -28,6 +28,13 @@
  * the host's onSelect callback. The auto-play camera still drifts
  * until the visitor takes over; Reset view hands it back.
  *
+ * The assembly line (Dec 8 2026 office build, scope §5 Steps 3–4):
+ * the wall board's stages map onto four stations (Idea → Build →
+ * Verify → Ship) and the bookshelf is the finished-goods shelf — a
+ * book lands on it ONLY on a real event (new settled tip, new intro,
+ * new blockpage), never on a timer. On load the shelf replays the
+ * most recent real landing once, then settles.
+ *
  * The building (Dec 7 2026 MMORPG skins + building pass): brick
  * accent walls, cream plaster, wood floors, warm lamps and dusk-blue
  * arched windows instead of the 8 pastel washes; a real wood
@@ -52,10 +59,12 @@
 import Phaser from "phaser";
 import {
   OFFICE_AGENTS,
+  OFFICE_BOOKS,
   OFFICE_BOOKS_TOTAL,
   OFFICE_INTRO_HANDLES,
   OFFICE_INTRO_LINKED,
   OFFICE_ROOMS,
+  OFFICE_STATIONS,
   plateTextColorFor,
   type OfficeAgent,
 } from "./office-data";
@@ -66,12 +75,12 @@ import { isSeasonActive } from "@/lib/season";
  * React host resolves it to a card + a real link (figure → its
  * blockpage or work; room → the matching app area from
  * OFFICE_ROOM_LINKS; object → the front door / board / clock /
- * staircase). Null = tapped empty floor — the host closes the card.
+ * staircase / bookshelf). Null = tapped empty floor — the host closes the card.
  */
 export type OfficeSelection =
   | { kind: "agent"; agentId: string }
   | { kind: "room"; roomId: string }
-  | { kind: "object"; objectId: "front-door" | "wall-board" | "tower-clock" | "staircase" };
+  | { kind: "object"; objectId: "front-door" | "wall-board" | "tower-clock" | "staircase" | "bookshelf" };
 
 interface AgentSprite {
   agent: OfficeAgent;
@@ -269,6 +278,23 @@ export class OfficeScene extends Phaser.Scene {
   /** The roster wall (Lounge) — rebuilt when the roster feed lands. */
   private rosterWall: Phaser.GameObjects.Container | null = null;
   private rosterWallCount: Phaser.GameObjects.Text | null = null;
+  /** Bookshelf (Dec 8 2026 office build, scope §4): the finished-goods
+   * shelf, drawn as one container so a real event can land a book on
+   * it (landBook) without reshuffling the record's books. The caption
+   * lives outside the container (scene-level) so redraws never orphan
+   * the overviewHidden reference. `landedBooks` records this session's
+   * real-event landings for the bookshelf card. */
+  private bookshelf: Phaser.GameObjects.Container | null = null;
+  private shelfCaption: Phaser.GameObjects.Text | null = null;
+  private shelfBookCount = 0;
+  private landedBooks: { title: string; owner: string }[] = [];
+  /** Roster handles seen by the feed (setRoster): a book lands only
+   * when a handle appears that was not in the last-seen set — the
+   * first feed answer is the baseline, never a landing. */
+  private lastRosterHandles: Set<string> | null = null;
+  /** Blockers whose red "?" already cleared (clearBlocker): the tour's
+   * setStopFocus must not re-show a cleared badge on the next stop. */
+  private clearedBlockers = new Set<string>();
   /**
    * Overview (diagram) mode — Dec 7 2026 eye-strain P0. When the
    * camera shows (nearly) the whole plan, every word in it renders
@@ -442,6 +468,14 @@ export class OfficeScene extends Phaser.Scene {
     this.drawRosterWall(this.staticRosterItems());
     this.drawDiagramLabels();
     this.setupCamera();
+    // Replay the most recent REAL landing once on load, then settle
+    // (scope §4): the shelf opened one book short, and the latest
+    // real book lands 1.5s in. No loop — later landings need a real
+    // event (announce / setRoster).
+    const latestBook = OFFICE_BOOKS[OFFICE_BOOKS.length - 1];
+    if (latestBook) {
+      this.time.delayedCall(1500, () => this.landBook(latestBook.title, latestBook.owner));
+    }
     this.startWander();
     this.startAutoPlay();
     this.time.delayedCall(18000, () => this.standUp());
@@ -564,21 +598,72 @@ export class OfficeScene extends Phaser.Scene {
     g.fillRect(0, MEMBERS_FLOOR_Y - 3, WORLD_W, 6);
     // Bookshelf wall along the bottom — one book per finished task
     // (OFFICE_BOOKS_TOTAL: team + joiners), spaced to fit the width.
-    this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41);
+    // Drawn by drawBookshelf(): the shelf opens one book short of the
+    // record, and the most recent real book lands once on load
+    // (create()), then only on real events (landBook). The shelf
+    // itself is tappable — the bookshelf card shows the latest
+    // finished book, date + owner, receipt only where a txId exists
+    // (no book carries one).
+    this.drawBookshelf(Math.max(0, OFFICE_BOOKS_TOTAL - 1));
+    const shelfZone = this.add.zone(WORLD_W / 2, WORLD_H - 14, WORLD_W, 64).setInteractive();
+    shelfZone.setData("officeSel", { kind: "object", objectId: "bookshelf" });
+  }
+
+  /**
+   * Draw (or redraw) the bookshelf with `count` books. One container
+   * so a landing never reshuffles the record's spines; the newest
+   * landed book gets the gold spine. The caption is scene-level
+   * (not in the container) so redraws never orphan the overviewHidden
+   * reference. The shelf itself never hides in diagram mode — only
+   * the caption does, like the record's books before it.
+   */
+  private drawBookshelf(count: number): void {
+    if (this.bookshelf) this.bookshelf.destroy();
+    const shelf = this.add.container(0, 0);
+    this.bookshelf = shelf;
+    shelf.add(this.add.rectangle(WORLD_W / 2, WORLD_H - 14, WORLD_W, 28, 0x6d4c41));
     const bookColors = [0xef5350, 0x42a5f5, 0x66bb6a, 0xffca28, 0xab47bc, 0x26a69a, 0xff7043];
-    const bookCount = OFFICE_BOOKS_TOTAL;
-    const bookGap = (WORLD_W - 40) / bookCount;
-    for (let i = 0; i < bookCount; i++) {
-      this.add.rectangle(20 + i * bookGap + bookGap / 2, WORLD_H - 16, 14, 22, bookColors[i % bookColors.length]);
+    const bookGap = (WORLD_W - 40) / Math.max(1, count);
+    for (let i = 0; i < count; i++) {
+      const color =
+        i === count - 1 && this.landedBooks.length > 0 ? 0xd4af37 : (bookColors[i % bookColors.length] ?? 0xef5350);
+      shelf.add(this.add.rectangle(20 + i * bookGap + bookGap / 2, WORLD_H - 16, 14, 22, color));
     }
-    const shelfCaption = this.add
-      .text(WORLD_W / 2, WORLD_H - 34, `BOOKSHELF WALL · ${bookCount} BOOKS`, {
-        fontFamily: "monospace",
-        fontSize: "13px",
-        color: "#5d4037",
-      })
-      .setOrigin(0.5, 0.5);
-    this.overviewHidden.push(shelfCaption);
+    this.shelfBookCount = count;
+    if (!this.shelfCaption) {
+      this.shelfCaption = this.add
+        .text(WORLD_W / 2, WORLD_H - 34, "", {
+          fontFamily: "monospace",
+          fontSize: "13px",
+          color: "#5d4037",
+        })
+        .setOrigin(0.5, 0.5);
+      this.overviewHidden.push(this.shelfCaption);
+    }
+    this.shelfCaption.setText(`BOOKSHELF WALL · ${count} BOOKS`);
+    this.shelfCaption.setVisible(!this.overviewMode);
+  }
+
+  /**
+   * A book lands on the shelf — ONLY on a real event (Dec 8 2026
+   * office build, scope §4): a new settled tip, a new intro, a new
+   * blockpage. No timer loop, ever. The shelf redraws with one more
+   * book (gold spine) and the caption count follows; the landing is
+   * recorded for the bookshelf card (title + owner — the book's
+   * receipt link appears only where a txId exists, and no book
+   * carries one).
+   */
+  public landBook(title: string, owner: string): void {
+    this.landedBooks.push({ title, owner });
+    this.drawBookshelf(this.shelfBookCount + 1);
+  }
+
+  /** The latest finished book, for the bookshelf card. */
+  public latestBook(): { title: string; owner: string } {
+    const landed = this.landedBooks[this.landedBooks.length - 1];
+    if (landed) return landed;
+    const last = OFFICE_BOOKS[OFFICE_BOOKS.length - 1];
+    return last ?? { title: "Finished work", owner: "The team" };
   }
 
   /**
@@ -690,7 +775,7 @@ export class OfficeScene extends Phaser.Scene {
     // Dec 3 audit headline, the Dec 9 watch, the funnel). Tappable:
     // the board opens the receipts card.
     const board = this.add.rectangle(150, 620, 210, 110, 0xffffff).setStrokeStyle(3, 0x333333);
-    board.setInteractive(new Phaser.Geom.Rectangle(45, 565, 210, 110), Phaser.Geom.Rectangle.Contains);
+    board.setInteractive(new Phaser.Geom.Rectangle(0, 0, 210, 110), Phaser.Geom.Rectangle.Contains);
     board.setData("officeSel", { kind: "object", objectId: "wall-board" });
     const boardTitle = this.add
       .text(150, 585, "WALL BOARD", { fontFamily: "monospace", fontSize: "16px", color: "#111111", fontStyle: "bold" })
@@ -700,7 +785,7 @@ export class OfficeScene extends Phaser.Scene {
       .text(
         150,
         630,
-        "WORKING\nDanny · Dec 9 watch\nMarketing · funnel\nDONE · Audit 4,130/4,130",
+        "WORKING\nDanny · Dec 9 watch\nMarketing · funnel\nDONE · Dec 3 audit — 0 Critical",
         { fontFamily: "monospace", fontSize: "12px", color: "#00695c", align: "center", lineSpacing: 4 },
       )
       .setOrigin(0.5, 0.5);
@@ -1019,9 +1104,12 @@ export class OfficeScene extends Phaser.Scene {
       // Blocked badge. Registered for the label clamp (Dec 7 phone
       // fix) alongside the bubble and plate: the "?" is a label too,
       // and it clipped at the frame edge in the Dec 7 video. What it
-      // means is explained by the host's status-bar legend
-      // (blockedLegendText) — and by tapping the figure, which opens
-      // its card (the badge's blocker is the card's first line).
+      // means is explained by tapping the figure, which opens its
+      // card (the badge's blocker + its structured metadata are the
+      // card's proof layer) — the public status-bar legend is gone
+      // (Boardy, Dec 7: the public blocker line reads as stuck). The
+      // badge clears via clearBlocker() when the mirror node shows
+      // the blocker's threshold met (see the host).
       let badge: Phaser.GameObjects.Text | null = null;
       if (agent.blockedNote) {
         badge = this.add
@@ -1182,7 +1270,7 @@ export class OfficeScene extends Phaser.Scene {
         c.add(this.add.rectangle(-32, 2, 10, 2, 0x37474f));
         c.add(this.add.rectangle(-32, 7, 10, 2, 0x37474f));
         c.add(this.add.rectangle(-44, 42, 20, 12, 0xffffff).setStrokeStyle(1, 0x9e9e9e));
-        c.add(this.add.text(-44, 42, "✓✓", { fontFamily: "monospace", fontSize: "9px", color: "#2e7d32", fontStyle: "bold" }).setOrigin(0.5, 0.5));
+        c.add(this.add.text(-44, 42, "✓✓", { fontFamily: "monospace", fontSize: "10px", color: "#2e7d32", fontStyle: "bold" }).setOrigin(0.5, 0.5));
         break;
       }
       case "clapperboard": {
@@ -1323,13 +1411,13 @@ export class OfficeScene extends Phaser.Scene {
     const blockLabel = this.add
       .text(blockX, 35, label, {
         fontFamily: "monospace",
-        fontSize: agent.name.length > 6 ? "8px" : "10px",
+        fontSize: "10px",
         color: "#ffffff",
         fontStyle: "bold",
       })
       .setOrigin(0.5, 0.5);
     c.add(blockLabel);
-    // 8–10px text: sub-legible at overview zoom — hidden in diagram mode.
+    // 10px text: sub-legible at overview zoom — hidden in diagram mode.
     this.overviewHidden.push(blockLabel);
     const score = this.miniBlockScores.get(agent.id) ?? (agent.id === "danny" ? this.dannyTrustScore : null);
     const trustText = this.add
@@ -1389,10 +1477,39 @@ export class OfficeScene extends Phaser.Scene {
 
   /** Live roster for the wall (React host, after the roster feed
    * answers). Rebuilds the wall from the feed's intros; the count in
-   * the header follows the feed. */
+   * the header follows the feed. A handle that was not in the
+   * last-seen set is a new intro / new blockpage — it lands a book
+   * (scope §4). The first feed answer is the baseline, never a
+   * landing. */
   public setRoster(intros: { handle: string; blockpage: string | null }[]): void {
     if (!intros || intros.length === 0) return;
+    const seen = this.lastRosterHandles;
+    const handles = new Set(intros.map((i) => i.handle));
+    if (seen) {
+      const fresh = intros.filter((i) => !seen.has(i.handle));
+      if (fresh.length > 0) {
+        const first = fresh[0];
+        if (first) this.landBook(`New intro: ${first.handle}`, first.handle);
+      }
+    }
+    this.lastRosterHandles = handles;
     this.drawRosterWall(intros);
+  }
+
+  /**
+   * The mirror node shows a blocker's threshold met — the red "?"
+   * clears for that figure (Dec 8 2026 office build, spec fold-in).
+   * Only the host calls this, only from its live-feed check — never
+   * on a timer. The badge hides and stays hidden (setStopFocus will
+   * not re-show it on the next tour stop); the info card's proof
+   * layer keeps the history.
+   */
+  public clearBlocker(agentId: string): void {
+    const s = this.sprites.find((sp) => sp.agent.id === agentId);
+    if (!s?.badge) return;
+    this.clearedBlockers.add(agentId);
+    s.badge.setVisible(false);
+    s.badge.setActive(false);
   }
 
   /**
@@ -1912,6 +2029,50 @@ export class OfficeScene extends Phaser.Scene {
     this.startAutoPlay();
   }
 
+  /**
+   * Room-jump pills + glance-strip station chips (Dec 8 2026 office
+   * build, Step 5): frame one room at a readable zoom. Phones frame
+   * the room rect; desktop pans to its centre. A room jump is a
+   * takeover (the tour stops fighting the visitor's hands), and on
+   * phones the jumped-to room's figures keep their labels.
+   */
+  public focusRoom(roomId: string): void {
+    const pos = ROOM_POS[roomId];
+    if (!pos) return;
+    this.userTakeover();
+    const cam = this.cameras.main;
+    const rect =
+      roomId === "members"
+        ? new Phaser.Geom.Rectangle(0, MEMBERS_FLOOR_Y, WORLD_W, MEMBERS_FLOOR_H)
+        : new Phaser.Geom.Rectangle(pos.x, pos.y, ROOM_W, ROOM_H);
+    if (this.isPortrait()) {
+      const f = this.frameForRect(rect);
+      cam.pan(f.cx, f.cy, 600);
+      cam.zoomTo(f.zoom, 600);
+      const ids = this.sprites.filter((sp) => sp.agent.roomId === roomId).map((sp) => sp.agent.id);
+      this.currentFocus = ids;
+      this.setStopFocus(ids);
+    } else {
+      cam.pan(rect.centerX, rect.centerY, 600);
+      cam.zoomTo(Math.max(this.closeZoom(), this.fitZoom() * 1.7), 600);
+    }
+  }
+
+  /** A glance-strip station chip frames the station's first room. */
+  public focusStation(stationId: string): void {
+    const station = OFFICE_STATIONS.find((st) => st.id === stationId);
+    const roomId = station?.roomIds[0];
+    if (roomId) this.focusRoom(roomId);
+  }
+
+  /** Keyboard pan (arrow keys, via the host). */
+  public panBy(dx: number, dy: number): void {
+    const cam = this.cameras.main;
+    cam.scrollX += dx;
+    cam.scrollY += dy;
+    this.userTakeover();
+  }
+
   /** A tap selects by kind priority — figure, then object, then
    * room — NOT by hit-test order. Phaser's hitTestPointer returns
    * the room zone first (it sits under the figures in the input
@@ -2062,6 +2223,12 @@ export class OfficeScene extends Phaser.Scene {
       ];
       for (const [label, homeX, homeY] of labels) {
         if (!label) continue;
+        // A cleared blocker's badge stays cleared — the tour must not
+        // re-show it on the next stop (Dec 8 2026 office build).
+        if (label === s.badge && this.clearedBlockers.has(s.agent.id)) {
+          label.setVisible(false);
+          continue;
+        }
         if (show) label.setVisible(true);
         else {
           label.setVisible(false);
@@ -2159,8 +2326,14 @@ export class OfficeScene extends Phaser.Scene {
     }
   }
 
-  /** A real on-chain event landed — Danny walks to the board and says so. */
-  announce(text: string): void {
+  /**
+   * A real on-chain event landed — Danny walks to the board and says
+   * so. When `book` is passed (a new settled tip), the event also
+   * lands a book on the shelf (scope §4 — real events only, never a
+   * timer). The book's title describes the real event; its owner is
+   * the feed it came from.
+   */
+  announce(text: string, book?: { title: string; owner: string }): void {
     const danny = this.sprites.find((s) => s.agent.id === "danny");
     if (!danny) return;
     // Seasonal gold burst (Christmas): one burst per real settled tip,
@@ -2184,6 +2357,8 @@ export class OfficeScene extends Phaser.Scene {
       this.time.delayedCall(1200, () => burst.destroy());
     }
     this.walkTo(danny, 320, 660, () => {
+      // The event lands its book when Danny reaches the board.
+      if (book) this.landBook(book.title, book.owner);
       // A real event is always shown: if the portrait tour is on a
       // stop that is not Danny's, his labels are hidden by
       // setStopFocus — show them for the announcement. The next tour

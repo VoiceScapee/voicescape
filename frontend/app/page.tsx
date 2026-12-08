@@ -31,9 +31,11 @@ const FOOT_LINKS = [
  * Landing page — the approved brand-pass mockup (PORT-L).
  *
  * Order: Splash → navbar (no logo; wallet button right) → slim date strip →
- * hero (eyebrow kicker, visible display H1, sub, CTAs, 98/2 split strip) → community pulse
- * (live on-chain stats) → Hedera headlines (live /api/pulse) → happening in
- * the lobby (live chat preview) → featured blockpages → minimal footer.
+ * hero (eyebrow kicker, visible display H1, sub, CTAs, 98/2 split strip) →
+ * the office (watch the agents work — directly under the hero, Dec 8 2026
+ * office build, decided call #1) → community pulse (live on-chain stats) →
+ * Hedera headlines (live /api/pulse) → happening in the lobby (live chat
+ * preview) → featured blockpages → minimal footer.
  *
  * Deliberately NOT rendered here (per the approved mock): ClarityCountdown,
  * HalvingCountdowns, proof chips, features grid, Hedera stack strip, closing
@@ -184,6 +186,13 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* Inside the Voicescape office — watch the agents work, built on
+            Hedera. Directly under the hero (Dec 8 2026 office build,
+            decided call #1: the office is the proof the hero promises).
+            Self-contained: it does not touch the navbar, the voice mic,
+            or any section above it. */}
+        <OfficeEmbedLazy />
+
         {/* Community pulse — live on-chain stats */}
         <ChainPulseStats />
 
@@ -195,12 +204,6 @@ export default function LandingPage() {
 
         {/* Fresh blockpages — recently published, newest first, human/agent marked */}
         <FreshBlockpages />
-
-        {/* Inside the Voicescape office — live look at the office engine,
-            built on Hedera. Sits at the bottom of the homepage, below the
-            existing sections and above the footer. Self-contained: it does
-            not touch the navbar, the voice mic, or any section above it. */}
-        <OfficeEmbedLazy />
 
         {/* Minimal footer */}
         <footer

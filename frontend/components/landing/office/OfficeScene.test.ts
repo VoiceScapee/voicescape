@@ -252,10 +252,18 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     expect(scene).toContain("this.drawTree(585, 745, 0.8)");
   });
 
-  it("explains the red ? in the host status bar — and the badge is tappable now (figure card)", () => {
-    expect(scene).toContain("blockedLegendText");
-    expect(embed).toContain("blockedLegendText");
-    expect(embed).toContain("blockedLegend");
+  it("the red ? is explained in the figure card's proof layer — never on the public status bar (Dec 8 2026)", () => {
+    // Boardy (Dec 7): the public blocker line reads as stuck, so it
+    // comes off the status bar. The badge's blocker + structured
+    // metadata live in the tapped figure's card (the proof layer),
+    // and the mirror node clears the badge when the threshold is met.
+    expect(embed).not.toContain("blockedLegend");
+    expect(embed).not.toContain("blockedLegendText");
+    expect(embed).toContain("blockerMetaFor");
+    expect(embed).toContain("clearBlocker");
+    expect(embed).toContain("clearedAgents");
+    expect(scene).toContain("clearBlocker(");
+    expect(scene).toContain("clearedBlockers");
     // The badge's blocker is the figure card's first line; the scene
     // takes input now, so the old watch-only guard is gone.
     expect(scene).not.toContain("this.input.enabled = false");
@@ -263,7 +271,7 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     // The title-bar live label wraps on phones instead of running
     // off the edge: it was cut at "06:2x P" on 375px (Dec 7
     // screenshots) because it was whiteSpace nowrap. Only the short
-    // engine title keeps nowrap (with ellipsis).
+    // office title keeps nowrap (with ellipsis).
     expect(embed).not.toMatch(/liveOk \? "var\(--vs-live-ok\)" : "var\(--vs-status-waiting\)", whiteSpace: "nowrap"/);
   });
 });
@@ -521,5 +529,61 @@ describe("office interactivity — zoom, pan, tap to somewhere real (Dec 7 2026)
 
   it("a tap stops the auto-play tour, so it never yanks the camera while the card is read", () => {
     expect(scene).toContain("this.userTakeover();\n    if (tagged.length === 0)");
+  });
+});
+
+describe("office build — wall-board hit-area, unsourced figure, book landings (Dec 8 2026)", () => {
+  it("the wall-board hit-area is LOCAL coords (run-7 root cause, fixed)", () => {
+    // World coords (45, 565) passed as a local hit-area put the live
+    // hit zone on the Members' Floor instead of the visible board.
+    expect(scene).toContain("new Phaser.Geom.Rectangle(0, 0, 210, 110)");
+    expect(scene).not.toContain("new Phaser.Geom.Rectangle(45, 565, 210, 110)");
+  });
+
+  it("the unsourced 4,130 figure is gone from the scene and the embed", () => {
+    expect(scene).not.toContain("4,130");
+    expect(embed).not.toContain("4,130");
+    expect(scene).toContain("DONE · Dec 3 audit — 0 Critical");
+    expect(embed).toContain("Done: Dec 3 security audit — 0 Critical.");
+  });
+
+  it("a book lands only on a real event — never on a timer", () => {
+    expect(scene).toContain("public landBook(");
+    expect(scene).toContain("setRoster(");
+    expect(scene).toContain("landBook(latestBook.title, latestBook.owner)");
+    // The replay is a single delayed call for the most recent REAL
+    // book; there is no looping landing anywhere.
+    expect(scene).not.toMatch(/landBook\([\s\S]*?loop: true/);
+    expect(scene).not.toMatch(/time\.addEvent\(\{[\s\S]*?landBook/);
+    expect(scene).toContain('"bookshelf"');
+  });
+
+  it("no sub-10px text survives in-world (eye-strain re-measure)", () => {
+    expect(scene).not.toContain('"8px"');
+    expect(scene).not.toContain('"9px"');
+  });
+
+  it("visitor copy never says 'office engine' — it says watch the agents work", () => {
+    expect(embed).not.toContain("office engine");
+    expect(embed).toContain("Watch the agents work, live on Hedera");
+    expect(embed).not.toContain("Checking the Hedera mirror node");
+    expect(embed).toContain("Opening the office — getting the latest numbers");
+  });
+
+  it("the glance strip, room pills, fullscreen, keyboard and aria-live region exist", () => {
+    expect(embed).toContain("OFFICE_STATIONS");
+    expect(embed).toContain("focusStation");
+    expect(embed).toContain("focusRoom");
+    expect(embed).toContain("toggleFullscreen");
+    expect(embed).toContain("onStageKeyDown");
+    expect(embed).toContain('aria-live="polite"');
+    expect(embed).toContain("latestBook");
+    expect(embed).toContain("Send ");
+    expect(embed).toContain("98% of a tip goes to the creator");
+  });
+
+  it("targets are ≥44px and the section scrolls clear of the fixed floats", () => {
+    expect(embed).toContain("minHeight: 44");
+    expect(embed).toContain("paddingBottom: 120");
   });
 });
