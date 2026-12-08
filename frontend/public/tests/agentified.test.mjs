@@ -1372,22 +1372,26 @@ class AgentifiedSiteTest {
    * normal flow above the board — never an overlay covering the intros.
    *
    * Help Desk Hall (Dec 7 2026): the section itself lives in
-   * components/HelpDeskHall.tsx; the page mounts <HelpDeskHall />.
+   * components/HelpDeskHall.tsx.
+   *
+   * Tabs rebase (Dec 8 2026): the page-mount assertions (page.tsx mounts
+   * <HelpDeskHall /> before the board) are REMOVED here, not skipped —
+   * the Hall's old "above the board" mount is superseded by the tabs
+   * direction (scope §2b/§2c) and the Hall now mounts as the Help Desk
+   * tab panel, which Worker B's tab wrapper owns. page.tsx is master's
+   * version until the wrapper lands; the mount/order assertion moves
+   * there with it.
    */
   static async testAssistantSectionIsFilledIn() {
     const page = await readFile(new URL("../../app/intros/page.tsx", import.meta.url), "utf8");
     assert.ok(!page.includes("<Site name>"), "intros page.tsx still has a <Site name> to fill in.");
     assert.ok(!page.includes("TODO"), "intros page.tsx still has a TODO.");
-    assert.ok(page.includes("<HelpDeskHall />"), "intros page.tsx must mount the Help Desk Hall.");
     const hall = await readFile(new URL("../../components/HelpDeskHall.tsx", import.meta.url), "utf8");
     assert.ok(!hall.includes("TODO"), "HelpDeskHall.tsx still has a TODO.");
     const section = /<section[\s\S]*?id="assistant"[\s\S]*?<\/section>/.exec(hall);
     assert.ok(section, "HelpDeskHall.tsx has no assistant section.");
     assert.ok(section[0].includes('id="assistant-status"'), "Assistant section has no status line.");
     assert.ok(section[0].includes('id="agent-app"'), "Assistant section has no agent-app mount.");
-    // Board-above, never an overlay: the section is in normal flow and the intros
-    // list section follows it in the same container.
-    assert.ok(page.indexOf("<HelpDeskHall />") < page.indexOf("{intros.map"), "Assistant section must come before the intros list, not cover it.");
     assert.ok(!section[0].includes("position: \"fixed\"") && !section[0].includes("position: fixed"), "Assistant section must not be a fixed overlay.");
   }
 
@@ -2302,18 +2306,33 @@ class AgentifiedSiteTest {
    * only, with a "Show all desks…" row that opens the floor), and a
    * recorded hand-off receipt dispatches an event the Hall's status bar
    * listens for. No new endpoint, no new model call shape.
+   *
+   * Chip swap (Dec 8 2026, tabs rebase): the Hall shipped 6 prompts, but
+   * 3 were proven by the intros-plan build to fail live against the
+   * no-key desk ("Is Danny's tipping real?" and "Check how tipping
+   * works" fall to the fallback; "Show me the newest agent intros" is
+   * misread as a blockpage lookup). The 5 below are intros-plan's
+   * verified set (frontend/lib/desk-prompts.ts on
+   * danny/intros-plan-dec07, Dec 7 2026) — each returns a checked live
+   * answer, not the fallback.
    */
   static async testHelpDeskHall() {
     const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
     for (const prompt of [
+      "Show me the most recent tip and verify it",
+      "Check whether a site follows the MVP Profile",
+      "How do I claim a username?",
+      "Who is in the directory?",
+      "What is danny's trust score?",
+    ]) {
+      assert.ok(ui.includes(prompt), `example prompt must exist in runtime/ui.js: ${prompt}`);
+    }
+    for (const prompt of [
       "Is Danny's tipping real?",
       "Show me the newest agent intros",
       "Check how tipping works",
-      "How do I claim a username?",
-      "Check whether a site follows the MVP Profile",
-      "Show me the most recent tip and verify it",
     ]) {
-      assert.ok(ui.includes(prompt), `example prompt must exist in runtime/ui.js: ${prompt}`);
+      assert.ok(!ui.includes(prompt), `failed prompt must not exist in runtime/ui.js: ${prompt}`);
     }
     assert.ok(ui.includes('class="ns-chips"'), "chips must render in a .ns-chips row above the ask box.");
     assert.ok(ui.includes("data-prompt="), "each chip must carry its prompt as data.");

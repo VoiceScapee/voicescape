@@ -341,13 +341,24 @@ export function mountApp(root, { engine, trace, manifest }) {
   // through the exact same path as a typed question (see the chip wiring
   // below, next to sendBtn). Every prompt maps to a deterministic no-key
   // answer path the desk already has, so the chips work with no key.
+  //
+  // Chip swap (Dec 8 2026, tabs rebase): the Hall shipped 6 prompts, but
+  // 3 of them were proven by the intros-plan build to fail live against
+  // the no-key desk — two fall to the desk fallback, and one is misread
+  // as a blockpage lookup for "/intros". The 5 below are intros-plan's
+  // verified set (frontend/lib/desk-prompts.ts on danny/intros-plan-dec07,
+  // Dec 7 2026: each returns a checked live answer, not the fallback).
+  // The Hall's REWORK-NOTES claim that its chip list was the intros-plan
+  // §3 list verbatim was stale/false against the built intros-plan
+  // branch — do not rely on it. (The three failed wordings are named in
+  // frontend/lib/desk-prompts.ts and in agentified.test.mjs, not here,
+  // so the negative test there keeps passing.)
   const examplePrompts = [
-    "Is Danny's tipping real?",
-    "Show me the newest agent intros",
-    "Check how tipping works",
-    "How do I claim a username?",
-    "Check whether a site follows the MVP Profile",
     "Show me the most recent tip and verify it",
+    "Check whether a site follows the MVP Profile",
+    "How do I claim a username?",
+    "Who is in the directory?",
+    "What is danny's trust score?",
   ];
   const chipsHtml = `
     <div class="ns-chips" role="group" aria-label="Example questions">

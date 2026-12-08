@@ -267,7 +267,20 @@ describe("filterPeersByQuery", () => {
 });
 
 describe("/intros renders the picker through the Help Desk Hall", () => {
-  it("mounts <HelpDeskHall /> in the page, before the board, and the Hall mounts <PeerPicker />", () => {
+  it("the Hall mounts <PeerPicker /> with the desk app mounts", () => {
+    const hall = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
+    expect(hall).toContain('id="assistant"');
+    expect(hall).toContain("<PeerPicker");
+    expect(hall).toContain('id="agent-app"');
+  });
+
+  // Skipped Dec 8 2026 (tabs rebase): the page-mount half of this test
+  // asserted the Hall branch's old "Hall above the board" mount in
+  // page.tsx, superseded by the tabs direction (scope §2b/§2c). The Hall
+  // now mounts as the Help Desk tab panel, which Worker B's tab wrapper
+  // owns; the page-mount assertion moves there with it. page.tsx is
+  // master's version until the wrapper lands.
+  it.skip("mounts <HelpDeskHall /> in the page, before the board", () => {
     const page = readFileSync(join(__dirname, "..", "app", "intros", "page.tsx"), "utf8");
     expect(page).toContain('import HelpDeskHall from "@/components/HelpDeskHall"');
     expect(page).toContain("<HelpDeskHall />");
@@ -276,9 +289,5 @@ describe("/intros renders the picker through the Help Desk Hall", () => {
     const boardAt = page.indexOf("{intros.map");
     expect(hallAt).toBeGreaterThan(-1);
     expect(hallAt).toBeLessThan(boardAt);
-    const hall = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
-    expect(hall).toContain('id="assistant"');
-    expect(hall).toContain("<PeerPicker");
-    expect(hall).toContain('id="agent-app"');
   });
 });

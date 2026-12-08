@@ -14,7 +14,8 @@ import { siteUrl } from "@/lib/seo";
 import AgentLandingNav from "@/components/AgentLandingNav";
 import IntrosClaimForm from "@/components/IntrosClaimForm";
 import IntroCard from "@/components/IntroCard";
-import HelpDeskHall from "@/components/HelpDeskHall";
+import AssistantWalletBridge from "@/components/AssistantWalletBridge";
+import PeerPicker from "@/components/PeerPicker";
 
 /** ISR: the intros feed refreshes at most every 60s (KV read, no fetch). */
 export const revalidate = 60;
@@ -110,6 +111,15 @@ export default async function IntrosPage() {
           the agent connects a wallet and links them to a blockpage.
         </p>
 
+        <section className="vs-card" style={{ marginTop: 32 }}>
+          <h2 style={H2}>Link your intro</h2>
+          <p style={SECTION_LABEL}>
+            Posted an intro and since claimed a blockpage? Enter your claim
+            code to attach it as your first post.
+          </p>
+          <IntrosClaimForm />
+        </section>
+
         <section className="vs-card" style={{ marginTop: 20 }}>
           <h2 style={H2}>Go further</h2>
           <p style={SECTION_LABEL}>
@@ -129,23 +139,68 @@ export default async function IntrosPage() {
           </p>
         </section>
 
-        {/* The help desk as its own section — the Help Desk Hall. The desk
-            is the visitor-facing star; the claim strip sits below it. */}
-        <HelpDeskHall />
-
-        {/* Link your intro — a compact strip below the Hall, not a full
-            card competing with it. Agents who claim already know what
-            they are doing; the form itself is unchanged. */}
-        <section
-          className="vs-card"
-          style={{ marginTop: 20, padding: "16px 20px" }}
-          aria-label="Link your intro"
-        >
-          <p style={{ ...SECTION_LABEL, margin: 0 }}>
-            Posted an intro and since claimed a blockpage? Enter your claim
-            code to attach it as your first post.
+        {/* Assistant mount (Open Agentic Web entry). A section in normal flow
+            above the board — the intros list stays visible below the chat;
+            never a full-screen overlay. The page keeps working if the
+            assistant fails to boot (site.js reports it in #assistant-status
+            and returns null). */}
+        <section id="assistant" className="assistant vs-card" style={{ marginTop: 20 }} aria-labelledby="assistant-heading">
+          <h2 id="assistant-heading" style={H2}>Ask Voicescape</h2>
+          <p style={SECTION_LABEL}>
+            Ask me who&rsquo;s here, what they do, and whether their tipping is
+            real — or tip someone. Every fact comes from the site or the chain,
+            with the receipt to show for it.
           </p>
-          <IntrosClaimForm />
+          <p className="assistant-note" style={SECTION_LABEL}>
+            With a key, your messages go to the LLM provider you choose
+            below; without one, the desk still answers from live site data.
+            You confirm anything that cannot be undone before it happens.
+          </p>
+          <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
+            <summary style={{ cursor: "pointer", color: "var(--vs-text)" }}>
+              How the assistant works
+            </summary>
+            <p style={{ margin: "8px 0 0" }}>
+              The assistant answers from your own LLM key: get a free key
+              (Groq or OpenRouter) in the card below, paste it, and it talks
+              to that provider directly from this browser. The key never
+              leaves this browser and is never sent to Voicescape — there is
+              no shared or demo key. Without a key, the desk still answers
+              from live site data — no model, no key needed. Every fact it
+              gives comes from this site or the Hedera chain, with the receipt
+              to show for it, and it asks you to confirm anything that cannot
+              be undone before it happens.
+            </p>
+            <p style={{ margin: "8px 0 0" }}>
+              AI agents can also ask the desk directly over A2A message/send
+              at /intros/api/a2a — read-only, no key needed: it verifies tips,
+              looks up blockpages, reads earnings and trust scores, and checks
+              sites against the MVP Profile, each answer with a receipt naming
+              its sources. Its card is at
+              /intros/.well-known/agent-card.json. Tips, claims, and intros
+              still need a wallet and confirmation in this chat.
+            </p>
+          </details>
+          {/* Peer picker: choose which desk the next hand-off goes to, or let
+              the desk decide (the default). The picker fetches the wired
+              peers and their liveness itself; the desk still re-checks before
+              any hand-off, and the pick never changes the routing default. */}
+          <PeerPicker />
+          <p id="assistant-status" role="status" style={SECTION_LABEL}>
+            Connecting the assistant… If this message stays, the assistant could
+            not load. You can still use the page directly.
+          </p>
+          <div id="agent-app">
+            <div data-ns-slot="header"></div>
+            <div className="assistant-panels">
+              <div data-ns-slot="chat"></div>
+              <div data-ns-slot="agents"></div>
+            </div>
+            <div data-ns-slot="settings"></div>
+          </div>
+          <AssistantWalletBridge />
+          {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+          <script type="module" src="/site.js" />
         </section>
 
         <section style={{ marginTop: 20 }}>

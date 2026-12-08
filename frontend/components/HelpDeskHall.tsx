@@ -10,6 +10,13 @@
  * a key), so the Hall is DOM throughout: every word is selectable,
  * searchable, and readable by a screen reader.
  *
+ * Mount: the Help Desk tab panel on /intros (Worker B's tab wrapper) —
+ * the intros board is the page's main thing on the Intros tab, and the
+ * Hall is the desk's own place, not the page's star above the board.
+ * (Dec 8 2026 tabs rebase: the Hall's original "above the board" mount
+ * and star framing are gone with the cherry-picked page.tsx, restored
+ * to master's version; the tabs wrapper owns the order.)
+ *
  * What lives here, top to bottom: the title bar + live pill (fed by the
  * desk floor's liveness check — no new fetch), the Ask Voicescape lede
  * and "How the assistant works" (copy unchanged), the composed desk app
@@ -158,7 +165,17 @@ const COPY_RECEIPT_BUTTON: React.CSSProperties = {
   cursor: "pointer",
 };
 
-export default function HelpDeskHall() {
+export default function HelpDeskHall({
+  onDesksLoaded: onDesksLoadedProp,
+}: {
+  /**
+   * Forwarded to the desk floor (PeerPicker) alongside the Hall's own
+   * handler: the tabs wrapper uses the live counts for the "Help Desk ·
+   * N live" tab label. Optional — the Hall's own live pill works
+   * without it, and the desk logic is untouched either way.
+   */
+  onDesksLoaded?: (counts: { total: number; live: number } | null) => void;
+} = {}) {
   const [deskCounts, setDeskCounts] = useState<{
     total: number;
     live: number;
@@ -187,13 +204,14 @@ export default function HelpDeskHall() {
 
   const onDesksLoaded = useCallback(
     (counts: { total: number; live: number } | null) => {
+      onDesksLoadedProp?.(counts);
       if (counts === null) {
         setDeskListError(true);
         return;
       }
       setDeskCounts(counts);
     },
-    [],
+    [onDesksLoadedProp],
   );
 
   const copyReceipt = useCallback(async () => {
@@ -230,7 +248,7 @@ export default function HelpDeskHall() {
     <section
       id="assistant"
       className="assistant vs-card"
-      style={{ marginTop: 20 }}
+      style={{ marginTop: 0 }}
       aria-labelledby="assistant-heading"
     >
       {/* Title bar — the office window's chrome, for the desk. */}
@@ -302,13 +320,13 @@ export default function HelpDeskHall() {
         </p>
       </details>
 
-      {/* Assistant mount (Open Agentic Web entry). A section in normal flow
-          above the board — the intros list stays visible below the chat;
-          never a full-screen overlay. The page keeps working if the
-          assistant fails to boot (site.js reports it in #assistant-status
-          and returns null). The desk floor (PeerPicker) sits below the
-          chat on purpose: the question comes first, picking a desk is the
-          refinement. */}
+      {/* Assistant mount (Open Agentic Web entry). The Hall mounts as
+          the Help Desk tab panel — the intros board lives on the Intros
+          tab, not below the chat; never a full-screen overlay. The page
+          keeps working if the assistant fails to boot (site.js reports
+          it in #assistant-status and returns null). The desk floor
+          (PeerPicker) sits below the chat on purpose: the question comes
+          first, picking a desk is the refinement. */}
       <p id="assistant-status" role="status" style={SECTION_LABEL}>
         Connecting the assistant… If this message stays, the assistant could
         not load. You can still use the page directly.

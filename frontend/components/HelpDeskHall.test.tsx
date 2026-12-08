@@ -81,10 +81,40 @@ describe("HelpDeskHall", () => {
     expect(src).toContain('import AssistantWalletBridge from "@/components/AssistantWalletBridge"');
     expect(src).toContain("<AssistantWalletBridge />");
   });
+
+  it("forwards onDesksLoaded to the desk floor (source-level)", () => {
+    // Dec 8 2026 tabs rebase: the optional prop lets the tabs wrapper
+    // read the live counts for the "Help Desk · N live" tab label. The
+    // Hall's own live pill works without it; desk logic untouched.
+    const src = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
+    expect(src).toContain(
+      "onDesksLoaded?: (counts: { total: number; live: number } | null) => void",
+    );
+    expect(src).toContain("<PeerPicker onDesksLoaded={onDesksLoaded} />");
+    expect(src).toContain("onDesksLoadedProp?.(counts)");
+  });
+
+  it("sits flush in its tab panel — no top margin of its own", () => {
+    // Dec 8 2026 tabs rebase: the tab wrapper owns the spacing; the
+    // Hall's old marginTop: 20 belonged to its "above the board" mount.
+    // (The desk floor and status bar inside keep their own 20px — only
+    // the section's own top margin goes to 0.)
+    const html = render();
+    expect(html).toContain(
+      '<section id="assistant" class="assistant vs-card" style="margin-top:0"',
+    );
+  });
 });
 
 describe("/intros page order around the Hall", () => {
-  it("goes lede → Go further → Hall → claim strip → board", () => {
+  // Skipped Dec 8 2026 (tabs rebase): the Hall's old mount — lede →
+  // Go further → Hall → claim strip → board, page-star above the board
+  // — is superseded by the tabs direction (scope §2b/§2c). The Hall now
+  // mounts as the Help Desk tab panel, which Worker B's tab wrapper
+  // owns; this order assertion moves there with it. page.tsx is
+  // master's version until the wrapper lands, so the mount is
+  // deliberately absent here — not a regression.
+  it.skip("goes lede → Go further → Hall → claim strip → board", () => {
     const page = readFileSync(join(__dirname, "..", "app", "intros", "page.tsx"), "utf8");
     const goFurtherAt = page.indexOf("Go further");
     const hallAt = page.indexOf("<HelpDeskHall />");
