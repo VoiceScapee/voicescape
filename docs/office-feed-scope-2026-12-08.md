@@ -32,7 +32,17 @@ served from data the app already fetches elsewhere.
 - **Cost:** one Vercel API read per poll (60s, same cadence as
   `/api/office/live`); $0 at this volume.
 - **Needs:** a read-only Vercel token in server env (Brandon's tap —
-  a token is a credential, even read-only).
+  a token is a credential, even read-only). **Setup (his dashboard
+  step, do NOT create from here):** Vercel dashboard → Settings →
+  Tokens → Create Token, name it e.g. `voicescape-office-read`, scope
+  Read-only; then Vercel dashboard → voicescape project → Settings →
+  Environment Variables → add `VERCEL_READ_TOKEN` = the token value,
+  Production only, and redeploy. The routes read it server-side only
+  from `VERCEL_READ_TOKEN` — it never reaches the browser, never
+  appears in a response, never gets logged. Until it exists the feed
+  answers the honest quiet state (`live: false, reason:
+  "token_missing"`). Code-complete Dec 8 on `danny/office-feeds-dec08`
+  (`GET /api/office/build`); live verification BLOCKED on this token.
 
 ### F2 — Gate results (Verify station)
 - **Reads:** the latest full-gate run (tsc + vitest + prod build) for
@@ -43,9 +53,21 @@ served from data the app already fetches elsewhere.
   passed" / "Gate red: 2 failures — <files>" / quiet state "No gate
   run since Dec 7 — checking…".
 - **Cost:** one checks-API read per poll; $0.
-- **Needs:** same read-only token as F1; the gate counts must come
+- **Needs:** same read-only token as F1 (`VERCEL_READ_TOKEN`, setup
+  step in F1's "Needs" line); the gate counts must come
   from the run record, never typed in by hand (the unsourced
-  "4,130/4,130" figure is the reason this rule exists).
+  "4,130/4,130" figure is the reason this rule exists). **What the
+  record actually holds (verified Dec 8 against the Vercel REST API):
+  the deployment record gives the prod-build verdict (READY = build
+  passed, ERROR = build failed); the checks list
+  (`GET /v1/deployments/{id}/checks`, deprecated) only lists checks an
+  integration registered — no integration registers tsc or vitest, and
+  this repo has NO GitHub Actions workflows, so tsc reports
+  `"unknown"` and vitest reports `null` honestly until an integration
+  registers such a check. Vitest pass/total counts have NO record
+  source Vercel exposes.** Code-complete Dec 8 on
+  `danny/office-feeds-dec08` (`GET /api/office/gates`); live
+  verification BLOCKED on the token.
 
 ### F3 — Deploy status (Ship station)
 - **Reads:** which commit is live on voicescape.app right now
@@ -55,7 +77,10 @@ served from data the app already fetches elsewhere.
 - **Book-landing trigger:** a merged deploy is a decided landing
   trigger (scope §6.9) — it waits on this feed. Until F3 lands, deploy
   does NOT land a book.
-- **Cost / needs:** same as F1.
+- **Cost / needs:** same as F1. Same `VERCEL_READ_TOKEN` (setup step
+  in F1's "Needs" line). Code-complete Dec 8 on
+  `danny/office-feeds-dec08` (`GET /api/office/deploy`); live
+  verification BLOCKED on the token.
 
 ### F4 — Hand-off counts (Verify station)
 - **Reads:** help-desk hand-off receipts (the desk already writes

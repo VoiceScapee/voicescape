@@ -1,0 +1,115 @@
+import { describe, expect, it, vi, afterEach } from "vitest";
+
+const DEPLOYMENT = {
+  uid: "dpl_test123",
+  state: "READY",
+  target: "production",
+  url: "voicescape-abc.vercel.app",
+  created: 1765200000000,
+  meta: {
+    githubCommitSha: "ca67fa4deadbeef",
+    githubCommitMessage: "Merge branch 'danny/office-build-dec08'",
+    githubCommitRef: "danny/office-feeds-dec08",
+  },
+};
+
+async function loadRoute() {
+  vi.resetModules();
+  return (await import("./route")) as { GET: () => Promise<Response> };
+}
+
+function mockDeployments(fetchMock: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+describe("GET /api/office/build (F1)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.VERCEL_READ_TOKEN;
+  });
+
+  it("token missing → 200 quiet { live: false, reason: 'token_missing' }, no upstream call", async () => {
+    delete process.env.VERCEL_READ_TOKEN;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
+    mockDeployments(fetchMock);
+    const { GET } = await loadRoute();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.live).toBe(false);
+    expect(body.reason).toBe("token_missing");
+    expect(typeof body.checkedAt).toBe("string");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("upstream error → 200 quiet { live: false, reason: 'upstream_error' }", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    mockDeployments(vi.fn(async () => new Response("nope", { status: 500 })));
+    const { GET } = await loadRoute();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ live: false, reason: "upstream_error" });
+  });
+
+  it("upstream throw (timeout/network) → 200 quiet, never a 500", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    mockDeployments(vi.fn(async () => { throw new Error("aborted"); }));
+    const { GET } = await loadRoute();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Record<string, unknown>).reason).toBe("upstream_error");
+  });
+
+  it("no deployments → 200 quiet { live: false, reason: 'not_found' }", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    mockDeployments(vi.fn(async () => new Response(JSON.stringify({ deployments: [] }), { status: 200 })));
+    const { GET } = await loadRoute();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Record<string, unknown>).reason).toBe("not_found");
+  });
+
+  it("happy path (READY) → the exact F1 contract, and the response carries no token", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
+    mockDeployments(fetchMock);
+    const { GET } = await loadRoute();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.live).toBe(true);
+    expect(body.status).toBe("ready");
+    expect(body.branch).toBe("danny/office-feeds-dec08");
+    expect(body.commitSha).toBe("ca67fa4deadbeef");
+    expect(body.commitMessage).toBe("Merge branch 'danny/office-build-dec08'");
+    expect(body.createdAt).toBe(new Date(1765200000000).toISOString());
+    expect(body.deploymentId).toBe("dpl_test123");
+    expect(typeof body.checkedAt).toBe("string");
+    expect(JSON.stringify(body)).not.toContain("tok_test");
+  });
+
+  it("maps BUILDING → 'building' and ERROR → 'error'", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [{ ...DEPLOYMENT, state: "BUILDING" }] }), { status: 200 }));
+    mockDeployments(fetchMock);
+    const { GET } = await loadRoute();
+    expect(((await (await GET()).json()) as Record<string, unknown>).status).toBe("building");
+
+    const { GET: GET2 } = await loadRoute();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ deployments: [{ ...DEPLOYMENT, state: "ERROR" }] }), { status: 200 })));
+    expect(((await (await GET2()).json()) as Record<string, unknown>).status).toBe("error");
+  });
+
+  it("caches for 60s — a second call makes no new upstream fetch", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
+    mockDeployments(fetchMock);
+    const { GET } = await loadRoute();
+    await GET();
+    const calls = fetchMock.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    await GET();
+    expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+});

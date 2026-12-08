@@ -798,3 +798,310 @@ export const OFFICE_DISCUSSION: { date: string; who: string; text: string; recei
   { date: "Dec 3", who: "QA → Danny", text: "Security audit merged — 0 Critical.", receipt: null },
   { date: "Nov 28", who: "Founder → Lev", text: "Promotion instead — publish your blockpage and earn 98% of everything it receives.", receipt: null },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Station feeds (Dec 8 2026 office build — F1/F2/F3/F5)              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The assembly-line stations go live only when their feed answers
+ * (feed scope, binding rule): a live state comes from the feed, an
+ * absent / slow / failing feed shows an honest quiet state with its
+ * date — never a busy fake, never an invented number. These payload
+ * shapes are the exact contracts the feed routes answer
+ * (GET /api/office/community, /build, /gates, /deploy); the parsers
+ * below are defensive — any missing or mistyped field drops to the
+ * quiet state, never a crash, never a fake.
+ *
+ * F5 karma is a public Colony read (GET
+ * https://thecolony.cc/api/v1/users/by-username/danny_devito — no
+ * credential: the profile endpoint answers unauthenticated, verified
+ * Dec 8 2026, karma 63 that day against 64 on Dec 6 — it moves, so
+ * every surface carries its source + timestamp). F1–F3 read Vercel
+ * with a read-only server token (another worker's routes).
+ */
+
+/** Intros on the board, from the Dec 7 record — the only hardcoded
+ * intro count anywhere. It is derived from the record's own lists
+ * (28 intro-only handles + 5 linked), never typed in by hand. */
+export const OFFICE_INTROS_DEC7: number =
+  OFFICE_INTRO_HANDLES.length + OFFICE_INTRO_LINKED.length;
+
+export interface OfficeCommunityFeed {
+  live: boolean;
+  intros?: number;
+  introsAt?: string;
+  karma?: number;
+  karmaSource?: "Colony";
+  karmaAt?: string;
+  reason?: string;
+  checkedAt: string;
+}
+
+export interface OfficeBuildFeed {
+  live: boolean;
+  status?: "queued" | "building" | "ready" | "error";
+  branch?: string;
+  commitSha?: string;
+  commitMessage?: string;
+  createdAt?: string;
+  deploymentId?: string;
+  reason?: string;
+  checkedAt: string;
+}
+
+export interface OfficeGatesFeed {
+  live: boolean;
+  branch?: string;
+  tsc?: "pass" | "fail" | "unknown";
+  vitest?: { passed: number; total: number } | null;
+  build?: "pass" | "fail" | "unknown";
+  failingFiles?: string[];
+  runUrl?: string;
+  source?: string;
+  reason?: string;
+  checkedAt: string;
+}
+
+export interface OfficeDeployFeed {
+  live: boolean;
+  deploymentId?: string;
+  commitSha?: string;
+  createdAt?: string;
+  state?: "READY" | "BUILDING" | "QUEUED" | "ERROR" | "CANCELED" | "INITIALIZING";
+  url?: string;
+  reason?: string;
+  checkedAt: string;
+}
+
+/** "Dec 8 09:14" — local time, 24-hour, no locale surprises. */
+const FEED_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Karma is a top-level number on the Colony profile; tolerate a
+ * `{ user }` wrap (the sweep tooling reads both shapes). */
+export function parseColonyKarma(body: unknown): number | null {
+  const profile =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? ((body as { user?: unknown }).user ?? body)
+      : null;
+  if (!profile || typeof profile !== "object") return null;
+  const karma = (profile as { karma?: unknown }).karma;
+  return typeof karma === "number" && Number.isFinite(karma) && karma >= 0
+    ? Math.floor(karma)
+    : null;
+}
+
+export function formatFeedStamp(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const month = FEED_MONTHS[d.getMonth()] ?? "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${month} ${d.getDate()} ${hh}:${mm}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** Defensive parse of a feed payload: a non-object, or a `live` that
+ * is not a boolean, is not a feed at all (null → quiet state).
+ * Mistyped optional fields are dropped, never coerced. */
+export function parseCommunityFeed(value: unknown): OfficeCommunityFeed | null {
+  if (!isRecord(value) || typeof value.live !== "boolean") return null;
+  const checkedAt = asNonEmptyString(value.checkedAt);
+  if (!checkedAt) return null;
+  const intros = asFiniteNumber(value.intros);
+  const karma = asFiniteNumber(value.karma);
+  return {
+    live: value.live,
+    ...(intros !== undefined && intros >= 0 ? { intros: Math.floor(intros) } : {}),
+    ...(asNonEmptyString(value.introsAt) ? { introsAt: value.introsAt as string } : {}),
+    ...(karma !== undefined && karma >= 0 ? { karma: Math.floor(karma) } : {}),
+    ...(value.karmaSource === "Colony" ? { karmaSource: "Colony" as const } : {}),
+    ...(asNonEmptyString(value.karmaAt) ? { karmaAt: value.karmaAt as string } : {}),
+    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
+    checkedAt,
+  };
+}
+
+export function parseBuildFeed(value: unknown): OfficeBuildFeed | null {
+  if (!isRecord(value) || typeof value.live !== "boolean") return null;
+  const checkedAt = asNonEmptyString(value.checkedAt);
+  if (!checkedAt) return null;
+  const status = value.status;
+  return {
+    live: value.live,
+    ...(status === "queued" || status === "building" || status === "ready" || status === "error"
+      ? { status }
+      : {}),
+    ...(asNonEmptyString(value.branch) ? { branch: value.branch as string } : {}),
+    ...(asNonEmptyString(value.commitSha) ? { commitSha: value.commitSha as string } : {}),
+    ...(asNonEmptyString(value.commitMessage) ? { commitMessage: value.commitMessage as string } : {}),
+    ...(asNonEmptyString(value.createdAt) ? { createdAt: value.createdAt as string } : {}),
+    ...(asNonEmptyString(value.deploymentId) ? { deploymentId: value.deploymentId as string } : {}),
+    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
+    checkedAt,
+  };
+}
+
+export function parseGatesFeed(value: unknown): OfficeGatesFeed | null {
+  if (!isRecord(value) || typeof value.live !== "boolean") return null;
+  const checkedAt = asNonEmptyString(value.checkedAt);
+  if (!checkedAt) return null;
+  const tsc = value.tsc;
+  const build = value.build;
+  let vitest: { passed: number; total: number } | null | undefined;
+  if (value.vitest === null) {
+    vitest = null;
+  } else if (isRecord(value.vitest)) {
+    const passed = asFiniteNumber(value.vitest.passed);
+    const total = asFiniteNumber(value.vitest.total);
+    if (passed !== undefined && total !== undefined) vitest = { passed: Math.floor(passed), total: Math.floor(total) };
+  }
+  const failingFiles = Array.isArray(value.failingFiles)
+    ? value.failingFiles.filter((f): f is string => typeof f === "string" && f.length > 0)
+    : undefined;
+  return {
+    live: value.live,
+    ...(asNonEmptyString(value.branch) ? { branch: value.branch as string } : {}),
+    ...(tsc === "pass" || tsc === "fail" || tsc === "unknown" ? { tsc } : {}),
+    ...(vitest !== undefined ? { vitest } : {}),
+    ...(build === "pass" || build === "fail" || build === "unknown" ? { build } : {}),
+    ...(failingFiles && failingFiles.length > 0 ? { failingFiles } : {}),
+    ...(asNonEmptyString(value.runUrl) ? { runUrl: value.runUrl as string } : {}),
+    ...(asNonEmptyString(value.source) ? { source: value.source as string } : {}),
+    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
+    checkedAt,
+  };
+}
+
+export function parseDeployFeed(value: unknown): OfficeDeployFeed | null {
+  if (!isRecord(value) || typeof value.live !== "boolean") return null;
+  const checkedAt = asNonEmptyString(value.checkedAt);
+  if (!checkedAt) return null;
+  const state = value.state;
+  return {
+    live: value.live,
+    ...(asNonEmptyString(value.deploymentId) ? { deploymentId: value.deploymentId as string } : {}),
+    ...(asNonEmptyString(value.commitSha) ? { commitSha: value.commitSha as string } : {}),
+    ...(asNonEmptyString(value.createdAt) ? { createdAt: value.createdAt as string } : {}),
+    ...(state === "READY" ||
+    state === "BUILDING" ||
+    state === "QUEUED" ||
+    state === "ERROR" ||
+    state === "CANCELED" ||
+    state === "INITIALIZING"
+      ? { state }
+      : {}),
+    ...(asNonEmptyString(value.url) ? { url: value.url as string } : {}),
+    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
+    checkedAt,
+  };
+}
+
+/**
+ * Station lines — one plain sentence per station, live from its feed
+ * or the honest quiet state. Render ONLY what the record contains:
+ * an "unknown" gate field renders as unknown, never as a pass; a
+ * half-answered community feed renders only the half that answered.
+ * Karma always carries its source + timestamp — it has moved before
+ * for an unknown cause, so a bare number is never shown.
+ */
+export function formatCommunityLine(feed: OfficeCommunityFeed | null): string {
+  if (!feed || !feed.live) {
+    return `Intros: ${OFFICE_INTROS_DEC7} — counted ${OFFICE_SNAPSHOT_DATE} · community feed unavailable`;
+  }
+  const parts: string[] = [];
+  if (feed.intros !== undefined) parts.push(`Intros: ${feed.intros}`);
+  if (feed.karma !== undefined) {
+    const stamp = formatFeedStamp(feed.karmaAt ?? feed.checkedAt);
+    parts.push(`Karma: ${feed.karma} (${feed.karmaSource ?? "Colony"}${stamp ? `, ${stamp}` : ""})`);
+  }
+  if (parts.length === 0) {
+    return `Intros: ${OFFICE_INTROS_DEC7} — counted ${OFFICE_SNAPSHOT_DATE} · community feed unavailable`;
+  }
+  return parts.join(" · ");
+}
+
+export function formatBuildLine(feed: OfficeBuildFeed | null): string {
+  if (!feed || !feed.live) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  if (feed.status === "queued" || feed.status === "building") {
+    return feed.branch ? `Build running: ${feed.branch}` : "Build running";
+  }
+  if (feed.status === "ready") {
+    const stamp = formatFeedStamp(feed.createdAt ?? feed.checkedAt);
+    return stamp ? `Last build ready ${stamp}` : "Last build ready";
+  }
+  if (feed.status === "error") {
+    return feed.branch ? `Build failed on ${feed.branch}` : "Build failed";
+  }
+  return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
+}
+
+export function formatGatesLine(feed: OfficeGatesFeed | null): string {
+  if (!feed || !feed.live) return `No gate run since ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  const tscPart =
+    feed.tsc === "pass" ? "tsc clean" : feed.tsc === "fail" ? "tsc failed" : "tsc unknown";
+  const vitestPart =
+    feed.vitest && typeof feed.vitest.passed === "number" && typeof feed.vitest.total === "number"
+      ? `vitest ${feed.vitest.passed.toLocaleString("en-US")}/${feed.vitest.total.toLocaleString("en-US")}`
+      : "vitest unknown";
+  const buildPart =
+    feed.build === "pass" ? "build passed" : feed.build === "fail" ? "build failed" : "build unknown";
+  const anyFail =
+    feed.tsc === "fail" ||
+    feed.build === "fail" ||
+    (feed.vitest !== null &&
+      feed.vitest !== undefined &&
+      feed.vitest.passed < feed.vitest.total);
+  const allPass =
+    feed.tsc === "pass" &&
+    feed.build === "pass" &&
+    feed.vitest !== null &&
+    feed.vitest !== undefined &&
+    feed.vitest.passed === feed.vitest.total;
+  const allUnknown =
+    feed.tsc !== "pass" &&
+    feed.tsc !== "fail" &&
+    feed.build !== "pass" &&
+    feed.build !== "fail" &&
+    (feed.vitest === null || feed.vitest === undefined);
+  if (allUnknown) return `No gate run since ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  if (allPass) return `Gate green: ${tscPart}, ${vitestPart}, ${buildPart}`;
+  if (anyFail) {
+    const failedParts = [
+      feed.tsc === "fail" ? 1 : 0,
+      feed.build === "fail" ? 1 : 0,
+      feed.vitest && feed.vitest.passed < feed.vitest.total ? 1 : 0,
+    ].reduce((a, b) => a + b, 0);
+    const count = feed.failingFiles && feed.failingFiles.length > 0 ? feed.failingFiles.length : failedParts;
+    const files = feed.failingFiles && feed.failingFiles.length > 0 ? ` — ${feed.failingFiles.join(", ")}` : "";
+    return `Gate red: ${count} failure${count === 1 ? "" : "s"}${files}`;
+  }
+  return `Gate: ${tscPart}, ${vitestPart}, ${buildPart}`;
+}
+
+export function formatDeployLine(feed: OfficeDeployFeed | null): string {
+  if (!feed || !feed.live) return "Deploy status unknown — checking…";
+  if (feed.state === "READY") {
+    const stamp = formatFeedStamp(feed.createdAt ?? feed.checkedAt);
+    const sha = feed.commitSha ? feed.commitSha.slice(0, 7) : "";
+    return sha ? `Live now: ${sha} — ${stamp}` : stamp ? `Live now — ${stamp}` : "Live now";
+  }
+  if (feed.state === "BUILDING" || feed.state === "QUEUED" || feed.state === "INITIALIZING") {
+    return "Deploying…";
+  }
+  if (feed.state === "ERROR") return "Deploy failed — checking…";
+  if (feed.state === "CANCELED") return "Deploy canceled — checking…";
+  return "Deploy status unknown — checking…";
+}
