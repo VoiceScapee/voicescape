@@ -165,7 +165,11 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     expect(scene).toContain('box: { x: 665, y: 824, w: 606, h: 231 }, focus: ["informinmotion"]');
     expect(scene).toContain('box: { x: 45, y: 565, w: 210, h: 110 }, focus: []');
     expect(scene).toContain('box: { x: 440, y: 1510, w: 400, h: 50 }, focus: []');
-    const portrait = scene.slice(scene.indexOf("const PORTRAIT_STOPS"));
+    // Bound the slice to the PORTRAIT_STOPS literal: the P0 diagram
+    // docs below it mention "Whole building" (the view the diagram
+    // replaces), which is not a portrait stop.
+    const portraitStart = scene.indexOf("const PORTRAIT_STOPS");
+    const portrait = scene.slice(portraitStart, scene.indexOf("\n];", portraitStart));
     expect(portrait).not.toContain("Whole building");
     expect(portrait).not.toContain("Members' Floor overview");
   });
@@ -207,18 +211,28 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
 
   it("hides non-focus figures' labels on portrait stops, so neighbours' bubbles cannot cover the focused text", () => {
     expect(scene).toContain("setStopFocus(");
-    expect(scene).toContain("this.setStopFocus(portrait ? s.focus : undefined)");
+    // The tour remembers the stop's focus in currentFocus (Dec 7
+    // 2026 eye-strain P0) so leaving diagram mode can restore it —
+    // the setStopFocus call takes currentFocus now, not the literal.
+    expect(scene).toContain("this.currentFocus = portrait ? s.focus : undefined;");
+    expect(scene).toContain("this.setStopFocus(this.currentFocus);");
     // Desktop stops carry no focus list, so everything stays visible
     // there, exactly as before.
-    expect(scene).toContain("const show = !focus || focus.includes(s.agent.id);");
+    expect(scene).toContain("const show = !this.overviewMode && (!focus || focus.includes(s.agent.id));");
     expect(scene).toContain("label.setVisible(false);");
     // The clamp skips hidden labels.
     expect(scene).toContain("if (!c.obj.active || !c.obj.visible) continue;");
     // The opening view shows stop-01's labels, so nothing pops out
-    // of view when the tour starts.
-    expect(scene).toMatch(/private setupCamera\(\): void \{[\s\S]*?this\.setStopFocus\(\["brandon", "buddy"\]\)/);
+    // of view when the tour starts. The focus is remembered in
+    // currentFocus (Dec 7 2026 eye-strain P0) so leaving diagram mode
+    // can restore it — the setStopFocus call takes currentFocus now,
+    // not the literal list.
+    expect(scene).toMatch(/private setupCamera\(\): void \{[\s\S]*?this\.currentFocus = \["brandon", "buddy"\]/);
+    expect(scene).toMatch(/private setupCamera\(\): void \{[\s\S]*?this\.setStopFocus\(this\.currentFocus\)/);
     // A real on-chain announcement is always shown, even when the
-    // tour is on another figure's stop.
+    // tour is on another figure's stop — except in diagram mode,
+    // where no small text shows at all (see the overview describe
+    // block: announce() guards the force-show on !overviewMode).
     expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.bubble\.setVisible\(true\)/);
     expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.plate\.setVisible\(true\)/);
   });
@@ -243,6 +257,67 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     // screenshots) because it was whiteSpace nowrap. Only the short
     // engine title keeps nowrap (with ellipsis).
     expect(embed).not.toMatch(/liveOk \? "var\(--vs-live-ok\)" : "var\(--vs-status-waiting\)", whiteSpace: "nowrap"/);
+  });
+});
+
+describe("office overview diagram mode (Dec 7 2026 — eye-strain P0)", () => {
+  it("detects the whole-plan view from the camera's world view, not from who asked for it", () => {
+    expect(scene).toContain("isOverviewZoom()");
+    expect(scene).toContain("updateOverviewMode()");
+    expect(scene).toContain("view.width >= WORLD_W * 0.9");
+    expect(scene).toContain("view.height >= WORLD_H * 0.9");
+    // The desktop tour stops are unchanged — the whole-building stop
+    // still exists and still parks there for 7s.
+    expect(scene).toContain("{ x: 640, y: 780, ms: 7000 }");
+  });
+
+  it("turns the overview into a diagram: small text hides, 3 large floor labels show", () => {
+    expect(scene).toContain("GROUND FLOOR");
+    expect(scene).toContain("MEMBERS' FLOOR");
+    expect(scene).toContain("↑ UPSTAIRS");
+    expect(scene).toContain("diagramLabels");
+    expect(scene).toContain("overviewHidden");
+    expect(scene).toContain("applyOverviewMode(");
+    // The roster wall hides as a whole container, not portrait by portrait.
+    expect(scene).toContain("this.rosterWall.setVisible(!on)");
+    // A roster rebuild during diagram mode stays hidden.
+    expect(scene).toContain("if (this.overviewMode) wall.setVisible(false);");
+    // Leaving the overview restores the current stop's focus.
+    expect(scene).toContain("currentFocus");
+    expect(scene).toContain("this.setStopFocus(on ? [] : this.currentFocus)");
+  });
+
+  it("keeps the tour's focus hidden while the overview holds, even for a focused stop", () => {
+    expect(scene).toContain("const show = !this.overviewMode && (!focus || focus.includes(s.agent.id));");
+  });
+
+  it("a real-tip announcement does not force Danny's labels back on in diagram mode", () => {
+    // announce() walks Danny to the board and used to setVisible(true)
+    // on his bubble + plate unconditionally — in diagram mode that
+    // leaks 7px text into the overview and nothing re-hides it until
+    // the next camera move, because updateOverviewMode only fires on
+    // a zoom change.
+    expect(scene).toContain("if (!this.overviewMode) {");
+    expect(scene).not.toContain("      danny.bubble.setVisible(true);\n      danny.plate.setVisible(true);");
+  });
+
+  it("freezes ambient motion at overview: idle anims stop, wander pauses, twinkle pauses", () => {
+    expect(scene).toContain("setCalm(");
+    expect(scene).toContain("s.sprite.stop()");
+    expect(scene).toContain("this.wanderTimer.paused = calm");
+    expect(scene).toContain("xmasTwinkleTweens");
+    // A walk finishing while calm holds does not restart the idle loop.
+    expect(scene).toContain("!this.overviewMode && !this.prefersReducedMotion()");
+    // Stand-up waits for a close-up instead of walking the team across the diagram.
+    expect(scene).toContain("this.time.delayedCall(15000, () => this.standUp())");
+  });
+
+  it("honors prefers-reduced-motion: no idle play, no wander, no stand-up walks", () => {
+    expect(scene).toContain("prefersReducedMotion()");
+    expect(scene).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+    expect(scene).toContain("if (idleAnim && idleAnim.frames.length > 0 && !this.prefersReducedMotion()) sprite.play(idleKey);");
+    expect(scene).toMatch(/private startWander\(\): void \{\s*\/\/ Reduced motion[\s\S]*?if \(this\.prefersReducedMotion\(\)\) return;/);
+    expect(scene).toMatch(/if \(!this\.prefersReducedMotion\(\)\) \{\s*for \(const s of this\.sprites\) \{\s*const spot = MEETING_SPOTS/);
   });
 });
 
