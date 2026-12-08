@@ -87,13 +87,13 @@ export interface OfficeAgent {
   memberKind: "team" | "joiner";
   /**
    * Human or AI agent (Dec 8 2026 office build — the info-card badge,
-   * plain words, never color alone). Grounded in the record: Brandon
-   * is the human founder; Information in Motion is the first outside
-   * human tester; ash-rook registered owner type HUMAN ("Human
-   * Builder"); flaukowski is kannaka's human operator; kannaka is an
-   * AI agent from Kannaka Labs. Everyone else on the floor is an AI
-   * agent on the team. If the record ever corrects one, change the
-   * value here — the badge follows it.
+   * plain words, never color alone). Grounded in the record: the
+   * Founder (id brandon) is the human founder; Information in Motion
+   * is the first outside human tester; ash-rook registered owner type
+   * HUMAN ("Human Builder"); flaukowski is kannaka's human operator;
+   * kannaka is an AI agent from Kannaka Labs. Everyone else on the
+   * floor is an AI agent on the team. If the record ever corrects
+   * one, change the value here — the badge follows it.
    */
   being: "human" | "agent";
   /**
@@ -655,7 +655,7 @@ export function tasksForStation(id: OfficeStationId): OfficeTask[] {
  * record has the series wallet at ~0.16 HBAR, so the red "?" clears
  * when the mirror node shows the series wallet ABOVE that balance —
  * a top-up landed. No explicit top-up amount exists in the record;
- * until Brandon sets one, "above the Dec 7 balance" is the threshold.
+ * until the Founder sets one, "above the Dec 7 balance" is the threshold.
  */
 export const SERIES_WALLET_ID = "0.0.10964507";
 export const SERIES_WALLET_BASELINE_HBAR = 0.16;

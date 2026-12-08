@@ -104,7 +104,13 @@ describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
     // post-boot assignment silently no-opped inside try/catch and
     // taps never reported (verified live: scene.onSelect was null).
     expect(embed).toContain("const officeScene = new OfficeScene();");
-    expect(embed).toContain("officeScene.onSelect = (sel) => setSelection(sel);");
+    // The handler is a block now (Dec 8 2026: a bookshelf tap also
+    // captures the latest finished book for the card) — the shape
+    // changed, the guarantee did not: wired on the pre-boot instance,
+    // before `new Phaser.Game`, so taps report from the first tick.
+    expect(embed).toContain("officeScene.onSelect = (sel) => {");
+    expect(embed).toContain("setSelection(sel);");
+    expect(embed.indexOf("officeScene.onSelect")).toBeLessThan(embed.indexOf("new Phaser.Game"));
     expect(embed).toContain("scene: [officeScene],");
     expect(embed).not.toContain("getScene(\"OfficeScene\") as unknown as OfficeScene).onSelect");
   });
@@ -121,7 +127,9 @@ describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Bran
     expect(embed).toContain("in partnership with Information in Motion");
     // The facade figure sits before the stage in the same Town Hall
     // frame, so "Whole building" leads with the building, not the plan.
-    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf('role="img"'));
+    // (Dec 8 2026: the stage is role=group now, so the anchor is the
+    // data-office-stage hook, not role=img.)
+    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf("data-office-stage"));
   });
 
   it("credits Information in Motion visibly, in real text legible at 375px", () => {

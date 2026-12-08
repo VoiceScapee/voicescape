@@ -239,8 +239,10 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     // tour is on another figure's stop — except in diagram mode,
     // where no small text shows at all (see the overview describe
     // block: announce() guards the force-show on !overviewMode).
-    expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.bubble\.setVisible\(true\)/);
-    expect(scene).toMatch(/announce\(text: string\)[\s\S]*?danny\.plate\.setVisible\(true\)/);
+    // (Dec 8 2026: announce() took an optional book param, so the
+    // regex no longer closes the paren after `text: string`.)
+    expect(scene).toMatch(/announce\(text: string[\s\S]*?danny\.bubble\.setVisible\(true\)/);
+    expect(scene).toMatch(/announce\(text: string[\s\S]*?danny\.plate\.setVisible\(true\)/);
   });
 
   it("moves the lounge tree off the roster wall and the wreath off the portraits", () => {
@@ -552,9 +554,16 @@ describe("office build — wall-board hit-area, unsourced figure, book landings 
     expect(scene).toContain("setRoster(");
     expect(scene).toContain("landBook(latestBook.title, latestBook.owner)");
     // The replay is a single delayed call for the most recent REAL
-    // book; there is no looping landing anywhere.
-    expect(scene).not.toMatch(/landBook\([\s\S]*?loop: true/);
-    expect(scene).not.toMatch(/time\.addEvent\(\{[\s\S]*?landBook/);
+    // book; there is no looping landing anywhere. The old
+    // /landBook\([\s\S]*?loop: true/ check was over-broad: the
+    // pre-existing stand-up timer (addEvent loop) and a tween loop
+    // both contain "loop: true" after a landBook call site without
+    // ever calling it. Pin the call sites instead: exactly three
+    // `this.landBook(` calls — the one-shot load replay, the roster
+    // diff, and announce() — and no repeating timer feeding one.
+    expect(scene.match(/this\.landBook\(/g)).toHaveLength(3);
+    expect(scene).not.toMatch(/setInterval\([\s\S]{0,300}?landBook/);
+    expect(scene).not.toMatch(/addEvent\(\{[^}]*landBook/);
     expect(scene).toContain('"bookshelf"');
   });
 
