@@ -52,8 +52,6 @@ export type PeerDesk = {
   group: string;
   live: boolean;
   status: number | "unreachable";
-  /** First network's tags, as published (drives the capability chips). */
-  tags: string[];
 };
 
 /** The visitor's pick: the desk the next hand-off should go to. */
@@ -165,105 +163,6 @@ export function groupForPeer(manifest: PeerManifest): PeerGroup {
   return "Peer desks";
 }
 
-/**
- * Capability buckets for the picker's chip filter. A chip renders only
- * for a bucket with ≥2 LIVE peers (see countCapabilityBuckets) — a chip
- * for a bucket with one peer, or zero, is never added. Matching is a
- * plain substring over each tag squashed to lowercase alphanumerics, so
- * "web3-security" matches the "web3" stem and "sly-data" matches "data";
- * the buckets are filters, not a classification claim. Live tag sample
- * (Dec 7 2026, all 79 manifests): Audits & verification 19, Travel &
- * civic guides 8, Data & code 4, On-chain checks 2 — all four ship.
- */
-export type CapabilityBucketId = "audits" | "travel" | "data" | "onchain";
-
-export const CAPABILITY_BUCKETS: Array<{
-  id: CapabilityBucketId;
-  label: string;
-  stems: string[];
-}> = [
-  {
-    id: "audits",
-    label: "Audits & verification",
-    stems: ["audit", "verif", "conform", "trust", "check", "review"],
-  },
-  {
-    id: "travel",
-    label: "Travel & civic guides",
-    stems: [
-      "travel",
-      "civic",
-      "guide",
-      "tour",
-      "city",
-      "permit",
-      "bank",
-      "insurance",
-      "hotel",
-      "aviation",
-      "passenger",
-    ],
-  },
-  {
-    id: "data",
-    label: "Data & code",
-    stems: [
-      "data",
-      "code",
-      "developer",
-      "dev",
-      "api",
-      "research",
-      "summar",
-      "dataset",
-      "github",
-    ],
-  },
-  {
-    id: "onchain",
-    label: "On-chain checks",
-    stems: ["onchain", "hedera", "blockchain", "crypto", "token", "wallet", "web3"],
-  },
-];
-
-/** Squash a tag to lowercase alphanumerics for substring matching. */
-function squashTag(tag: string): string {
-  return tag.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-/** Which capability buckets a peer's published tags match. */
-export function capabilityBucketsForTags(tags: unknown): CapabilityBucketId[] {
-  if (!Array.isArray(tags)) return [];
-  const squashed = tags
-    .filter((t): t is string => typeof t === "string")
-    .map(squashTag);
-  if (squashed.length === 0) return [];
-  return CAPABILITY_BUCKETS.filter((bucket) =>
-    bucket.stems.some((stem) => squashed.some((t) => t.includes(stem))),
-  ).map((bucket) => bucket.id);
-}
-
-/**
- * Capability chips for the picker, from the live desks just fetched:
- * one entry per bucket with ≥2 LIVE peers, with its live count. Buckets
- * below the threshold are left out entirely — never rendered as a chip
- * that filters to one peer or to an empty list.
- */
-export function countCapabilityBuckets(
-  desks: PeerDesk[],
-): Array<{ id: CapabilityBucketId; label: string; count: number }> {
-  const counts = new Map<CapabilityBucketId, number>();
-  for (const desk of desks) {
-    if (!desk.live) continue;
-    for (const id of capabilityBucketsForTags(desk.tags)) {
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-  }
-  return CAPABILITY_BUCKETS.filter((b) => (counts.get(b.id) ?? 0) >= 2).map(
-    (b) => ({ id: b.id, label: b.label, count: counts.get(b.id) ?? 0 }),
-  );
-}
-
 /** Order index for a group label, so groups render in PEER_GROUPS order. */
 export function groupOrder(group: string): number {
   const index = (PEER_GROUPS as readonly string[]).indexOf(group);
@@ -349,15 +248,11 @@ async function fetchPeerManifest(
         group: "Peer desks",
         live: false,
         status: res.status,
-        tags: [],
       };
     }
     const body = (await res.json()) as PeerManifest;
     const networks = Array.isArray(body?.networks) ? body.networks : [];
     const live = networks.length > 0;
-    const tags = ((firstNetwork(body)?.tags ?? []) as unknown[]).filter(
-      (t): t is string => typeof t === "string",
-    );
     return {
       name: peerName(body, url),
       url,
@@ -365,7 +260,6 @@ async function fetchPeerManifest(
       group: groupForPeer(body),
       live,
       status: res.status,
-      tags,
     };
   } catch {
     return {
@@ -375,7 +269,6 @@ async function fetchPeerManifest(
       group: "Peer desks",
       live: false,
       status: "unreachable",
-      tags: [],
     };
   }
 }

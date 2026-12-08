@@ -120,37 +120,6 @@ async function optionalAddress(
   return { ok: true, address: v.session.address };
 }
 
-/**
- * Tip-note metadata (Idea C): the settled tip's transaction id is the
- * join key (note ↔ receipt ↔ intros thread row). Accepted as opaque
- * metadata in the shape the tip flow produces — a Hedera id
- * (0.0.N@seconds.nanos) or an EVM hash (0x + 64 hex) — and rejected in
- * any other shape. The amount must be a positive number. The server
- * does NOT verify the transaction targets this page: a guestbook entry
- * is self-asserted text by design, and the receipt link rendered beside
- * every tip note is the check — a note whose receipt does not match is
- * visible as such in one click.
- */
-const HEDERA_TX_RE = /^0\.0\.\d+@\d+\.\d+$/;
-const EVM_TX_RE = /^0x[0-9a-fA-F]{64}$/;
-
-function validTipTxId(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") return null;
-  const v = value.trim();
-  if (v.length === 0 || v.length > 128) return null;
-  return HEDERA_TX_RE.test(v) || EVM_TX_RE.test(v) ? v : null;
-}
-
-function validTipAmount(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") return null;
-  const v = value.trim();
-  if (v.length === 0 || v.length > 16) return null;
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? v : null;
-}
-
 /** Verify an optional session, returning the full session or null (anonymous). */
 async function optionalSession(
   deps: GuestCommentsDeps,
@@ -230,13 +199,7 @@ export async function postGuestComment(
   deps: GuestCommentsDeps,
   pageInput: unknown,
   threadInput: unknown,
-  input: {
-    name?: unknown;
-    body?: unknown;
-    parentId?: unknown;
-    tip_tx_id?: unknown;
-    tip_amount_hbar?: unknown;
-  },
+  input: { name?: unknown; body?: unknown; parentId?: unknown },
   auth?: unknown,
 ): Promise<HandlerResult> {
   const page = normalizePage(pageInput);
@@ -294,21 +257,6 @@ export async function postGuestComment(
     const capHit = await codeWriteCap(caller.session, deps.store);
     if (capHit) return err(capHit.status, capHit.error);
   }
-  // Tip-note metadata: a present-but-malformed tx id or amount is a
-  // 400, never silently stored — a thread row renders the receipt link
-  // from this field, so a bad value would render a broken receipt.
-  let tipTxId: string | undefined;
-  let tipAmountHbar: string | undefined;
-  if (input.tip_tx_id !== undefined && input.tip_tx_id !== null) {
-    const valid = validTipTxId(input.tip_tx_id);
-    if (!valid) return err(400, "tip transaction id is invalid");
-    tipTxId = valid;
-  }
-  if (input.tip_amount_hbar !== undefined && input.tip_amount_hbar !== null) {
-    const valid = validTipAmount(input.tip_amount_hbar);
-    if (!valid) return err(400, "tip amount is invalid");
-    tipAmountHbar = valid;
-  }
   // Replies must attach to a real comment in this thread.
   let parentId: number | null = null;
   if (input.parentId !== undefined && input.parentId !== null) {
@@ -324,8 +272,6 @@ export async function postGuestComment(
     body,
     parentId,
     ...(verifiedUsername ? { verifiedUsername } : {}),
-    ...(tipTxId ? { tip_tx_id: tipTxId } : {}),
-    ...(tipAmountHbar ? { tip_amount_hbar: tipAmountHbar } : {}),
   });
   return { status: 201, json: { id } };
 }

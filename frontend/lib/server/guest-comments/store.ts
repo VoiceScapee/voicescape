@@ -32,15 +32,6 @@ export interface GuestComment {
    * Absent = an unverified typed-in name.
    */
   verifiedUsername?: string;
-  /**
-   * Present ONLY on a tip note (Idea C): the settled tip's transaction
-   * id — the join key between the note, the tip receipt, and the intros
-   * thread row. The note itself is off-chain (a guestbook entry); the
-   * receipt is the on-chain part, always rendered beside it.
-   */
-  tip_tx_id?: string;
-  /** The tipped amount in HBAR, as recorded when the note was written. */
-  tip_amount_hbar?: string;
 }
 
 interface StoredGuestComment extends GuestComment {
@@ -128,14 +119,7 @@ export async function appendComment(
   store: KvStore,
   page: string,
   thread: string,
-  comment: {
-    name: string;
-    body: string;
-    parentId: number | null;
-    verifiedUsername?: string;
-    tip_tx_id?: string;
-    tip_amount_hbar?: string;
-  },
+  comment: { name: string; body: string; parentId: number | null; verifiedUsername?: string },
 ): Promise<number> {
   const id = await store.incr(kSeq(page, thread), THREAD_TTL_MS);
   const stored: StoredGuestComment = { id, ts: Date.now(), hidden: false, ...comment };

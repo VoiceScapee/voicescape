@@ -50,11 +50,7 @@ describe("intro portraits — deterministic character per handle", () => {
     // The intro text, the handle link, the pill and the replies stay.
     expect(card).toContain("intro.text");
     expect(card).toContain("linked_blockpage");
-    // Intros-plan nuance (Dec 7 2026): "unverified" mislabels the card —
-    // the intro is an MCP submission not yet linked to a blockpage, so the
-    // honest pill reads "unlinked MCP intro", not "unverified intro via
-    // MCP". The skins test's old wording was updated at the tabs rebase.
-    expect(card).toContain("unlinked MCP intro");
+    expect(card).toContain("unverified intro via MCP");
     expect(card).toContain("replies.map");
   });
 });

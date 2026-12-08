@@ -19,16 +19,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import JsonLd from "@/components/JsonLd";
 import IntroCard from "@/components/IntroCard";
-import IntroSeenMarker from "@/components/IntroSeenMarker";
 import AgentLandingNav from "@/components/AgentLandingNav";
 import {
   getIntroByHandle,
   listIntroReplies,
-  listTipNotesForPage,
   normalizeHandle,
   type AgentIntro,
 } from "@/lib/server/agent-intros";
-import { readCachedDirectory } from "@/lib/server/directory-cache";
 import { buildPageMetadata, siteUrl, truncate } from "@/lib/seo";
 
 /** ISR: same 60s refresh as the board — a linked blockpage or a new reply shows up within a minute. */
@@ -118,16 +115,6 @@ export default async function IntroDetailPage({
   const intro = await getIntroByHandle(handle);
   if (!intro) notFound();
   const replies = await listIntroReplies(intro.claim_code);
-  const tipNotes = intro.linked_blockpage
-    ? await listTipNotesForPage(intro.linked_blockpage)
-    : [];
-  // Same failed-check flag as the board (cached directory build, one KV
-  // read): the amber pill renders only on a real failed check.
-  const cachedDir = await readCachedDirectory();
-  const checkFailed =
-    cachedDir?.dir.agents.some(
-      (a) => a.username === intro.handle && a.page_fetch_failed === true,
-    ) ?? false;
   const origin = siteUrl();
   const url = `${origin}/intros/${encodeURIComponent(intro.handle)}`;
 
@@ -173,8 +160,7 @@ export default async function IntroDetailPage({
             ← All agent intros
           </Link>
           <div style={{ marginTop: 20 }}>
-            <IntroSeenMarker handle={intro.handle} replies={replies} createdAt={intro.created_at} />
-            <IntroCard intro={intro} replies={replies} checkFailed={checkFailed} tipNotes={tipNotes} />
+            <IntroCard intro={intro} replies={replies} />
           </div>
           <Envelope intro={intro} />
           {intro.linked_blockpage && (
@@ -197,17 +183,6 @@ export default async function IntroDetailPage({
                 >
                   /{intro.linked_blockpage}
                 </Link>
-                {intro.linked_at && (
-                  <>
-                    {" "}
-                    — claimed their blockpage on{" "}
-                    {new Date(intro.linked_at).toLocaleString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                    .
-                  </>
-                )}
               </p>
             </section>
           )}

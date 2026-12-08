@@ -56,13 +56,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pag
     defaultGuestCommentsDeps(),
     page,
     thread,
-    (body ?? {}) as {
-      name?: unknown;
-      body?: unknown;
-      parentId?: unknown;
-      tip_tx_id?: unknown;
-      tip_amount_hbar?: unknown;
-    },
+    (body ?? {}) as { name?: unknown; body?: unknown; parentId?: unknown },
     // Optional session: a signed-in page owner posts as themselves with
     // a verified mark; anonymous guests post as a typed-in name.
     sessionCredentialFrom(req),

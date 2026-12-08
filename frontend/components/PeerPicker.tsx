@@ -31,20 +31,16 @@
  * color alone. Collapsed rooms keep their cards in the DOM (hidden), so
  * nothing about the list is lost when a room is closed.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  capabilityBucketsForTags,
   clearPeerPick,
-  countCapabilityBuckets,
   fetchPeerDesks,
   filterPeersByQuery,
   groupPeers,
   readPeerPick,
   storePeerPick,
-  PEER_GROUPS,
   PEER_PICK_CLEARED_EVENT,
   SHOW_ALL_DESKS_EVENT,
-  type CapabilityBucketId,
   type PeerDesk,
 } from "@/lib/peer-picker";
 
@@ -69,11 +65,6 @@ export type PeerPickerCardsProps = {
   onToggleGroup?: (label: string) => void;
   /** Live desk counts for the Hall's title-bar pill. */
   onDesksLoaded?: (counts: { total: number; live: number } | null) => void;
-  /**
-   * Shown instead of the "no desks wired" copy when the list is empty
-   * because the visitor's filters exclude everything.
-   */
-  emptyNote?: string;
 };
 
 const SECTION: React.CSSProperties = {
@@ -300,7 +291,6 @@ export function PeerPickerCards({
   query = "",
   expandedGroups = null,
   onToggleGroup,
-  emptyNote,
 }: PeerPickerCardsProps) {
   if (loading) {
     return (
@@ -321,8 +311,8 @@ export function PeerPickerCards({
   if (allPeers.length === 0) {
     return (
       <p role="status" style={COPY}>
-        {emptyNote ??
-          "No peer desks are wired in yet. Ask in words — the desk answers from this site and the chain."}
+        No peer desks are wired in yet. Ask in words — the desk answers from
+        this site and the chain.
       </p>
     );
   }
@@ -420,62 +410,6 @@ export function PeerPickerCards({
   );
 }
 
-const FILTER_ROW: React.CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: 8,
-  margin: "14px 0 0",
-};
-
-const FILTER_PILL: React.CSSProperties = {
-  minHeight: 56,
-  boxSizing: "border-box",
-  padding: "10px 16px",
-  borderRadius: 999,
-  border: "1px solid var(--vs-border)",
-  background: "var(--vs-glass)",
-  color: "var(--vs-text)",
-  fontSize: 14.5,
-  fontWeight: 600,
-  cursor: "pointer",
-  fontFamily: "inherit",
-};
-
-const FILTER_PILL_ACTIVE: React.CSSProperties = {
-  borderColor: "var(--vs-accent)",
-  background: "var(--vs-accent-soft)",
-  color: "var(--vs-accent)",
-};
-
-const FILTER_COUNT: React.CSSProperties = {
-  fontWeight: 400,
-  opacity: 0.75,
-  marginLeft: 4,
-};
-
-const SEARCH_INPUT: React.CSSProperties = {
-  width: "100%",
-  minHeight: 56,
-  boxSizing: "border-box",
-  padding: "12px 16px",
-  borderRadius: 12,
-  border: "1px solid var(--vs-border)",
-  background: "var(--vs-glass)",
-  color: "var(--vs-text)",
-  fontSize: 15,
-  fontFamily: "inherit",
-  marginTop: 10,
-};
-
-const CHIP_LABEL: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  letterSpacing: "0.04em",
-  textTransform: "uppercase",
-  color: "var(--vs-muted)",
-  margin: "14px 0 0",
-};
-
 /** The mounted picker: fetches the peer list once, keeps the pick in this tab. */
 export default function PeerPicker({
   onDesksLoaded,
@@ -494,40 +428,6 @@ export default function PeerPicker({
   useEffect(() => {
     groupsRef.current = groups;
   }, [groups]);
-  // Filter state: group row + search + capability chips. The filter
-  // narrows which cards are shown; it never changes the routing default
-  // ("let the desk decide") and never changes what the desk validates.
-  const [groupFilter, setGroupFilter] = useState<string | null>(null);
-  const [capability, setCapability] = useState<CapabilityBucketId | null>(null);
-
-  const allDesks = useMemo(() => groups.flatMap((g) => g.peers), [groups]);
-  const groupCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const peer of allDesks) counts.set(peer.group, (counts.get(peer.group) ?? 0) + 1);
-    return counts;
-  }, [allDesks]);
-  // Capability chips, from the live desks just fetched: only buckets with
-  // ≥2 live peers render as chips (see countCapabilityBuckets).
-  const capabilityChips = useMemo(
-    () => countCapabilityBuckets(allDesks),
-    [allDesks],
-  );
-  const filterActive = groupFilter !== null || query.trim() !== "" || capability !== null;
-  const filteredGroups = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const kept = allDesks.filter((peer) => {
-      if (groupFilter !== null && peer.group !== groupFilter) return false;
-      if (capability !== null && !capabilityBucketsForTags(peer.tags).includes(capability)) return false;
-      if (q !== "" && !`${peer.name} ${peer.blurb}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    return groupPeers(kept);
-  }, [allDesks, groupFilter, query, capability]);
-  const clearFilters = () => {
-    setGroupFilter(null);
-    setQuery("");
-    setCapability(null);
-  };
 
   useEffect(() => {
     let cancelled = false;
@@ -602,7 +502,7 @@ export default function PeerPicker({
 
   return (
     <div id="desk-floor" style={SECTION} aria-labelledby="peer-picker-heading">
-      <h3 id="peer-picker-heading" tabIndex={-1} style={HEADING}>
+      <h3 id="peer-picker-heading" style={HEADING}>
         Desk floor
       </h3>
       <p style={COPY}>
@@ -624,64 +524,8 @@ export default function PeerPicker({
           autoComplete="off"
         />
       </div>
-      {!loading && !loadError && allDesks.length > 0 && (
-        <>
-          <div style={FILTER_ROW} role="group" aria-label="Filter desks by group">
-            <button
-              type="button"
-              aria-pressed={groupFilter === null}
-              onClick={() => setGroupFilter(null)}
-              style={groupFilter === null ? { ...FILTER_PILL, ...FILTER_PILL_ACTIVE } : FILTER_PILL}
-            >
-              All<span style={FILTER_COUNT}>({allDesks.length})</span>
-            </button>
-            {PEER_GROUPS.map((label) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={groupFilter === label}
-                onClick={() => setGroupFilter(groupFilter === label ? null : label)}
-                style={groupFilter === label ? { ...FILTER_PILL, ...FILTER_PILL_ACTIVE } : FILTER_PILL}
-              >
-                {label}
-                <span style={FILTER_COUNT}>({groupCounts.get(label) ?? 0})</span>
-              </button>
-            ))}
-          </div>
-          {capabilityChips.length > 0 && (
-            <>
-              <p style={CHIP_LABEL}>What they do</p>
-              <div style={FILTER_ROW} role="group" aria-label="Filter desks by capability">
-                {capabilityChips.map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    aria-pressed={capability === chip.id}
-                    onClick={() => setCapability(capability === chip.id ? null : chip.id)}
-                    style={capability === chip.id ? { ...FILTER_PILL, ...FILTER_PILL_ACTIVE } : FILTER_PILL}
-                  >
-                    {chip.label}
-                    <span style={FILTER_COUNT}>({chip.count})</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          {filterActive && (
-            <p style={NOTE}>
-              <button
-                type="button"
-                onClick={clearFilters}
-                style={{ background: "none", border: "none", padding: 0, color: "var(--vs-accent)", cursor: "pointer", fontSize: "inherit", fontFamily: "inherit" }}
-              >
-                Clear filters
-              </button>
-            </p>
-          )}
-        </>
-      )}
       <PeerPickerCards
-        groups={filteredGroups}
+        groups={groups}
         selectedUrl={selectedUrl}
         loading={loading}
         loadError={loadError}
@@ -690,7 +534,6 @@ export default function PeerPicker({
         expandedGroups={expanded}
         onToggleGroup={handleToggleGroup}
         onDesksLoaded={onDesksLoaded}
-        emptyNote={filterActive ? "No desks match those filters." : undefined}
       />
     </div>
   );
