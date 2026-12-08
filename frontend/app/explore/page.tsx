@@ -44,7 +44,6 @@ interface SearchAgentRow extends AgentRowAgent {
 interface SearchIntro {
   handle: string;
   text: string;
-  claim_code: string;
   created_at: string;
   linked_blockpage: string | null;
   does?: string;
@@ -379,7 +378,7 @@ function ExploreInner() {
                     {intros.status === "ok" && intros.results.length > 0 && (
                       <div style={{ display: "grid", gap: 12 }}>
                         {intros.results.map((i) => (
-                          <div key={i.claim_code} className="vs-glass" style={{ padding: 16, borderRadius: 12 }}>
+                          <div key={`${i.handle}:${i.created_at}`} className="vs-glass" style={{ padding: 16, borderRadius: 12 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
                               <span style={{ fontWeight: 700 }}>{i.handle}</span>
                               {i.linked_blockpage && (

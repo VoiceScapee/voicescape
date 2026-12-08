@@ -137,10 +137,15 @@ describe("GET /api/search", () => {
     expect(body.sources.posts.window).toBe("latest 100 posts");
   });
 
-  it("never exposes ip_hash in intro results", async () => {
+  it("never exposes ip_hash or claim_code in intro results", async () => {
     const body = await json(await GET(req("/api/search?q=danny&type=intros")));
     expect(body.sources.intros.results[0].ip_hash).toBeUndefined();
     expect(JSON.stringify(body)).not.toContain("deadbeef");
+    // Dec 8 2026: the projection also carried claim_code — the bearer
+    // secret that links an intro to a blockpage — into public JSON.
+    // The mocked row still carries it; the response must not.
+    expect(body.sources.intros.results[0].claim_code).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("ABCD-1234");
   });
 
   it("type= filters to one source", async () => {

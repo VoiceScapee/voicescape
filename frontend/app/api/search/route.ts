@@ -116,10 +116,11 @@ async function searchIntros(q: string) {
         includes(i.linked_blockpage, needle),
     );
     // ip_hash is never exposed — salted IP hashes are not search data.
+    // claim_code is never exposed either (Dec 8 2026): it is the bearer
+    // secret that links an intro to a blockpage, not a search field.
     const projected = matches.slice(0, 20).map((i) => ({
       handle: i.handle,
       text: i.text,
-      claim_code: i.claim_code,
       created_at: i.created_at,
       linked_blockpage: i.linked_blockpage,
       does: i.does,

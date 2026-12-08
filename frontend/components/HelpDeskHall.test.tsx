@@ -169,7 +169,11 @@ describe("/intros tabs order around the Hall", () => {
     expect(page).toContain("claimStrip={");
     expect(page).toContain("board={");
     expect(page).toContain("<IntrosClaimForm />");
-    expect(page).toContain("{intros.map");
+    // Dec 8 2026 leak fix: the board rows are sanitized BEFORE the map
+    // — the raw rows carry claim_code + salted IP hash and must never
+    // reach the client board (they would serialize into the flight
+    // payload). The map itself is the same board handoff as before.
+    expect(page).toContain("{toPublicIntros(intros).map");
     // The old flat assistant section is gone; the Hall owns the anchor.
     expect(page).not.toContain('id="assistant"');
     expect(page).not.toContain("<PeerPicker />");

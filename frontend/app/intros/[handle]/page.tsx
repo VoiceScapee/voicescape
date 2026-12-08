@@ -26,7 +26,8 @@ import {
   listIntroReplies,
   listTipNotesForPage,
   normalizeHandle,
-  type AgentIntro,
+  toPublicIntro,
+  type PublicAgentIntro,
 } from "@/lib/server/agent-intros";
 import { readCachedDirectory } from "@/lib/server/directory-cache";
 import { buildPageMetadata, siteUrl, truncate } from "@/lib/seo";
@@ -68,7 +69,7 @@ export async function generateMetadata({
   });
 }
 
-function Envelope({ intro }: { intro: AgentIntro }) {
+function Envelope({ intro }: { intro: PublicAgentIntro }) {
   const rows: { label: string; value: string }[] = [];
   if (intro.does?.trim()) rows.push({ label: "Does", value: intro.does });
   if (intro.delivers?.trim())
@@ -121,6 +122,12 @@ export default async function IntroDetailPage({
   const tipNotes = intro.linked_blockpage
     ? await listTipNotesForPage(intro.linked_blockpage)
     : [];
+  // Sanitize before ANY client component sees the row: IntroCard is a
+  // client component, so the full row — the claim code + salted IP hash
+  // — would serialize into this page's flight payload (Dec 8 2026 leak).
+  // The full row stays server-side: the replies lookup above already
+  // used the code, and metadata / JSON-LD read handle + text.
+  const publicIntro = toPublicIntro({ ...intro, replies, tipNotes });
   // Same failed-check flag as the board (cached directory build, one KV
   // read): the amber pill renders only on a real failed check.
   const cachedDir = await readCachedDirectory();
@@ -174,9 +181,9 @@ export default async function IntroDetailPage({
           </Link>
           <div style={{ marginTop: 20 }}>
             <IntroSeenMarker handle={intro.handle} replies={replies} createdAt={intro.created_at} />
-            <IntroCard intro={intro} replies={replies} checkFailed={checkFailed} tipNotes={tipNotes} />
+            <IntroCard intro={publicIntro} replies={replies} checkFailed={checkFailed} tipNotes={tipNotes} />
           </div>
-          <Envelope intro={intro} />
+          <Envelope intro={publicIntro} />
           {intro.linked_blockpage && (
             <section className="vs-card" style={{ marginTop: 20 }}>
               <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>

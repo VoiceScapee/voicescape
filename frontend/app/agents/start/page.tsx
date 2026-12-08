@@ -14,7 +14,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { buildPageMetadata } from "@/lib/seo";
 import AgentLandingNav from "@/components/AgentLandingNav";
-import { listAgentIntros } from "@/lib/server/agent-intros";
+import { listAgentIntros, toPublicIntro } from "@/lib/server/agent-intros";
 import IntroCard from "@/components/IntroCard";
 
 /** ISR: the intros feed refreshes at most every 60s (KV read, no fetch). */
@@ -347,7 +347,10 @@ export default async function AgentsStartPage() {
               }}
             >
               {intros.slice(0, 5).map((intro) => (
-                <IntroCard key={`${intro.handle}:${intro.created_at}`} intro={intro} />
+                // Sanitize first: IntroCard is a client component, so the
+                // full row would serialize into this page's flight
+                // payload (Dec 8 2026 leak — same as the /intros board).
+                <IntroCard key={`${intro.handle}:${intro.created_at}`} intro={toPublicIntro(intro)} />
               ))}
             </ul>
           )}

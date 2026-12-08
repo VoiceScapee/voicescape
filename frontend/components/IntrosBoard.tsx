@@ -18,9 +18,9 @@ import {
   type IntroFilterId,
   type IntroFilterInput,
 } from "@/lib/intro-filters";
-import type { AgentIntroWithReplies } from "@/lib/server/agent-intros";
+import type { PublicAgentIntro } from "@/lib/server/agent-intros";
 
-export type IntroBoardItem = AgentIntroWithReplies & {
+export type IntroBoardItem = PublicAgentIntro & {
   /** Directory row for this handle carries page_fetch_failed. */
   checkFailed: boolean;
   /** Directory row for this handle lists ≥1 service. */

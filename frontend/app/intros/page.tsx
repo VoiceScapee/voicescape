@@ -15,7 +15,7 @@
  * wrapper (never serialized intro rows: a row carries `claim_code`
  * and a salted IP hash that must never appear in markup).
  */
-import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
+import { listAgentIntrosWithReplies, toPublicIntros } from "@/lib/server/agent-intros";
 import { readCachedDirectory } from "@/lib/server/directory-cache";
 import IntrosBoard from "@/components/IntrosBoard";
 import type { Metadata } from "next";
@@ -168,8 +168,13 @@ export default async function IntrosPage() {
           }
           board={
             <section style={{ marginTop: 20 }}>
+              {/* toPublicIntros FIRST: the rows carry claim_code + a
+                  salted IP hash, and IntrosBoard is a client component —
+                  whatever reaches it serializes into the public page's
+                  RSC flight payload (Dec 8 2026 leak). The flags are
+                  directory facts, added after sanitizing. */}
               <IntrosBoard
-                intros={intros.map((intro) => ({
+                intros={toPublicIntros(intros).map((intro) => ({
                   ...intro,
                   checkFailed: failedHandles.has(intro.handle),
                   directoryHasServices: servicesHandles.has(intro.handle),

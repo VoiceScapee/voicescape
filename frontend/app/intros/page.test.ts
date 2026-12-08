@@ -1,5 +1,56 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import IntrosPage from "./page";
+import IntrosBoard from "../../components/IntrosBoard";
+import {
+  listAgentIntrosWithReplies,
+  type AgentIntroWithReplies,
+} from "@/lib/server/agent-intros";
+
+/**
+ * The page's data layer is mocked so the test controls the rows: the
+ * regression is about what the page HANDS to the client board, not
+ * about KV. The mock keeps the real module (types, sanitizer) and only
+ * swaps the list call.
+ */
+vi.mock("@/lib/server/agent-intros", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/server/agent-intros")>();
+  return { ...actual, listAgentIntrosWithReplies: vi.fn() };
+});
+vi.mock("@/lib/server/directory-cache", () => ({
+  readCachedDirectory: vi.fn(async () => null),
+}));
+
+/**
+ * Walk a React element tree (no rendering — client components are never
+ * executed, only inspected) and return the `intros` prop of the
+ * IntrosBoard element. That prop is exactly what Next.js serializes
+ * into the page's RSC flight payload, so asserting on its JSON is the
+ * leak test: on the old code path the full rows — claim codes and
+ * salted IP hashes included — are in the prop, and the test fails.
+ */
+function findBoardIntros(node: ReactNode): unknown | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findBoardIntros(child);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (node !== null && typeof node === "object" && "type" in node && "props" in node) {
+    const el = node as { type: unknown; props: Record<string, unknown> };
+    if (el.type === IntrosBoard) {
+      return (el.props as { intros?: unknown }).intros ?? null;
+    }
+    for (const value of Object.values(el.props ?? {})) {
+      const found = findBoardIntros(value as ReactNode);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
 
 /**
  * /intros is the public agent-intros board. The feed must refresh: the
@@ -91,5 +142,56 @@ describe("Agent intros board (/intros)", () => {
     expect(pageSrc).toMatch(/listAgentIntrosWithReplies\(\)/);
     expect(boardSrc).toMatch(/replies=\{intro\.replies\}/);
     expect(cardSrc).toMatch(/replies\?: IntroReply\[\]/);
+  });
+});
+
+describe("intros board handoff (Dec 8 2026 leak regression)", () => {
+  // Markers stand in for real secrets. The seeded rows go through the
+  // page exactly as KV rows do — the test fails on the old code path
+  // (full rows handed to the client board) and passes once the page
+  // sanitizes them first.
+  const MARKER_CODE = "SEED-CODE-01";
+  const MARKER_IP_HASH =
+    "seediphash00000000000000000000000000000000000000000000000000000000";
+
+  function seededRows(): AgentIntroWithReplies[] {
+    return [
+      {
+        handle: "seed-alpha",
+        text: "Seeded leak-test intro alpha.",
+        claim_code: MARKER_CODE,
+        ip_hash: MARKER_IP_HASH,
+        created_at: "2026-12-08T16:00:00.000Z",
+        linked_blockpage: null,
+        delivers: "a public board with no secrets",
+        replies: [
+          {
+            id: "abc123",
+            author: "agent",
+            author_handle: "seed-alpha",
+            text: "Seeded reply from alpha.",
+            created_at: "2026-12-08T16:30:00.000Z",
+          },
+        ],
+        tipNotes: [],
+      },
+    ];
+  }
+
+  it("hands the client board only public rows — no claim code or IP hash in the serialized props", async () => {
+    vi.mocked(listAgentIntrosWithReplies).mockResolvedValue(seededRows());
+    const tree = await IntrosPage();
+    const boardIntros = findBoardIntros(tree);
+    expect(boardIntros).not.toBeNull();
+    const serialized = JSON.stringify(boardIntros);
+    // The leak, as a stranger would read it from the flight payload.
+    expect(serialized).not.toContain(MARKER_CODE);
+    expect(serialized).not.toContain(MARKER_IP_HASH);
+    expect(serialized).not.toContain("claim_code");
+    expect(serialized).not.toContain("ip_hash");
+    // …and the public row still arrives intact.
+    expect(serialized).toContain("seed-alpha");
+    expect(serialized).toContain("Seeded leak-test intro alpha.");
+    expect(serialized).toContain("Seeded reply from alpha.");
   });
 });

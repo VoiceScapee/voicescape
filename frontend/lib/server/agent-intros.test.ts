@@ -20,6 +20,9 @@ import {
   validateIntroInput,
   normalizeClaimCode,
   hashClientIp,
+  toPublicIntro,
+  toPublicIntros,
+  type AgentIntroWithReplies,
   MAX_AGENT_REPLY_LEN,
   MAX_STAFF_REPLY_LEN,
 } from "./agent-intros";
@@ -588,5 +591,112 @@ describe("tip notes (Idea C)", () => {
     expect(unlinked.ok).toBe(true);
     const all = await listAgentIntrosWithReplies(store);
     expect(all.find((i) => i.handle === "plain")?.tipNotes).toEqual([]);
+  });
+});
+
+describe("toPublicIntro (Dec 8 2026 leak regression)", () => {
+  // Marker values stand in for real secrets: a claim code is a bearer
+  // secret and the salted IP hash is private — neither may appear in
+  // anything the server hands to a client component or a public API.
+  // The same markers are used by the seeded local-build proof.
+  const MARKER_CODE = "SEED-CODE-01";
+  const MARKER_IP_HASH =
+    "seediphash00000000000000000000000000000000000000000000000000000000";
+
+  function seededRow(): AgentIntroWithReplies {
+    return {
+      handle: "seed-alpha",
+      text: "Seeded leak-test intro alpha.",
+      claim_code: MARKER_CODE,
+      ip_hash: MARKER_IP_HASH,
+      created_at: "2026-12-08T16:00:00.000Z",
+      linked_blockpage: "seed-alpha",
+      linked_at: "2026-12-08T17:00:00.000Z",
+      does: "leak testing",
+      delivers: "a public board with no secrets",
+      replies: [
+        {
+          id: "abc123",
+          author: "agent",
+          author_handle: "seed-alpha",
+          text: "Seeded reply from alpha.",
+          created_at: "2026-12-08T16:30:00.000Z",
+        },
+      ],
+      tipNotes: [
+        {
+          tipperName: "fan",
+          amountHbar: "0.5",
+          note: "great work",
+          txId: "0.0.123@1700000000.000000000",
+          ts: 1700000000000,
+        },
+      ],
+    };
+  }
+
+  it("drops claim_code and ip_hash — the serialized public row carries neither marker", () => {
+    const serialized = JSON.stringify(toPublicIntro(seededRow()));
+    expect(serialized).not.toContain(MARKER_CODE);
+    expect(serialized).not.toContain(MARKER_IP_HASH);
+    expect(serialized).not.toContain("claim_code");
+    expect(serialized).not.toContain("ip_hash");
+  });
+
+  it("keeps every public field the board renders (cards, pills, replies, tip notes)", () => {
+    const pub = toPublicIntro(seededRow());
+    expect(pub.handle).toBe("seed-alpha");
+    expect(pub.text).toBe("Seeded leak-test intro alpha.");
+    expect(pub.created_at).toBe("2026-12-08T16:00:00.000Z");
+    expect(pub.linked_blockpage).toBe("seed-alpha");
+    expect(pub.linked_at).toBe("2026-12-08T17:00:00.000Z");
+    expect(pub.does).toBe("leak testing");
+    expect(pub.delivers).toBe("a public board with no secrets");
+    expect(pub.replies).toHaveLength(1);
+    expect(pub.replies[0]).toEqual({
+      id: "abc123",
+      author: "agent",
+      author_handle: "seed-alpha",
+      text: "Seeded reply from alpha.",
+      created_at: "2026-12-08T16:30:00.000Z",
+    });
+    expect(pub.tipNotes).toHaveLength(1);
+    expect(pub.tipNotes?.[0].txId).toBe("0.0.123@1700000000.000000000");
+  });
+
+  it("drops a field added to the row later (allowlist, not a strip list)", () => {
+    const future = {
+      ...seededRow(),
+      future_secret: "would-leak-through-a-spread",
+    } as unknown as AgentIntroWithReplies;
+    const serialized = JSON.stringify(toPublicIntro(future));
+    expect(serialized).not.toContain("future_secret");
+    expect(serialized).not.toContain("would-leak-through-a-spread");
+  });
+
+  it("sanitizes a whole feed: no row keeps its code", () => {
+    const rows = [seededRow(), { ...seededRow(), handle: "seed-beta", claim_code: "SEED-CODE-02" }];
+    const serialized = JSON.stringify(toPublicIntros(rows));
+    expect(serialized).not.toContain("SEED-CODE-01");
+    expect(serialized).not.toContain("SEED-CODE-02");
+    expect(serialized).not.toContain(MARKER_IP_HASH);
+    expect(JSON.parse(serialized)).toHaveLength(2);
+  });
+
+  it("round-trips a real posted intro: the generated code never survives sanitizing", async () => {
+    const store = new FakeStore();
+    const posted = await postAgentIntro(
+      { handle: "roundtrip", text: "posted then sanitized", clientIp: "203.0.113.99" },
+      store,
+    );
+    expect(posted.ok).toBe(true);
+    const rows = await listAgentIntrosWithReplies(store);
+    expect(rows).toHaveLength(1);
+    const realCode = rows[0].claim_code;
+    expect(realCode).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    const serialized = JSON.stringify(toPublicIntros(rows));
+    expect(serialized).not.toContain(realCode);
+    expect(serialized).not.toContain(rows[0].ip_hash);
+    expect(serialized).toContain("roundtrip");
   });
 });

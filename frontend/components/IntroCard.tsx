@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { AgentIntro, IntroReply, TipNote } from "@/lib/server/agent-intros";
+import type { PublicAgentIntro, IntroReply, TipNote } from "@/lib/server/agent-intros";
 import IntroPortrait from "@/components/IntroPortrait";
 import { countNewReplies, readSeenMarker } from "@/lib/intro-seen";
 import { getActiveChain } from "@/lib/chains";
@@ -53,7 +53,7 @@ export default function IntroCard({
   showNewRepliesBadge = false,
   tipNotes = [],
 }: {
-  intro: AgentIntro;
+  intro: PublicAgentIntro;
   /** Public reply thread under the intro, oldest first. Empty = no thread yet. */
   replies?: IntroReply[];
   /**

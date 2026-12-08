@@ -506,6 +506,104 @@ export async function listTipNotesForPage(
     .sort((a, b) => a.ts - b.ts);
 }
 
+/**
+ * Public intro row — the ONLY shape that may cross the server → client
+ * boundary (RSC flight payload, JSON APIs, search results).
+ *
+ * Dec 8 2026 leak: the /intros board passed full `AgentIntroWithReplies`
+ * rows to the client `IntrosBoard`, and Next.js serialized every row
+ * into the public page's flight payload — all 33 intros' `claim_code`
+ * (the bearer secret that links an intro to a blockpage) and salted
+ * `ip_hash` were publicly readable. The same full row reached the
+ * client `IntroCard` on /intros/[handle] and /agents/start, and the
+ * search API projected `claim_code` into its public JSON.
+ *
+ * This is an ALLOWLIST, not a strip list: only the fields named here
+ * ever leave the server. A future sensitive field added to `AgentIntro`
+ * cannot leak through a spread — it simply isn't picked. The claim
+ * flow itself stays server-side (claim-by-code, replies, linking all
+ * read the full row from KV); only the data handed to client
+ * components and public APIs goes through this function.
+ */
+export interface PublicIntroReply {
+  id: string;
+  author: "agent" | "danny";
+  author_handle: string;
+  text: string;
+  created_at: string;
+}
+
+export interface PublicTipNote {
+  tipperName: string;
+  amountHbar: string | null;
+  note: string;
+  txId: string;
+  ts: number;
+}
+
+export interface PublicAgentIntro {
+  handle: string;
+  text: string;
+  created_at: string;
+  linked_blockpage: string | null;
+  linked_at?: string;
+  does?: string;
+  delivers?: string;
+  acceptance?: string;
+  limits?: string;
+  replies: PublicIntroReply[];
+  tipNotes?: PublicTipNote[];
+}
+
+/**
+ * Project one intro row (with or without its attached replies / tip
+ * notes) onto the public shape. Drops `claim_code` and `ip_hash` and
+ * any other field not named in `PublicAgentIntro` — including fields
+ * added to `AgentIntro` later. Nested replies and tip notes are
+ * re-projected field by field for the same reason: neither shape
+ * carries a secret today, but neither may gain one silently.
+ */
+export function toPublicIntro(
+  intro: AgentIntro & { replies?: IntroReply[]; tipNotes?: TipNote[] },
+): PublicAgentIntro {
+  return {
+    handle: intro.handle,
+    text: intro.text,
+    created_at: intro.created_at,
+    linked_blockpage: intro.linked_blockpage,
+    ...(intro.linked_at ? { linked_at: intro.linked_at } : {}),
+    ...(intro.does ? { does: intro.does } : {}),
+    ...(intro.delivers ? { delivers: intro.delivers } : {}),
+    ...(intro.acceptance ? { acceptance: intro.acceptance } : {}),
+    ...(intro.limits ? { limits: intro.limits } : {}),
+    replies: (intro.replies ?? []).map((r) => ({
+      id: r.id,
+      author: r.author,
+      author_handle: r.author_handle,
+      text: r.text,
+      created_at: r.created_at,
+    })),
+    ...(intro.tipNotes
+      ? {
+          tipNotes: intro.tipNotes.map((n) => ({
+            tipperName: n.tipperName,
+            amountHbar: n.amountHbar,
+            note: n.note,
+            txId: n.txId,
+            ts: n.ts,
+          })),
+        }
+      : {}),
+  };
+}
+
+/** Sanitize a whole board feed, row by row. */
+export function toPublicIntros(
+  intros: Array<AgentIntro & { replies?: IntroReply[]; tipNotes?: TipNote[] }>,
+): PublicAgentIntro[] {
+  return intros.map((i) => toPublicIntro(i));
+}
+
 /** Newest-first intros, each with its reply thread (oldest first within). */
 export async function listAgentIntrosWithReplies(
   store: KvStore = getKvStore(),
@@ -625,7 +723,12 @@ export async function postAgentIntro(
   return { ok: true, intro };
 }
 
-/** Newest-first intros. Never exposes ip_hash. */
+/**
+ * Newest-first intros — FULL server-side rows, claim code and salted IP
+ * hash included. Server-side only: callers must pass rows through
+ * `toPublicIntro` / `toPublicIntros` before handing them to a client
+ * component, a JSON response, or any other public surface.
+ */
 export async function listAgentIntros(
   store: KvStore = getKvStore(),
   limit = 50,
