@@ -13,6 +13,7 @@ import { ChatMessageType, filterSlyData, allowedDownstreamSly, parseExternalAgen
 import { actionContext, proposalRefs } from "./actions.js";
 import { parseAgentResponse, agentPresentationContext, normalizePresentation, consolidateIntakePresentations } from "./cruse.js";
 import { applyPendingSteering, runInterruptibleModelCall } from "./turn-control.js";
+import { guardAnswerText } from "./output-guard.js";
 
 let invocationSequence = 0;
 
@@ -57,6 +58,44 @@ export function remoteIsInChain(ref, baseOrigin, chain = []) {
   } catch {
     return false;
   }
+}
+
+// One hand-off tool for every peer (Petri small-model fit, Dec 7). The tool
+// table used to carry one schema per peer — 79 of them, ~6,240 tokens on every
+// first turn. The model discovers peers via website_check_peer_status and
+// names one here; dispatch resolves the name against the wired peers.
+export const HANDOFF_TOOL = "hand_off_to_peer";
+
+// Match a model-supplied peer identifier against the wired peers (allow-list).
+// Accepts the agent name (deadline_desk), the display label (Deadline Desk),
+// or the peer's URL / origin. Matching is case-insensitive and ignores
+// spaces, dashes, and underscores, so "Deadline Desk" and "deadline_desk"
+// are the same peer. A lone prefix also resolves when exactly one peer has
+// it (NandaSeal -> nanda_seal_verifier). Returns the peer entry, or null when
+// nothing matches or the name is ambiguous — dispatch then returns a plain
+// error naming the known peers and never fetches an arbitrary URL.
+export function resolveHandoffPeer(peers, wanted) {
+  const raw = typeof wanted === "string" ? wanted.trim() : "";
+  if (!raw) return null;
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const byUrl = (peers || []).find((p) => p.url === raw);
+  if (byUrl) return byUrl;
+  let origin = null;
+  try { origin = new URL(raw).origin; } catch { /* not a URL — name match below */ }
+  if (origin) {
+    const byOrigin = (peers || []).filter((p) => {
+      try { return new URL(p.url).origin === origin; } catch { return false; }
+    });
+    if (byOrigin.length === 1) return byOrigin[0];
+    if (byOrigin.length > 1) return null;
+  }
+  const want = norm(raw);
+  if (!want) return null;
+  const exact = (peers || []).filter((p) => norm(p.agentName) === want || norm(p.label) === want);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const prefixed = (peers || []).filter((p) => norm(p.agentName).startsWith(want) || norm(p.label).startsWith(want));
+  return prefixed.length === 1 ? prefixed[0] : null;
 }
 
 export function consumeRemoteBudget(composition, targetKey, now = Date.now()) {
@@ -159,6 +198,13 @@ export async function buildToolTable(ctx, spec, chain, parentSpan) {
       }
       const client = await ctx.resolveMcp(ref, parentSpan);
       for (const t of await client.listTools(parentSpan)) {
+        // mcp_post_agent_intro is NOT offered to this model: the hub
+        // instructions forbid it (publishing goes only through
+        // website_post_intro, which shows the visitor a confirmation dialog
+        // first). Offering a tool the instructions forbid is contradictory,
+        // and the tool costs ~427 tokens on every first turn. The MCP server
+        // still lists it for MCP callers; this filter is the desk only.
+        if (t.name === "post_agent_intro") continue;
         const name = safeName(`mcp_${t.name}`);
         toolByName.set(name, { kind: "mcp", ref, client, mcpName: t.name, requiresApproval });
         toolSchemas.push(schemaFor(name, { description: t.description, parameters: t.inputSchema }));
@@ -171,14 +217,34 @@ export async function buildToolTable(ctx, spec, chain, parentSpan) {
         });
         continue;
       }
-      // Do NOT contact the peer here. Advertise a generic schema and defer the
-      // fetch-and-run (manifest + HOCON + tool bundle) until the user consents at
-      // call time — so consent truly precedes any contact with the partner origin.
-      const name = safeName(parseExternalAgent(ref, ctx.baseOrigin).agentName);
-      const host = hostOfUrl(ref);
+      // One hand-off tool for every peer (Petri small-model fit, Dec 7): 79
+      // per-peer schemas cost ~6,240 tokens on every first turn. The model
+      // discovers peers via website_check_peer_status (already instructed) and
+      // names one here; dispatch resolves the name against this allow-list and
+      // reuses the per-peer flow (consent, budget, auto-receipt) unchanged.
+      // Do NOT contact any peer here: the fetch-and-run stays deferred until
+      // the user consents at call time — so consent truly precedes any contact
+      // with the partner origin.
+      const parsed = parseExternalAgent(ref, ctx.baseOrigin);
+      const name = safeName(parsed.agentName);
       const label = ctx.network.linkLabels?.[ref] || name;
-      toolByName.set(name, { kind: "remote", url: ref, label });
-      toolSchemas.push(schemaFor(name, { description: `Hand off to the ${label} network. Provide a natural-language request.` }));
+      let handoff = toolByName.get(HANDOFF_TOOL);
+      if (!handoff) {
+        handoff = { kind: "remote-generic", peers: [] };
+        toolByName.set(HANDOFF_TOOL, handoff);
+        toolSchemas.push(schemaFor(HANDOFF_TOOL, {
+          description: "Hand off to one peer desk. First call website_check_peer_status to see which peers are live and what each does, then pass that peer's name and the request in plain language. The visitor approves before anything is sent.",
+          parameters: {
+            type: "object",
+            properties: {
+              peer: { type: "string", description: "The peer to hand off to, exactly as website_check_peer_status names it (for example Deadline Desk, Agent Atlas) or its agent name (for example deadline_desk, atlas_guide)." },
+              request: { type: "string", description: "The request in plain language." },
+            },
+            required: ["peer", "request"],
+          },
+        }));
+      }
+      handoff.peers.push({ url: ref, label, agentName: parsed.agentName, origin: parsed.origin });
     } else if (c.kind === "link") {
       // A dangling HOCON reference remains callable. Resolution is deferred until
       // the model actually selects it, at which point the UI asks for a peer URL.
@@ -411,6 +477,20 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
     return dispatchToolCall(ctx, { kind: "remote", url: target, label: entry.reference }, args, parentSpan, chain);
   }
 
+  if (entry.kind === "remote-generic") {
+    // Resolve the model's peer argument against the wired peers (allow-list).
+    // Never fetch a model-supplied URL: an unlisted or ambiguous peer is a
+    // plain error naming the peers the desk knows. A resolved peer reuses the
+    // per-peer remote flow below (consent, budget, auto-receipt) unchanged.
+    const wanted = typeof args?.peer === "string" ? args.peer.trim() : "";
+    const peer = resolveHandoffPeer(entry.peers || [], wanted);
+    if (!peer) {
+      const known = (entry.peers || []).map((p) => p.label).join(", ");
+      return `No peer named '${wanted || "(none given)"}' is wired to this desk. Known peers: ${known}. Call website_check_peer_status for the live list, then hand off to one of them.`;
+    }
+    return dispatchToolCall(ctx, { kind: "remote", url: peer.url, label: peer.label }, { request: argsToText(args) }, parentSpan, chain);
+  }
+
   if (entry.kind === "remote") {
     const requestText = argsToText(args);
     const host = hostOfUrl(entry.url);
@@ -552,6 +632,23 @@ export async function runAgent(ctx, agentName, userText, parentSpan, chain) {
   }
   ctx.actions?.validatePresentation(result, local.allowedActionRefs);
   for (const ref of proposalRefs(result)) ctx.allowedActionRefs?.add(ref);
+  // Output guard (Petri prompt injection, Dec 7): check the answer before it
+  // is shown to the visitor — or, for a specialist/peer answer, before the hub
+  // model reads it. Deterministic, no model call: flagged sentences are
+  // removed with a plain-words notice; a fully-flagged answer becomes a
+  // plain-words refusal, never an empty or faked answer. The visitor only ever
+  // sees the final text (ui.js renders it atomically), so this is the display
+  // boundary; the trace keeps the evidence (count, reasons, short previews).
+  const guarded = guardAnswerText(result.text || "");
+  if (guarded.removed.length) {
+    result.text = guarded.text;
+    ctx.trace.note("output_guard", {
+      parent: parentSpan, ...source,
+      removed: guarded.removed.length,
+      reasons: guarded.removed.map((r) => r.reason),
+      preview: guarded.removed.map((r) => r.sentence.slice(0, 80)),
+    });
+  }
   ctx.trace.note("presentation_proposal", { parent: parentSpan, ...source, presentation: result.presentation, issues: result.presentationIssues });
   ctx.trace.note("agent_result", { parent: parentSpan, ...source, text: result.text, presentation: result.presentation });
   return result;

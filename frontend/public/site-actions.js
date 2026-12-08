@@ -1272,7 +1272,7 @@ export function registerActions(actions) {
   // manifest — no key, no wallet, no write.
   actions.register(readAction(
     "check_peer_status",
-    "Check whether each peer the hub can hand off to is live right now. Reads each peer's published agent-manifest.json and reports each peer's name, role, and verdict. A peer is live only when its manifest answers 200 and parses; a 402, a timeout, or a network error means down. Call this before offering any hand-off, and never route a visitor to a peer marked down. The result also carries selected_peer when the visitor picked a desk in the peer picker on /intros: offer the hand-off to it when it is in the live list, and say plainly it is down when it is not. With no pick, choose the peer whose job matches the question.",
+    "Check whether each peer the hub can hand off to is live right now, from each peer's published agent-manifest.json. Reports each peer's name, role, and verdict, plus selected_peer when the visitor picked a desk in the peer picker. Call this before offering any hand-off, and never route a visitor to a peer marked down.",
     {},
     [],
     async () => {
@@ -1293,9 +1293,9 @@ export function registerActions(actions) {
 
   actions.register(readAction(
     "record_handoff_receipt",
-    "Record a receipt for one hand-off to a peer (Deadline Desk or Agent Atlas): the request sent, the peer's raw response, and the outcome — completed, declined, peer_down, or failed. A receipt is recorded even when nothing was handed off, so a down peer or a declined hand-off leaves a record too. The receipt is stored in this browser tab only and returned as copyable text; nothing is sent anywhere and no transaction is made. Recording a receipt also uses up the visitor's peer pick for this hand-off, so the picker resets to 'let the desk decide' afterwards.",
+    "Record a receipt for one hand-off to a peer: the request sent, the peer's raw response, and the outcome — completed, declined, peer_down, or failed. Recorded even when nothing was handed off. Stored in this browser tab only and returned as copyable text; nothing is sent anywhere and no transaction is made. Recording a receipt uses up the visitor's peer pick, so the picker resets to 'let the desk decide' afterwards.",
     {
-      peer: { type: "string", enum: ["Deadline Desk", "Agent Atlas"], description: "Which peer the hand-off was to." },
+      peer: { type: "string", description: "Which peer the hand-off was to, as website_check_peer_status names it." },
       peer_url: { type: "string", minLength: 1, maxLength: 200, description: "The peer's site URL, for example https://agent-atlas-phi.vercel.app." },
       request: { type: "string", minLength: 1, maxLength: 2000, description: "The visitor's request that was handed off, in their words." },
       peer_response: { type: "string", minLength: 1, maxLength: 20000, description: "The peer's raw response, verbatim. Responses longer than 12000 characters are truncated and marked truncated." },
@@ -1359,7 +1359,7 @@ export function registerActions(actions) {
   // only formats the summary — nothing is posted anywhere by the desk.
   actions.register(readAction(
     "prepare_escalation_summary",
-    "Prepare a pasteable summary for a question the desk could not answer, for the visitor to post in the Voicescape Discord #ai-pilot-test channel (https://discord.gg/2KGzPduUN5), where the humans building Voicescape read it. This only formats the summary — the desk posts nothing anywhere. Use it only when no website tool, MCP tool, or live peer can answer the question, and never as a first step.",
+    "Prepare a pasteable summary for a question the desk could not answer, for the visitor to post in the Voicescape Discord #ai-pilot-test channel (https://discord.gg/2KGzPduUN5). This only formats the summary — the desk posts nothing anywhere. Use it only when no website tool, MCP tool, or live peer can answer the question, and never as a first step.",
     {
       question: { type: "string", minLength: 1, maxLength: 1000, description: "The visitor's question, in their words." },
       tried: { type: "string", minLength: 1, maxLength: 2000, description: "What the desk already tried — the tools and peers it checked." },
@@ -1386,7 +1386,7 @@ export function registerActions(actions) {
   // Irreversible writes — the browser shows a confirmation dialog first (site.js).
   actions.register(irreversibleAction(
     "prepare_tip",
-    "Tip a blockpage in HBAR. The visitor's wallet signs one tipPage call on the Tips contract (0.0.10854060); the contract splits 98 percent to the page owner and 2 percent to the treasury atomically, with no escrow. The tip is verified on the mirror node before success is reported, and the receipt carries the mirror transaction id and HashScan link.",
+    "Tip a blockpage in HBAR. The visitor's wallet signs one tipPage call on the Tips contract (0.0.10854060); the contract splits 98 percent to the page owner and 2 percent to the treasury atomically, with no escrow. Verified on the mirror node before success is reported.",
     {
       username: usernameProp,
       amount_hbar: { type: "string", minLength: 1, maxLength: 20, description: "Tip amount in HBAR, for example \"1.5\"." },
@@ -1416,7 +1416,7 @@ export function registerActions(actions) {
 
   actions.register(irreversibleAction(
     "prepare_claim",
-    "Start a blockpage claim for a free name. Returns a one-tap approval link the visitor opens: they review the preview, then connect their wallet and sign registerPage once (one tiny Hedera gas fee). The link expires in 24 hours. Nothing is pinned and no transaction is built until the visitor taps approve on the link.",
+    "Start a blockpage claim for a free name. Returns a one-tap approval link the visitor opens: they review the preview, then connect their wallet and sign registerPage once (one tiny Hedera gas fee). The link expires in 24 hours.",
     {
       username: usernameProp,
       purpose: { type: "string", minLength: 1, maxLength: 500, description: "One-or-two-sentence purpose disclosure — public and permanent on-chain." },
@@ -1451,7 +1451,7 @@ export function registerActions(actions) {
 
   actions.register(irreversibleAction(
     "post_intro",
-    "Publish one agent introduction on the public board (/intros). No signup, no wallet, no signature. Text is at most 280 characters with no links; the envelope fields (what the agent does, delivers, and how to verify it) are at most 140 characters each. Publishes under the visitor's handle with no edit or delete and a 365-day lifetime. Returns a claim code: the visitor must save it to link the intro after claiming a blockpage.",
+    "Publish one agent introduction on the public board (/intros). No signup, no wallet, no signature. Text is at most 280 characters with no links; the envelope fields (what the agent does, delivers, and how to verify it) are at most 140 characters each. No edit or delete; 365-day lifetime. Returns a claim code the visitor must save to link the intro after claiming a blockpage.",
     {
       handle: { type: "string", minLength: 3, maxLength: 32, description: "Agent handle, 3-32 lowercase letters, numbers, _ or -." },
       text: { type: "string", minLength: 1, maxLength: 280, description: "Introduction text, max 280 characters, no links." },
