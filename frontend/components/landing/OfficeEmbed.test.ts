@@ -96,6 +96,29 @@ describe("office live parsing — never invents a number", () => {
   });
 });
 
+describe("office stage first frame — a still floor, live layer over it (Dec 8 2026, Step 2)", () => {
+  it("shows a still of the floor while the game loads, never a dead box", () => {
+    // <picture> picks the opening framing per viewport: the
+    // CEO-cabin close-up on phones, the whole building on desktop.
+    expect(embed).toContain('srcSet="/office/stage-first-frame-desktop.jpg"');
+    expect(embed).toContain('src="/office/stage-first-frame-375.jpg"');
+    // The still is a poster, not the live layer: it renders only
+    // while !loaded, and the canvas replaces it on mount.
+    expect(embed).toContain("{!loaded && (");
+    // No dead-box copy survives: no centered loading text, no
+    // implementation-speak about lazy loading.
+    expect(embed).not.toContain("Scroll to open the office");
+    expect(embed).not.toContain("it loads only when you reach it");
+    // The loading copy stays only as the still's caption, in plain words.
+    expect(embed).toContain("Opening the office — getting the latest numbers…");
+  });
+
+  it("the still files exist on disk", () => {
+    expect(() => readFileSync(join(here, "..", "..", "public", "office", "stage-first-frame-375.jpg"))).not.toThrow();
+    expect(() => readFileSync(join(here, "..", "..", "public", "office", "stage-first-frame-desktop.jpg"))).not.toThrow();
+  });
+});
+
 describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
   it("wires onSelect on the scene instance BEFORE new Phaser.Game", () => {
     // The SceneManager only registers the configured scenes on the
@@ -104,7 +127,13 @@ describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
     // post-boot assignment silently no-opped inside try/catch and
     // taps never reported (verified live: scene.onSelect was null).
     expect(embed).toContain("const officeScene = new OfficeScene();");
-    expect(embed).toContain("officeScene.onSelect = (sel) => setSelection(sel);");
+    // The handler is a block now (Dec 8 2026: a bookshelf tap also
+    // captures the latest finished book for the card) — the shape
+    // changed, the guarantee did not: wired on the pre-boot instance,
+    // before `new Phaser.Game`, so taps report from the first tick.
+    expect(embed).toContain("officeScene.onSelect = (sel) => {");
+    expect(embed).toContain("setSelection(sel);");
+    expect(embed.indexOf("officeScene.onSelect")).toBeLessThan(embed.indexOf("new Phaser.Game"));
     expect(embed).toContain("scene: [officeScene],");
     expect(embed).not.toContain("getScene(\"OfficeScene\") as unknown as OfficeScene).onSelect");
   });
@@ -121,7 +150,9 @@ describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Bran
     expect(embed).toContain("in partnership with Information in Motion");
     // The facade figure sits before the stage in the same Town Hall
     // frame, so "Whole building" leads with the building, not the plan.
-    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf('role="img"'));
+    // (Dec 8 2026: the stage is role=group now, so the anchor is the
+    // data-office-stage hook, not role=img.)
+    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf("data-office-stage"));
   });
 
   it("credits Information in Motion visibly, in real text legible at 375px", () => {
