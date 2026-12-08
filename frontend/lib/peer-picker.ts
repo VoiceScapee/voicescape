@@ -36,6 +36,14 @@ export const PEER_PICK_CLEARED_EVENT = "voicescape:peer-pick-cleared";
 /** Dispatched on window when the visitor stores a new pick. */
 export const PEER_PICK_CHANGED_EVENT = "voicescape:peer-pick-changed";
 
+/**
+ * Dispatched on window when the visitor asks to see every desk at once —
+ * the "Show all desks…" row in the help desk's conversation strip
+ * (public/runtime/ui.js renderANodes). The desk floor listens and opens
+ * every group room. Keep the string in step with ui.js.
+ */
+export const SHOW_ALL_DESKS_EVENT = "voicescape:show-all-desks";
+
 /** One wired peer desk, with its liveness as checked just now. */
 export type PeerDesk = {
   name: string;
@@ -172,6 +180,21 @@ export function groupPeers(peers: PeerDesk[]): Array<{ label: string; peers: Pee
   return [...byLabel.entries()]
     .sort((a, b) => groupOrder(a[0]) - groupOrder(b[0]))
     .map(([label, list]) => ({ label, peers: list }));
+}
+
+/**
+ * Narrow a peer list by a search query (desk-floor search). Matches the
+ * peer's name or blurb, case-insensitive, substring — no ranking, no
+ * re-ordering: the list order never changes, non-matches just drop out.
+ * An empty query returns the list unchanged.
+ */
+export function filterPeersByQuery(peers: PeerDesk[], query: string): PeerDesk[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return peers;
+  return peers.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) || p.blurb.toLowerCase().includes(q),
+  );
 }
 
 function peerOrigin(url: string): string | null {

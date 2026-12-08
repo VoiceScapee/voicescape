@@ -213,6 +213,21 @@ fieldset.ns-w-row{min-width:0;margin:0;padding:0;border:0}
 .ns-desk-receipt{font-size:12px;color:var(--ns-muted,#666);margin:0 0 10px}
 .ns-desk-receipt summary{cursor:pointer}
 .ns-desk-receipt pre{white-space:pre-wrap;word-break:break-word;background:#f6f7f9;border-radius:8px;padding:8px;font-size:11px;margin:6px 0 0}
+/* Help Desk Hall (Dec 7 2026): example-prompt chips above the ask box.
+   Chips are UI strings only — a tap fills the ask box and submits through
+   the exact same path as a typed question. */
+.ns-chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 10px 10px}
+.ns-chip{min-height:44px;padding:10px 14px;border:1px solid var(--ns-border,#ddd);border-radius:999px;background:#fff;color:var(--ns-fg,#1a1a1a);font-family:inherit;font-size:13.5px;line-height:1.35;cursor:pointer;text-align:left}
+.ns-chip:hover{border-color:var(--ns-primary,#2563eb)}
+/* Help Desk Hall: the key card is a collapsed drawer, not a wall in the
+   middle of the flow. Same content, same element IDs, same wiring — only
+   the disclosure changes. No-key answers stay the visible default. */
+.ns-keycard summary{cursor:pointer;list-style:none}
+.ns-keycard summary::-webkit-details-marker{display:none}
+/* Help Desk Hall: the conversation strip's "Show all desks…" row opens
+   the desk floor (PeerPicker) — it is a control, not a node. */
+.ns-anode-showall{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:1px dashed var(--ns-border,#ccc);border-radius:10px;background:transparent;color:var(--ns-primary,#2563eb);font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left}
+.ns-anode-showall:hover{border-color:var(--ns-primary,#2563eb)}
 /* Phone reflow (Dec 7 2026): under 640px the console is one column, chat
    first, rail below. The splitter is gone on phones; the desktop two-pane
    layout above 640px is untouched. */
@@ -292,9 +307,13 @@ export function mountApp(root, { engine, trace, manifest }) {
   // (bigger free allowance, 200k tokens/day/model, already the live
   // default) — then one paste box + Apply. Free tiers only: the $10
   // OpenRouter top-up was declined Dec 7 and is never offered as a path.
+  // Help Desk Hall (Dec 7 2026): the key setup is a collapsed drawer.
+  // Same content, same element IDs, same wiring below — only the
+  // disclosure changes, so the full card stops occupying the middle of
+  // the section. The no-key path stays visible in the welcome message.
   const keycardHtml = `
-    <div class="ns-keycard" id="ns-keycard">
-      <div class="ns-keycard-title">Chat needs a free key — 2 minutes</div>
+    <details class="ns-keycard" id="ns-keycard">
+      <summary class="ns-keycard-title">Add a free key for full chat — Groq or OpenRouter, 2 minutes</summary>
       <div>The desk answers with a real model. Pick a free one, paste the key, done. Your key stays in this browser and is never sent to Voicescape.</div>
       <div class="ns-keycard-actions">
         <button type="button" id="ns-keycard-groq">Get a free Groq key</button>
@@ -303,7 +322,7 @@ export function mountApp(root, { engine, trace, manifest }) {
       <label class="ns-keycard-key">API key <input id="ns-keycard-key" type="password" placeholder="Paste your key here" autocomplete="off"></label>
       <div class="ns-keycard-actions"><button type="button" id="ns-keycard-apply">Apply key</button><span class="ns-keycard-hint" id="ns-keycard-hint"></span></div>
       <div class="ns-keycard-nokey">No key yet? <b>Ask without a key</b> — the desk can still answer from live site data.</div>
-    </div>`;
+    </details>`;
 
   const headerHtml = `
     <div class="ns-header">
@@ -317,6 +336,23 @@ export function mountApp(root, { engine, trace, manifest }) {
       <div class="ns-breadcrumb" id="ns-breadcrumb">${escapeHtml(location.host)}</div>
       <button class="ns-devtoggle" id="ns-devtoggle" title="Show the technical execution trace">⚙ Developer</button>
     </div>`;
+  // Help Desk Hall (Dec 7 2026) + intros plan §3: example prompts above
+  // the ask box. UI strings only — a tap fills the ask box and submits
+  // through the exact same path as a typed question (see the chip wiring
+  // below, next to sendBtn). Every prompt maps to a deterministic no-key
+  // answer path the desk already has, so the chips work with no key.
+  const examplePrompts = [
+    "Is Danny's tipping real?",
+    "Show me the newest agent intros",
+    "Check how tipping works",
+    "How do I claim a username?",
+    "Check whether a site follows the MVP Profile",
+    "Show me the most recent tip and verify it",
+  ];
+  const chipsHtml = `
+    <div class="ns-chips" role="group" aria-label="Example questions">
+      ${examplePrompts.map((p) => `<button type="button" class="ns-chip" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
+    </div>`;
   const chatHtml = `
     <div class="ns-chat">
       <div class="ns-msgs" id="ns-msgs">
@@ -324,6 +360,7 @@ export function mountApp(root, { engine, trace, manifest }) {
       </div>
       ${needsByok ? keycardHtml : ""}
       ${settingsSlot ? "" : settingsHtml}
+      ${chipsHtml}
       <div class="ns-inputbar" data-turn-active="false">
         <input id="ns-input" class="ns-input" placeholder="Type a request…" />
         <button id="ns-send" class="ns-send">Send</button>
@@ -332,7 +369,7 @@ export function mountApp(root, { engine, trace, manifest }) {
     </div>`;
   const agentsHtml = `
     <aside class="ns-agents">
-      <h3>Agents working for you</h3>
+      <h3>In this conversation</h3>
       <div class="ns-status" id="ns-status" hidden><span class="ns-spin"></span><span id="ns-status-text">Ready when you are.</span></div>
       <div id="ns-anodes"></div>
     </aside>`;
@@ -642,6 +679,19 @@ export function mountApp(root, { engine, trace, manifest }) {
   };
 
   sendBtn.addEventListener("click", send);
+  // Help Desk Hall: example-prompt chips fill the ask box and submit
+  // exactly like a typed question — no special-case routing, no new
+  // model call shape. During a running turn this steers, the same as
+  // typing into the box would.
+  root.querySelectorAll(".ns-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const prompt = chip.getAttribute("data-prompt") || "";
+      if (!prompt) return;
+      input.value = prompt;
+      input.focus();
+      send();
+    });
+  });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") send();
   });
@@ -774,7 +824,20 @@ export function mountApp(root, { engine, trace, manifest }) {
 
   function renderANodes() {
     anodesEl.innerHTML = "";
-    for (const [host, meta] of nodeMeta) {
+    // Help Desk Hall (Dec 7 2026) + intros plan §4: the strip shows only
+    // the desks in this conversation — the concierge plus any peer the
+    // desk has actually contacted this run (status active or done). The
+    // full list lives in the desk floor below the chat; "Show all
+    // desks…" opens it. Labels still come only from consented fetches
+    // (see the no-pre-consent-fetch note below) — never from new
+    // on-load fetches.
+    const contacted = [...nodeMeta.entries()].filter(
+      ([host, meta]) =>
+        meta.kind === "local" ||
+        nodeStatus.get(host) === "active" ||
+        nodeStatus.get(host) === "done",
+    );
+    for (const [host, meta] of contacted) {
       const st = nodeStatus.get(host) || "idle";
       const el = document.createElement("div");
       el.className = "ns-anode " + st;
@@ -784,6 +847,17 @@ export function mountApp(root, { engine, trace, manifest }) {
       el.addEventListener("click", () => openInspector(host));
       anodesEl.appendChild(el);
     }
+    const showAll = document.createElement("button");
+    showAll.type = "button";
+    showAll.className = "ns-anode-showall";
+    showAll.textContent = "Show all desks…";
+    showAll.addEventListener("click", () => {
+      // The desk floor (PeerPicker) listens for this event and opens
+      // every group room. Keep the string in step with
+      // frontend/lib/peer-picker.ts SHOW_ALL_DESKS_EVENT.
+      window.dispatchEvent(new CustomEvent("voicescape:show-all-desks"));
+    });
+    anodesEl.appendChild(showAll);
   }
   renderANodes();
 

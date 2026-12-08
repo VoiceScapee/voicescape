@@ -891,6 +891,28 @@ export { mcpCall, fetchJson, resolvePage };
 //     receipt instead of a second one (dedupe below): one hand-off, exactly
 //     one receipt.
 const RECEIPT_KEY = "voicescape-handoff-receipts";
+/**
+ * Help Desk Hall (Dec 7 2026): the Hall's status bar shows the last
+ * hand-off receipt. The desk already writes the receipt store; this
+ * event is the only addition — a read-only signal so the React shell can
+ * update without polling. The store is the contract; the event carries
+ * the same receipt object.
+ */
+const HANDOFF_RECEIPT_EVENT = "voicescape:handoff-receipt";
+
+/** Best-effort: tell the Hall a receipt was recorded. Never throws. */
+export function notifyReceiptRecorded(receipt) {
+  try {
+    if (typeof window !== "undefined" && receipt) {
+      window.dispatchEvent(
+        new CustomEvent(HANDOFF_RECEIPT_EVENT, { detail: receipt }),
+      );
+    }
+  } catch {
+    // The receipt is already saved; a missed event only means the
+    // status bar updates on the next page load.
+  }
+}
 const RECEIPT_MAX_TEXT = 12000;
 const RECEIPT_MAX_COUNT = 20;
 // A model receipt call counts as the same hand-off as an auto-recorded one
@@ -988,6 +1010,9 @@ export function recordHandoffReceiptAuto(fields) {
     truncated,
   };
   const stored = saveReceipts([...loadReceipts(), receipt]);
+  // The Hall's status bar listens for this event; the receipt is already
+  // saved, so a missed event only delays the display to the next load.
+  if (stored) notifyReceiptRecorded(receipt);
   // The pick applied to this hand-off, so it is used up: the picker
   // resets to "let the desk decide" for the visitor's next question.
   clearPeerPick();
@@ -1329,6 +1354,10 @@ export function registerActions(actions) {
         truncated,
       };
       const stored = saveReceipts([...loadReceipts(), receipt]);
+      // The Hall's status bar listens for this event. The dedupe branch
+      // above deliberately does NOT dispatch: that receipt was already
+      // notified when the auto-record saved it.
+      if (stored) notifyReceiptRecorded(receipt);
       // The pick applied to this hand-off, so it is used up: the picker
       // resets to "let the desk decide" for the visitor's next question.
       clearPeerPick();

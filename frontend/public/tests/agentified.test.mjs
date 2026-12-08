@@ -1370,18 +1370,24 @@ class AgentifiedSiteTest {
   /**
    * The /intros page has no template text left, and the assistant section sits in
    * normal flow above the board — never an overlay covering the intros.
+   *
+   * Help Desk Hall (Dec 7 2026): the section itself lives in
+   * components/HelpDeskHall.tsx; the page mounts <HelpDeskHall />.
    */
   static async testAssistantSectionIsFilledIn() {
     const page = await readFile(new URL("../../app/intros/page.tsx", import.meta.url), "utf8");
     assert.ok(!page.includes("<Site name>"), "intros page.tsx still has a <Site name> to fill in.");
     assert.ok(!page.includes("TODO"), "intros page.tsx still has a TODO.");
-    const section = /<section id="assistant"[\s\S]*?<\/section>/.exec(page);
-    assert.ok(section, "intros page.tsx has no assistant section.");
+    assert.ok(page.includes("<HelpDeskHall />"), "intros page.tsx must mount the Help Desk Hall.");
+    const hall = await readFile(new URL("../../components/HelpDeskHall.tsx", import.meta.url), "utf8");
+    assert.ok(!hall.includes("TODO"), "HelpDeskHall.tsx still has a TODO.");
+    const section = /<section[\s\S]*?id="assistant"[\s\S]*?<\/section>/.exec(hall);
+    assert.ok(section, "HelpDeskHall.tsx has no assistant section.");
     assert.ok(section[0].includes('id="assistant-status"'), "Assistant section has no status line.");
     assert.ok(section[0].includes('id="agent-app"'), "Assistant section has no agent-app mount.");
     // Board-above, never an overlay: the section is in normal flow and the intros
     // list section follows it in the same container.
-    assert.ok(page.indexOf('id="assistant"') < page.indexOf("{intros.map"), "Assistant section must come before the intros list, not cover it.");
+    assert.ok(page.indexOf("<HelpDeskHall />") < page.indexOf("{intros.map"), "Assistant section must come before the intros list, not cover it.");
     assert.ok(!section[0].includes("position: \"fixed\"") && !section[0].includes("position: fixed"), "Assistant section must not be a fixed overlay.");
   }
 
@@ -2218,13 +2224,18 @@ class AgentifiedSiteTest {
    * screen. Free tiers only: the card never offers the $10 top-up.
    * The no-key turn routes to the deterministic A2A desk, and the header
    * badge is a quiet chip, not a wall.
+   *
+   * Help Desk Hall (Dec 7 2026): the card is a collapsed drawer, not a
+   * wall in the middle of the flow — same content, same element IDs,
+   * same wiring, only the disclosure changes.
    */
   static async testGuidedKeyCardPresent() {
     const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
     const card = /const keycardHtml = `([\s\S]*?)`;/.exec(ui);
     assert.ok(card, "guided key setup card must exist in runtime/ui.js.");
     const html = card[1];
-    assert.ok(html.includes("Chat needs a free key"), "card must say the chat needs a free key.");
+    assert.ok(html.includes('<details class="ns-keycard"'), "key setup must be a collapsed drawer, not an open card.");
+    assert.ok(html.includes("Add a free key for full chat — Groq or OpenRouter, 2 minutes"), "drawer summary must name the free keys and the 2 minutes.");
     assert.ok(html.indexOf("Get a free Groq key") !== -1 && html.indexOf("Get a free Groq key") < html.indexOf("Or use OpenRouter free"), "Groq must come first, OpenRouter second.");
     assert.ok(html.includes('id="ns-keycard-key"'), "card must have one paste box.");
     assert.ok(html.includes('id="ns-keycard-apply"'), "card must have one Apply.");
@@ -2241,6 +2252,41 @@ class AgentifiedSiteTest {
     const site = await readFile(new URL("../site.js", import.meta.url), "utf8");
     assert.ok(!site.includes("the desk can't answer"), "site.js must not say the desk can't answer without a key.");
     assert.ok(site.includes("still answers from live site data"), "site.js status must state the no-key mode.");
+  }
+
+  /**
+   * Help Desk Hall (Dec 7 2026): the desk's composer carries example
+   * prompts as chips (UI strings only — a tap fills the ask box and
+   * submits through the same path as a typed question), the agents rail
+   * is the "In this conversation" strip (concierge + contacted desks
+   * only, with a "Show all desks…" row that opens the floor), and a
+   * recorded hand-off receipt dispatches an event the Hall's status bar
+   * listens for. No new endpoint, no new model call shape.
+   */
+  static async testHelpDeskHall() {
+    const ui = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
+    for (const prompt of [
+      "Is Danny's tipping real?",
+      "Show me the newest agent intros",
+      "Check how tipping works",
+      "How do I claim a username?",
+      "Check whether a site follows the MVP Profile",
+      "Show me the most recent tip and verify it",
+    ]) {
+      assert.ok(ui.includes(prompt), `example prompt must exist in runtime/ui.js: ${prompt}`);
+    }
+    assert.ok(ui.includes('class="ns-chips"'), "chips must render in a .ns-chips row above the ask box.");
+    assert.ok(ui.includes("data-prompt="), "each chip must carry its prompt as data.");
+    assert.ok(ui.includes("input.value = prompt"), "a chip tap must fill the ask box.");
+    assert.ok(ui.includes("<h3>In this conversation</h3>"), "the agents rail must be headed 'In this conversation', not the raw partner wall.");
+    assert.ok(!ui.includes("<h3>Agents working for you</h3>"), "the old partner-wall heading must be gone.");
+    assert.ok(ui.includes("Show all desks…"), "the strip must carry a 'Show all desks…' row.");
+    assert.ok(ui.includes('new CustomEvent("voicescape:show-all-desks")'), "Show-all must dispatch the event the desk floor listens for.");
+    assert.ok(!ui.includes("Show all 79 desks"), "the strip must not claim a count for the wall's node set — the floor shows the live 79.");
+    const site = await readFile(new URL("../site-actions.js", import.meta.url), "utf8");
+    assert.ok(site.includes('const HANDOFF_RECEIPT_EVENT = "voicescape:handoff-receipt"'), "site-actions.js must name the receipt event.");
+    assert.ok(site.includes("notifyReceiptRecorded(receipt)"), "recording a receipt must notify the Hall's status bar.");
+    assert.ok(site.includes("findAutoReceiptFor(args)"), "the model-tool dedupe must still be intact.");
   }
 
   /**
@@ -2318,6 +2364,7 @@ test("a call the site would refuse opens no dialog", AgentifiedSiteTest.testRefu
 test("the visitor's peer pick flows through peer status and clears on receipt", AgentifiedSiteTest.testPeerPickFlowsThroughStatusAndClearsOnReceipt);
 test("settings are collapsed by default, always (human cleanup P0)", AgentifiedSiteTest.testSettingsCollapsedByDefault);
 test("guided free-key card + no-key desk path are present (human cleanup P0)", AgentifiedSiteTest.testGuidedKeyCardPresent);
+test("help desk hall: chips, conversation strip, receipt event (Dec 7)", AgentifiedSiteTest.testHelpDeskHall);
 test("phone reflow is one column, chat first (human cleanup P0)", AgentifiedSiteTest.testPhoneReflowSingleColumn);
 // This one changes the page for good, so it runs last.
 test("an approved irreversible call binds the mirror receipt", AgentifiedSiteTest.testApprovedIrreversibleCall);
