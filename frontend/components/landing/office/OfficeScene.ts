@@ -56,7 +56,7 @@
  * Bacon keeps his code-drawn dino. Character walking is animation; the
  * DATA is live.
  */
-import Phaser from "phaser";
+import * as Phaser from "phaser";
 import {
   OFFICE_AGENTS,
   OFFICE_BOOKS,
