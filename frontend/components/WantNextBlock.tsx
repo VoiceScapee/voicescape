@@ -169,12 +169,14 @@ export default function WantNextBlock({
   }, [ownerAccount, account, walletAccount]);
 
   // Pending trades for the maker, refreshed when the owner view opens.
+  // The route takes the page USERNAME (?maker=<username>) — the
+  // owner's account id is not a page and does not resolve (503).
   const refreshPending = useCallback(async () => {
-    if (!ownerAccount) return;
+    if (!pageUsername) return;
     setPendingLoading(true);
     try {
       const res = await fetch(
-        `/api/trades/accept?maker=${encodeURIComponent(ownerAccount)}`,
+        `/api/trades/accept?maker=${encodeURIComponent(pageUsername)}`,
         { headers: authHeader(), cache: "no-store" },
       );
       if (!res.ok) return;
@@ -185,7 +187,7 @@ export default function WantNextBlock({
     } finally {
       setPendingLoading(false);
     }
-  }, [ownerAccount, authHeader]);
+  }, [pageUsername, authHeader]);
 
   useEffect(() => {
     if (isOwner) void refreshPending();

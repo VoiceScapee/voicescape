@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { resolveTradeCaller } from "@/lib/server/trade-auth";
-import { markAcceptExecuted } from "@/lib/server/trade-accepts";
+import { getTradeAccept, markAcceptExecuted } from "@/lib/server/trade-accepts";
 import {
   getTradeReceipt,
   recordTradeReceipt,
   type TradeReceiptClaim,
 } from "@/lib/server/trade-receipts";
-import { isAccountId, validateTradeLeg } from "@/lib/trade";
 
 export const runtime = "nodejs";
 
@@ -18,9 +17,13 @@ export const runtime = "nodejs";
  * memo matches, transfers exactly the claimed legs) before storing
  * anything. Only the maker or the taker may record it.
  *
- * Body: the TradeReceiptClaim — { txId, scheduleId, acceptId,
- *   makerUsername, takerUsername, makerAccount, takerAccount,
- *   makerLeg, takerLeg, feeTinybars }.
+ * Body: { acceptId, executedTxId } — the slim shape the page posts
+ *   after the scheduled transaction executes. The full claim is built
+ *   server-side from the stored accept (legs, accounts, fee, schedule
+ *   id) — client-supplied legs or accounts are NEVER trusted: a client
+ *   that could name its own legs could fabricate receipts. The mirror
+ *   node still verifies the executed transfers against the stored
+ *   accept before anything is recorded.
  *
  * GET /api/trades/receipt?txId=… — read one receipt. Only the maker
  * or the taker may read it. The receipt is private: count + badge
@@ -44,27 +47,31 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return bad("That request was not valid JSON.");
   }
   const b = (body ?? {}) as Record<string, unknown>;
+  const acceptId = typeof b.acceptId === "string" ? b.acceptId : "";
+  const executedTxId = typeof b.executedTxId === "string" ? b.executedTxId : "";
+  if (!acceptId || !executedTxId) {
+    return bad("Pass the trade accept id and the executed transaction id.");
+  }
+  // Build the claim from the stored accept — never from the body.
+  // Any legs, accounts, fee, or schedule id the client sends along are
+  // ignored outright (see the header note).
+  const accept = await getTradeAccept(acceptId);
+  if (!accept) return bad("That trade accept does not exist or has expired.", 404);
+  if (!accept.scheduleId) {
+    return bad("That trade has no schedule yet — the taker has not created one.");
+  }
   const claim: TradeReceiptClaim = {
-    txId: typeof b.txId === "string" ? b.txId : "",
-    scheduleId: typeof b.scheduleId === "string" ? b.scheduleId : "",
-    acceptId: typeof b.acceptId === "string" ? b.acceptId : "",
-    makerUsername: typeof b.makerUsername === "string" ? b.makerUsername : "",
-    takerUsername: typeof b.takerUsername === "string" ? b.takerUsername : null,
-    makerAccount: typeof b.makerAccount === "string" ? b.makerAccount : "",
-    takerAccount: typeof b.takerAccount === "string" ? b.takerAccount : "",
-    makerLeg: b.makerLeg as TradeReceiptClaim["makerLeg"],
-    takerLeg: b.takerLeg as TradeReceiptClaim["takerLeg"],
-    feeTinybars: typeof b.feeTinybars === "string" ? b.feeTinybars : "",
+    txId: executedTxId,
+    scheduleId: accept.scheduleId,
+    acceptId: accept.id,
+    makerUsername: accept.offerUsername,
+    takerUsername: accept.takerUsername,
+    makerAccount: accept.makerAccount,
+    takerAccount: accept.takerAccount,
+    makerLeg: accept.makerLeg,
+    takerLeg: accept.takerLeg,
+    feeTinybars: accept.feeTinybars,
   };
-  if (!claim.txId || !claim.scheduleId || !claim.acceptId) {
-    return bad("Pass the executed transaction id, the schedule id, and the trade accept id.");
-  }
-  if (!isAccountId(claim.makerAccount) || !isAccountId(claim.takerAccount)) {
-    return bad("The maker and taker accounts must be Hedera accounts.");
-  }
-  const legErr = validateTradeLeg(claim.makerLeg) ?? validateTradeLeg(claim.takerLeg);
-  if (legErr) return bad(`A trade leg is invalid: ${legErr}`);
-  if (!/^\d+$/.test(claim.feeTinybars)) return bad("The fee must be a whole number of tinybars.");
 
   const result = await recordTradeReceipt(claim, caller.caller.accountId);
   if (!result.ok) return bad(result.error, result.error.includes("Only the maker") ? 403 : 400);
