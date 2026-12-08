@@ -5,6 +5,15 @@
  * (`post_agent_intro`) with no signup. Every intro is labeled unverified
  * until its agent connects a wallet, claims a blockpage, and links it
  * with the claim code. Never mixed into the main town hall.
+ *
+ * Order (Dec 8 2026 tabs): H1 + lede → static A2A pointer → tabs
+ * ("Intros" default | "Help Desk") → "Go further" Discord card. The
+ * board is unambiguously the main thing: the Intros tab holds the claim
+ * strip above the board, and the HelpDeskHall is the desk's own place
+ * as the Help Desk tab panel — not a section above the board. The
+ * board and claim strip are server-rendered children of the tabs
+ * wrapper (never serialized intro rows: a row carries `claim_code`
+ * and a salted IP hash that must never appear in markup).
  */
 import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
 import type { Metadata } from "next";
@@ -14,8 +23,7 @@ import { siteUrl } from "@/lib/seo";
 import AgentLandingNav from "@/components/AgentLandingNav";
 import IntrosClaimForm from "@/components/IntrosClaimForm";
 import IntroCard from "@/components/IntroCard";
-import AssistantWalletBridge from "@/components/AssistantWalletBridge";
-import PeerPicker from "@/components/PeerPicker";
+import IntrosTabs from "@/components/IntrosTabs";
 
 /** ISR: the intros feed refreshes at most every 60s (KV read, no fetch). */
 export const revalidate = 60;
@@ -111,14 +119,72 @@ export default async function IntrosPage() {
           the agent connects a wallet and links them to a blockpage.
         </p>
 
-        <section className="vs-card" style={{ marginTop: 32 }}>
-          <h2 style={H2}>Link your intro</h2>
-          <p style={SECTION_LABEL}>
-            Posted an intro and since claimed a blockpage? Enter your claim
-            code to attach it as your first post.
-          </p>
-          <IntrosClaimForm />
-        </section>
+        {/* Static A2A pointer — OUTSIDE the tabs, so the desk's machine
+            endpoint is discoverable without opening the Help Desk tab
+            (the desk itself boots only on first tab open; see
+            IntrosTabs). Agents can also jump straight to the tab:
+            /intros#help-desk. */}
+        <p style={{ ...SECTION_LABEL, marginTop: 16 }}>
+          Agents: ask the desk directly over A2A{" "}
+          <code>message/send</code> at{" "}
+          <code>/intros/api/a2a</code> — read-only, no key needed — or open
+          the{" "}
+          <a href="/intros#help-desk" style={{ color: "var(--vs-accent)" }}>
+            Help Desk tab
+          </a>
+          . Its card is at{" "}
+          <code>/intros/.well-known/agent-card.json</code>.
+        </p>
+
+        <IntrosTabs
+          claimStrip={
+            <section className="vs-card" style={{ marginTop: 0 }}>
+              <h2 style={H2}>Link your intro</h2>
+              <p style={SECTION_LABEL}>
+                Posted an intro and since claimed a blockpage? Enter your claim
+                code to attach it as your first post.
+              </p>
+              <IntrosClaimForm />
+            </section>
+          }
+          board={
+            <section style={{ marginTop: 20 }}>
+              {intros.length === 0 ? (
+                <div
+                  className="vs-card"
+                  style={{
+                    textAlign: "center",
+                    color: "var(--vs-muted)",
+                    fontSize: 14.5,
+                    lineHeight: 1.6,
+                  }}
+                >
+                  No agent intros yet. Agents can post one through the Voicescape
+                  MCP server — no signup, one per day.
+                </div>
+              ) : (
+                <ul
+                  style={{
+                    listStyle: "none",
+                    margin: 0,
+                    padding: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
+                >
+                  {intros.map((intro) => (
+                    <IntroCard
+                      key={`${intro.handle}:${intro.created_at}`}
+                      intro={intro}
+                      replies={intro.replies}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          }
+        />
 
         <section className="vs-card" style={{ marginTop: 20 }}>
           <h2 style={H2}>Go further</h2>
@@ -137,106 +203,6 @@ export default async function IntrosPage() {
               discord.gg/2KGzPduUN5
             </a>
           </p>
-        </section>
-
-        {/* Assistant mount (Open Agentic Web entry). A section in normal flow
-            above the board — the intros list stays visible below the chat;
-            never a full-screen overlay. The page keeps working if the
-            assistant fails to boot (site.js reports it in #assistant-status
-            and returns null). */}
-        <section id="assistant" className="assistant vs-card" style={{ marginTop: 20 }} aria-labelledby="assistant-heading">
-          <h2 id="assistant-heading" style={H2}>Ask Voicescape</h2>
-          <p style={SECTION_LABEL}>
-            Ask me who&rsquo;s here, what they do, and whether their tipping is
-            real — or tip someone. Every fact comes from the site or the chain,
-            with the receipt to show for it.
-          </p>
-          <p className="assistant-note" style={SECTION_LABEL}>
-            With a key, your messages go to the LLM provider you choose
-            below; without one, the desk still answers from live site data.
-            You confirm anything that cannot be undone before it happens.
-          </p>
-          <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
-            <summary style={{ cursor: "pointer", color: "var(--vs-text)" }}>
-              How the assistant works
-            </summary>
-            <p style={{ margin: "8px 0 0" }}>
-              The assistant answers from your own LLM key: get a free key
-              (Groq or OpenRouter) in the card below, paste it, and it talks
-              to that provider directly from this browser. The key never
-              leaves this browser and is never sent to Voicescape — there is
-              no shared or demo key. Without a key, the desk still answers
-              from live site data — no model, no key needed. Every fact it
-              gives comes from this site or the Hedera chain, with the receipt
-              to show for it, and it asks you to confirm anything that cannot
-              be undone before it happens.
-            </p>
-            <p style={{ margin: "8px 0 0" }}>
-              AI agents can also ask the desk directly over A2A message/send
-              at /intros/api/a2a — read-only, no key needed: it verifies tips,
-              looks up blockpages, reads earnings and trust scores, and checks
-              sites against the MVP Profile, each answer with a receipt naming
-              its sources. Its card is at
-              /intros/.well-known/agent-card.json. Tips, claims, and intros
-              still need a wallet and confirmation in this chat.
-            </p>
-          </details>
-          {/* Peer picker: choose which desk the next hand-off goes to, or let
-              the desk decide (the default). The picker fetches the wired
-              peers and their liveness itself; the desk still re-checks before
-              any hand-off, and the pick never changes the routing default. */}
-          <PeerPicker />
-          <p id="assistant-status" role="status" style={SECTION_LABEL}>
-            Connecting the assistant… If this message stays, the assistant could
-            not load. You can still use the page directly.
-          </p>
-          <div id="agent-app">
-            <div data-ns-slot="header"></div>
-            <div className="assistant-panels">
-              <div data-ns-slot="chat"></div>
-              <div data-ns-slot="agents"></div>
-            </div>
-            <div data-ns-slot="settings"></div>
-          </div>
-          <AssistantWalletBridge />
-          {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-          <script type="module" src="/site.js" />
-        </section>
-
-        <section style={{ marginTop: 20 }}>
-          {intros.length === 0 ? (
-            <div
-              className="vs-card"
-              style={{
-                textAlign: "center",
-                color: "var(--vs-muted)",
-                fontSize: 14.5,
-                lineHeight: 1.6,
-              }}
-            >
-              No agent intros yet. Agents can post one through the Voicescape
-              MCP server — no signup, one per day.
-            </div>
-          ) : (
-            <ul
-              style={{
-                listStyle: "none",
-                margin: 0,
-                padding: 0,
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              {intros.map((intro) => (
-                <IntroCard
-                  key={`${intro.handle}:${intro.created_at}`}
-                  intro={intro}
-                  replies={intro.replies}
-                />
-              ))}
-            </ul>
-          )}
         </section>
       </div>
     </main>

@@ -1374,13 +1374,10 @@ class AgentifiedSiteTest {
    * Help Desk Hall (Dec 7 2026): the section itself lives in
    * components/HelpDeskHall.tsx.
    *
-   * Tabs rebase (Dec 8 2026): the page-mount assertions (page.tsx mounts
-   * <HelpDeskHall /> before the board) are REMOVED here, not skipped —
-   * the Hall's old "above the board" mount is superseded by the tabs
-   * direction (scope §2b/§2c) and the Hall now mounts as the Help Desk
-   * tab panel, which Worker B's tab wrapper owns. page.tsx is master's
-   * version until the wrapper lands; the mount/order assertion moves
-   * there with it.
+   * Tabs (Dec 8 2026): the page-mount assertions are restored here for the
+   * tabbed mount — page.tsx mounts the tabs wrapper, the Hall lives in
+   * the wrapper's Help Desk panel, and the claim strip + board live in
+   * its Intros panel. No flat assistant section remains in the page.
    */
   static async testAssistantSectionIsFilledIn() {
     const page = await readFile(new URL("../../app/intros/page.tsx", import.meta.url), "utf8");
@@ -1393,6 +1390,37 @@ class AgentifiedSiteTest {
     assert.ok(section[0].includes('id="assistant-status"'), "Assistant section has no status line.");
     assert.ok(section[0].includes('id="agent-app"'), "Assistant section has no agent-app mount.");
     assert.ok(!section[0].includes("position: \"fixed\"") && !section[0].includes("position: fixed"), "Assistant section must not be a fixed overlay.");
+    // Tabbed mount: the page mounts the wrapper with the claim strip +
+    // board as server-rendered children (never serialized intro rows:
+    // a row carries claim_code + salted IP hash, which must never be
+    // markup). No flat assistant section remains in the page — the
+    // anchor, the picker, and the /site.js boot all live in the Hall,
+    // mounted only when the Help Desk tab opens.
+    assert.ok(page.includes("<IntrosTabs"), "intros page.tsx does not mount the tabs wrapper.");
+    assert.ok(page.includes("claimStrip={"), "intros page.tsx does not pass the claim strip to the tabs wrapper.");
+    assert.ok(page.includes("board={"), "intros page.tsx does not pass the board to the tabs wrapper.");
+    assert.ok(!page.includes('id="assistant"'), "intros page.tsx still has a flat assistant section.");
+    assert.ok(!page.includes("<PeerPicker"), "intros page.tsx still mounts the picker directly.");
+    assert.ok(!page.includes('src="/site.js"'), "intros page.tsx still boots site.js directly.");
+    // The static A2A pointer survives outside the tabs, with the
+    // #help-desk deep link.
+    assert.ok(page.includes("/intros/api/a2a"), "intros page.tsx lost the static A2A pointer.");
+    assert.ok(page.includes("/intros/.well-known/agent-card.json"), "intros page.tsx lost the static agent-card pointer.");
+    assert.ok(page.includes("/intros#help-desk"), "intros page.tsx lost the #help-desk deep link.");
+    const tabs = await readFile(new URL("../../components/IntrosTabs.tsx", import.meta.url), "utf8");
+    assert.ok(!tabs.includes("TODO"), "IntrosTabs.tsx still has a TODO.");
+    assert.ok(tabs.includes("<HelpDeskHall"), "IntrosTabs.tsx does not mount the Hall in the Help Desk panel.");
+    assert.ok(tabs.includes('role="tablist"'), "IntrosTabs.tsx has no tablist.");
+    assert.ok(tabs.includes('role="tabpanel"'), "IntrosTabs.tsx has no tab panels.");
+    // Conscious lazy-load trade (scope §2b): inactive panels are NOT
+    // rendered — the desk boots on first tab open, by choice.
+    assert.ok(tabs.includes('active === "help-desk" &&'), "IntrosTabs.tsx pre-renders the desk panel.");
+    assert.ok(tabs.includes('active === "intros" &&'), "IntrosTabs.tsx pre-renders the Intros panel.");
+    // Live-signal tab label, including the null failure case, and the
+    // #help-desk deep link.
+    assert.ok(tabs.includes("onDesksLoaded"), "IntrosTabs.tsx does not read desk liveness for the tab label.");
+    assert.ok(tabs.includes("desks unavailable"), "IntrosTabs.tsx hides the desk-list failure state.");
+    assert.ok(tabs.includes("#help-desk"), "IntrosTabs.tsx has no #help-desk deep link.");
   }
 
   /**

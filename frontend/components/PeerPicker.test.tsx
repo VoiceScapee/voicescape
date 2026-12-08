@@ -274,20 +274,23 @@ describe("/intros renders the picker through the Help Desk Hall", () => {
     expect(hall).toContain('id="agent-app"');
   });
 
-  // Skipped Dec 8 2026 (tabs rebase): the page-mount half of this test
-  // asserted the Hall branch's old "Hall above the board" mount in
-  // page.tsx, superseded by the tabs direction (scope §2b/§2c). The Hall
-  // now mounts as the Help Desk tab panel, which Worker B's tab wrapper
-  // owns; the page-mount assertion moves there with it. page.tsx is
-  // master's version until the wrapper lands.
-  it.skip("mounts <HelpDeskHall /> in the page, before the board", () => {
+  // Re-enabled Dec 8 2026 (tabs wrapper): the page-mount half of this
+  // test asserted the Hall branch's old "Hall above the board" mount in
+  // page.tsx, superseded by the tabs direction (scope §2b/§2c). The
+  // Hall now mounts as the Help Desk tab panel in the tabs wrapper;
+  // the page mounts the wrapper, not the Hall or the picker directly.
+  it("mounts <HelpDeskHall /> as the Help Desk tab panel, not above the board", () => {
+    const tabs = readFileSync(join(__dirname, "IntrosTabs.tsx"), "utf8");
+    expect(tabs).toContain('import HelpDeskHall from "@/components/HelpDeskHall"');
+    expect(tabs).toContain("<HelpDeskHall onDesksLoaded={onDesksLoaded} />");
+    // The Intros panel holds the board; the Hall is the other panel.
+    const boardAt = tabs.indexOf("{board}");
+    const hallAt = tabs.indexOf("<HelpDeskHall");
+    expect(boardAt).toBeGreaterThan(-1);
+    expect(hallAt).toBeGreaterThan(boardAt);
     const page = readFileSync(join(__dirname, "..", "app", "intros", "page.tsx"), "utf8");
-    expect(page).toContain('import HelpDeskHall from "@/components/HelpDeskHall"');
-    expect(page).toContain("<HelpDeskHall />");
+    expect(page).toContain("<IntrosTabs");
+    expect(page).not.toContain("<HelpDeskHall");
     expect(page).not.toContain("<PeerPicker />");
-    const hallAt = page.indexOf("<HelpDeskHall />");
-    const boardAt = page.indexOf("{intros.map");
-    expect(hallAt).toBeGreaterThan(-1);
-    expect(hallAt).toBeLessThan(boardAt);
   });
 });

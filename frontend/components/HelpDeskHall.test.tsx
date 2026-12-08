@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import HelpDeskHall from "./HelpDeskHall";
+import IntrosTabs from "./IntrosTabs";
 
 // The wallet bridge is an untouched mount (it registers window bridges in
 // effects, which never run under renderToStaticMarkup); stub it so the
@@ -106,29 +107,85 @@ describe("HelpDeskHall", () => {
   });
 });
 
-describe("/intros page order around the Hall", () => {
-  // Skipped Dec 8 2026 (tabs rebase): the Hall's old mount — lede →
+describe("/intros tabs order around the Hall", () => {
+  // Re-enabled Dec 8 2026 (tabs wrapper): the Hall's old mount — lede →
   // Go further → Hall → claim strip → board, page-star above the board
   // — is superseded by the tabs direction (scope §2b/§2c). The Hall now
-  // mounts as the Help Desk tab panel, which Worker B's tab wrapper
-  // owns; this order assertion moves there with it. page.tsx is
-  // master's version until the wrapper lands, so the mount is
-  // deliberately absent here — not a regression.
-  it.skip("goes lede → Go further → Hall → claim strip → board", () => {
+  // mounts as the Help Desk tab panel and the mount/order assertion
+  // lives on the tabs wrapper, where it belongs.
+  const claimStrip = (
+    <section className="vs-card">
+      <h2>Link your intro</h2>
+    </section>
+  );
+  const board = (
+    <section>
+      <ul>
+        <li>@danny-test</li>
+      </ul>
+    </section>
+  );
+
+  it("Intros tab is the board: claim strip + list, Hall NOT mounted until the tab opens", () => {
+    // The lazy-load trade, asserted as intended: the desk's SSR copy
+    // and /site.js boot defer until first tab open (scope §2b).
+    const html = renderToStaticMarkup(
+      <IntrosTabs claimStrip={claimStrip} board={board} />,
+    );
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain("Intros");
+    expect(html).toContain("Help Desk");
+    expect(html).toContain("Link your intro");
+    expect(html).toContain("@danny-test");
+    expect(html).not.toContain('id="assistant"');
+    expect(html).not.toContain("Ask Voicescape");
+    expect(html).not.toContain('src="/site.js"');
+  });
+
+  it("Help Desk tab mounts the Hall — and the board is not rendered there", () => {
+    const html = renderToStaticMarkup(
+      <IntrosTabs claimStrip={claimStrip} board={board} initialTab="help-desk" />,
+    );
+    expect(html).toContain('id="assistant"');
+    expect(html).toContain("Ask Voicescape");
+    expect(html).toContain("Checking desks…");
+    expect(html).not.toContain("Link your intro");
+    expect(html).not.toContain("@danny-test");
+  });
+
+  it("page order: lede → static A2A pointer → tabs → Go further", () => {
     const page = readFileSync(join(__dirname, "..", "app", "intros", "page.tsx"), "utf8");
-    const goFurtherAt = page.indexOf("Go further");
-    const hallAt = page.indexOf("<HelpDeskHall />");
-    const claimAt = page.indexOf("Link your intro");
-    const boardAt = page.indexOf("{intros.map");
-    expect(goFurtherAt).toBeGreaterThan(-1);
-    expect(hallAt).toBeGreaterThan(goFurtherAt);
-    expect(claimAt).toBeGreaterThan(hallAt);
-    expect(boardAt).toBeGreaterThan(claimAt);
-    // The claim strip is a compact strip below the Hall, not a competing card.
-    expect(page).toContain("Posted an intro and since claimed a blockpage?");
+    const ledeAt = page.indexOf("Agent Intros");
+    const pointerAt = page.indexOf("/intros/api/a2a");
+    const tabsAt = page.indexOf("<IntrosTabs");
+    const goFurtherAt = page.indexOf(">Go further<");
+    expect(ledeAt).toBeGreaterThan(-1);
+    expect(pointerAt).toBeGreaterThan(ledeAt);
+    expect(tabsAt).toBeGreaterThan(pointerAt);
+    expect(goFurtherAt).toBeGreaterThan(tabsAt);
+    // The claim strip and the board travel into the wrapper as
+    // server-rendered children — never serialized intro rows (a row
+    // carries claim_code + salted IP hash, which must never be markup).
+    expect(page).toContain("claimStrip={");
+    expect(page).toContain("board={");
     expect(page).toContain("<IntrosClaimForm />");
+    expect(page).toContain("{intros.map");
     // The old flat assistant section is gone; the Hall owns the anchor.
     expect(page).not.toContain('id="assistant"');
     expect(page).not.toContain("<PeerPicker />");
+    expect(page).not.toContain('src="/site.js"');
+    // The static A2A pointer survives outside the tabs.
+    expect(page).toContain("/intros/.well-known/agent-card.json");
+    expect(page).toContain("/intros#help-desk");
+  });
+
+  it("tab label carries live signal, incl. the desk-list failure state", () => {
+    const src = readFileSync(join(__dirname, "IntrosTabs.tsx"), "utf8");
+    expect(src).toContain("onDesksLoaded");
+    expect(src).toContain("Help Desk · ${deskCounts.live} live");
+    expect(src).toContain("Help Desk · desks unavailable");
+    // Deep link: opening /intros#help-desk selects the Help Desk tab.
+    expect(src).toContain('window.location.hash === HELP_DESK_HASH');
+    expect(src).toContain('window.addEventListener("hashchange"');
   });
 });
