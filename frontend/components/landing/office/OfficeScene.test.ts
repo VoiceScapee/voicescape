@@ -558,10 +558,13 @@ describe("office build — wall-board hit-area, unsourced figure, book landings 
     // /landBook\([\s\S]*?loop: true/ check was over-broad: the
     // pre-existing stand-up timer (addEvent loop) and a tween loop
     // both contain "loop: true" after a landBook call site without
-    // ever calling it. Pin the call sites instead: exactly three
+    // ever calling it. Pin the call sites instead: exactly four
     // `this.landBook(` calls — the one-shot load replay, the roster
-    // diff, and announce() — and no repeating timer feeding one.
-    expect(scene.match(/this\.landBook\(/g)).toHaveLength(3);
+    // diff, announce(), and noteDeploy (a new live deployment) — and
+    // no repeating timer feeding one.
+    expect(scene.match(/this\.landBook\(/g)).toHaveLength(4);
+    expect(scene).toContain("public noteDeploy(");
+    expect(scene).toContain('this.landBook(`Deploy live — ${commitSha.slice(0, 7)}`, "Deploy")');
     expect(scene).not.toMatch(/setInterval\([\s\S]{0,300}?landBook/);
     expect(scene).not.toMatch(/addEvent\(\{[^}]*landBook/);
     expect(scene).toContain('"bookshelf"');

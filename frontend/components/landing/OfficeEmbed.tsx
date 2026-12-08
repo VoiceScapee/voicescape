@@ -29,6 +29,15 @@
  * Character walking is animation; the work, the money, the times and the
  * HashScan links are live.
  *
+ * Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): the same 60s
+ * cadence polls /api/office/community (intros + Colony karma, Idea),
+ * /api/office/build (Build), /api/office/gates (Verify) and
+ * /api/office/deploy (Ship). Each station shows a live line only when
+ * its feed answers; a missing or failing feed shows the honest quiet
+ * state with its date. A merged deploy lands a book — but only when
+ * the deploy feed answers live (noteDeploy tracks the last-seen
+ * deployment; until F3 is live no deploy lands a book).
+ *
  * Performance / cost: the Phaser chunk loads only when this section scrolls
  * near the viewport (IntersectionObserver + dynamic import), the game is
  * created once, paused when scrolled away, and destroyed on unmount.
@@ -53,13 +62,25 @@ import {
   SERIES_WALLET_BASELINE_HBAR,
   blockerMetaFor,
   CONTRACT_EXPIRY,
+  formatBuildLine,
+  formatCommunityLine,
+  formatDeployLine,
+  formatGatesLine,
   hashscanAccount,
   hashscanTx,
+  parseBuildFeed,
+  parseCommunityFeed,
+  parseDeployFeed,
+  parseGatesFeed,
   plateTextColorFor,
   REGISTRY_ID,
   tasksForStation,
   TIPS_ID,
   TREASURY_ID,
+  type OfficeBuildFeed,
+  type OfficeCommunityFeed,
+  type OfficeDeployFeed,
+  type OfficeGatesFeed,
 } from "./office/office-data";
 import type { OfficeScene, OfficeSelection } from "./office/OfficeScene";
 
@@ -295,6 +316,12 @@ export default function OfficeEmbed() {
   const [inView, setInView] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState<OfficeLivePayload | null>(null);
+  /** Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): null until
+   * a feed answers; a null feed renders its honest quiet state. */
+  const [communityFeed, setCommunityFeed] = useState<OfficeCommunityFeed | null>(null);
+  const [buildFeed, setBuildFeed] = useState<OfficeBuildFeed | null>(null);
+  const [gatesFeed, setGatesFeed] = useState<OfficeGatesFeed | null>(null);
+  const [deployFeed, setDeployFeed] = useState<OfficeDeployFeed | null>(null);
   /** What the visitor tapped in the office (figure / room / object) —
    * null when nothing is selected. The card renders below the stage. */
   const [selection, setSelection] = useState<OfficeSelection | null>(null);
@@ -501,6 +528,54 @@ export default function OfficeEmbed() {
       window.clearInterval(t);
     };
   }, [scene, clearedAgents]);
+
+  // Station feeds, every 60s — the same cadence as the live Hedera
+  // poll, one round per route per minute (Dec 8 2026 office build,
+  // F1/F2/F3/F5). Each feed is fetched and parsed independently, so
+  // one failing feed never takes the others down; a bad payload
+  // parses to null and its station shows the honest quiet state.
+  // A merged deploy lands a book only when the deploy feed answers
+  // live:true with a new deployment id + commit sha (noteDeploy
+  // tracks the last-seen one — first sighting is the baseline).
+  useEffect(() => {
+    let alive = true;
+    const fetchFeed = async (url: string): Promise<unknown> => {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return null;
+        return (await res.json()) as unknown;
+      } catch {
+        return null;
+      }
+    };
+    const load = async () => {
+      const [community, build, gates, deploy] = await Promise.all([
+        fetchFeed("/api/office/community"),
+        fetchFeed("/api/office/build"),
+        fetchFeed("/api/office/gates"),
+        fetchFeed("/api/office/deploy"),
+      ]);
+      if (!alive) return;
+      setCommunityFeed(parseCommunityFeed(community));
+      setBuildFeed(parseBuildFeed(build));
+      setGatesFeed(parseGatesFeed(gates));
+      const dep = parseDeployFeed(deploy);
+      setDeployFeed(dep);
+      if (dep && dep.live && dep.deploymentId && dep.commitSha) {
+        try {
+          scene()?.noteDeploy(dep.deploymentId, dep.commitSha);
+        } catch {
+          /* a deploy that cannot land is a missed book, not a crash */
+        }
+      }
+    };
+    void load();
+    const t = window.setInterval(() => void load(), 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [scene]);
 
   // Danny's trust score for the mini-block on his desk — fetched once,
   // handed to the scene when it exists (and again at game creation
@@ -720,12 +795,40 @@ export default function OfficeEmbed() {
           );
         })}
       </div>
-      <p style={{ textAlign: "center", fontSize: 13, color: "var(--vs-muted)", margin: "0 auto 16px", lineHeight: 1.5 }}>
+      <p style={{ textAlign: "center", fontSize: 13, color: "var(--vs-muted)", margin: "0 auto 8px", lineHeight: 1.5 }}>
         {liveOk && live?.latestTip
           ? `Latest tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below.`
           : "No new tip since this page opened."}{" "}
         Work as of {OFFICE_SNAPSHOT_DATE}.
       </p>
+
+      {/* Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): one
+          plain line per station, live from its feed or the honest
+          quiet state with its date. Karma carries its source +
+          timestamp; an unknown gate field renders as unknown, never
+          as a pass. Each line updates on the same 60s poll as the
+          live Hedera numbers above. */}
+      <div
+        role="group"
+        aria-label="Station status — live from the office feeds"
+        style={{ textAlign: "center", margin: "0 auto 16px", maxWidth: "34em" }}
+      >
+        {OFFICE_STATIONS.map((station) => {
+          const line =
+            station.id === "idea"
+              ? formatCommunityLine(communityFeed)
+              : station.id === "build"
+                ? formatBuildLine(buildFeed)
+                : station.id === "verify"
+                  ? formatGatesLine(gatesFeed)
+                  : formatDeployLine(deployFeed);
+          return (
+            <p key={station.id} style={{ margin: "2px 0", fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.5 }}>
+              <strong>{station.label}:</strong> {line}
+            </p>
+          );
+        })}
+      </div>
 
       {/* Town Hall frame — warm mid-tone wood, not near-black chrome
           around a pale field (Dec 7 eye-strain P0: soften the sandwich).

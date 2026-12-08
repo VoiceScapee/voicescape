@@ -161,3 +161,37 @@ describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Bran
     expect(embed).toContain("Enter the Town Hall");
   });
 });
+
+describe("office station feeds — wired to F1/F2/F3/F5, quiet when a feed is absent (Dec 8 2026)", () => {
+  it("polls all four feeds on the same 60s cadence as the live Hedera poll", () => {
+    expect(embed).toContain('fetchFeed("/api/office/community")');
+    expect(embed).toContain('fetchFeed("/api/office/build")');
+    expect(embed).toContain('fetchFeed("/api/office/gates")');
+    expect(embed).toContain('fetchFeed("/api/office/deploy")');
+    expect(embed).toContain("window.setInterval(() => void load(), 60_000)");
+  });
+
+  it("parses each feed defensively — a bad payload is a quiet state, never a crash", () => {
+    expect(embed).toContain("parseCommunityFeed(community)");
+    expect(embed).toContain("parseBuildFeed(build)");
+    expect(embed).toContain("parseGatesFeed(gates)");
+    expect(embed).toContain("parseDeployFeed(deploy)");
+  });
+
+  it("renders one live line per station, with the quiet state when its feed is absent", () => {
+    expect(embed).toContain("formatCommunityLine(communityFeed)");
+    expect(embed).toContain("formatBuildLine(buildFeed)");
+    expect(embed).toContain("formatGatesLine(gatesFeed)");
+    expect(embed).toContain("formatDeployLine(deployFeed)");
+    expect(embed).toContain('aria-label="Station status — live from the office feeds"');
+  });
+
+  it("lands a deploy book only from a live deploy feed with a new id + sha", () => {
+    expect(embed).toContain("dep.live && dep.deploymentId && dep.commitSha");
+    expect(embed).toContain("scene()?.noteDeploy(dep.deploymentId, dep.commitSha)");
+    // No deploy book on load, no timer landing one: the only
+    // noteDeploy call lives in the 60s feed poll.
+    expect(embed.match(/noteDeploy\(/g)).toHaveLength(1);
+    expect(embed).not.toMatch(/setInterval\([\s\S]{0,300}?noteDeploy/);
+  });
+});
