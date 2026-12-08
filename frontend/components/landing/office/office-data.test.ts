@@ -10,6 +10,7 @@ import {
   OFFICE_DISCUSSION,
   OFFICE_INTRO_HANDLES,
   OFFICE_INTRO_LINKED,
+  OFFICE_ROOM_LINKS,
   OFFICE_ROOMS,
   OFFICE_TASKS,
   OFFICE_WAITING_COUNT,
@@ -325,5 +326,95 @@ describe("office founder label — 'Founder', not a real name (Dec 6 2026)", () 
     for (const r of OFFICE_ROOMS) {
       expect(r.purpose).not.toContain("Brandon");
     }
+  });
+});
+
+describe("office MMORPG skins — rarity, silhouette, work link (Dec 7 2026)", () => {
+  it("the Founder alone is Legendary gold; the other 12 are Epic in their own color", () => {
+    const founder = OFFICE_AGENTS.find((a) => a.id === "brandon");
+    expect(founder?.rarity).toBe("legendary");
+    for (const a of OFFICE_AGENTS.filter((x) => x.id !== "brandon")) {
+      expect(a.rarity).toBe("epic");
+    }
+    expect(OFFICE_AGENTS.filter((a) => a.rarity === "legendary")).toHaveLength(1);
+  });
+
+  it("every figure carries a distinct black-fill silhouette (skinParts): 3+ parts, no two alike", () => {
+    const sets = OFFICE_AGENTS.map((a) => [...a.skinParts].sort().join("|"));
+    for (const a of OFFICE_AGENTS) {
+      expect(a.skinParts.length).toBeGreaterThanOrEqual(3);
+    }
+    expect(new Set(sets).size).toBe(13);
+    // The signature part is in the set: horns, tail, boom mic, reel.
+    expect(OFFICE_AGENTS.find((a) => a.id === "danny")?.skinParts).toContain("horns");
+    expect(OFFICE_AGENTS.find((a) => a.id === "bacon")?.skinParts).toContain("curling-tail");
+    expect(OFFICE_AGENTS.find((a) => a.id === "kannaka")?.skinParts).toContain("boom-mic");
+    expect(OFFICE_AGENTS.find((a) => a.id === "voicescape-webseries")?.skinParts).toContain("film-reel");
+  });
+
+  it("every figure's info card links somewhere real (blockpage or work)", () => {
+    for (const a of OFFICE_AGENTS) {
+      expect(a.workHref.length).toBeGreaterThan(0);
+      if (a.blockpage) expect(a.workHref).toBe(a.blockpage);
+    }
+    expect(OFFICE_AGENTS.find((a) => a.id === "brandon")?.workHref).toBe("/user-10424063");
+    expect(OFFICE_AGENTS.find((a) => a.id === "buddy")?.workHref).toBe("/forge");
+    expect(OFFICE_AGENTS.find((a) => a.id === "qa")?.workHref).toBe("/intros");
+  });
+});
+
+describe("office room links — every room click lands somewhere real (Dec 7 2026)", () => {
+  it("covers all 9 rooms, each href a real app route or the app's own Discord invite", () => {
+    const known = new Set([
+      "/builder",
+      "/user-10424063",
+      "/intros",
+      "/forum",
+      "/voicescape-webseries",
+      "/agents/join",
+      "/agents",
+      "https://discord.gg/2KGzPduUN5",
+    ]);
+    for (const room of OFFICE_ROOMS) {
+      const link = OFFICE_ROOM_LINKS[room.id];
+      expect(link).toBeDefined();
+      expect(known.has(link.href)).toBe(true);
+      expect(link.cta.length).toBeGreaterThan(0);
+    }
+    expect(OFFICE_ROOM_LINKS["meeting"]?.href).toBe("/forum");
+    expect(OFFICE_ROOM_LINKS["members"]?.href).toBe("/agents");
+    expect(OFFICE_ROOM_LINKS["growth"]?.href).toBe("https://discord.gg/2KGzPduUN5");
+  });
+});
+
+describe("office public-safety scrub — nothing sensitive in the record (Dec 7 2026)", () => {
+  it("no internal wallet, funding narrative, open-finding list, or fee figure survives in office-data.ts", () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "office-data.ts"), "utf8");
+    expect(src).not.toContain("OFFICE_FUNDING_TXS");
+    expect(src).not.toContain("0.0.10857765");
+    expect(src).not.toContain("1796446359");
+    expect(src).not.toContain("1796446378");
+    expect(src).not.toContain("setTreasury");
+    expect(src).not.toContain("F3 redeploy");
+    expect(src).not.toContain("session lifetime");
+    expect(src).not.toContain("treasury multisig");
+    expect(src).not.toContain("capability-token");
+    expect(src).not.toContain("Sourcify");
+    expect(src).not.toContain("CID verification");
+    expect(src).not.toContain("CSP tightening");
+    expect(src).not.toContain("9 High");
+    expect(src).not.toContain("12 Medium");
+    expect(src).not.toContain("$250");
+    expect(src).not.toContain("1 HBAR each");
+    expect(src).not.toContain("3 HBAR sent");
+  });
+
+  it("the audit task is the public headline only: 0 Critical + the gate, no open items", () => {
+    const audit = OFFICE_TASKS.find((t) => t.id === "audit-dec3");
+    expect(audit?.note).toBe(
+      "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3; full gate 4,130/4,130 checks passed.",
+    );
+    expect(OFFICE_DISCUSSION.some((d) => d.text.includes("custody"))).toBe(false);
+    expect(OFFICE_DISCUSSION.some((d) => d.text.includes("triage"))).toBe(false);
   });
 });

@@ -21,10 +21,13 @@ describe("office smooth rendering (Dec 6 2026 round 2 — pixelArt off)", () => 
     expect(embed).not.toContain("pixelArt: true");
   });
 
-  it("keeps the watch-only contract and the live-tip gold burst", () => {
+  it("is interactive now (Dec 7 2026 — supersedes the Dec 5 watch-only rule) and keeps the live-tip gold burst", () => {
     expect(embed).toContain("pixelArt: false");
-    expect(scene).toContain("this.input.enabled = false");
-    expect(scene).toContain('announce(');
+    expect(scene).not.toContain("this.input.enabled = false");
+    expect(scene).toContain("setupInput(");
+    expect(scene).toContain("dispatchTap(");
+    expect(scene).toContain("onSelect");
+    expect(scene).toContain("announce(");
     expect(scene).toContain("xmas-gold-dot");
   });
 });
@@ -53,8 +56,11 @@ describe("office unique looks (Dec 6 2026 — one silhouette + one prop per agen
     expect(embed).toContain('href="/danny"');
     expect(embed).toContain("/api/pages/danny/trust");
     expect(embed).toContain("setDannyTrust(");
-    // Watch-only holds: no new input, no taps in the canvas.
-    expect(scene).toContain("this.input.enabled = false");
+    // Interactive holds: zoom buttons, a tap card, and a reset.
+    expect(embed).toContain("zoomIn(");
+    expect(embed).toContain("zoomOut(");
+    expect(embed).toContain("Reset view");
+    expect(embed).toContain("OfficeCard");
   });
 });
 
@@ -246,12 +252,14 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     expect(scene).toContain("this.drawTree(585, 745, 0.8)");
   });
 
-  it("explains the red ? in the host status bar (watch-only: no tap)", () => {
+  it("explains the red ? in the host status bar — and the badge is tappable now (figure card)", () => {
     expect(scene).toContain("blockedLegendText");
     expect(embed).toContain("blockedLegendText");
     expect(embed).toContain("blockedLegend");
-    // No input is added to the scene to explain the badge.
-    expect(scene).toContain("this.input.enabled = false");
+    // The badge's blocker is the figure card's first line; the scene
+    // takes input now, so the old watch-only guard is gone.
+    expect(scene).not.toContain("this.input.enabled = false");
+    expect(scene).toContain('c.setData("officeSel", { kind: "agent", agentId: agent.id })');
     // The title-bar live label wraps on phones instead of running
     // off the edge: it was cut at "06:2x P" on 375px (Dec 7
     // screenshots) because it was whiteSpace nowrap. Only the short
@@ -326,7 +334,14 @@ describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () =
     expect(scene).toContain("const WORLD_H = 1560;");
     expect(scene).toContain("MEMBERS_FLOOR_Y");
     expect(scene).toContain("SECOND FLOOR · MEMBERS");
+    // The seam sign stays (skins-vs-eye-fix rebase resolution,
+    // Dec 8 2026): a real staircase joins the floors too (wood
+    // steps + a brass rail, left edge) — the sign is the small
+    // upstairs marker at the top of the band, hidden in diagram
+    // mode like the other small text.
     expect(scene).toContain("UPSTAIRS IN THE TOWN HALL");
+    expect(scene).toContain("The staircase");
+    expect(scene).toContain("staircase");
   });
 
   it("draws one role prop per joiner and a mini-block on every blockpage desk", () => {
@@ -367,5 +382,130 @@ describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () =
     expect(embed).toContain("setMiniBlockTrust(");
     expect(embed).toContain("setRoster(");
     expect(embed).toContain("Thirteen of us work here now");
+  });
+});
+
+describe("office building — brick, plaster, wood, not pastel washes (Dec 7 2026)", () => {
+  it("replaces the 8 pastel room washes with 2–3 warm materials", () => {
+    expect(scene).not.toContain("ROOM_TINT");
+    expect(scene).toContain("PLASTER");
+    expect(scene).toContain("BRICK");
+    expect(scene).toContain("WOOD_FLOOR");
+    expect(scene).toContain("DUSK_BLUE");
+    expect(scene).toContain("BRASS");
+    // Dusk-blue arched windows + warm lamps, one per ground-floor room.
+    expect(scene).toContain("WINDOW_AT");
+    expect(scene).toContain("LAMP_AT");
+    // No pastel zone tints survive on the Members' Floor either.
+    expect(scene).not.toContain("0xe3f2fd, 0.35");
+    expect(scene).not.toContain("0xf3e5f5, 0.35");
+  });
+
+  it("builds a real staircase, a front door, and a tower clock", () => {
+    expect(scene).toContain("drawClock(");
+    expect(scene).toContain("getHours()");
+    expect(scene).toContain("front-door");
+    expect(scene).toContain("The front door");
+    expect(scene).toContain("RESERVED");
+    expect(scene).toContain("NEXT AGENT'S DESK");
+    // The roster wall is wooden frames now, not a confetti strip.
+    expect(scene).toContain("Wooden frame");
+    // Kannaka Labs desks are cabled together.
+    expect(scene).toContain("Cables between the Kannaka Labs desks");
+  });
+});
+
+describe("office MMORPG skins — Legendary Founder, Epic everyone else (Dec 7 2026)", () => {
+  it("draws a distinct code-drawn silhouette per joiner + a real dino for Bacon", () => {
+    expect(scene).toContain("drawCodeFigure(");
+    expect(scene).toContain("a tail curling behind the desk");
+    expect(scene).toContain("Open hands, palms up, presenting");
+    expect(scene).toContain("A ledger held open in front");
+    expect(scene).toContain("the boom arm overhead");
+    expect(scene).toContain("film-reel");
+    // The old flat rectangle body/head/hair fallback is gone.
+    expect(scene).not.toContain("const body = this.add.rectangle(0, 8, 46, 44");
+  });
+
+  it("gives the Founder the only gold (ring + halo) and every other figure its own-color aura", () => {
+    expect(scene).toContain("rarity === \"legendary\"");
+    expect(scene).toContain("auras");
+    expect(scene).toContain("0xd4af37");
+    // Glows are steady — no pulse, no strobe, no alpha tween on an aura.
+    // (Auras are plain ellipses/circles; the only tweens are the calm
+    // bob, the reel turn, and the seasonal twinkle — all paused in
+    // diagram mode and under reduced motion.)
+    expect(scene).not.toContain("targets: aura");
+    expect(scene).toContain("calmTweens");
+  });
+
+  it("enlarges the signature props and turns the webseries reel slowly", () => {
+    expect(scene).toContain("reelSpin");
+    expect(scene).toContain("angle: 360");
+    expect(scene).toContain("duration: 14000");
+    expect(scene).toContain("glowing memory core");
+    expect(scene).toContain("gold wax seal");
+  });
+
+  it("ships the black-fill silhouette test as a live mode", () => {
+    expect(scene).toContain("setSilhouetteMode(");
+    expect(scene).toContain("setTintFill(0x000000)");
+    expect(scene).toContain("setFillStyle(0x000000, 1)");
+    expect(scene).toContain("noSilhouette");
+    expect(scene).toContain("clearTint()");
+  });
+});
+
+describe("office overview diagram mode — P0 rules on the new materials (Dec 7 2026)", () => {
+  it("hides small text and freezes motion at overview zoom, with 3 large labels", () => {
+    expect(scene).toContain("overviewMode");
+    expect(scene).toContain("overviewHidden");
+    expect(scene).toContain("diagramLabels");
+    expect(scene).toContain("drawDiagramLabels()");
+    expect(scene).toContain("isOverviewZoom()");
+    expect(scene).toContain("applyOverviewMode(");
+    expect(scene).toContain("setCalm(");
+    expect(scene).toContain("GROUND FLOOR");
+    expect(scene).toContain("MEMBERS' FLOOR");
+    expect(scene).toContain("↑ UPSTAIRS");
+    expect(scene).toContain("updateOverviewMode()");
+  });
+
+  it("honors prefers-reduced-motion everywhere motion starts", () => {
+    expect(scene).toContain("prefersReducedMotion()");
+    expect(scene).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+  });
+});
+
+describe("office interactivity — zoom, pan, tap to somewhere real (Dec 7 2026)", () => {
+  it("takes drag / pinch / wheel input on Phaser's own pointer events (no new dependency)", () => {
+    expect(scene).toContain("setupInput()");
+    expect(scene).toContain("addPointer(1)");
+    expect(scene).toContain("pinchState()");
+    expect(scene).toContain("hitTestPointer");
+    expect(scene).toContain("zoomIn()");
+    expect(scene).toContain("zoomOut()");
+    expect(scene).toContain("resetView()");
+    expect(scene).toContain("userTakeover()");
+  });
+
+  it("tags every tappable thing with a selection — figures, rooms, door, board, clock, stair", () => {
+    expect(scene).toContain("OfficeSelection");
+    expect(scene).toContain('kind: "agent"');
+    expect(scene).toContain('kind: "room"');
+    expect(scene).toContain('"front-door"');
+    expect(scene).toContain('"wall-board"');
+    expect(scene).toContain('"tower-clock"');
+    expect(scene).toContain('"staircase"');
+    // A tap on empty floor clears the card.
+    expect(scene).toContain("this.onSelect?.(null)");
+  });
+
+  it("the host resolves every selection to a card with a real link", () => {
+    expect(embed).toContain("OfficeCard");
+    expect(embed).toContain("OFFICE_ROOM_LINKS");
+    expect(embed).toContain("CONTRACT_EXPIRY");
+    expect(embed).toContain("hashscanAccount(REGISTRY_ID)");
+    expect(embed).toContain("Drag to explore");
   });
 });

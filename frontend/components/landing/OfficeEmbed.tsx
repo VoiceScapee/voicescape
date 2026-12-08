@@ -3,12 +3,15 @@
 /**
  * Inside the Voicescape office — the homepage embed.
  *
- * WATCH-ONLY (Brandon, Dec 5 20:32 EST): "just be a cool visual engine
- * experience that people looking at the dapp can watch, it doesn't need to
- * be anything they can click on, just view. Like a cool terminal looking
- * window." No taps, no panels, no tour/zoom/stand-up buttons, no HUD
- * buttons — the window plays itself (auto-play camera, wandering agents,
- * stand-up on a timer) while the live Hedera feed ticks underneath.
+ * INTERACTIVE (Dec 7 2026, the Founder's call — supersedes the Dec 5
+ * watch-only rule): the visitor can zoom (wheel / pinch / the +/−
+ * buttons), drag to pan, tap a figure for its info card, tap a room
+ * to visit the matching part of the app, and tap the front door, the
+ * wall board and the tower clock — every tap lands somewhere real.
+ * The window still plays itself (auto-play camera, wandering agents,
+ * stand-up on a timer) until the visitor takes over; Reset view hands
+ * it back. The frame is warm mid-tone wood, not near-black chrome
+ * around a pale field (Dec 7 eye-strain P0: soften the sandwich).
  *
  * The same Phaser 3.90 (Canvas only, NO WebGL) pixel office as the Office
  * Space: 8 rooms + the Members' Floor, 13 figures, wall board, 38-book
@@ -35,17 +38,21 @@ import Link from "next/link";
 import type { OfficeLivePayload } from "@/lib/server/office-live";
 import {
   OFFICE_AGENTS,
+  OFFICE_ROOMS,
+  OFFICE_ROOM_LINKS,
   OFFICE_SNAPSHOT_DATE,
   OFFICE_WAITING_COUNT,
   OFFICE_WORKING_COUNT,
   blockedLegendText,
+  CONTRACT_EXPIRY,
   hashscanAccount,
   hashscanTx,
+  plateTextColorFor,
   REGISTRY_ID,
   TIPS_ID,
   TREASURY_ID,
 } from "./office/office-data";
-import type { OfficeScene } from "./office/OfficeScene";
+import type { OfficeScene, OfficeSelection } from "./office/OfficeScene";
 
 function fmtTime(iso: string): string {
   try {
@@ -53,6 +60,142 @@ function fmtTime(iso: string): string {
   } catch {
     return "";
   }
+}
+
+const ZOOM_BTN: React.CSSProperties = {
+  background: "rgba(93, 64, 55, 0.88)",
+  color: "#f5efe0",
+  border: "1px solid rgba(245, 239, 224, 0.45)",
+  borderRadius: 8,
+  width: 34,
+  height: 34,
+  fontSize: 18,
+  fontWeight: 700,
+  lineHeight: 1,
+  cursor: "pointer",
+};
+
+/**
+ * The info card for a tap in the office (Dec 7 2026 interactive
+ * office). Every card shows who/what the thing is, what it is doing
+ * right now, and one link to somewhere real — a blockpage, an app
+ * area, or a HashScan receipt. Nothing here names a private wallet,
+ * a key, a session, or an open security finding (public-safe scrub).
+ */
+function OfficeCard({ selection, onClose }: { selection: OfficeSelection; onClose: () => void }) {
+  let title = "";
+  let body = "";
+  let href = "";
+  let cta = "";
+  let external = false;
+  let pill: { label: string; bg: string; fg: string } | null = null;
+  if (selection.kind === "agent") {
+    const agent = OFFICE_AGENTS.find((a) => a.id === selection.agentId);
+    if (!agent) return null;
+    title = agent.name;
+    body = `${agent.title} — working on now: ${agent.bubble}.`;
+    if (agent.blockedNote) body += ` Waiting — ${agent.blockedNote}`;
+    href = agent.workHref;
+    cta = agent.blockpage ? `Open ${agent.name}'s blockpage →` : `See ${agent.name}'s work →`;
+    pill =
+      agent.rarity === "legendary"
+        ? { label: "Legendary", bg: "#d4af37", fg: "#3e2723" }
+        : { label: "Epic", bg: agent.color, fg: plateTextColorFor(agent.color) };
+  } else if (selection.kind === "room") {
+    const room = OFFICE_ROOMS.find((r) => r.id === selection.roomId);
+    const link = OFFICE_ROOM_LINKS[selection.roomId];
+    if (!room || !link) return null;
+    title = room.name;
+    body = room.purpose;
+    href = link.href;
+    cta = `${link.cta} →`;
+    external = link.external === true;
+  } else if (selection.objectId === "front-door") {
+    title = "The front door";
+    body = "Visitors arrive through it — this is the way into Voicescape.";
+    href = "/";
+    cta = "Enter the dapp →";
+  } else if (selection.objectId === "wall-board") {
+    title = "The wall board";
+    body = "Real work, real receipts. Working: Danny on the Dec 9 watch, Marketing on the funnel. Done: Dec 3 security audit — 0 Critical, gate 4,130/4,130.";
+    href = hashscanAccount(REGISTRY_ID);
+    cta = "Verify the contracts on HashScan →";
+    external = true;
+  } else if (selection.objectId === "tower-clock") {
+    title = "The tower clock";
+    body = `The clock from the Town Hall tower, inside. Registry and Tips expire ${CONTRACT_EXPIRY} — the watch is live on the strip below.`;
+    href = hashscanAccount(REGISTRY_ID);
+    cta = "Check the Registry on HashScan →";
+    external = true;
+  } else {
+    title = "The staircase";
+    body = "The way up to the Members' Floor — where everyone who joined has a desk.";
+    href = "/agents";
+    cta = "Browse the directory →";
+  }
+  return (
+    <div
+      role="status"
+      style={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 10,
+        padding: "12px 14px",
+        background: "#f5efe0",
+        color: "#3e2723",
+        borderTop: "1px solid rgba(93, 64, 55, 0.35)",
+      }}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <strong style={{ fontSize: 15 }}>{title}</strong>
+          {pill && (
+            <span
+              style={{
+                borderRadius: 999,
+                padding: "2px 10px",
+                fontSize: 12,
+                fontWeight: 700,
+                background: pill.bg,
+                color: pill.fg,
+              }}
+            >
+              {pill.label}
+            </span>
+          )}
+        </div>
+        <p style={{ margin: "6px 0 8px", fontSize: 13.5, lineHeight: 1.55 }}>{body}</p>
+        {external ? (
+          <a href={href} target="_blank" rel="noopener noreferrer" style={{ fontSize: 14, fontWeight: 700, color: "#5d4037" }}>
+            {cta}
+          </a>
+        ) : (
+          <Link href={href} style={{ fontSize: 14, fontWeight: 700, color: "#5d4037" }}>
+            {cta}
+          </Link>
+        )}
+      </div>
+      <button
+        type="button"
+        aria-label="Close"
+        onClick={onClose}
+        style={{
+          background: "transparent",
+          border: "1px solid rgba(93, 64, 55, 0.45)",
+          borderRadius: 8,
+          color: "#5d4037",
+          width: 30,
+          height: 30,
+          fontSize: 15,
+          fontWeight: 700,
+          cursor: "pointer",
+          flexShrink: 0,
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
 }
 
 export default function OfficeEmbed() {
@@ -63,6 +206,9 @@ export default function OfficeEmbed() {
   const [inView, setInView] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState<OfficeLivePayload | null>(null);
+  /** What the visitor tapped in the office (figure / room / object) —
+   * null when nothing is selected. The card renders below the stage. */
+  const [selection, setSelection] = useState<OfficeSelection | null>(null);
   const prevTipRef = useRef<string | null>(null);
   // Danny's trust score for his mini-blockpage in the canvas (live
   // data, not a picture — the block carries his name + trust mark).
@@ -104,6 +250,18 @@ export default function OfficeEmbed() {
       const { OfficeScene } = await import("./office/OfficeScene");
       if (cancelled || !stageRef.current) return;
       const stage = stageRef.current;
+      // Wire the scene BEFORE the game boots: the SceneManager only
+      // registers the configured scenes on the game's first tick, so
+      // game.scene.getScene("OfficeScene") right after `new
+      // Phaser.Game(...)` is not ready yet — the old post-boot
+      // assignment silently no-opped (try/catch) and taps never
+      // reported. The instance carries its callback from the start.
+      const officeScene = new OfficeScene();
+      // Tap → card: the scene reports what was tapped; this state
+      // renders the info card below the stage.
+      officeScene.onSelect = (sel) => setSelection(sel);
+      // Danny's mini-block trust mark, if the trust fetch already landed.
+      officeScene.setDannyTrust(dannyTrustRef.current);
       const game = new Phaser.Game({
         type: Phaser.CANVAS,
         parent: stage,
@@ -122,19 +280,13 @@ export default function OfficeEmbed() {
           width: stage.clientWidth || 800,
           height: stage.clientHeight || 520,
         },
-        scene: [new OfficeScene()],
+        scene: [officeScene],
       });
       gameRef.current = game as unknown as { destroy: (removeCanvas: boolean) => void; scene: { getScene: (key: string) => OfficeScene } };
       // Debug/inspection handle only — lets a probe read camera state.
       // It exposes no data beyond what the page already renders.
       (window as unknown as { __officeGame?: unknown }).__officeGame = game;
       setLoaded(true);
-      // Danny's mini-block trust mark, if the trust fetch already landed.
-      try {
-        (game.scene.getScene("OfficeScene") as unknown as OfficeScene)?.setDannyTrust(dannyTrustRef.current);
-      } catch {
-        /* scene not ready yet; the fetch effect calls it instead */
-      }
       // Keep the canvas sized to the stage and re-apply the default framing.
       const ro = new ResizeObserver(() => {
         try {
@@ -305,20 +457,19 @@ export default function OfficeEmbed() {
         A live look at the office engine, built on Hedera
       </h2>
       <p style={{ textAlign: "center", color: "var(--vs-muted)", fontSize: 15, maxWidth: "34em", margin: "0 auto 16px", lineHeight: 1.55 }}>
-        Thirteen of us work here now — the team, and everyone who has joined. Sit back and watch the office engine run. The numbers below are
-        read live from Hedera mainnet, not a demo.
+        Thirteen of us work here now — the team, and everyone who has joined. Drag around, zoom in, tap a figure to meet them or a
+        room to visit it. The numbers below are read live from Hedera mainnet, not a demo.
       </p>
 
-      {/* Terminal window — watch-only, no controls inside.
-          Chrome colors are --vs-* tokens so the Christmas skin can
-          brighten the frame (cream) while the default theme keeps the
-          dark terminal look. The stage canvas stays warm cream in both. */}
+      {/* Town Hall frame — warm mid-tone wood, not near-black chrome
+          around a pale field (Dec 7 eye-strain P0: soften the sandwich).
+          The stage canvas stays warm cream inside. */}
       <div
         style={{
           border: "1px solid var(--vs-border)",
           borderRadius: 12,
           overflow: "hidden",
-          background: "var(--vs-panel)",
+          background: "#6d4c41",
           boxShadow: "0 8px 30px rgba(0,0,0,0.18)",
         }}
       >
@@ -330,8 +481,8 @@ export default function OfficeEmbed() {
             gap: 8,
             flexWrap: "wrap",
             padding: "10px 14px",
-            background: "var(--vs-panel2)",
-            color: "var(--vs-text)",
+            background: "#6d4c41",
+            color: "#f5efe0",
           }}
         >
           <span aria-hidden="true" style={{ display: "flex", gap: 6 }}>
@@ -352,16 +503,19 @@ export default function OfficeEmbed() {
           </span>
         </div>
 
-        {/* Stage — the canvas; no touch-action lock, the page scrolls past it */}
+        {/* Stage — the canvas. touch-action none: drag pans the
+            office and pinch zooms it on touch; the page scrolls from
+            outside the stage. */}
         <div
           ref={stageRef}
           role="img"
-          aria-label="Voicescape office floor, watch only — the camera drifts between desks on its own"
+          aria-label="Voicescape office floor — drag to explore, tap a figure or a room to learn more"
           style={{
             position: "relative",
             height: "min(72vh, 620px)",
             minHeight: 460,
             background: "#f5efe0",
+            touchAction: "none",
           }}
         >
           {!loaded && (
@@ -381,6 +535,39 @@ export default function OfficeEmbed() {
               {inView ? "Opening the office…" : "Scroll to open the office — it loads only when you reach it."}
             </div>
           )}
+          {loaded && (
+            <div style={{ position: "absolute", top: 10, right: 10, display: "flex", gap: 6, zIndex: 2 }}>
+              <button type="button" aria-label="Zoom in" onClick={() => scene()?.zoomIn()} style={ZOOM_BTN}>
+                +
+              </button>
+              <button type="button" aria-label="Zoom out" onClick={() => scene()?.zoomOut()} style={ZOOM_BTN}>
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => scene()?.resetView()}
+                style={{ ...ZOOM_BTN, width: "auto", padding: "0 10px", fontSize: 12 }}
+              >
+                Reset view
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Info card for the visitor's tap — every card links somewhere real. */}
+        {selection && <OfficeCard selection={selection} onClose={() => setSelection(null)} />}
+
+        {/* Hint bar — how to explore the office. */}
+        <div
+          style={{
+            padding: "8px 14px",
+            background: "#6d4c41",
+            color: "#e8dcc3",
+            fontSize: 12,
+            textAlign: "center",
+          }}
+        >
+          Drag to explore · pinch or scroll to zoom · tap a figure to meet them, a room to visit it
         </div>
 
         {/* Status bar — live receipts, text links only, nothing to press */}
@@ -394,8 +581,8 @@ export default function OfficeEmbed() {
             alignItems: "center",
             padding: "10px 14px",
             paddingBottom: "calc(10px + env(safe-area-inset-bottom, 0px))",
-            background: "var(--vs-panel2)",
-            color: "var(--vs-muted)",
+            background: "#6d4c41",
+            color: "#e8dcc3",
             fontSize: 12,
           }}
         >
