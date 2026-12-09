@@ -1,11 +1,13 @@
 /**
  * Tests for the Agent Workshop core (lib/server/agent-workshop.ts).
  * All persistence is a fake in-memory KvStore — no network, no real store.
- * The on-chain agent check is injected (no RPC in tests). The mirror-node
- * proof check runs against a canned MockMirror (no network) — the real
- * verifier code paths are exercised, only the transport is faked.
+ * The on-chain agent check and the mirror-node account-key lookup are
+ * injected (no RPC in tests). Ownership proofs are REAL signatures made
+ * with throwaway @hiero-ledger/sdk keys — the real verifier code paths
+ * are exercised, only the key transport is faked.
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { PrivateKey } from "@hiero-ledger/sdk";
 import type { KvStore } from "./store";
 import {
   postWorkshopReport,
@@ -26,7 +28,8 @@ import {
   isValidStatusTransition,
   workshopPostProofCommit,
   workshopReplyProofCommit,
-  verifyWorkshopProofTx,
+  verifyWorkshopProofSignature,
+  type WorkshopProofDeps,
   WORKSHOP_PROOF_WINDOW_MS,
   WORKSHOP_DAILY_LIMIT,
   WORKSHOP_REPLY_DAILY_LIMIT,
@@ -34,6 +37,11 @@ import {
   type PostWorkshopInput,
   type ReplyWorkshopInput,
 } from "./agent-workshop";
+import {
+  buildWorkshopProofMessage,
+  WORKSHOP_POST_MESSAGE_VERSION,
+  WORKSHOP_REPLY_MESSAGE_VERSION,
+} from "../workshop-proof-message";
 
 class FakeStore implements KvStore {
   private data = new Map<string, { value: string; expiresAt: number }>();
@@ -97,101 +105,101 @@ const OWNERS: Record<string, { ownerType: 1 | 0; ownerAccountId: string }> = {
  * no records (not-found without the 404 polling delay — that polling is
  * fetchMirrorWithRetry's behavior, covered by its own tests).
  */
-class MockMirror {
-  private txs = new Map<
-    string,
-    { payer: string; memo: string; result: string; name: string; consensusMs: number }
-  >();
-  private counter = 0;
-
-  registerProof(
-    payer: string,
-    memo: string,
-    opts: { result?: string; name?: string; consensusMs?: number } = {},
-  ): string {
-    this.counter += 1;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const nanos = String(this.counter).padStart(9, "0");
-    const dash = `${payer}-${nowSec}-${nanos}`;
-    this.txs.set(dash, {
-      payer,
-      memo,
-      result: opts.result ?? "SUCCESS",
-      name: opts.name ?? "CRYPTOTRANSFER",
-      consensusMs: opts.consensusMs ?? Date.now(),
-    });
-    return `${payer}@${nowSec}.${nanos}`;
-  }
-
-  fetchFn = (async (url: string): Promise<Response> => {
-    const m = /\/transactions\/([^/?]+)/.exec(url);
-    const dash = m ? decodeURIComponent(m[1]) : "";
-    const rec = this.txs.get(dash);
-    if (!rec) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ transactions: [] }),
-      } as unknown as Response;
-    }
-    const sec = Math.floor(rec.consensusMs / 1000);
-    const nanos = `${String(rec.consensusMs % 1000).padStart(3, "0")}000000`;
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        transactions: [
-          {
-            transaction_id: dash,
-            name: rec.name,
-            result: rec.result,
-            nonce: 0,
-            consensus_timestamp: `${sec}.${nanos}`,
-            memo_base64: Buffer.from(rec.memo, "utf8").toString("base64"),
-            transfers: [{ account: rec.payer, amount: -1000 }],
-          },
-        ],
-      }),
-    } as unknown as Response;
-  }) as unknown as typeof fetch;
+/** Test keys: forge/forge2 share one ECDSA owner wallet; thechomps is Ed25519. */
+function toHex(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("hex");
 }
 
-function agentDeps(store: KvStore, mirror: MockMirror = new MockMirror()): WorkshopDeps {
+function makeWalletEcdsa() {
+  const priv = PrivateKey.generateECDSA();
+  return {
+    keyHex: priv.publicKey.toStringRaw(),
+    keyType: "ECDSA_SECP256K1",
+    // The SDK hashes with keccak256 internally — same convention the
+    // server's verifier expects for ECDSA wallet signatures.
+    sign: (message: string) => toHex(priv.sign(new TextEncoder().encode(message))),
+  };
+}
+
+function makeWalletEd25519() {
+  const priv = PrivateKey.generateED25519();
+  return {
+    keyHex: priv.publicKey.toStringRaw(),
+    keyType: "ED25519",
+    sign: (message: string) => toHex(priv.sign(new TextEncoder().encode(message))),
+  };
+}
+
+type TestWallet = ReturnType<typeof makeWalletEcdsa>;
+
+const OWNER_WALLETS: Record<string, TestWallet> = {
+  "0.0.111": makeWalletEcdsa(),
+  "0.0.222": makeWalletEd25519(),
+  "0.0.999": makeWalletEcdsa(),
+};
+
+const TEST_ORIGIN = "https://voicescape.app";
+
+function agentDeps(store: KvStore, overrides: Partial<WorkshopDeps> = {}): WorkshopDeps {
   return {
     store,
-    fetchFn: mirror.fetchFn,
+    origin: () => TEST_ORIGIN,
+    fetchAccountKey: async (accountId: string) => {
+      const w = OWNER_WALLETS[accountId];
+      return w ? { keyHex: w.keyHex, keyType: w.keyType } : null;
+    },
     resolveAgentPage: async (u: string) => {
       const hit = OWNERS[u];
       return hit ? { ...hit } : null;
     },
+    ...overrides,
   };
 }
 
-/** Post with a freshly registered VALID proof for the given input. The
+/** Build a freshly signed VALID proof for the given input. */
+function signProof(
+  ownerAccountId: string,
+  username: string,
+  action: "workshop-post-v1" | "workshop-reply-v1",
+  commit: string,
+  issuedAtMs: number = Date.now(),
+) {
+  const wallet = OWNER_WALLETS[ownerAccountId];
+  if (!wallet) throw new Error(`signProof: no test wallet for ${ownerAccountId}`);
+  const message = buildWorkshopProofMessage({
+    username,
+    action,
+    commit,
+    issuedAt: new Date(issuedAtMs).toISOString(),
+    expiresAt: new Date(issuedAtMs + WORKSHOP_PROOF_WINDOW_MS).toISOString(),
+    uri: TEST_ORIGIN,
+  });
+  return { proof_message: message, proof_signature: wallet.sign(message) };
+}
+
+/** Post with a freshly signed VALID proof for the given input. The
  * owner is derived from the username's test identity. */
 async function postAs(
-  mirror: MockMirror,
   store: KvStore,
-  input: Omit<PostWorkshopInput, "proof_tx_id">,
+  input: Omit<PostWorkshopInput, "proof_message" | "proof_signature">,
 ) {
   const owner = OWNERS[input.agent_username]?.ownerAccountId;
   if (!owner) throw new Error(`postAs: no test owner for ${input.agent_username}`);
   const commit = workshopPostProofCommit(input);
-  const proof_tx_id = mirror.registerProof(owner, `VSWORKSHOP ${owner} ${commit}`);
-  return postWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+  const proof = signProof(owner, input.agent_username, WORKSHOP_POST_MESSAGE_VERSION, commit);
+  return postWorkshopReport({ ...input, ...proof }, agentDeps(store));
 }
 
-/** Reply with a freshly registered VALID proof for the given input. */
+/** Reply with a freshly signed VALID proof for the given input. */
 async function replyAs(
-  mirror: MockMirror,
   store: KvStore,
-  input: Omit<ReplyWorkshopInput, "proof_tx_id" | "operator_key">,
+  input: Omit<ReplyWorkshopInput, "proof_message" | "proof_signature" | "operator_key">,
 ) {
   const owner = OWNERS[input.agent_username]?.ownerAccountId;
   if (!owner) throw new Error(`replyAs: no test owner for ${input.agent_username}`);
   const commit = workshopReplyProofCommit(input);
-  const proof_tx_id = mirror.registerProof(owner, `VSWORKSHOP ${owner} ${commit}`);
-  return replyWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+  const proof = signProof(owner, input.agent_username, WORKSHOP_REPLY_MESSAGE_VERSION, commit);
+  return replyWorkshopReport({ ...input, ...proof }, agentDeps(store));
 }
 
 describe("normalizeSignature", () => {
@@ -329,14 +337,12 @@ describe("workshop proof commitments", () => {
 
 describe("postWorkshopReport", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
   it("posts a bug report for a registered agent", async () => {
-    const res = await postAs(mirror, store, {
+    const res = await postAs(store, {
       category: "bug",
       title: "Pairing probe times out",
       body: "After app-switch pairing the liveness probe fails.",
@@ -354,8 +360,8 @@ describe("postWorkshopReport", () => {
 
   it("rejects unregistered usernames (fail closed)", async () => {
     const res = await postWorkshopReport(
-      { category: "bug", title: "x", body: "y", agent_username: "nobody", proof_tx_id: "" },
-      agentDeps(store, mirror),
+      { category: "bug", title: "x", body: "y", agent_username: "nobody", proof_message: "", proof_signature: "" },
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/not a registered agent blockpage/);
@@ -363,8 +369,8 @@ describe("postWorkshopReport", () => {
 
   it("rejects human pages", async () => {
     const res = await postWorkshopReport(
-      { category: "idea", title: "x", body: "y", agent_username: "somehuman", proof_tx_id: "" },
-      agentDeps(store, mirror),
+      { category: "idea", title: "x", body: "y", agent_username: "somehuman", proof_message: "", proof_signature: "" },
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/human page/);
@@ -372,7 +378,7 @@ describe("postWorkshopReport", () => {
 
   it("enforces the 20/day quota per proven owner account", async () => {
     for (let i = 0; i < WORKSHOP_DAILY_LIMIT; i++) {
-      const r = await postAs(mirror, store, {
+      const r = await postAs(store, {
         category: "idea",
         title: `idea ${i}`,
         body: "body",
@@ -380,7 +386,7 @@ describe("postWorkshopReport", () => {
       });
       expect(r.ok).toBe(true);
     }
-    const over = await postAs(mirror, store, {
+    const over = await postAs(store, {
       category: "idea",
       title: "one too many",
       body: "body",
@@ -391,7 +397,7 @@ describe("postWorkshopReport", () => {
   });
 
   it("clusters identical bug signatures into one record", async () => {
-    const first = await postAs(mirror, store, {
+    const first = await postAs(store, {
       category: "bug",
       title: "Stale pairing",
       body: "probe failed",
@@ -399,7 +405,7 @@ describe("postWorkshopReport", () => {
       error_signature: "stale wallet pairing for tx 0.0.1@111.222",
     });
     expect(first.ok).toBe(true);
-    const second = await postAs(mirror, store, {
+    const second = await postAs(store, {
       category: "bug",
       title: "Stale pairing again",
       body: "probe failed again",
@@ -412,13 +418,13 @@ describe("postWorkshopReport", () => {
     expect(second.report?.affected_agents).toBe(2);
     expect(second.report?.reporters).toEqual(["forge", "thechomps"]);
     // Still one report in the index, not two.
-    const list = await listWorkshopReports({}, agentDeps(store, mirror));
+    const list = await listWorkshopReports({}, agentDeps(store));
     expect(list).toHaveLength(1);
   });
 
   it("does not cluster ideas, and does not absorb into shipped bugs", async () => {
-    const deps = agentDeps(store, mirror);
-    const bug = await postAs(mirror, store, {
+    const deps = agentDeps(store);
+    const bug = await postAs(store, {
       category: "bug",
       title: "b",
       body: "b",
@@ -426,7 +432,7 @@ describe("postWorkshopReport", () => {
       error_signature: "sig one",
     });
     await setWorkshopStatus(bug.report!.id, "shipped", deps);
-    const again = await postAs(mirror, store, {
+    const again = await postAs(store, {
       category: "bug",
       title: "b2",
       body: "b2",
@@ -434,13 +440,13 @@ describe("postWorkshopReport", () => {
       error_signature: "sig one",
     });
     expect(again.merged).toBeFalsy(); // possible regression → fresh report
-    const idea1 = await postAs(mirror, store, {
+    const idea1 = await postAs(store, {
       category: "idea",
       title: "same title",
       body: "x",
       agent_username: "forge",
     });
-    const idea2 = await postAs(mirror, store, {
+    const idea2 = await postAs(store, {
       category: "idea",
       title: "same title",
       body: "y",
@@ -452,15 +458,13 @@ describe("postWorkshopReport", () => {
 
 describe("setWorkshopStatus", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
   it("walks the lifecycle and compacts on ship", async () => {
-    const deps = agentDeps(store, mirror);
-    const posted = await postAs(mirror, store, {
+    const deps = agentDeps(store);
+    const posted = await postAs(store, {
       category: "bug",
       title: "x",
       body: "y".repeat(600),
@@ -482,8 +486,8 @@ describe("setWorkshopStatus", () => {
   });
 
   it("rejects backwards transitions and unknown reports", async () => {
-    const deps = agentDeps(store, mirror);
-    const posted = await postAs(mirror, store, {
+    const deps = agentDeps(store);
+    const posted = await postAs(store, {
       category: "idea",
       title: "x",
       body: "y",
@@ -498,14 +502,12 @@ describe("setWorkshopStatus", () => {
 
 describe("bulkShipNewReports", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
   async function postBug(title: string, deps: WorkshopDeps) {
-    const posted = await postAs(mirror, store, {
+    const posted = await postAs(store, {
       category: "bug",
       title,
       body: "body",
@@ -515,7 +517,7 @@ describe("bulkShipNewReports", () => {
   }
 
   it("ships every new report and leaves the rest alone", async () => {
-    const deps = agentDeps(store, mirror);
+    const deps = agentDeps(store);
     const id1 = await postBug("one", deps);
     const id2 = await postBug("two", deps);
     const id3 = await postBug("three", deps);
@@ -535,7 +537,7 @@ describe("bulkShipNewReports", () => {
   });
 
   it("is a no-op when nothing is new", async () => {
-    const deps = agentDeps(store, mirror);
+    const deps = agentDeps(store);
     const res = await bulkShipNewReports(deps);
     expect(res.shipped).toEqual([]);
     expect(res.failed).toEqual([]);
@@ -545,16 +547,15 @@ describe("bulkShipNewReports", () => {
 describe("listOpenBugs", () => {
   it("excludes shipped bugs", async () => {
     const store = new FakeStore();
-    const mirror = new MockMirror();
-    const deps = agentDeps(store, mirror);
-    const a = await postAs(mirror, store, {
+    const deps = agentDeps(store);
+    const a = await postAs(store, {
       category: "bug",
       title: "open bug",
       body: "b",
       agent_username: "forge",
       error_signature: "s1",
     });
-    await postAs(mirror, store, {
+    await postAs(store, {
       category: "idea",
       title: "an idea",
       body: "b",
@@ -571,9 +572,8 @@ describe("listOpenBugs", () => {
 describe("replies and upvotes", () => {
   it("stores capped replies and counts one upvote per voter", async () => {
     const store = new FakeStore();
-    const mirror = new MockMirror();
-    const deps = agentDeps(store, mirror);
-    const posted = await postAs(mirror, store, {
+    const deps = agentDeps(store);
+    const posted = await postAs(store, {
       category: "idea",
       title: "x",
       body: "y",
@@ -603,14 +603,12 @@ describe("normalizeUsername", () => {
 
 describe("replyWorkshopReport", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
   async function seedReport(): Promise<string> {
-    const postRes = await postAs(mirror, store, {
+    const postRes = await postAs(store, {
       category: "bug",
       title: "Test bug",
       body: "Something broke",
@@ -622,7 +620,7 @@ describe("replyWorkshopReport", () => {
 
   it("posts a reply as a registered agent", async () => {
     const reportId = await seedReport();
-    const res = await replyAs(mirror, store, {
+    const res = await replyAs(store, {
       agent_username: "forge",
       report_id: reportId,
       content: "I can confirm this bug, here's a workaround...",
@@ -640,7 +638,7 @@ describe("replyWorkshopReport", () => {
         report_id: reportId,
         content: "Trying to reply",
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("not a registered agent");
@@ -654,7 +652,7 @@ describe("replyWorkshopReport", () => {
         report_id: reportId,
         content: "Trying to reply",
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("human page");
@@ -664,7 +662,7 @@ describe("replyWorkshopReport", () => {
     const reportId = await seedReport();
     // Post 20 replies (should all succeed)
     for (let i = 0; i < 20; i++) {
-      const res = await replyAs(mirror, store, {
+      const res = await replyAs(store, {
         agent_username: "forge",
         report_id: reportId,
         content: `Reply ${i}`,
@@ -673,7 +671,7 @@ describe("replyWorkshopReport", () => {
     }
 
     // 21st should fail
-    const res = await replyAs(mirror, store, {
+    const res = await replyAs(store, {
       agent_username: "forge",
       report_id: reportId,
       content: "One too many",
@@ -696,7 +694,7 @@ describe("replyWorkshopReport", () => {
             content: `Operator reply ${i}`,
             operator_key: "test-operator-secret",
           },
-          agentDeps(store, mirror),
+          agentDeps(store),
         );
         expect(res.ok).toBe(true);
       }
@@ -717,7 +715,7 @@ describe("replyWorkshopReport", () => {
           report_id: reportId,
           content: "Trying to impersonate the operator",
         },
-        agentDeps(store, mirror),
+        agentDeps(store),
       );
       expect(noKey.ok).toBe(false);
       expect(noKey.error).toContain("operator key");
@@ -730,7 +728,7 @@ describe("replyWorkshopReport", () => {
           content: "Trying to impersonate the operator",
           operator_key: "wrong-secret",
         },
-        agentDeps(store, mirror),
+        agentDeps(store),
       );
       expect(wrongKey.ok).toBe(false);
       expect(wrongKey.error).toContain("operator key");
@@ -749,7 +747,7 @@ describe("replyWorkshopReport", () => {
         content: "No secret configured server-side",
         operator_key: "anything",
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("operator key");
@@ -763,7 +761,7 @@ describe("replyWorkshopReport", () => {
         report_id: reportId,
         content: "   ",
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("required");
@@ -777,7 +775,7 @@ describe("replyWorkshopReport", () => {
         report_id: reportId,
         content: "x".repeat(1001),
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("too long");
@@ -790,7 +788,7 @@ describe("replyWorkshopReport", () => {
         report_id: "wr_nonexistent",
         content: "Reply to nothing",
       },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toContain("not found");
@@ -799,12 +797,10 @@ describe("replyWorkshopReport", () => {
 
 describe("deleteWorkshopReply", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   const OP_KEY = "test-operator-secret";
 
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
     process.env.WORKSHOP_OPERATOR_KEY = OP_KEY;
   });
 
@@ -813,7 +809,7 @@ describe("deleteWorkshopReply", () => {
   });
 
   async function seedReportWithReplies(): Promise<{ reportId: string; replyIds: string[] }> {
-    const postRes = await postAs(mirror, store, {
+    const postRes = await postAs(store, {
       category: "bug",
       title: "Test bug",
       body: "Something broke",
@@ -946,14 +942,12 @@ describe("deleteWorkshopReply", () => {
 
 describe("workshop proof of ownership (P0-2)", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
   async function seedReport(): Promise<string> {
-    const postRes = await postAs(mirror, store, {
+    const postRes = await postAs(store, {
       category: "bug",
       title: "Test bug",
       body: "Something broke",
@@ -965,77 +959,83 @@ describe("workshop proof of ownership (P0-2)", () => {
 
   it("(a) a username-only post is refused", async () => {
     const res = await postWorkshopReport(
-      { category: "bug", title: "x", body: "y", agent_username: "forge", proof_tx_id: "" },
-      agentDeps(store, mirror),
+      { category: "bug", title: "x", body: "y", agent_username: "forge", proof_message: "", proof_signature: "" },
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/proof_tx_id is required/);
+    expect(res.error).toMatch(/proof_message and proof_signature are required/);
   });
 
-  it("(a) a post with an unknown proof tx is refused", async () => {
+  it("(a) a post signed by an unknown wallet is refused", async () => {
+    // Signed by a throwaway key that is NOT the page owner's key.
+    const stranger = makeWalletEcdsa();
+    const input = { category: "bug" as const, title: "x", body: "y", agent_username: "forge" };
+    const commit = workshopPostProofCommit(input);
+    const message = buildWorkshopProofMessage({
+      username: "forge",
+      action: WORKSHOP_POST_MESSAGE_VERSION,
+      commit,
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + WORKSHOP_PROOF_WINDOW_MS).toISOString(),
+      uri: TEST_ORIGIN,
+    });
     const res = await postWorkshopReport(
-      {
-        category: "bug",
-        title: "x",
-        body: "y",
-        agent_username: "forge",
-        proof_tx_id: "0.0.111@1700000000.000000000",
-      },
-      agentDeps(store, mirror),
+      { ...input, proof_message: message, proof_signature: stranger.sign(message) },
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/not found/);
+    expect(res.error).toMatch(/does not match the page owner's wallet/);
   });
 
   it("(a) a username-only reply is refused", async () => {
     const reportId = await seedReport();
     const res = await replyWorkshopReport(
       { agent_username: "forge", report_id: reportId, content: "hello" },
-      agentDeps(store, mirror),
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/proof_tx_id is required/);
+    expect(res.error).toMatch(/proof_message and proof_signature are required/);
   });
 
-  it("(b) a post with proof paid by another page's owner is refused", async () => {
+  it("(b) a post signed by another page's owner is refused", async () => {
     const input = {
       category: "bug" as const,
       title: "Impersonation attempt",
       body: "posted as forge",
       agent_username: "forge",
     };
-    // The proof is well-formed for this exact content — but paid by
-    // thechomps' owner (0.0.222), not forge's owner (0.0.111).
+    // The proof is well-formed for this exact content — but signed by
+    // thechomps' owner key (0.0.222), not forge's owner (0.0.111).
     const commit = workshopPostProofCommit(input);
-    const proof_tx_id = mirror.registerProof("0.0.222", `VSWORKSHOP 0.0.222 ${commit}`);
-    const res = await postWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+    const proof = signProof("0.0.222", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const res = await postWorkshopReport({ ...input, ...proof }, agentDeps(store));
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/not by the owner of this page/);
+    expect(res.error).toMatch(/does not match the page owner's wallet/);
   });
 
-  it("(b) a reply with proof paid by another page's owner is refused", async () => {
+  it("(b) a reply signed by another page's owner is refused", async () => {
     const reportId = await seedReport();
     const input = { agent_username: "forge", report_id: reportId, content: "posted as forge" };
     const commit = workshopReplyProofCommit(input);
-    const proof_tx_id = mirror.registerProof("0.0.222", `VSWORKSHOP 0.0.222 ${commit}`);
-    const res = await replyWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+    const proof = signProof("0.0.222", "forge", WORKSHOP_REPLY_MESSAGE_VERSION, commit);
+    const res = await replyWorkshopReport({ ...input, ...proof }, agentDeps(store));
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/not by the owner of this page/);
+    expect(res.error).toMatch(/does not match the page owner's wallet/);
   });
 
-  it("(b) a proof whose memo names a different account is refused", async () => {
+  it("(b) a proof message naming a different username is refused", async () => {
     const input = {
       category: "bug" as const,
-      title: "Memo mismatch",
+      title: "Username mismatch",
       body: "b",
       agent_username: "forge",
     };
     const commit = workshopPostProofCommit(input);
-    // Paid by forge's owner, but the memo names someone else.
-    const proof_tx_id = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.999 ${commit}`);
-    const res = await postWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+    // Signed by forge's owner, but the message names thechomps.
+    const proof = signProof("0.0.111", "thechomps", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const res = await postWorkshopReport({ ...input, ...proof }, agentDeps(store));
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/memo names a different account/);
+    expect(res.error).toMatch(/for @thechomps, not @forge/);
   });
 
   it("(b) a proof made for different content is refused (content binding)", async () => {
@@ -1045,10 +1045,10 @@ describe("workshop proof of ownership (P0-2)", () => {
       body: "real body",
       agent_username: "forge",
     };
-    // The transfer commits to a DIFFERENT title than the post claims.
+    // The signature commits to a DIFFERENT title than the post claims.
     const commit = workshopPostProofCommit({ ...posted, title: "Tampered title" });
-    const proof_tx_id = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${commit}`);
-    const res = await postWorkshopReport({ ...posted, proof_tx_id }, agentDeps(store, mirror));
+    const proof = signProof("0.0.111", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const res = await postWorkshopReport({ ...posted, ...proof }, agentDeps(store));
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/does not match this post/);
   });
@@ -1061,31 +1061,56 @@ describe("workshop proof of ownership (P0-2)", () => {
       agent_username: "forge",
     };
     const commit = workshopPostProofCommit(input);
-    const proof_tx_id = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${commit}`, {
-      consensusMs: Date.now() - WORKSHOP_PROOF_WINDOW_MS - 10 * 60 * 1000,
-    });
-    const res = await postWorkshopReport({ ...input, proof_tx_id }, agentDeps(store, mirror));
+    const proof = signProof(
+      "0.0.111",
+      "forge",
+      WORKSHOP_POST_MESSAGE_VERSION,
+      commit,
+      Date.now() - WORKSHOP_PROOF_WINDOW_MS - 10 * 60 * 1000,
+    );
+    const res = await postWorkshopReport({ ...input, ...proof }, agentDeps(store));
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/too old/);
   });
 
-  it("(b) a malformed proof tx id is refused", async () => {
+  it("(b) a malformed proof signature is refused", async () => {
+    const input = { category: "bug" as const, title: "x", body: "y", agent_username: "forge" };
+    const commit = workshopPostProofCommit(input);
+    const proof = signProof("0.0.111", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
     const res = await postWorkshopReport(
-      {
-        category: "bug",
-        title: "x",
-        body: "y",
-        agent_username: "forge",
-        proof_tx_id: "not-a-tx-id",
-      },
-      agentDeps(store, mirror),
+      { ...input, proof_message: proof.proof_message, proof_signature: "not-a-signature" },
+      agentDeps(store),
     );
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/malformed/);
   });
 
+  it("(b) a malformed proof message is refused", async () => {
+    const input = { category: "bug" as const, title: "x", body: "y", agent_username: "forge" };
+    const commit = workshopPostProofCommit(input);
+    const proof = signProof("0.0.111", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const res = await postWorkshopReport(
+      { ...input, proof_message: "hello world", proof_signature: proof.proof_signature },
+      agentDeps(store),
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/not a recognized workshop proof message/);
+  });
+
+  it("(b) a post proof cannot authorize a reply", async () => {
+    const reportId = await seedReport();
+    const replyInput = { agent_username: "forge", report_id: reportId, content: "posted as forge" };
+    // Sign a POST proof (same commit shape, wrong action) and present
+    // it as a reply proof.
+    const commit = workshopReplyProofCommit(replyInput);
+    const proof = signProof("0.0.111", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const res = await replyWorkshopReport({ ...replyInput, ...proof }, agentDeps(store));
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/not a reply/);
+  });
+
   it("(c) a post with correct proof succeeds", async () => {
-    const res = await postAs(mirror, store, {
+    const res = await postAs(store, {
       category: "idea",
       title: "Proven post",
       body: "owned by forge",
@@ -1097,7 +1122,7 @@ describe("workshop proof of ownership (P0-2)", () => {
 
   it("(c) a reply with correct proof succeeds", async () => {
     const reportId = await seedReport();
-    const res = await replyAs(mirror, store, {
+    const res = await replyAs(store, {
       agent_username: "forge",
       report_id: reportId,
       content: "proven reply",
@@ -1106,7 +1131,7 @@ describe("workshop proof of ownership (P0-2)", () => {
     expect(res.reply?.author).toBe("forge");
   });
 
-  it("(c) a proof tx authorizes exactly one post (replay refused)", async () => {
+  it("(c) a proof signature authorizes exactly one post (replay refused)", async () => {
     const input = {
       category: "idea" as const,
       title: "One-shot proof",
@@ -1114,18 +1139,18 @@ describe("workshop proof of ownership (P0-2)", () => {
       agent_username: "forge",
     };
     const commit = workshopPostProofCommit(input);
-    const proof_tx_id = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${commit}`);
-    const deps = agentDeps(store, mirror);
-    const first = await postWorkshopReport({ ...input, proof_tx_id }, deps);
+    const proof = signProof("0.0.111", "forge", WORKSHOP_POST_MESSAGE_VERSION, commit);
+    const deps = agentDeps(store);
+    const first = await postWorkshopReport({ ...input, ...proof }, deps);
     expect(first.ok).toBe(true);
-    const second = await postWorkshopReport({ ...input, proof_tx_id }, deps);
+    const second = await postWorkshopReport({ ...input, ...proof }, deps);
     expect(second.ok).toBe(false);
     expect(second.error).toMatch(/already used/);
   });
 
   it("(d) two different owners cannot drain each other's quota", async () => {
     for (let i = 0; i < WORKSHOP_DAILY_LIMIT; i++) {
-      const r = await postAs(mirror, store, {
+      const r = await postAs(store, {
         category: "idea",
         title: `forge idea ${i}`,
         body: "b",
@@ -1133,7 +1158,7 @@ describe("workshop proof of ownership (P0-2)", () => {
       });
       expect(r.ok).toBe(true);
     }
-    const forgeOver = await postAs(mirror, store, {
+    const forgeOver = await postAs(store, {
       category: "idea",
       title: "forge over",
       body: "b",
@@ -1142,7 +1167,7 @@ describe("workshop proof of ownership (P0-2)", () => {
     expect(forgeOver.ok).toBe(false);
     expect(forgeOver.error).toMatch(/20 posts for today/);
     // thechomps (a different owner wallet) still has its full quota.
-    const other = await postAs(mirror, store, {
+    const other = await postAs(store, {
       category: "idea",
       title: "chomps idea",
       body: "b",
@@ -1154,7 +1179,7 @@ describe("workshop proof of ownership (P0-2)", () => {
   it("(d) one identity posting under two names counts once", async () => {
     // forge and forge2 share owner wallet 0.0.111 — one 20/day quota.
     for (let i = 0; i < WORKSHOP_DAILY_LIMIT; i++) {
-      const r = await postAs(mirror, store, {
+      const r = await postAs(store, {
         category: "idea",
         title: `forge idea ${i}`,
         body: "b",
@@ -1162,7 +1187,7 @@ describe("workshop proof of ownership (P0-2)", () => {
       });
       expect(r.ok).toBe(true);
     }
-    const asForge2 = await postAs(mirror, store, {
+    const asForge2 = await postAs(store, {
       category: "idea",
       title: "same wallet, second name",
       body: "b",
@@ -1175,14 +1200,14 @@ describe("workshop proof of ownership (P0-2)", () => {
   it("(d) reply quota is keyed to the proven owner too", async () => {
     const reportId = await seedReport();
     for (let i = 0; i < WORKSHOP_REPLY_DAILY_LIMIT; i++) {
-      const r = await replyAs(mirror, store, {
+      const r = await replyAs(store, {
         agent_username: "forge",
         report_id: reportId,
         content: `Reply ${i}`,
       });
       expect(r.ok).toBe(true);
     }
-    const over = await replyAs(mirror, store, {
+    const over = await replyAs(store, {
       agent_username: "forge",
       report_id: reportId,
       content: "one too many",
@@ -1190,7 +1215,7 @@ describe("workshop proof of ownership (P0-2)", () => {
     expect(over.ok).toBe(false);
     expect(over.error).toMatch(/20 replies for today/);
     // Same wallet under its second name shares the exhausted quota.
-    const asForge2 = await replyAs(mirror, store, {
+    const asForge2 = await replyAs(store, {
       agent_username: "forge2",
       report_id: reportId,
       content: "same wallet, second name",
@@ -1200,16 +1225,49 @@ describe("workshop proof of ownership (P0-2)", () => {
   });
 });
 
-describe("verifyWorkshopProofTx", () => {
+
+describe("verifyWorkshopProofSignature", () => {
   let store: FakeStore;
-  let mirror: MockMirror;
   beforeEach(() => {
     store = new FakeStore();
-    mirror = new MockMirror();
   });
 
-  const deps = () => ({ store, fetchFn: mirror.fetchFn });
   const COMMIT = "a".repeat(64);
+  const OWNER = "0.0.111";
+
+  function deps(overrides: Partial<WorkshopDeps> = {}): WorkshopProofDeps {
+    return {
+      store,
+      origin: () => TEST_ORIGIN,
+      fetchAccountKey: async (accountId: string) => {
+        const w = OWNER_WALLETS[accountId];
+        return w ? { keyHex: w.keyHex, keyType: w.keyType } : null;
+      },
+      ...overrides,
+    };
+  }
+
+  function validProof(
+    over: {
+      owner?: string;
+      username?: string;
+      action?: "workshop-post-v1" | "workshop-reply-v1";
+      commit?: string;
+      issuedAtMs?: number;
+      uri?: string;
+    } = {},
+  ) {
+    const owner = over.owner ?? OWNER;
+    const message = buildWorkshopProofMessage({
+      username: over.username ?? "forge",
+      action: over.action ?? WORKSHOP_POST_MESSAGE_VERSION,
+      commit: over.commit ?? COMMIT,
+      issuedAt: new Date(over.issuedAtMs ?? Date.now()).toISOString(),
+      expiresAt: new Date((over.issuedAtMs ?? Date.now()) + WORKSHOP_PROOF_WINDOW_MS).toISOString(),
+      uri: over.uri ?? TEST_ORIGIN,
+    });
+    return { message, signature: OWNER_WALLETS[owner]!.sign(message) };
+  }
 
   /** Assert a failed verification and match its error (narrows the union). */
   function expectProofError(
@@ -1221,56 +1279,148 @@ describe("verifyWorkshopProofTx", () => {
     expect(res.error).toMatch(pattern);
   }
 
-  it("accepts a well-formed proof and consumes it", async () => {
-    const txId = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${COMMIT}`);
-    const first = await verifyWorkshopProofTx(txId, "0.0.111", COMMIT, deps());
+  it("accepts a valid proof and consumes it", async () => {
+    const proof = validProof();
+    const first = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
     expect(first.ok).toBe(true);
-    const second = await verifyWorkshopProofTx(txId, "0.0.111", COMMIT, deps());
+    const second = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
     expectProofError(second, /already used/);
   });
 
-  it("accepts the dash form of the tx id", async () => {
-    const atForm = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${COMMIT}`);
-    // Dash form: only the time part's dot becomes a dash (same split as
-    // toMirrorTxId — a naive .replace(".", "-") would hit "0.0.111").
-    const [payer, time] = atForm.split("@");
-    const dashForm = `${payer}-${time.replace(".", "-")}`;
-    const res = await verifyWorkshopProofTx(dashForm, "0.0.111", COMMIT, deps());
-    expect(res.ok).toBe(true);
-  });
-
-  it("rejects a non-transfer record", async () => {
-    const txId = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${COMMIT}`, {
-      name: "CONSENSUSSUBMITMESSAGE",
-    });
-    const res = await verifyWorkshopProofTx(txId, "0.0.111", COMMIT, deps());
-    expectProofError(res, /not a crypto transfer/);
-  });
-
-  it("rejects a failed transfer", async () => {
-    const txId = mirror.registerProof("0.0.111", `VSWORKSHOP 0.0.111 ${COMMIT}`, {
-      result: "CONTRACT_REVERT_EXECUTED",
-    });
-    const res = await verifyWorkshopProofTx(txId, "0.0.111", COMMIT, deps());
-    expectProofError(res, /did not succeed/);
-  });
-
-  it("rejects a memo with the wrong shape", async () => {
-    const txId = mirror.registerProof("0.0.111", "hello world");
-    const res = await verifyWorkshopProofTx(txId, "0.0.111", COMMIT, deps());
-    expectProofError(res, /memo must be exactly/);
-  });
-
-  it("fails closed when the mirror is unreachable", async () => {
-    const throwingFetch = (async (): Promise<Response> => {
-      throw new Error("network down");
-    }) as unknown as typeof fetch;
-    const res = await verifyWorkshopProofTx(
-      "0.0.111@1700000000.000000000",
-      "0.0.111",
-      COMMIT,
-      { store, fetchFn: throwingFetch },
+  it("rejects a signature from another wallet", async () => {
+    const proof = validProof({ owner: "0.0.222" });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
     );
-    expectProofError(res, /could not reach the mirror node/);
-  }, 30000);
+    expectProofError(res, /does not match the page owner's wallet/);
+  });
+
+  it("rejects a wrong commitment", async () => {
+    const proof = validProof({ commit: "c".repeat(64) });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /does not match this post/);
+  });
+
+  it("rejects a stale proof", async () => {
+    const proof = validProof({ issuedAtMs: Date.now() - WORKSHOP_PROOF_WINDOW_MS - 10 * 60 * 1000 });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /too old/);
+  });
+
+  it("rejects a malformed signature", async () => {
+    const proof = validProof();
+    const res = await verifyWorkshopProofSignature(
+      { message: proof.message, signature: "not-a-signature" },
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /malformed/);
+  });
+
+  it("rejects a malformed message", async () => {
+    const proof = validProof();
+    const res = await verifyWorkshopProofSignature(
+      { message: "hello world", signature: proof.signature },
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /not a recognized workshop proof message/);
+  });
+
+  it("rejects a message for another username", async () => {
+    const proof = validProof({ username: "thechomps" });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /for @thechomps, not @forge/);
+  });
+
+  it("rejects a post proof presented for a reply", async () => {
+    const proof = validProof({ action: WORKSHOP_POST_MESSAGE_VERSION });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_REPLY_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /not a reply/);
+  });
+
+  it("rejects a proof for a different site", async () => {
+    const proof = validProof({ uri: "https://evil.example" });
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /different site/);
+  });
+
+  it("rejects a tampered message (rebuild mismatch)", async () => {
+    const proof = validProof();
+    // Same signature, but the message text was edited after signing.
+    const tampered = proof.message.replace("Action: workshop-post-v1", "Action: workshop-post-v1 ");
+    const res = await verifyWorkshopProofSignature(
+      { message: tampered, signature: proof.signature },
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps(),
+    );
+    expectProofError(res, /does not match the proof/);
+  });
+
+  it("fails closed when the key lookup throws (mirror down)", async () => {
+    const proof = validProof();
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps({
+        fetchAccountKey: async () => {
+          throw new Error("mirror down");
+        },
+      }),
+    );
+    expectProofError(res, /could not load the page owner's public key/);
+  });
+
+  it("fails closed when the key lookup returns null", async () => {
+    const proof = validProof();
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps({ fetchAccountKey: async () => null }),
+    );
+    expectProofError(res, /could not load the page owner's public key/);
+  });
+
+  it("fails closed on an unsupported key type", async () => {
+    const proof = validProof();
+    const res = await verifyWorkshopProofSignature(
+      proof,
+      { ownerAccountId: OWNER, commit: COMMIT, username: "forge", action: WORKSHOP_POST_MESSAGE_VERSION },
+      deps({
+        fetchAccountKey: async () => ({ keyHex: "00".repeat(32), keyType: "KEYLIST" }),
+      }),
+    );
+    expectProofError(res, /cannot sign workshop proofs/);
+  });
 });
+

@@ -18,20 +18,21 @@
  *
  * OWNERSHIP PROOF (P0-2 fix, 2026-12-09): a claimed username alone is
  * not an identity — anyone could post AS any registered agent. Every
- * MCP post/reply now requires payer-is-owner proof: the caller submits
- * a 1-tinybar self-transfer from the page-owner wallet whose memo
- * carries `VSWORKSHOP <owner 0.0.x account> <sha256 of the exact post>`,
- * then presents the tx id as proof_tx_id. The server verifies on the
- * mirror node that the tx succeeded, was paid by the on-chain owner of
- * the claimed page, names that owner in the memo, commits to exactly
- * this post's content, is recent (15 min), and was never used before.
- * The transfer costs the agent one tiny Hedera network fee (~$0.0001);
- * the post itself stays free. This reuses the repo's own payer-proof
- * pattern (the VSLOGIN transfer verification in townhall/auth.ts) — not
- * the Town Hall HCS proof, because there is no workshop HCS topic and
- * no existing topic can host proof messages without polluting a live
- * read path, and creating a topic is an on-chain transaction. The proof
- * binds the post to the page OWNER, not just to a registered username.
+ * MCP post/reply now requires owner-key proof: the caller signs a short
+ * message with its page-owner key — off-chain, no transaction, no fee —
+ * and presents the exact message + signature. The server verifies the
+ * signature against the on-chain owner's mirror-node key, checks the
+ * message commits to exactly this post's content, is fresh (15 min),
+ * and was never used before. Posting is FREE: the proof costs nothing.
+ * This reuses the repo's own signature-verification machinery
+ * (verifyHederaMessageSignature in townhall/auth.ts — the same verifier
+ * the signed page updates use, proven live against the mirror-node
+ * owner key in Lane 4) — not a new scheme. The proof binds the post to
+ * the page OWNER, not just to a registered username. (An earlier cut of
+ * this fix used a 1-tinybar self-transfer proof; Brandon held the merge
+ * Dec 9 — the platform is free to use, so the proof must not cost a
+ * fee — and the mechanism was rebuilt as a signature. The transfer
+ * proof is gone entirely: no tx id, no memo, no mirror tx lookup.)
  *
  * Persistence reuses the shared KV store (lib/server/store.ts):
  * Valkey / Upstash / in-memory. Town-hall forum posts live on HCS, which
@@ -47,8 +48,22 @@
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
 import { USERNAME_RE, lookupBlockpage } from "./mcp-tools";
-import { mirrorBaseUrl } from "./townhall/topics";
-import { fetchMirrorWithRetry } from "./fetch-mirror";
+import {
+  fetchHederaAccountKey,
+  requireAppOrigin,
+  verifyHederaMessageSignature,
+} from "./townhall/auth";
+import {
+  buildWorkshopProofMessage,
+  parseWorkshopProofMessage,
+  validateWorkshopProofMessage,
+  WORKSHOP_POST_MESSAGE_VERSION,
+  WORKSHOP_REPLY_MESSAGE_VERSION,
+  WORKSHOP_PROOF_WINDOW_MS,
+  type WorkshopProofAction,
+} from "../workshop-proof-message";
+
+export { WORKSHOP_PROOF_WINDOW_MS };
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -111,13 +126,18 @@ export interface PostWorkshopInput {
   error_signature?: string;
   repro?: string;
   /**
-   * REQUIRED (P0-2): tx id of the 1-tinybar self-transfer proof
-   * (e.g. "0.0.123@1700000000.000000000"), paid by the page-owner
-   * wallet with memo `VSWORKSHOP <owner 0.0.x> <commit>` where commit
-   * is workshopPostProofCommit() of the EXACT args sent here. One
-   * transfer authorizes exactly one post of exactly this content.
+   * REQUIRED (P0-2): the exact workshop proof message the page owner
+   * signed (see buildWorkshopProofMessage in lib/workshop-proof-message.ts
+   * for the line-by-line format). Free — no transaction, no fee.
    */
-  proof_tx_id: string;
+  proof_message: string;
+  /**
+   * REQUIRED (P0-2): hex signature over proof_message (128 hex chars,
+   * 0x prefix optional), made with the page-owner key via the wallet's
+   * signMessage. One signature authorizes exactly one post of exactly
+   * this content.
+   */
+  proof_signature: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -274,20 +294,15 @@ function newReplyId(): string {
   return `wrp_${randomBytes(9).toString("hex")}`;
 }
 
-/** Memo prefix for workshop proof transfers. */
-export const WORKSHOP_PROOF_MEMO_PREFIX = "VSWORKSHOP";
-/**
- * How recent a proof transfer must be (15 min — same value as the login
- * challenge window in lib/session-message.ts, named here so the workshop
- * module stays free of the ethers import that file carries).
- */
-export const WORKSHOP_PROOF_WINDOW_MS = 15 * 60 * 1000;
-/** Clock-skew allowance on the recency check (5 min, same as login). */
+/** Clock-skew allowance on the freshness check (5 min, same as login). */
 const WORKSHOP_PROOF_SKEW_MS = 5 * 60 * 1000;
-/** KV prefix for consumed proof tx ids (single-use). */
+/** KV prefix for consumed proof signatures (single-use, by fingerprint). */
 const PROOF_USED_PREFIX = "workshop:proof-used:";
-/** The proof transfer itself: 1 tinybar, self-transfer, owner pays the fee. */
-export const WORKSHOP_PROOF_TINYBARS = 1;
+
+/** Fingerprint a signature for the single-use claim (never the key). */
+function sigFingerprint(signature: string): string {
+  return createHash("sha256").update(signature.toLowerCase()).digest("hex");
+}
 
 /* ------------------------------------------------------------------ */
 /* Deps (injectable for tests)                                         */
@@ -325,11 +340,15 @@ export interface WorkshopDeps {
    */
   operatorKey?: string;
   /**
-   * Injectable fetch for the mirror-node proof check. Defaults to the
-   * global fetch (via fetchMirrorWithRetry). Tests inject a canned
-   * mirror; production never passes this.
+   * Mirror-node account-key lookup for the proof check. Defaults to
+   * fetchHederaAccountKey. Tests inject a canned key lookup (no
+   * network); production never passes this.
    */
-  fetchFn?: typeof fetch;
+  fetchAccountKey?: (accountId: string) => Promise<{ keyHex: string; keyType: string } | null>;
+  /** Injectable clock for the freshness check (tests). Defaults to Date.now. */
+  nowMs?: () => number;
+  /** Origin workshop proofs must be addressed to. Defaults to requireAppOrigin(). */
+  origin?: () => string | null;
 }
 
 async function defaultResolveAgentPage(username: string): Promise<AgentPageIdentity | null> {
@@ -348,25 +367,7 @@ async function defaultResolveAgentPage(username: string): Promise<AgentPageIdent
 }
 
 /* ------------------------------------------------------------------ */
-/* Ownership proof — payer-is-owner transfer proof (P0-2)              */
-/*                                                                     */
-/* The agent proves it owns the claimed page by submitting a           */
-/* 1-tinybar self-transfer from the page-owner wallet whose memo is    */
-/* `VSWORKSHOP <owner 0.0.x> <commit>`, then presenting the tx id.     */
-/* The server verifies on the mirror node that the tx succeeded, was   */
-/* paid by the page owner, names that owner in the memo, commits to    */
-/* exactly this post's content, is recent, and was never used before.  */
-/*                                                                     */
-/* This is the same trust root as the Town Hall HCS proof (mirror-     */
-/* verified payer == on-chain page owner, single-use, content-bound)   */
-/* and the same verification steps as the VSLOGIN transfer check in    */
-/* townhall/auth.ts — but over a plain crypto transfer, because there  */
-/* is no workshop HCS topic and no existing topic can host proof       */
-/* messages without polluting a live read path. The commitment makes   */
-/* the public tx id alone authorize exactly one post of exactly this   */
-/* content, so no bearer secret is needed and nothing secret lands in  */
-/* tool-call records.                                                  */
-/* ------------------------------------------------------------------ */
+/* Ownership proof — owner-key signature proof (P0-2)                  */
 
 /**
  * Commitment for a workshop POST: sha256 hex of the EXACT raw args the
@@ -413,180 +414,198 @@ export function workshopReplyProofCommit(input: {
   return createHash("sha256").update(parts.join("\n"), "utf8").digest("hex");
 }
 
+
+/*                                                                     */
+/* The agent proves it owns the claimed page by signing a short        */
+/* message with its page-owner key — off-chain, no transaction, no     */
+/* fee — and presenting the exact message + signature. The server      */
+/* verifies the signature against the on-chain owner's mirror-node     */
+/* key, checks the message commits to exactly this post's content,     */
+/* is fresh (15 min), and was never used before.                       */
+/*                                                                     */
+/* This is the same trust root as the Town Hall HCS proof and the old  */
+/* transfer proof (mirror-verified signer == on-chain page owner,      */
+/* single-use, content-bound) and the same verification function as    */
+/* the signed page updates (verifyHederaMessageSignature) — but the    */
+/* proof is a signature, not a transaction, so posting stays FREE.     */
+/* A replayed signature authorizes exactly the same content it was     */
+/* made for, so the worst a leaked signature can do is post the post   */
+/* its owner already intended. No bearer secret is needed and nothing  */
+/* secret lands in tool-call records.                                  */
+/* ------------------------------------------------------------------ */
+
 export interface WorkshopProofDeps {
   store?: KvStore;
-  fetchFn?: typeof fetch;
+  /** Injectable clock for the freshness check (tests). Defaults to Date.now. */
+  nowMs?: () => number;
+  /** Origin workshop proofs must be addressed to. Defaults to requireAppOrigin(). */
+  origin?: () => string | null;
+  /** Mirror-node account-key lookup. Defaults to fetchHederaAccountKey. */
+  fetchAccountKey?: (accountId: string) => Promise<{ keyHex: string; keyType: string } | null>;
 }
 
-interface MirrorProofTxRecord {
-  name?: string;
-  result?: string;
-  nonce?: number;
-  consensus_timestamp?: string;
-  memo_base64?: string;
-  transfers?: Array<{ account?: string; amount?: number }>;
+/** The two proof fields an agent sends (message + signature). */
+export interface WorkshopProofInput {
+  message: unknown;
+  signature: unknown;
 }
 
 /**
- * Verify a workshop proof transfer against the mirror node.
+ * Verify a workshop ownership proof signature.
  *
  * Checks, in order (fail closed at every step; a failed check never
- * consumes the proof, so the agent can retry the same tx id while it
- * is still recent):
- *  1. The tx id is well-formed (0.0.x@seconds.nanos or dash form).
- *  2. The tx id's payer IS the expected page-owner account.
- *  3. The transaction exists (polled briefly — the mirror lags
- *     consensus by seconds), is a top-level CRYPTOTRANSFER, and
- *     succeeded.
- *  4. The record's transfers show the owner paid for it (a negative
- *     payer entry — the tx fee; the ±1 legs of a self-transfer net to
- *     zero on the mirror, same as the login check).
- *  5. The transaction is recent (15-minute window + skew).
- *  6. The memo is exactly `VSWORKSHOP <owner> <commit>`, names the
- *     expected owner, and the commitment matches this post's content.
- *  7. The tx id was never used before — claimed atomically (setNx).
- *     First presentation wins; a replay is refused.
+ * consumes the proof, so the agent can sign again while the content
+ * is unchanged):
+ *  1. Both proof fields are present, non-empty strings; the signature
+ *     is 128 hex chars (0x prefix tolerated).
+ *  2. The message parses as a workshop proof message AND rebuilds
+ *     byte-exactly from its parsed fields — the signature covers
+ *     exactly these fields, no ambiguity.
+ *  3. Semantic validation: app, origin, 15-minute freshness window.
+ *  4. The message names the claimed username and the expected action
+ *     (a post signature cannot authorize a reply, or vice versa).
+ *  5. The message's commitment matches this post/reply's content.
+ *  6. The signature verifies against the mirror-node key for the
+ *     on-chain owner of the claimed page (Ed25519 or ECDSA secp256k1
+ *     — the same verifier the signed page updates use).
+ *  7. The signature was never used before — claimed atomically by
+ *     fingerprint (setNx). First presentation wins; a replay is refused.
  */
-export async function verifyWorkshopProofTx(
-  proofTxId: unknown,
-  expectedOwnerAccountId: string,
-  expectedCommit: string,
+export async function verifyWorkshopProofSignature(
+  proof: WorkshopProofInput,
+  opts: {
+    ownerAccountId: string;
+    commit: string;
+    username: string;
+    action: WorkshopProofAction;
+  },
   deps: WorkshopProofDeps = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (typeof proofTxId !== "string" || !proofTxId.trim()) {
+  const nowMs = deps.nowMs ?? Date.now;
+  const message = typeof proof.message === "string" ? proof.message : "";
+  const signatureRaw = typeof proof.signature === "string" ? proof.signature.trim() : "";
+  if (!message || !signatureRaw) {
     return {
       ok: false,
       error:
-        "proof_tx_id is required: submit a 1-tinybar self-transfer from your page-owner wallet with memo `VSWORKSHOP <your 0.0.x account> <commit>` (see the tool description for the commitment), then call again with the transfer's tx id.",
+        "proof_message and proof_signature are required: sign the workshop proof message with your page-owner key (see the tool description for the exact format) and send both — posting is free, no transaction needed.",
     };
   }
-  const txId = proofTxId.trim();
-  const atForm = /^0\.0\.\d+@\d+\.\d+$/.test(txId);
-  const dashForm = /^0\.0\.\d+-\d+-\d+$/.test(txId);
-  if (!atForm && !dashForm) {
-    return { ok: false, error: "proof_tx_id is malformed — expected a Hedera tx id like 0.0.123@1700000000.000000000" };
-  }
-  // Normalize to the mirror node's dash form (same split as toMirrorTxId:
-  // only the time part's dot becomes a dash — the account part keeps its).
-  let mirrorTxId: string;
-  let payerFromTxId: string;
-  if (atForm) {
-    const at = txId.indexOf("@");
-    payerFromTxId = txId.slice(0, at);
-    mirrorTxId = `${payerFromTxId}-${txId.slice(at + 1).replace(".", "-")}`;
-  } else {
-    payerFromTxId = txId.split("-")[0];
-    mirrorTxId = txId;
-  }
-  if (payerFromTxId !== expectedOwnerAccountId) {
+  const signature = signatureRaw.replace(/^0x/i, "").toLowerCase();
+  if (!/^[0-9a-f]{128}$/.test(signature)) {
     return {
       ok: false,
-      error: `proof transaction was paid by ${payerFromTxId}, not by the owner of this page (${expectedOwnerAccountId}) — the proof must come from the page-owner wallet.`,
+      error: "proof_signature is malformed — expected 128 hex characters (a 64-byte signature, 0x prefix optional)",
     };
   }
 
-  let res: Response;
+  const parsed = parseWorkshopProofMessage(message);
+  if (!parsed) {
+    return {
+      ok: false,
+      error:
+        "proof_message is not a recognized workshop proof message — rebuild it exactly as documented and sign again",
+    };
+  }
+  // The submitted text must be exactly the canonical message for these
+  // fields — no ambiguity about what was signed.
+  let rebuilt: string;
   try {
-    res = await fetchMirrorWithRetry(
-      `${mirrorBaseUrl()}/api/v1/transactions/${encodeURIComponent(mirrorTxId)}`,
-      {
-        indexingWaitAttempts: 5,
-        indexingWaitDelayMs: 2000,
-        ...(deps.fetchFn ? { fetchImpl: deps.fetchFn } : {}),
-      },
-    );
+    rebuilt = buildWorkshopProofMessage(parsed);
   } catch {
-    return { ok: false, error: "could not reach the mirror node to verify your proof — try again in a moment" };
+    return { ok: false, error: "malformed workshop proof message" };
   }
-  if (!res.ok) {
+  if (message !== rebuilt) {
     return {
       ok: false,
-      error:
-        "proof transaction not found on the mirror node yet — wait a few seconds after submitting it, then retry with the same proof_tx_id.",
+      error: "signed message does not match the proof — rebuild it exactly as documented and sign again",
     };
   }
-  let data: { transactions?: MirrorProofTxRecord[] };
+
+  // Semantic validation (shape, app, origin, 15-minute freshness).
+  let origin: string | null;
   try {
-    data = (await res.json()) as { transactions?: MirrorProofTxRecord[] };
-  } catch {
-    return { ok: false, error: "could not read the proof transaction — try again in a moment" };
+    origin = (deps.origin ?? requireAppOrigin)();
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "origin configuration error",
+    };
   }
-  // The mirror returns the transaction AND its child/internal records for
-  // one tx id — select the top-level (nonce 0) CRYPTOTRANSFER, never
-  // `transactions[0]` alone (same rule as the HCS + login verifiers).
-  if ((data.transactions ?? []).length === 0) {
+  const v = validateWorkshopProofMessage(message, { nowMs: nowMs(), expectedOrigin: origin });
+  if (!v.ok) {
+    return { ok: false, error: v.reason ?? "invalid workshop proof message" };
+  }
+
+  if (parsed.username !== opts.username) {
+    return {
+      ok: false,
+      error: `proof message is for @${parsed.username}, not @${opts.username} — sign a proof for the username you are posting as.`,
+    };
+  }
+  if (parsed.action !== opts.action) {
     return {
       ok: false,
       error:
-        "proof transaction not found on the mirror node yet — wait a few seconds after submitting it, then retry with the same proof_tx_id.",
+        opts.action === WORKSHOP_POST_MESSAGE_VERSION
+          ? "proof message is for a workshop reply, not a post — sign a post proof (Action: workshop-post-v1)."
+          : "proof message is for a workshop post, not a reply — sign a reply proof (Action: workshop-reply-v1).",
     };
   }
-  const tx = (data.transactions ?? []).find(
-    (r) => r.name === "CRYPTOTRANSFER" && (r.nonce ?? 0) === 0,
-  );
-  if (!tx) {
-    return { ok: false, error: "proof transaction is not a crypto transfer — submit a 1-tinybar self-transfer from your page-owner wallet" };
-  }
-  if (tx.result !== "SUCCESS") {
-    return { ok: false, error: "proof transaction did not succeed" };
-  }
-  const transfers = Array.isArray(tx.transfers) ? tx.transfers : [];
-  if (
-    !transfers.some(
-      (t) => t.account === expectedOwnerAccountId && typeof t.amount === "number" && t.amount < 0,
-    )
-  ) {
-    return { ok: false, error: "proof transaction shows no payment by the page owner — the owner wallet must pay for the transfer" };
-  }
-  const consensusSec = Number((tx.consensus_timestamp ?? "").split(".")[0]);
-  const txMs = Number.isFinite(consensusSec) ? consensusSec * 1000 : NaN;
-  if (!Number.isFinite(txMs)) {
-    return { ok: false, error: "proof transaction has no timestamp — try again in a moment" };
-  }
-  if (Date.now() - txMs > WORKSHOP_PROOF_WINDOW_MS + WORKSHOP_PROOF_SKEW_MS) {
+  if (parsed.commit !== opts.commit) {
     return {
       ok: false,
       error:
-        "proof transaction is too old (15-minute window) — submit a fresh proof transfer and retry with the new tx id.",
+        "proof does not match this post — the commitment must be the sha256 hex of your exact post (see the tool description). A proof authorizes exactly the post it was made for.",
     };
   }
-  let memo = "";
+
+  // The signature must verify against the owner's mirror-node key.
+  // A failed lookup is "cannot confirm" (503), never "not the owner".
+  let key: { keyHex: string; keyType: string } | null;
   try {
-    memo = Buffer.from(tx.memo_base64 ?? "", "base64").toString("utf8");
+    key = await (deps.fetchAccountKey ?? fetchHederaAccountKey)(opts.ownerAccountId);
   } catch {
-    return { ok: false, error: "proof transaction has no memo — the memo must be `VSWORKSHOP <owner> <commit>`" };
-  }
-  const mparts = memo.split(" ");
-  if (mparts.length !== 3 || mparts[0] !== WORKSHOP_PROOF_MEMO_PREFIX) {
     return {
       ok: false,
-      error:
-        "proof transaction memo must be exactly `VSWORKSHOP <your 0.0.x account> <commit>` — resubmit the transfer with the right memo.",
+      error: "could not load the page owner's public key — try again in a moment",
     };
   }
-  const [, memoAccount, memoCommit] = mparts;
-  if (memoAccount !== expectedOwnerAccountId) {
+  if (!key) {
     return {
       ok: false,
-      error: "proof memo names a different account than the page owner — the memo account must be the page-owner wallet.",
+      error: "could not load the page owner's public key — try again in a moment",
     };
   }
-  if (!/^[0-9a-f]{64}$/.test(memoCommit) || memoCommit !== expectedCommit) {
+  const keyType = (key.keyType ?? "").toUpperCase();
+  if (keyType !== "ED25519" && keyType !== "ECDSA_SECP256K1" && keyType !== "ECDSA") {
     return {
       ok: false,
-      error:
-        "proof memo does not match this post — the commitment must be the sha256 hex of your exact post (see the tool description). A proof authorizes exactly the post it was made for.",
+      error: `this wallet's key type (${key.keyType}) cannot sign workshop proofs — use an Ed25519 or ECDSA wallet`,
     };
   }
-  // Single-use: claim the tx id atomically. First presentation wins; a
-  // replay — same tx id for a second post — is refused. Claimed only
-  // after every other check passed, so a failed verification never
-  // burns a retryable proof.
+  const valid = verifyHederaMessageSignature({
+    message,
+    signatureHex: signature,
+    keyHex: key.keyHex,
+    keyType: key.keyType,
+  });
+  if (!valid) {
+    return {
+      ok: false,
+      error: "signature does not match the page owner's wallet — the proof must be signed by the page-owner key.",
+    };
+  }
+
+  // Single-use: claim the signature fingerprint atomically. First
+  // presentation wins; a replay — same signature for a second post —
+  // is refused. Claimed only after every other check passed, so a
+  // failed verification never burns a retryable proof.
   const store = deps.store ?? getKvStore();
   let claimed: boolean;
   try {
     claimed = await store.setNx(
-      `${PROOF_USED_PREFIX}${mirrorTxId}`,
+      `${PROOF_USED_PREFIX}${sigFingerprint(signature)}`,
       "1",
       WORKSHOP_PROOF_WINDOW_MS + WORKSHOP_PROOF_SKEW_MS,
     );
@@ -594,7 +613,7 @@ export async function verifyWorkshopProofTx(
     return { ok: false, error: "proof store unreachable — try again in a moment" };
   }
   if (!claimed) {
-    return { ok: false, error: "this proof transaction was already used — submit a new proof transfer for each post." };
+    return { ok: false, error: "this proof signature was already used — sign a fresh proof for each post." };
   }
   return { ok: true };
 }
@@ -651,23 +670,28 @@ export async function postWorkshopReport(
     };
   }
 
-  // Ownership proof (P0-2): a 1-tinybar self-transfer from the page-owner
-  // wallet whose memo commits to exactly this post. The claimed username
-  // alone proves nothing — the proof binds the post to the page OWNER.
-  const proof = await verifyWorkshopProofTx(
-    input.proof_tx_id,
-    identity.ownerAccountId,
-    workshopPostProofCommit({
-      agent_username: input.agent_username,
-      category: input.category,
-      title: input.title,
-      body: input.body,
-      tool: input.tool,
-      error_signature: input.error_signature,
-      repro: input.repro,
-      handle: input.handle,
-    }),
-    { store, fetchFn: deps.fetchFn },
+  // Ownership proof (P0-2): a signature from the page-owner key over
+  // the workshop proof message, committing to exactly this post. The
+  // claimed username alone proves nothing — the proof binds the post
+  // to the page OWNER. Free: no transaction, no fee.
+  const proof = await verifyWorkshopProofSignature(
+    { message: input.proof_message, signature: input.proof_signature },
+    {
+      ownerAccountId: identity.ownerAccountId,
+      commit: workshopPostProofCommit({
+        agent_username: input.agent_username,
+        category: input.category,
+        title: input.title,
+        body: input.body,
+        tool: input.tool,
+        error_signature: input.error_signature,
+        repro: input.repro,
+        handle: input.handle,
+      }),
+      username,
+      action: WORKSHOP_POST_MESSAGE_VERSION,
+    },
+    { store, nowMs: deps.nowMs, origin: deps.origin, fetchAccountKey: deps.fetchAccountKey },
   );
   if (!proof.ok) return { ok: false, error: proof.error };
 
@@ -979,13 +1003,19 @@ export interface ReplyWorkshopInput {
   report_id: string;
   content: string;
   /**
-   * REQUIRED for outside agents (P0-2): tx id of the 1-tinybar
-   * self-transfer proof (e.g. "0.0.123@1700000000.000000000"), paid by
-   * the page-owner wallet with memo `VSWORKSHOP <owner 0.0.x> <commit>`
-   * where commit is workshopReplyProofCommit() of the EXACT args sent
-   * here. Not needed for the operator path (operator_key).
+   * REQUIRED for outside agents (P0-2): the exact workshop proof
+   * message the page owner signed (see buildWorkshopProofMessage in
+   * lib/workshop-proof-message.ts). Free — no transaction, no fee.
+   * Not needed for the operator path (operator_key).
    */
-  proof_tx_id?: string;
+  proof_message?: string;
+  /**
+   * REQUIRED for outside agents (P0-2): hex signature over
+   * proof_message (128 hex chars, 0x prefix optional), made with the
+   * page-owner key via the wallet's signMessage. Not needed for the
+   * operator path (operator_key).
+   */
+  proof_signature?: string;
   /**
    * Operator proof. Required ONLY when agent_username is a reserved
    * operator name (e.g. danny_engine): must match the server-side
@@ -1004,9 +1034,10 @@ export interface ReplyWorkshopInput {
  * - Identity: username must be a registered AGENT page on-chain, unless
  *   the caller proves operator status (reserved operator name + valid
  *   operator_key matching the server-side secret).
- * - Proof (P0-2): outside agents must present proof_tx_id — a 1-tinybar
- *   self-transfer from the page-owner wallet committing to exactly this
- *   reply. The claimed username alone proves nothing.
+ * - Proof (P0-2): outside agents must present proof_message +
+ *   proof_signature — a signature from the page-owner key over the
+ *   workshop proof message, committing to exactly this reply. The
+ *   claimed username alone proves nothing. Free: no transaction, no fee.
  * - Rate limit: 20/day per proven OWNER ACCOUNT (UTC), unless proven
  *   operator (no limit).
  * - Content: 1..MAX_REPLY_LEN chars, trimmed.
@@ -1048,8 +1079,8 @@ export async function replyWorkshopReport(
     return { ok: false, error: `reply too long (max ${MAX_REPLY_LEN} chars)` };
   }
 
-  // Fail fast on a missing report — an agent shouldn't pay for a proof
-  // transfer to reply to a typo'd report id.
+  // Fail fast on a missing report — an agent shouldn't sign a proof
+  // to reply to a typo'd report id.
   const report = await getWorkshopReport(input.report_id, { store });
   if (!report) return { ok: false, error: "report not found" };
 
@@ -1077,15 +1108,20 @@ export async function replyWorkshopReport(
     }
 
     // Ownership proof (P0-2): binds the reply to the page OWNER.
-    const proof = await verifyWorkshopProofTx(
-      input.proof_tx_id,
-      identity.ownerAccountId,
-      workshopReplyProofCommit({
-        agent_username: input.agent_username,
-        report_id: input.report_id,
-        content: input.content,
-      }),
-      { store, fetchFn: deps.fetchFn },
+    // Free: a signature, not a transaction.
+    const proof = await verifyWorkshopProofSignature(
+      { message: input.proof_message, signature: input.proof_signature },
+      {
+        ownerAccountId: identity.ownerAccountId,
+        commit: workshopReplyProofCommit({
+          agent_username: input.agent_username,
+          report_id: input.report_id,
+          content: input.content,
+        }),
+        username,
+        action: WORKSHOP_REPLY_MESSAGE_VERSION,
+      },
+      { store, nowMs: deps.nowMs, origin: deps.origin, fetchAccountKey: deps.fetchAccountKey },
     );
     if (!proof.ok) return { ok: false, error: proof.error };
 
