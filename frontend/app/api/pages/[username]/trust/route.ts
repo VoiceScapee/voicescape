@@ -31,8 +31,17 @@ const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
  * Honest nulls, never invented numbers: a score of null means "not
  * enough on-chain history yet" (zero payments, reviews, and votes), and
  * any input that fails to load degrades its component to zero instead of
- * breaking the route. The whole gather is bounded — a slow mirror node
- * or topic read degrades to null rather than holding the response.
+ * breaking the route — except the payments component, which carries
+ * `paymentsVerified: false` and a plain note when the mirror node could
+ * not be read, so an outage never reads as "no payments". The whole
+ * gather is bounded — a slow mirror node or topic read degrades to null
+ * rather than holding the response.
+ *
+ * An unregistered username is a 404, never a 200 with a false zero:
+ * there is no page to score. (No "founder" alias exists in the
+ * codebase — the founder page is user-10424063.) A Registry read that
+ * itself fails is "unknown", not "unregistered", and still degrades
+ * rather than 404ing every page on a mirror outage.
  *
  * The response also carries `x402ForwardFlags`: one entry per x402 sale
  * whose 2% treasury forward was not found on the mirror node after the
@@ -74,9 +83,16 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   ]);
 }
 
-async function findRegisteredAt(username: string): Promise<string | null> {
+/**
+ * Look up a page's registration timestamp.
+ * Returns the timestamp when registered, null when the Registry scan
+ * succeeded and the page is NOT there, and undefined when the lookup
+ * itself could not run (no Registry configured, scan failed) — unknown,
+ * never "unregistered", so a mirror outage cannot 404 every page.
+ */
+async function findRegisteredAt(username: string): Promise<string | null | undefined> {
   const registry = getRegistryAddress();
-  if (!registry) return null;
+  if (!registry) return undefined;
   const rows = await scanRegisteredUsernames(registry);
   const row = rows.find((r) => r.username.toLowerCase() === username);
   return row?.registeredAt ?? null;
@@ -95,7 +111,7 @@ export async function GET(
   try {
     const [registeredAt, reviews, votes] = await withTimeout(
       Promise.all([
-        findRegisteredAt(username).catch(() => null),
+        findRegisteredAt(username).catch(() => undefined),
         getReviewSummary(username).catch(() => null),
         (async () => {
           const topicId = getTopicId("votes");
@@ -108,6 +124,13 @@ export async function GET(
       GATHER_TIMEOUT_MS,
       "trust inputs",
     );
+
+    // The Registry scan succeeded and this page is not on it: there is
+    // nothing to score. A 200 with score null / payments 0/0 here would
+    // be a false zero for a page that does not exist.
+    if (registeredAt === null) {
+      return NextResponse.json({ error: "unknown page" }, { status: 404 });
+    }
 
     // x402 forward refresh: re-check any stale sale against the mirror
     // node so a late forward clears its flag (and the sale starts
@@ -123,7 +146,7 @@ export async function GET(
     const score = await withTimeout(
       computeTrustScore({
         username,
-        registeredAt,
+        registeredAt: registeredAt ?? null,
         up: votes.up,
         down: votes.down,
         reviewCount: reviews?.count ?? 0,
@@ -137,7 +160,7 @@ export async function GET(
 
     return NextResponse.json({
       username,
-      registeredAt: toIsoRegisteredAt(registeredAt),
+      registeredAt: toIsoRegisteredAt(registeredAt ?? null),
       ...score,
       x402ForwardFlags,
     });
@@ -149,6 +172,10 @@ export async function GET(
       score: null,
       beta: true,
       basis: "on-chain" as const,
+      paymentsVerified: false,
+      washFlag: false,
+      selfTips: 0,
+      selfTipShare: null,
       components: {
         payments: { txCount: 0, uniquePayers: 0, score: 0 },
         reviews: { count: 0, avg: null, score: 0 },

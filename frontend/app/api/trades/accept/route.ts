@@ -19,11 +19,16 @@ export const runtime = "nodejs";
  * the scheduled transaction in their own wallet and attaches its
  * schedule id (PATCH /api/trades/accept/[id]).
  *
- * Body: { offerUsername, takerAccount, takerUsername?,
+ * Body: { offerUsername, takerAccount,
  *         makerLeg, takerLeg, feeTinybars } — the maker is resolved
  *         server-side from the page's on-chain owner, never trusted
  *         from the client (a client-supplied makerAccount that
- *         disagrees is rejected).
+ *         disagrees is rejected), and the taker's page username is
+ *         resolved server-side from the signed session, never trusted
+ *         from the client (a client-supplied takerUsername is ignored:
+ *         the old client-sent null meant a maker-pays-HBAR trade never
+ *         credited the taker's page, because the receipt's HBAR
+ *         recipient had no username to index under).
  * Auth: signed wallet session; the caller must BE the takerAccount.
  * The offer must still be current, and the fee must be exactly 2% of
  * the HBAR leg (recomputed here — never trusted from the client).
@@ -67,7 +72,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     offerUsername,
     makerAccount: ownerAccount,
     takerAccount: typeof b.takerAccount === "string" ? b.takerAccount : "",
-    takerUsername: typeof b.takerUsername === "string" ? b.takerUsername : null,
+    // The taker's page username comes from the signed session, never
+    // from the client: a visitor may have no page (null), and a
+    // client-supplied username could credit the wrong page's trust.
+    takerUsername: caller.caller.username,
     makerLeg: b.makerLeg as TradeAcceptInput["makerLeg"],
     takerLeg: b.takerLeg as TradeAcceptInput["takerLeg"],
     feeTinybars: typeof b.feeTinybars === "string" ? b.feeTinybars : "",

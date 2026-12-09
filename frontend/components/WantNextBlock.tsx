@@ -323,7 +323,6 @@ export default function WantNextBlock({
         body: JSON.stringify({
           offerUsername: pageUsername,
           takerAccount: mine,
-          takerUsername: null,
           makerLeg: legs.makerLeg,
           takerLeg: legs.takerLeg,
           feeTinybars: feeTinybars.toString(),

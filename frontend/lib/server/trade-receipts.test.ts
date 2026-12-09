@@ -185,4 +185,24 @@ describe("recordTradeReceipt — private, idempotent, feeds trust", () => {
     if (!r.ok) expect(r.error).toMatch(/Only the maker or the taker/);
     expect(await getTradeReceipt(TX_ID, { store })).toBeNull();
   });
+
+  it("a maker-pays-HBAR receipt with no taker username credits no page", async () => {
+    // Regression test for the Dec 9 maker-pays-HBAR bug: the client used
+    // to send takerUsername: null, so the receipt's HBAR recipient had
+    // no username and the index-write guard skipped it — the taker's
+    // page never got the trust credit. The accept route now resolves
+    // the taker from the signed session; this pins the receipts half:
+    // a null taker username means no page is credited.
+    const store = createMemoryKvStore();
+    const r = await recordTradeReceipt(claim({ takerUsername: null }), "0.0.222", {
+      store,
+      fetchFn: mirrorFetch(),
+      nowMs: NOW,
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error("expected ok");
+    expect(r.receipt.hbarRecipientAccount).toBe("0.0.222"); // taker got the HBAR
+    expect(r.receipt.hbarRecipientUsername).toBeNull();
+    expect(await getTradePaymentStats("takerbot", { store })).toEqual({ txCount: 0, uniquePayers: [] });
+  });
 });

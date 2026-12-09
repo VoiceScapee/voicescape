@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { resolveTradeCaller } from "@/lib/server/trade-auth";
-import { getKvStore } from "@/lib/server/store";
+import { getPageWantNext } from "@/lib/server/trade-offers";
 import {
+  cancelTradeAccept,
   getTradeAccept,
   setAcceptSchedule,
-  tradeAcceptKey,
 } from "@/lib/server/trade-accepts";
 
 export const runtime = "nodejs";
@@ -15,11 +15,15 @@ export const runtime = "nodejs";
  *
  * GET — read one accept. Only the maker or the taker may read it.
  * PATCH — the taker attaches the schedule they just created in their
- *   wallet: { scheduleId, scheduleCreateTxId }. Only the taker.
+ *   wallet: { scheduleId, scheduleCreateTxId }. Only the taker. The
+ *   offer's validUntil is re-checked here: an offer that expired after
+ *   acceptance cannot gain a schedule.
  * DELETE — cancel the accept (free). Only the maker or the taker.
- *   Cancelling deletes the intent; the on-chain schedule simply never
- *   executes without the maker's signature (or expires in 24h).
- *   Nothing moves either way.
+ *   Cancelling keeps a tombstone, never deletes: the on-chain schedule
+ *   can still execute if the maker signs after the cancel, and the
+ *   receipt route needs the stored accept to receipt that execution.
+ *   (No on-chain ScheduleDelete — out of scope.) Nothing moves either
+ *   way until the maker signs.
  */
 
 function bad(message: string, status = 400): NextResponse {
@@ -58,9 +62,20 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   const scheduleId = typeof b.scheduleId === "string" ? b.scheduleId : "";
   const scheduleCreateTxId = typeof b.scheduleCreateTxId === "string" ? b.scheduleCreateTxId : "";
   if (!scheduleId || !scheduleCreateTxId) return bad("Pass the schedule id and the schedule-creation transaction id.");
+  const accept = await getTradeAccept(id);
+  if (!accept) return bad("That trade accept does not exist or has expired.", 404);
+  if (caller.caller.accountId !== accept.takerAccount) {
+    return bad("Only the taker who created this trade can attach its schedule.", 403);
+  }
+  // The offer may have expired after acceptance (creation checks it
+  // only once) — a stale offer cannot gain a schedule.
+  const want = await getPageWantNext(accept.offerUsername);
+  if (want.status === "stale") {
+    return bad(`That offer expired on ${want.expired_on} — ask the page owner what they want now.`);
+  }
   try {
-    const accept = await setAcceptSchedule(id, { scheduleId, scheduleCreateTxId }, caller.caller.accountId);
-    return NextResponse.json({ accept });
+    const updated = await setAcceptSchedule(id, { scheduleId, scheduleCreateTxId }, caller.caller.accountId);
+    return NextResponse.json({ accept: updated });
   } catch (e) {
     return bad(e instanceof Error ? e.message : "That schedule could not be attached.");
   }
@@ -77,9 +92,9 @@ export async function DELETE(req: NextRequest, { params }: Params): Promise<Next
   if (caller.caller.accountId !== accept.makerAccount && caller.caller.accountId !== accept.takerAccount) {
     return bad("Only the maker or the taker can cancel this trade.", 403);
   }
-  // Mark it executed-shaped? No — deletion is the cancel: the accept is
-  // removed so it leaves the maker's list. The on-chain schedule, if
-  // one was created, simply never executes without the maker's signature.
-  await getKvStore().del(tradeAcceptKey(id));
+  // Cancelling keeps a tombstone (see cancelTradeAccept): the on-chain
+  // schedule can still execute if the maker signs after the cancel, and
+  // the receipt route needs this record to receipt it.
+  await cancelTradeAccept(id, caller.caller.accountId);
   return NextResponse.json({ cancelled: true });
 }

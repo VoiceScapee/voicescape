@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
-import { defaultGoalDeps, readGoal, writeGoal, clearGoal } from "@/lib/server/goals";
+import { defaultGoalDeps, readGoalStrict, writeGoal, clearGoal } from "@/lib/server/goals";
 import { getKvStore } from "@/lib/server/store";
 
 export const runtime = "nodejs";
@@ -8,14 +8,20 @@ export const runtime = "nodejs";
 /**
  * GET /api/goals?username=<name> — public read.
  * 200 → { goal: FundingGoal | null }
+ * 503 → { error } when the goal could not be read — a read failure
+ * must never answer as { goal: null }, which would silently hide an
+ * existing goal (and its tip-flow pause) from the blockpage.
  */
 export async function GET(req: NextRequest) {
   const username = req.nextUrl.searchParams.get("username") ?? "";
   try {
-    const goal = await readGoal(getKvStore(), username);
+    const goal = await readGoalStrict(getKvStore(), username);
     return NextResponse.json({ goal });
   } catch {
-    return NextResponse.json({ goal: null });
+    return NextResponse.json(
+      { error: "The funding goal could not be read — try again in a moment." },
+      { status: 503 },
+    );
   }
 }
 

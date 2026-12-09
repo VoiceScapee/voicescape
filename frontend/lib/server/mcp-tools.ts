@@ -500,11 +500,13 @@ export async function lookupBlockpage(
   }
 
   // Best-effort: the page's "What I want next" trade offer — only when
-  // the caller asked for it (see includeWantNext above). Short timeout
-  // so a slow page load cannot stall the lookup; a timeout is unknown,
-  // never "wants nothing". Lazy import: a static import of
-  // ./trade-offers would close the mcp-tools -> blockpage-load ->
-  // signed-page-updates -> mcp-tools cycle (see the import note above).
+  // the caller asked for it (see includeWantNext above). 10 s to match
+  // getPageWantNext's load budget: a cold IPFS load takes ~6 s, so a
+  // shorter timeout can never win the race and every cold page would
+  // read as "unknown". A timeout is unknown, never "wants nothing".
+  // Lazy import: a static import of ./trade-offers would close the
+  // mcp-tools -> blockpage-load -> signed-page-updates -> mcp-tools
+  // cycle (see the import note above).
   let wantNext: PageWantNext | undefined;
   if (opts.includeWantNext === true || opts.getWantNext !== undefined) {
     try {
@@ -512,7 +514,7 @@ export async function lookupBlockpage(
         opts.getWantNext ??
         (async (u: string) => {
           const { getPageWantNextTimed } = await import("./trade-offers");
-          return getPageWantNextTimed(u, 2000);
+          return getPageWantNextTimed(u, 10_000);
         });
       wantNext = await read(name);
     } catch {

@@ -19,7 +19,10 @@ import { createTradeAccept, getTradeAccept, setAcceptSchedule } from "@/lib/serv
 import { getTradePaymentStats, getTradeReceipt } from "@/lib/server/trade-receipts";
 import { getKvStore, resetKvStoreSingleton } from "@/lib/server/store";
 
-const mocks = vi.hoisted(() => ({ callerAccount: "0.0.111" }));
+const mocks = vi.hoisted(() => ({
+  callerAccount: "0.0.111",
+  wantNext: "current" as "current" | "stale",
+}));
 
 vi.mock("@/lib/server/rate-limit", () => ({
   ipGate: async () => null,
@@ -30,6 +33,16 @@ vi.mock("@/lib/server/trade-auth", () => ({
     ok: true as const,
     caller: { accountId: mocks.callerAccount, evmAddress: "0x0000000000000000000000000000000000000001", username: "helperbot" },
   }),
+}));
+
+vi.mock("@/lib/server/trade-offers", () => ({
+  getPageWantNext: async () => {
+    const field = { want: "a review", offer: "5 HBAR", valid_until: "2027-01-01", not_want: "spam" };
+    if (mocks.wantNext === "stale") {
+      return { status: "stale" as const, expired_on: "2026-12-01", field };
+    }
+    return { status: "current" as const, field };
+  },
 }));
 
 const MAKER = "0.0.111";
@@ -119,6 +132,7 @@ async function seedAccept(withSchedule = true) {
 beforeEach(async () => {
   resetKvStoreSingleton();
   mocks.callerAccount = MAKER;
+  mocks.wantNext = "current";
 });
 
 afterEach(() => {
@@ -200,6 +214,32 @@ describe("POST /api/trades/receipt — the page's slim body", () => {
     const res = await POST(post({ acceptId: accept.id, executedTxId: TX_ID }));
     expect(res.status).toBe(400);
     expect(await getTradeReceipt(TX_ID, { store: getKvStore() })).toBeNull();
+  });
+
+  it("refuses to receipt a trade whose offer expired after acceptance", async () => {
+    const accept = await seedAccept();
+    vi.stubGlobal("fetch", mirrorFetch(accept.id));
+    mocks.wantNext = "stale";
+    const res = await POST(post({ acceptId: accept.id, executedTxId: TX_ID }));
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toMatch(/expired on 2026-12-01/);
+    expect(await getTradeReceipt(TX_ID, { store: getKvStore() })).toBeNull();
+  });
+
+  it("records the receipt for a cancelled accept whose schedule still executed", async () => {
+    // The tombstone exists so a late execution is receiptable: cancel,
+    // then record — the receipt lands and the accept closes as executed.
+    const accept = await seedAccept();
+    const store = getKvStore();
+    const { cancelTradeAccept } = await import("@/lib/server/trade-accepts");
+    await cancelTradeAccept(accept.id, MAKER, { store });
+    expect((await getTradeAccept(accept.id, { store }))?.status).toBe("cancelled");
+    vi.stubGlobal("fetch", mirrorFetch(accept.id));
+    const res = await POST(post({ acceptId: accept.id, executedTxId: TX_ID }));
+    expect(res.status).toBe(201);
+    expect(await getTradeReceipt(TX_ID, { store })).not.toBeNull();
+    expect((await getTradeAccept(accept.id, { store }))?.status).toBe("executed");
   });
 });
 

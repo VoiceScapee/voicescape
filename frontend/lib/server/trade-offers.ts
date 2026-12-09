@@ -102,8 +102,8 @@ export async function getPageWantNext(username: string): Promise<PageWantNext> {
  * IPFS fetch can never win the race (that is why the desk's WantNext
  * read failed on every live page at a 3 s default, 2026-12-09). The
  * desk route has no maxDuration set (Vercel Pro default 15 s), so 12 s
- * stays under it. The MCP caller passes its own 2 s explicitly and is
- * unaffected.
+ * stays under it. The MCP caller passes its own 10 s explicitly — the
+ * load budget — and is unaffected by the default.
  */
 export async function getPageWantNextTimed(
   username: string,

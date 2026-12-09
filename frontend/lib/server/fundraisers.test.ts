@@ -3,7 +3,7 @@
  * with canned deps: goal records + index in the memory KV backend.
  */
 import { describe, expect, it } from "vitest";
-import { createMemoryKvStore } from "./store";
+import { createMemoryKvStore, type KvStore } from "./store";
 import {
   FUNDRAISER_INDEX_KEY,
   GOAL_TTL_MS,
@@ -42,13 +42,17 @@ async function seed(usernames: string[], goals: Record<string, FundingGoal>) {
 function depsFor(store: ReturnType<typeof createMemoryKvStore>, opts?: {
   owners?: Record<string, string | null>;
   raised?: Record<string, number | null>;
+  truncated?: Record<string, boolean>;
 }): FundraiserDeps {
   return {
     store,
     resolveOwner: async (u: string) => opts?.owners?.[u] ?? null,
     raisedFor: async (a: string) => {
       const v = opts?.raised?.[a.toLowerCase()];
-      return v === undefined ? null : v;
+      return {
+        raisedHbar: v === undefined ? null : v,
+        allTimeTruncated: opts?.truncated?.[a.toLowerCase()] ?? false,
+      };
     },
   };
 }
@@ -66,7 +70,8 @@ describe("listFundraisers", () => {
       owners: { alice: OWNER_A, bob: OWNER_B },
       raised: { [OWNER_A]: 25.5, [OWNER_B]: 80 },
     });
-    const list = await listFundraisers(deps);
+    const { fundraisers: list, ok } = await listFundraisers(deps);
+    expect(ok).toBe(true);
     expect(list.map((f) => f.username)).toEqual(["bob", "alice"]);
     expect(list[0]).toMatchObject({ title: "bob fund", targetHbar: 100, raisedHbar: 80, owner: OWNER_B });
     expect(list[1]).toMatchObject({ raisedHbar: 25.5, owner: OWNER_A });
@@ -87,7 +92,7 @@ describe("listFundraisers", () => {
     });
     // OWNER_A raised exactly 100 = target 100 → both "funded" and "exact"
     // leave the board; OWNER_B at 99.9999 stays.
-    const list = await listFundraisers(deps);
+    const { fundraisers: list } = await listFundraisers(deps);
     expect(list.map((f) => f.username)).toEqual(["active"]);
   });
 
@@ -100,15 +105,43 @@ describe("listFundraisers", () => {
       owners: { alice: OWNER_A, ghost: null },
       raised: {},
     });
-    const list = await listFundraisers(deps);
+    const { fundraisers: list } = await listFundraisers(deps);
     expect(list.map((f) => f.username)).toEqual(["alice"]);
-    expect(list[0].raisedHbar).toBe(0);
+    // An unreadable total is null, never 0 — the entry stays on the
+    // board because completion cannot be proven.
+    expect(list[0].raisedHbar).toBeNull();
   });
 
-  it("returns [] when the index is missing", async () => {
+  it("returns { fundraisers: [], ok: true } when the index is missing", async () => {
     const store = createMemoryKvStore();
-    const list = await listFundraisers(depsFor(store));
-    expect(list).toEqual([]);
+    expect(await listFundraisers(depsFor(store))).toEqual({ fundraisers: [], ok: true });
+  });
+
+  it("returns ok: false when the index itself cannot be read", async () => {
+    // An outage must be distinguishable from an empty board.
+    const store = createMemoryKvStore();
+    const broken = {
+      get: async () => {
+        throw new Error("down");
+      },
+    } as unknown as KvStore;
+    const board = await listFundraisers({ ...depsFor(store), store: broken });
+    expect(board).toEqual({ fundraisers: [], ok: false });
+  });
+
+  it("flags a truncated total instead of silently reporting it short", async () => {
+    const store = await seed(
+      ["alice"],
+      { alice: goalRecord("alice", OWNER_A, "2026-09-01T00:00:00.000Z") },
+    );
+    const deps = depsFor(store, {
+      owners: { alice: OWNER_A },
+      raised: { [OWNER_A]: 25.5 },
+      truncated: { [OWNER_A]: true },
+    });
+    const { fundraisers: list } = await listFundraisers(deps);
+    expect(list[0].raisedHbar).toBe(25.5);
+    expect(list[0].raisedTruncated).toBe(true);
   });
 
   it("measures progress from the campaign baseline, not all-time", async () => {
@@ -125,7 +158,7 @@ describe("listFundraisers", () => {
       owners: { second: OWNER_A },
       raised: { [OWNER_A]: 560 },
     });
-    const list = await listFundraisers(deps);
+    const { fundraisers: list } = await listFundraisers(deps);
     expect(list.map((f) => f.username)).toEqual(["second"]);
     expect(list[0].raisedHbar).toBe(60);
   });
@@ -139,6 +172,7 @@ describe("listFundraisers", () => {
       resolveOwner: async () => { throw new Error("down"); },
       raisedFor: async () => { throw new Error("down"); },
     };
-    await expect(listFundraisers(deps)).resolves.toEqual([]);
+    // Per-entry failures skip the entry; the board itself read fine.
+    await expect(listFundraisers(deps)).resolves.toEqual({ fundraisers: [], ok: true });
   });
 });

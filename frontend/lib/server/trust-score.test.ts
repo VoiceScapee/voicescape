@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { ethers } from "ethers";
 import { getKvStore } from "./store";
 import { recordX402Sale, refreshX402ForwardStatus } from "./x402-sales";
+import { tradeReceiptsHbarToKey, TRADE_RECEIPT_TTL_MS } from "./trade-receipts";
 import {
   paymentComponentScore,
   reviewComponentScore,
@@ -275,7 +276,7 @@ describe("computeTrustScore", () => {
     expect(t.note).toMatch(/not enough data/i);
   });
 
-  it("never throws when the mirror node is down", async () => {
+  it("marks payments unverified instead of silently returning payments 0 when the mirror node is down", async () => {
     vi.stubGlobal("fetch", async () => {
       throw new Error("boom");
     });
@@ -290,6 +291,206 @@ describe("computeTrustScore", () => {
     // votes alone are a signal -> numeric score, payments degrade to 0
     expect(t.score).not.toBeNull();
     expect(t.components.payments.txCount).toBe(0);
+    // ...but the outage is marked, never read as "no payments".
+    expect(t.paymentsVerified).toBe(false);
+    expect(t.note).toMatch(/payments could not be verified/i);
+  });
+
+  it("marks payments verified when the mirror node answers", async () => {
+    vi.stubGlobal("fetch", emptyFetch);
+    const t = await computeTrustScore({
+      username: "ghost",
+      registeredAt: null,
+      up: 3,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.paymentsVerified).toBe(true);
+    expect(t.washFlag).toBe(false);
+    expect(t.selfTips).toBe(0);
+    expect(t.selfTipShare).toBeNull();
+    expect(t.note).toMatch(/beta/i);
+  });
+
+  it('basis is "on-chain" when only payments and tenure contribute', async () => {
+    const payer = "0x" + "11".repeat(20);
+    const tipLog = {
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes("purechain")),
+        "0x" + "00".repeat(12) + payer.slice(2),
+        "0x" + "00".repeat(12) + "33".repeat(20),
+      ],
+      data: "0x" + "00".repeat(64),
+    };
+    vi.stubGlobal(
+      "fetch",
+      (async () => ({
+        ok: true,
+        json: async () => ({ logs: [tipLog], links: { next: null } }),
+      })) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: "purechain",
+      registeredAt: "1700000000.000000000",
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.basis).toBe("on-chain");
+  });
+
+  it('basis is "mixed" the moment a review or a vote contributes', async () => {
+    vi.stubGlobal("fetch", emptyFetch);
+    const withReview = await computeTrustScore({
+      username: "mixedreview",
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 1,
+      reviewAvg: 5,
+    });
+    expect(withReview.basis).toBe("mixed");
+    const withVote = await computeTrustScore({
+      username: "mixedvote",
+      registeredAt: null,
+      up: 1,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(withVote.basis).toBe("mixed");
+  });
+
+  it("flags a wash pattern (>= 50% self-tips)", async () => {
+    const self = "0x" + "11".repeat(20);
+    const tipLog = (payer: string, to: string, username: string) => ({
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(username)),
+        "0x" + "00".repeat(12) + payer.slice(2),
+        "0x" + "00".repeat(12) + to.slice(2),
+      ],
+      data: "0x" + "00".repeat(64),
+    });
+    const stubWith = (logs: Array<ReturnType<typeof tipLog>>) =>
+      (async () => ({
+        ok: true,
+        json: async () => ({ logs, links: { next: null } }),
+      })) as unknown as typeof fetch;
+    // 2 of 2 tips are self-tips -> flagged, share 1.
+    vi.stubGlobal(
+      "fetch",
+      stubWith([tipLog(self, self, "washy"), tipLog(self, self, "washy")]),
+    );
+    const flagged = await computeTrustScore({
+      username: "washy",
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(flagged.washFlag).toBe(true);
+    expect(flagged.selfTips).toBe(2);
+    expect(flagged.selfTipShare).toBe(1);
+    expect(flagged.components.payments.txCount).toBe(2);
+  });
+
+  it("does not flag below the 50% self-tip threshold", async () => {
+    const self = "0x" + "11".repeat(20);
+    const other = "0x" + "22".repeat(20);
+    const recipient = "0x" + "33".repeat(20);
+    const tipLog = (payer: string, to: string, username: string) => ({
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(username)),
+        "0x" + "00".repeat(12) + payer.slice(2),
+        "0x" + "00".repeat(12) + to.slice(2),
+      ],
+      data: "0x" + "00".repeat(64),
+    });
+    // 1 of 4 tips is a self-tip -> not flagged, share 0.25.
+    vi.stubGlobal(
+      "fetch",
+      (async () => ({
+        ok: true,
+        json: async () => ({
+          logs: [
+            tipLog(self, self, "cleanish"),
+            tipLog(other, recipient, "cleanish"),
+            tipLog(other, recipient, "cleanish"),
+            tipLog(self, recipient, "cleanish"),
+          ],
+          links: { next: null },
+        }),
+      })) as unknown as typeof fetch,
+    );
+    const clean = await computeTrustScore({
+      username: "cleanish",
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(clean.washFlag).toBe(false);
+    expect(clean.selfTips).toBe(1);
+    expect(clean.selfTipShare).toBe(0.25);
+  });
+
+  it("the wash flag never changes the score", async () => {
+    // FACTUAL FLAG ONLY: the same counts (2 txs, 1 payer) score exactly
+    // the same whether both tips are self-tips or neither is.
+    const self = "0x" + "11".repeat(20);
+    const recipient = "0x" + "33".repeat(20);
+    const tipLog = (payer: string, to: string, username: string) => ({
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(username)),
+        "0x" + "00".repeat(12) + payer.slice(2),
+        "0x" + "00".repeat(12) + to.slice(2),
+      ],
+      data: "0x" + "00".repeat(64),
+    });
+    const stubWith = (logs: Array<ReturnType<typeof tipLog>>) =>
+      (async () => ({
+        ok: true,
+        json: async () => ({ logs, links: { next: null } }),
+      })) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      stubWith([tipLog(self, self, "washy"), tipLog(self, self, "washy")]),
+    );
+    const flagged = await computeTrustScore({
+      username: "washy",
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(flagged.washFlag).toBe(true);
+    // Fresh feed for the second username (the shared feed cache is
+    // cleared between tests by beforeEach).
+    clearTrustCache();
+    vi.stubGlobal(
+      "fetch",
+      stubWith([tipLog(self, recipient, "samecounts"), tipLog(self, recipient, "samecounts")]),
+    );
+    const sameCounts = await computeTrustScore({
+      username: "samecounts",
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(sameCounts.washFlag).toBe(false);
+    expect(sameCounts.score).toBe(flagged.score);
+    expect(sameCounts.components.payments.score).toBe(flagged.components.payments.score);
   });
 
   it("marks thin data as beta", async () => {
@@ -482,5 +683,133 @@ describe("computeTrustScore x402 merge", () => {
     });
     expect(t.components.payments.txCount).toBe(2);
     expect(t.components.payments.uniquePayers).toBe(1);
+  });
+});
+
+describe("computeTrustScore trade merge", () => {
+  const TRADE_SELLER = "tradeseller";
+  const TRADE_PAYER = "0.0.1001";
+  const NOW = 1_727_778_000_000;
+
+  const emptyFetchLocal = async () =>
+    ({ ok: true, json: async () => ({ logs: [], links: { next: null } }) }) as unknown as Response;
+
+  beforeEach(async () => {
+    await getKvStore().clearPrefix("trade-receipts:");
+  });
+
+  afterEach(async () => {
+    await getKvStore().clearPrefix("trade-receipts:");
+  });
+
+  async function seedTradeReceipt(payerAccount: string, txId = "0.0.222@1727777800.000000000") {
+    await getKvStore().set(
+      tradeReceiptsHbarToKey(TRADE_SELLER),
+      JSON.stringify([
+        { txId, payerAccount, amountTinybars: "100000000", filledAtMs: NOW },
+      ]),
+      TRADE_RECEIPT_TTL_MS,
+    );
+  }
+
+  it("counts a settled trade HBAR leg as a payments signal", async () => {
+    await seedTradeReceipt(TRADE_PAYER);
+    const payerEvm = "0x" + "ab".repeat(20);
+    vi.stubGlobal(
+      "fetch",
+      (async (input: unknown) => {
+        const url = String(input);
+        if (url.includes(`/api/v1/accounts/${TRADE_PAYER}`)) {
+          return { ok: true, json: async () => ({ evm_address: payerEvm }) } as unknown as Response;
+        }
+        return emptyFetchLocal();
+      }) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: TRADE_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(1);
+    expect(t.components.payments.uniquePayers).toBe(1);
+    expect(t.score).not.toBeNull();
+  });
+
+  it("merges trade txCount/uniquePayers with tips without double-counting one wallet", async () => {
+    // The same wallet tips once (TipSent log, EVM address) and pays the
+    // HBAR leg of a trade once (payer as a 0.0.x id). The merge resolves
+    // the 0.0.x id to the EVM address so the union counts two payments
+    // from ONE payer.
+    await seedTradeReceipt(TRADE_PAYER);
+    const payerEvm = "0x" + "ab".repeat(20);
+    const tipLog = {
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(TRADE_SELLER)),
+        "0x" + "00".repeat(12) + payerEvm.slice(2),
+        "0x" + "00".repeat(12) + "33".repeat(20),
+      ],
+      data: "0x" + "00".repeat(64),
+    };
+    vi.stubGlobal(
+      "fetch",
+      (async (input: unknown) => {
+        const url = String(input);
+        if (url.includes(`/api/v1/accounts/${TRADE_PAYER}`)) {
+          return { ok: true, json: async () => ({ evm_address: payerEvm }) } as unknown as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({ logs: [tipLog], links: { next: null } }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: TRADE_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(2);
+    expect(t.components.payments.uniquePayers).toBe(1);
+  });
+
+  it("degrades to tips-only when the trade index is unreadable", async () => {
+    // A corrupt trade-receipts index reads as no trade stats — the tips
+    // still count and the score never breaks.
+    await getKvStore().set(tradeReceiptsHbarToKey(TRADE_SELLER), "not json", TRADE_RECEIPT_TTL_MS);
+    const payerEvm = "0x" + "ab".repeat(20);
+    const tipLog = {
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(TRADE_SELLER)),
+        "0x" + "00".repeat(12) + payerEvm.slice(2),
+        "0x" + "00".repeat(12) + "33".repeat(20),
+      ],
+      data: "0x" + "00".repeat(64),
+    };
+    vi.stubGlobal(
+      "fetch",
+      (async () => ({
+        ok: true,
+        json: async () => ({ logs: [tipLog], links: { next: null } }),
+      })) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: TRADE_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(1);
+    expect(t.components.payments.uniquePayers).toBe(1);
+    expect(t.score).not.toBeNull();
   });
 });

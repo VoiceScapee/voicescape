@@ -112,29 +112,32 @@ export function parseGoalValue(raw: string | null): FundingGoal | null {
 
 /**
  * Campaign progress: the slice of the creator's all-time tipped total
- * that belongs to this campaign. Never negative.
+ * that belongs to this campaign. Never negative. Null when the all-time
+ * total could not be read — an unreadable total is NOT zero progress;
+ * callers must show "could not be checked", never a bare 0.
  */
 export function campaignRaised(
   goal: Pick<FundingGoal, "baselineHbar" | "targetHbar">,
   allTimeHbar: number | null,
-): number {
+): number | null {
   const base =
     typeof goal.baselineHbar === "number" && Number.isFinite(goal.baselineHbar) && goal.baselineHbar >= 0
       ? goal.baselineHbar
       : 0;
-  const all = typeof allTimeHbar === "number" && Number.isFinite(allTimeHbar) ? allTimeHbar : 0;
-  return Math.max(0, all - base);
+  if (typeof allTimeHbar !== "number" || !Number.isFinite(allTimeHbar)) return null;
+  return Math.max(0, allTimeHbar - base);
 }
 
-/** True once this campaign's raised total meets its target. */
+/** True once this campaign's raised total meets its target. Unreadable totals never count as reached. */
 export function isCampaignReached(
   goal: Pick<FundingGoal, "baselineHbar" | "targetHbar">,
   allTimeHbar: number | null,
 ): boolean {
-  return goal.targetHbar > 0 && campaignRaised(goal, allTimeHbar) >= goal.targetHbar;
+  const raised = campaignRaised(goal, allTimeHbar);
+  return goal.targetHbar > 0 && raised !== null && raised >= goal.targetHbar;
 }
 
-/** Public read: the goal for a username, or null. */
+/** Public read: the goal for a username, or null. Swallows store errors (null on failure) — reads that must tell "no goal" apart from "could not read" use readGoalStrict. */
 export async function readGoal(store: KvStore, usernameRaw: unknown): Promise<FundingGoal | null> {
   const username = normalizeUsername(usernameRaw);
   if (!username) return null;
@@ -146,18 +149,27 @@ export async function readGoal(store: KvStore, usernameRaw: unknown): Promise<Fu
 }
 
 /**
+ * Strict public read: the goal for a username, or null when missing or
+ * corrupt. THROWS on a store/read failure, so callers that must not
+ * mistake an outage for "no goal" (e.g. GET /api/goals, where a null
+ * would silently hide an existing goal and its pause) can answer 503.
+ */
+export async function readGoalStrict(store: KvStore, usernameRaw: unknown): Promise<FundingGoal | null> {
+  const username = normalizeUsername(usernameRaw);
+  if (!username) return null;
+  return parseGoalValue(await store.get(goalKey(username)));
+}
+
+/**
  * Read the fundraiser board index: usernames that have (or had) funding
- * goals. The index is best-effort — readers always re-read the goal record
- * and skip stale entries, so a goal cleared without index cleanup simply
- * disappears from the board.
+ * goals. Missing or corrupt index values read as [] — but a store
+ * failure THROWS, so listFundraisers can tell an outage (ok: false)
+ * apart from an empty board. The index is best-effort — readers always
+ * re-read the goal record and skip stale entries, so a goal cleared
+ * without index cleanup simply disappears from the board.
  */
 export async function readFundraiserUsernames(store: KvStore): Promise<string[]> {
-  let raw: string | null = null;
-  try {
-    raw = await store.get(FUNDRAISER_INDEX_KEY);
-  } catch {
-    return [];
-  }
+  const raw = await store.get(FUNDRAISER_INDEX_KEY);
   if (!raw) return [];
   try {
     const arr: unknown = JSON.parse(raw);
@@ -281,7 +293,8 @@ async function requireOwner(deps: GoalDeps, usernameRaw: unknown, cred: unknown)
 /**
  * Set (create or replace) the funding goal for a username.
  * Owner-only: 401 bad/missing session · 400 bad input · 404 page not found
- * · 403 not the owner · 503 store/ownership-resolution failure.
+ * · 403 not the owner · 503 store/ownership-resolution failure, or the
+ * on-chain total could not be read for a new campaign's baseline.
  */
 export async function writeGoal(deps: GoalDeps, usernameRaw: unknown, body: unknown, cred: unknown): Promise<GoalResult> {
   const gate = await requireOwner(deps, usernameRaw, cred);
@@ -295,12 +308,17 @@ export async function writeGoal(deps: GoalDeps, usernameRaw: unknown, body: unkn
   } catch {
     /* treat as new campaign */
   }
-  // Snapshot the current all-time total (best-effort; 0 when unreadable).
+  // Snapshot the current all-time total for a new campaign's baseline.
+  // A new campaign MUST have a readable baseline: defaulting to 0 when
+  // the mirror is unreadable would credit the campaign with every tip
+  // ever received. Fail the save with 503 instead. Editing a live
+  // (unreached) campaign keeps its existing baseline and never needs
+  // the mirror, so an unreadable total does not block edits.
   let allTime: number | null = null;
   try {
     allTime = await (deps.readAllTimeHbar ?? mirrorAllTimeHbar)(gate.owner);
   } catch {
-    /* best-effort */
+    /* unreadable — handled below */
   }
   // A save after the previous campaign completed starts a NEW campaign:
   // fresh baseline (progress restarts at zero) and fresh createdAt, so the
@@ -309,7 +327,15 @@ export async function writeGoal(deps: GoalDeps, usernameRaw: unknown, body: unkn
   // target tweak must never wipe visible progress.
   const prevReached = existing ? isCampaignReached(existing, allTime) : false;
   const isNewCampaign = !existing || prevReached;
-  const baselineHbar = isNewCampaign ? (allTime ?? 0) : (existing?.baselineHbar ?? 0);
+  let baselineHbar: number;
+  if (isNewCampaign) {
+    if (allTime === null) {
+      return err(503, "the on-chain total could not be read, so the campaign baseline could not be set — try again in a moment");
+    }
+    baselineHbar = allTime;
+  } else {
+    baselineHbar = existing?.baselineHbar ?? 0;
+  }
   const createdAt = isNewCampaign ? now : (existing?.createdAt ?? now);
   const goal: FundingGoal = {
     username: gate.username,

@@ -14,8 +14,10 @@ export const runtime = "nodejs";
  *          uniqueTippers30d, allTimeTruncated }
  * Amounts are strings with 4 decimals (same convention as the weekly
  * leaderboard). hbarAllTime sums every TipSent event found in the bounded
- * log fetch (5 pages × 100 logs); allTimeTruncated flags a pagination
- * cutoff, in which case the all-time totals may undercount.
+ * log fetch (20 pages × 100 logs — the same 2,000-log cap as the
+ * trust-score feed); allTimeTruncated flags a pagination cutoff, in
+ * which case the all-time totals may undercount and callers must label
+ * them as possibly incomplete.
  *
  * On mirror-node failure: 503 { error } — never throws.
  */

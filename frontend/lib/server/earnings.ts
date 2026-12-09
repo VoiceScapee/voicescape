@@ -18,7 +18,10 @@ const TIPS_CONTRACT = "0.0.10854060";
 const MIRROR_NODE = "https://mainnet.mirrornode.hedera.com/api/v1";
 /** Mirror pagination: 100 logs/page, capped so one request stays cheap. */
 const LOGS_PER_PAGE = 100;
-const MAX_LOG_PAGES = 5;
+/** 20 pages × 100 logs = 2,000 — matches the trust-score feed cap, so a
+ * creator's all-time total and their trust payments count read the same
+ * history instead of the earnings total silently stopping first. */
+const MAX_LOG_PAGES = 20;
 
 export interface EarningsResult {
   ok: true;
@@ -28,7 +31,9 @@ export interface EarningsResult {
   /**
    * True when pagination hit the page cap with more logs available — the
    * all-time totals may undercount. Current tip volume is far below the
-   * cap (500 logs), so this is effectively exact.
+   * cap (2,000 logs), so this is effectively exact — and when it is not,
+   * callers must label the total as possibly incomplete, never silently
+   * short.
    */
   allTimeTruncated: boolean;
 }

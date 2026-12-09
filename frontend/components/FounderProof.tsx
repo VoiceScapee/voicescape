@@ -18,7 +18,13 @@ import { getRegistryAddress, getTipsAddress } from "@/lib/contracts";
 type TrustResponse = {
   score: number | null;
   beta: boolean;
-  basis: "on-chain" | "off-chain";
+  basis: "on-chain" | "mixed" | "off-chain";
+  /** False when the mirror-node payments read failed (see trust-score.ts). */
+  paymentsVerified?: boolean;
+  /** Factual flag only — true when >= 50% of counted tips are self-tips. */
+  washFlag?: boolean;
+  selfTips?: number;
+  selfTipShare?: number | null;
   registeredAt: string | null;
   components: {
     payments: { txCount: number; uniquePayers: number; score: number };
@@ -126,6 +132,18 @@ export default function FounderProof({
           {trust?.note ?? "Trust score not available yet — not enough on-chain history."}
         </p>
       )}
+      {trust?.score !== null && trust?.score !== undefined && trust?.paymentsVerified === false ? (
+        <p className="pv-proof-note">
+          Payments could not be verified — the score may be understated.
+        </p>
+      ) : null}
+      {trust?.washFlag && payments ? (
+        <p className="pv-proof-note">
+          {trust.selfTips ?? 0} of {payments.txCount} tips to this page are self-tips
+          (the same wallet tipping its own page). The score counts them like any
+          other tip — this is a fact about the tips, not a judgment.
+        </p>
+      ) : null}
       <dl className="pv-proof-stats">
         <div>
           <dt>Tips</dt>

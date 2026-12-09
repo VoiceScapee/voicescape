@@ -30,6 +30,10 @@ function trust(score: number): TrustScore {
     score,
     beta: true,
     basis: "on-chain",
+    paymentsVerified: true,
+    washFlag: false,
+    selfTips: 0,
+    selfTipShare: null,
     components: {
       payments: { txCount: 0, uniquePayers: 0, score: 0 },
       reviews: { count: 0, avg: null, score: 0 },

@@ -12,11 +12,15 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { GET } from "./route";
+import { GET, POST } from "./route";
 import { createTradeAccept } from "@/lib/server/trade-accepts";
 import { getKvStore, resetKvStoreSingleton } from "@/lib/server/store";
 
-const mocks = vi.hoisted(() => ({ callerAccount: "0.0.111" }));
+const mocks = vi.hoisted(() => ({
+  callerAccount: "0.0.111",
+  callerUsername: "helperbot" as string | null,
+  wantNext: "current" as "current" | "stale" | "unknown",
+}));
 
 vi.mock("@/lib/server/rate-limit", () => ({
   ipGate: async () => null,
@@ -25,7 +29,7 @@ vi.mock("@/lib/server/rate-limit", () => ({
 vi.mock("@/lib/server/trade-auth", () => ({
   resolveTradeCaller: async () => ({
     ok: true as const,
-    caller: { accountId: mocks.callerAccount, evmAddress: "0x0000000000000000000000000000000000000001", username: "helperbot" },
+    caller: { accountId: mocks.callerAccount, evmAddress: "0x0000000000000000000000000000000000000001", username: mocks.callerUsername },
   }),
   // Mirrors the real resolver: a page username resolves to its owner;
   // a bare account id is not a page and never resolves.
@@ -33,11 +37,44 @@ vi.mock("@/lib/server/trade-auth", () => ({
     username === "helperbot" ? "0.0.111" : null,
 }));
 
+vi.mock("@/lib/server/trade-offers", () => ({
+  getPageWantNext: async () => {
+    const field = { want: "a review", offer: "5 HBAR", valid_until: "2027-01-01", not_want: "spam" };
+    if (mocks.wantNext === "stale") {
+      return { status: "stale" as const, expired_on: "2026-12-01", field };
+    }
+    if (mocks.wantNext === "unknown") {
+      return { status: "unknown" as const, reason: "missing" as const };
+    }
+    return { status: "current" as const, field };
+  },
+}));
+
 const MAKER = "0.0.111";
 const TAKER = "0.0.222";
 
 function get(url: string): NextRequest {
   return new NextRequest(url, { method: "GET" });
+}
+
+function post(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/trades/accept", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** A valid maker-pays-HBAR accept body (fee = 2% of the 100M-tinybar leg). */
+function acceptBody(over: Record<string, unknown> = {}) {
+  return {
+    offerUsername: "helperbot",
+    takerAccount: TAKER,
+    makerLeg: { asset: { kind: "hbar" }, amount: "100000000" },
+    takerLeg: { asset: { kind: "token", tokenId: "0.0.999" }, amount: "7" },
+    feeTinybars: "2000000",
+    ...over,
+  };
 }
 
 async function seedPendingAccept() {
@@ -59,6 +96,8 @@ async function seedPendingAccept() {
 beforeEach(async () => {
   resetKvStoreSingleton();
   mocks.callerAccount = MAKER;
+  mocks.callerUsername = "helperbot";
+  mocks.wantNext = "current";
 });
 
 describe("GET /api/trades/accept — the maker's pending list", () => {
@@ -101,5 +140,81 @@ describe("WantNextBlock refreshPending — passes the page username (source)", (
     expect(blockSrc).not.toMatch(
       /\/api\/trades\/accept\?maker=\$\{encodeURIComponent\(ownerAccount\)\}/,
     );
+  });
+
+  it("never sends a client-chosen takerUsername (the server resolves it from the session)", () => {
+    expect(blockSrc).not.toMatch(/takerUsername/);
+  });
+});
+
+describe("POST /api/trades/accept — fee, staleness, self-trade, taker identity", () => {
+  it("creates the accept with the taker username from the session, never the client", async () => {
+    // The old client sent takerUsername: null, so a maker-pays-HBAR
+    // trade never credited the taker's page. The server now resolves
+    // the taker from the signed session; a forged client value is ignored.
+    mocks.callerAccount = TAKER;
+    mocks.callerUsername = "takerbot";
+    const res = await POST(post(acceptBody({ takerUsername: "forged-name" })));
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { accept?: { takerUsername?: string | null; makerAccount?: string; takerAccount?: string } };
+    expect(json.accept?.makerAccount).toBe(MAKER);
+    expect(json.accept?.takerAccount).toBe(TAKER);
+    expect(json.accept?.takerUsername).toBe("takerbot");
+  });
+
+  it("a visitor with no page still trades, with takerUsername null", async () => {
+    mocks.callerAccount = TAKER;
+    mocks.callerUsername = null;
+    const res = await POST(post(acceptBody()));
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { accept?: { takerUsername?: string | null } };
+    expect(json.accept?.takerUsername).toBeNull();
+  });
+
+  it("rejects a wrong fee — the fee is recomputed server-side", async () => {
+    mocks.callerAccount = TAKER;
+    mocks.callerUsername = "takerbot";
+    const res = await POST(post(acceptBody({ feeTinybars: "1" })));
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toMatch(/2000000/);
+  });
+
+  it("blocks a stale offer", async () => {
+    mocks.callerAccount = TAKER;
+    mocks.callerUsername = "takerbot";
+    mocks.wantNext = "stale";
+    const res = await POST(post(acceptBody()));
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toMatch(/expired on 2026-12-01/);
+  });
+
+  it("blocks an offer that is no longer live", async () => {
+    mocks.callerAccount = TAKER;
+    mocks.callerUsername = "takerbot";
+    mocks.wantNext = "unknown";
+    const res = await POST(post(acceptBody()));
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toMatch(/no live offer/);
+  });
+
+  it("rejects a self-trade", async () => {
+    mocks.callerAccount = MAKER;
+    mocks.callerUsername = "helperbot";
+    const res = await POST(post(acceptBody({ takerAccount: MAKER })));
+    // validateAcceptInput rejects same-account trades first (400);
+    // the route's own self-trade guard is the backstop.
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toMatch(/two different accounts/i);
+  });
+
+  it("rejects an accept from anyone but the taker account", async () => {
+    mocks.callerAccount = "0.0.333";
+    mocks.callerUsername = "someoneelse";
+    const res = await POST(post(acceptBody()));
+    expect(res.status).toBe(403);
   });
 });

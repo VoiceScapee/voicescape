@@ -6,16 +6,27 @@ export const runtime = "nodejs";
 /**
  * GET /api/fundraisers — public read.
  * 200 → { fundraisers: FundraiserEntry[] } (newest first)
+ * 503 → { error, fundraisers: [] } when the board index itself could
+ *   not be read — an outage must never render as "No fundraisers yet."
  *
  * Aggregates every creator funding goal into fundraiser-board cards:
  * goal record + owner address + all-time on-chain tips (mirror node).
- * Never 500s — failures degrade to an empty board or skipped entries.
+ * Never 500s — per-entry failures skip that entry.
  */
 export async function GET() {
   try {
-    const fundraisers = await listFundraisers(defaultFundraiserDeps());
+    const { fundraisers, ok } = await listFundraisers(defaultFundraiserDeps());
+    if (!ok) {
+      return NextResponse.json(
+        { error: "The fundraiser board could not be loaded — try again in a moment.", fundraisers: [] },
+        { status: 503 },
+      );
+    }
     return NextResponse.json({ fundraisers });
   } catch {
-    return NextResponse.json({ fundraisers: [] });
+    return NextResponse.json(
+      { error: "The fundraiser board could not be loaded — try again in a moment.", fundraisers: [] },
+      { status: 503 },
+    );
   }
 }

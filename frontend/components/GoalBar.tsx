@@ -21,7 +21,8 @@ export function GoalBar({
   ownerAddress: string;
 }) {
   const { t } = useLanguage();
-  const { goal, raised, reached, loading } = useFundingGoal(username, ownerAddress);
+  const { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable } =
+    useFundingGoal(username, ownerAddress);
 
   // While loading, render nothing — showing "0.0000 / target · 0%" before
   // the on-chain total arrives is a fabricated number.
@@ -29,8 +30,11 @@ export function GoalBar({
   if (!goal) return null;
 
   const target = goal.targetHbar;
-  const raisedHbar = raised ?? 0;
-  const pct = target > 0 ? Math.max(0, Math.min(100, (raisedHbar / target) * 100)) : 0;
+  const raisedHbar = raised;
+  const pct =
+    raisedHbar !== null && target > 0
+      ? Math.max(0, Math.min(100, (raisedHbar / target) * 100))
+      : 0;
 
   return (
     <section
@@ -81,15 +85,32 @@ export function GoalBar({
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 8, fontSize: "0.85rem" }}>
         <span className="vs-mono">
-          {t("goal.progress").replace("{raised}", raisedHbar.toFixed(4)).replace("{target}", target.toFixed(4))}
+          {raisedHbar !== null
+            ? t("goal.progress").replace("{raised}", raisedHbar.toFixed(4)).replace("{target}", target.toFixed(4))
+            : `Raised total could not be checked — target ${target.toFixed(4)} HBAR`}
         </span>
-        <span className="th-muted">{Math.round(pct)}%</span>
+        <span className="th-muted">{raisedHbar !== null ? `${Math.round(pct)}%` : "—"}</span>
       </div>
+      {raisedUnreadable && raisedHbar !== null ? (
+        <p className="th-muted" style={{ fontSize: "0.75rem", margin: "8px 0 0", lineHeight: 1.5 }}>
+          Showing the last known total — it could not be re-checked.
+        </p>
+      ) : null}
+      {raisedTruncated ? (
+        <p className="th-muted" style={{ fontSize: "0.75rem", margin: "8px 0 0", lineHeight: 1.5 }}>
+          This total may be incomplete — the on-chain read stopped early.
+        </p>
+      ) : null}
+      {goalUnreadable ? (
+        <p className="th-muted" style={{ fontSize: "0.75rem", margin: "8px 0 0", lineHeight: 1.5 }}>
+          The goal details could not be re-checked — showing the last known goal.
+        </p>
+      ) : null}
       <p className="th-muted" style={{ fontSize: "0.75rem", margin: "8px 0 0", lineHeight: 1.5 }}>
         {t("goal.rule")}
       </p>
       <div style={{ marginTop: 6, fontSize: "0.8rem", opacity: 0.8 }}>
-        <HbarAmount hbar={raisedHbar.toFixed(4)} />
+        {raisedHbar !== null ? <HbarAmount hbar={raisedHbar.toFixed(4)} /> : null}
       </div>
     </section>
   );

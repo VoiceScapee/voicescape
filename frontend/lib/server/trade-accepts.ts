@@ -4,8 +4,9 @@
  *
  * An accept is a signed intent, not a payment. It lives 24h (the
  * schedule's expiry) and then disappears — the taker re-initiates in one
- * tap. Cancelling is free: deleting the accept (and letting the schedule
- * expire) costs nothing. No money moves through this store, ever.
+ * tap. Cancelling is free: the accept becomes a cancelled tombstone
+ * (never deleted — a late on-chain execution must still be receiptable)
+ * and leaves the maker's list. No money moves through this store, ever.
  *
  * The maker's page lists their pending accepts (index key below). The
  * index is a small JSON array, read-modify-write — v1 volume makes the
@@ -19,7 +20,7 @@ import { isAccountId, validateTradeLeg, type TradeLeg } from "../trade";
 
 export const TRADE_ACCEPT_TTL_MS = 24 * 3600_000;
 
-export type TradeAcceptStatus = "awaiting-maker" | "executed" | "expired";
+export type TradeAcceptStatus = "awaiting-maker" | "executed" | "expired" | "cancelled";
 
 export interface TradeAccept {
   id: string;
@@ -69,7 +70,7 @@ function parseAccept(raw: string | null): TradeAccept | null {
     if (!isAccountId(v.makerAccount) || !isAccountId(v.takerAccount)) return null;
     if (validateTradeLeg(v.makerLeg) || validateTradeLeg(v.takerLeg)) return null;
     if (typeof v.feeTinybars !== "string" || !/^\d+$/.test(v.feeTinybars)) return null;
-    if (v.status !== "awaiting-maker" && v.status !== "executed" && v.status !== "expired") return null;
+    if (v.status !== "awaiting-maker" && v.status !== "executed" && v.status !== "expired" && v.status !== "cancelled") return null;
     if (typeof v.createdAtMs !== "number") return null;
     return {
       id: v.id,
@@ -218,5 +219,51 @@ export async function markAcceptExecuted(
   if (!accept) return null;
   accept.status = "executed";
   await store.set(tradeAcceptKey(accept.id), JSON.stringify(accept), TRADE_ACCEPT_TTL_MS);
+  return accept;
+}
+
+/**
+ * Cancel an accept (free). Only the maker or the taker may cancel.
+ *
+ * Cancelling keeps a tombstone instead of deleting the record: the
+ * on-chain schedule can still execute if the maker signs after the
+ * cancel, and the receipt route builds its claim from this stored
+ * accept — a deleted accept would 404 there and the executed trade
+ * could never be receipted (and its HBAR leg could never feed trust).
+ * A cancelled accept leaves the maker's pending list (only
+ * awaiting-maker entries list) and can never attach a schedule again.
+ * Re-cancelling is a no-op success.
+ */
+export async function cancelTradeAccept(
+  id: string,
+  callerAccount: string,
+  deps: { store?: KvStore } = {},
+): Promise<TradeAccept> {
+  const store = deps.store ?? getKvStore();
+  const accept = await getTradeAccept(id, { store });
+  if (!accept) throw new Error("That trade accept does not exist or has expired.");
+  if (callerAccount !== accept.makerAccount && callerAccount !== accept.takerAccount) {
+    throw new Error("Only the maker or the taker can cancel this trade.");
+  }
+  if (accept.status === "cancelled") return accept;
+  accept.status = "cancelled";
+  await store.set(tradeAcceptKey(accept.id), JSON.stringify(accept), TRADE_ACCEPT_TTL_MS);
+  // Drop it from the maker's pending index (best-effort); the tombstone
+  // itself stays under its own key for the receipt route.
+  try {
+    const indexKey = tradeAcceptsMakerKey(accept.offerUsername);
+    const raw = await store.get(indexKey);
+    const ids: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    if (Array.isArray(ids) && ids.includes(accept.id)) {
+      await store.set(
+        indexKey,
+        JSON.stringify(ids.filter((x) => x !== accept.id)),
+        TRADE_ACCEPT_TTL_MS,
+      );
+    }
+  } catch {
+    // The tombstone is stored; a stale index entry only hides nothing —
+    // listPendingAcceptsForMaker skips non-awaiting accepts.
+  }
   return accept;
 }

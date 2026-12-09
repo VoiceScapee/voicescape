@@ -43,6 +43,10 @@ const SCORE = {
   score: 42,
   beta: true,
   basis: "on-chain" as const,
+  paymentsVerified: true,
+  washFlag: false,
+  selfTips: 0,
+  selfTipShare: null,
   components: {
     payments: { txCount: 17, uniquePayers: 3, score: 12 },
     reviews: { count: 0, avg: null, score: 0 },
@@ -91,6 +95,8 @@ describe("GET /api/pages/:username/trust", () => {
       registeredAt: REGISTERED_AT_ISO,
       score: 42,
       beta: true,
+      paymentsVerified: true,
+      washFlag: false,
     });
     expect(vi.mocked(computeTrustScore)).toHaveBeenCalledWith({
       username: USERNAME,
@@ -100,6 +106,31 @@ describe("GET /api/pages/:username/trust", () => {
       reviewCount: 0,
       reviewAvg: null,
     });
+  });
+
+  it("404s an unregistered username instead of a 200 false zero", async () => {
+    // The Registry scan succeeded and this page is not on it — there is
+    // no page to score, so "founder" (the founder page is
+    // user-10424063) must not come back as score null / payments 0/0.
+    vi.mocked(scanRegisteredUsernames).mockResolvedValue([]);
+    const res = await call("founder");
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/unknown page/i);
+    expect(vi.mocked(computeTrustScore)).not.toHaveBeenCalled();
+  });
+
+  it("degrades instead of 404ing when the Registry scan itself fails", async () => {
+    // Unknown, not unregistered: a mirror outage must not 404 every page.
+    vi.mocked(scanRegisteredUsernames).mockRejectedValue(new Error("mirror down"));
+    const res = await call(USERNAME);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.registeredAt).toBeNull();
+    expect(body.score).toBe(42);
+    expect(vi.mocked(computeTrustScore)).toHaveBeenCalledWith(
+      expect.objectContaining({ registeredAt: null }),
+    );
   });
 
   it("degrades to an honest null when the score cannot be computed", async () => {

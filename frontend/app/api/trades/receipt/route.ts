@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { resolveTradeCaller } from "@/lib/server/trade-auth";
+import { getPageWantNext } from "@/lib/server/trade-offers";
 import { getTradeAccept, markAcceptExecuted } from "@/lib/server/trade-accepts";
 import {
   getTradeReceipt,
@@ -23,7 +24,9 @@ export const runtime = "nodejs";
  *   id) — client-supplied legs or accounts are NEVER trusted: a client
  *   that could name its own legs could fabricate receipts. The mirror
  *   node still verifies the executed transfers against the stored
- *   accept before anything is recorded.
+ *   accept before anything is recorded. The offer's validUntil is
+ *   re-checked here too: a trade whose offer expired after acceptance
+ *   is refused, even if the schedule executed.
  *
  * GET /api/trades/receipt?txId=… — read one receipt. Only the maker
  * or the taker may read it. The receipt is private: count + badge
@@ -59,6 +62,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!accept) return bad("That trade accept does not exist or has expired.", 404);
   if (!accept.scheduleId) {
     return bad("That trade has no schedule yet — the taker has not created one.");
+  }
+  // The offer may have expired after acceptance (creation checks it
+  // only once) — refuse to receipt a trade whose offer lapsed.
+  const want = await getPageWantNext(accept.offerUsername);
+  if (want.status === "stale") {
+    return bad(`That offer expired on ${want.expired_on} — ask the page owner what they want now.`);
   }
   const claim: TradeReceiptClaim = {
     txId: executedTxId,

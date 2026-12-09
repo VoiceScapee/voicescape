@@ -109,7 +109,8 @@ describe("campaignRaised / isCampaignReached", () => {
   it("measures progress from the baseline, floored at zero", () => {
     expect(campaignRaised({ baselineHbar: 500, targetHbar: 100 }, 560)).toBe(60);
     expect(campaignRaised({ baselineHbar: 500, targetHbar: 100 }, 400)).toBe(0);
-    expect(campaignRaised({ baselineHbar: 0, targetHbar: 100 }, null)).toBe(0);
+    // An unreadable all-time total is null, never 0.
+    expect(campaignRaised({ baselineHbar: 0, targetHbar: 100 }, null)).toBeNull();
   });
 
   it("reaches only on campaign progress, not all-time", () => {
@@ -235,6 +236,27 @@ describe("writeGoal / readGoal / clearGoal", () => {
     const deps = testDeps();
     expect((await writeGoal(deps, "creator1", { targetHbar: -1 }, "cred")).status).toBe(400);
     expect((await writeGoal(deps, "", { targetHbar: 100 }, "cred")).status).toBe(400);
+  });
+
+  it("503s a new campaign when the on-chain total is unreadable", async () => {
+    // A baseline defaulted to 0 would credit the campaign with every
+    // tip ever received — the save fails instead.
+    const deps = testDeps({ allTime: null });
+    const r = await writeGoal(deps, "creator1", { targetHbar: 100 }, "cred");
+    expect(r.status).toBe(503);
+    expect(await readGoal(deps.store, "creator1")).toBeNull();
+  });
+
+  it("editing a live campaign succeeds when the on-chain total is unreadable", async () => {
+    // An edit keeps the existing baseline and never needs the mirror.
+    const deps = testDeps({ allTime: 10 });
+    await writeGoal(deps, "creator1", { targetHbar: 100, title: "v1" }, "cred");
+    const deps2 = { ...deps, readAllTimeHbar: async () => null };
+    const second = await writeGoal(deps2, "creator1", { targetHbar: 100, title: "v2" }, "cred");
+    expect(second.status).toBe(200);
+    const goal = (second.json as { goal: { baselineHbar: number; title: string } }).goal;
+    expect(goal.baselineHbar).toBe(10);
+    expect(goal.title).toBe("v2");
   });
 
   it("503s when the store is unavailable", async () => {

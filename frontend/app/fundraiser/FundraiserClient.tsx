@@ -20,7 +20,10 @@ interface FundraiserEntry {
   title: string | null;
   targetHbar: number;
   owner: string;
-  raisedHbar: number;
+  /** Null when the on-chain total could not be read — never 0. */
+  raisedHbar: number | null;
+  /** True when the all-time total was truncated at the log cap. */
+  raisedTruncated?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,7 +34,10 @@ function fmtHbar(n: number): string {
 
 function FundraiserCard({ f }: { f: FundraiserEntry }) {
   const { t } = useLanguage();
-  const pct = f.targetHbar > 0 ? Math.max(0, Math.min(100, (f.raisedHbar / f.targetHbar) * 100)) : 0;
+  const pct =
+    f.raisedHbar !== null && f.targetHbar > 0
+      ? Math.max(0, Math.min(100, (f.raisedHbar / f.targetHbar) * 100))
+      : 0;
   return (
     <div
       className="vs-glass"
@@ -76,10 +82,17 @@ function FundraiserCard({ f }: { f: FundraiserEntry }) {
           />
         </div>
         <div style={{ fontSize: 14, color: "var(--vs-muted)" }}>
-          {t("fundraiser.progress")
-            .replace("{raised}", fmtHbar(f.raisedHbar))
-            .replace("{target}", fmtHbar(f.targetHbar))}
+          {f.raisedHbar !== null
+            ? t("fundraiser.progress")
+                .replace("{raised}", fmtHbar(f.raisedHbar))
+                .replace("{target}", fmtHbar(f.targetHbar))
+            : `Raised total could not be checked — target ${fmtHbar(f.targetHbar)} HBAR`}
         </div>
+        {f.raisedTruncated ? (
+          <div style={{ fontSize: 13, color: "var(--vs-muted)", marginTop: 4 }}>
+            Total may be incomplete — the on-chain read stopped early.
+          </div>
+        ) : null}
       </div>
 
       <div style={{ display: "flex", gap: 8, marginTop: "auto", flexWrap: "wrap" }}>
@@ -110,9 +123,12 @@ export default function FundraiserClient() {
 
   useEffect(() => {
     fetch("/api/fundraisers", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        setFundraisers(Array.isArray(d.fundraisers) ? d.fundraisers : []);
+      .then(async (r) => {
+        const d = (await r.json().catch(() => null)) as { fundraisers?: unknown; error?: string } | null;
+        // A failed board load is an error, never an empty board: a 503
+        // with fundraisers [] must not render "No fundraisers yet."
+        if (!r.ok) throw new Error(typeof d?.error === "string" ? d.error : "fundraiser board unreadable");
+        setFundraisers(Array.isArray(d?.fundraisers) ? (d.fundraisers as FundraiserEntry[]) : []);
       })
       .catch(() => {
         setError(true);

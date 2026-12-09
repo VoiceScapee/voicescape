@@ -68,8 +68,31 @@ export interface TrustScore {
   score: number | null;
   /** True when the score rests on thin data (< 5 total signals). */
   beta: boolean;
-  /** Always "on-chain" — every input is mainnet-verifiable. */
-  basis: "on-chain";
+  /**
+   * "on-chain" only when every contributing input is mainnet-verifiable
+   * (settled Tips-contract payments + registration tenure). "mixed" the
+   * moment a proof-of-payment review (KV) or a community vote (HCS
+   * topic) contributes — those live off-chain.
+   */
+  basis: "on-chain" | "mixed";
+  /**
+   * False when the mirror-node payments read failed: the payments
+   * component is then 0 because it could not be checked, not because
+   * there are no payments — the score may be understated.
+   */
+  paymentsVerified: boolean;
+  /**
+   * FACTUAL FLAG ONLY — never changes the score. True when at least
+   * half of the counted Tips-contract payments are self-tips (payer ==
+   * recipient). Same >= 50% threshold as the tipping-behavior review
+   * (mcp-review.ts). A flagged page keeps its score; the flag simply
+   * states the fact next to it.
+   */
+  washFlag: boolean;
+  /** Counted Tips-contract payments that are self-tips (payer == recipient). */
+  selfTips: number;
+  /** selfTips / payments.txCount, or null when there are no payments. */
+  selfTipShare: number | null;
   components: TrustComponents;
   /** Human-readable note, e.g. why the score is null. */
   note: string | null;
@@ -164,6 +187,13 @@ export interface PaymentStats {
   uniquePayers: number;
 }
 
+/** Detailed tip stats: counts + payer addresses + the self-tip count. */
+export type PaymentStatsDetailed = PaymentStats & {
+  payerAddresses: string[];
+  selfTips: number;
+  selfTipShare: number | null;
+};
+
 type MirrorLog = { topics?: string[]; data?: string };
 
 interface MirrorLogsResponse {
@@ -180,8 +210,10 @@ interface MirrorLogsResponse {
  * the same build; the per-username filtering below is unchanged.
  * TTL 5 min — shorter than the 15-min per-agent trust cache, so the feed
  * is never staler than the scores built from it. A failed feed fetch
- * throws (the caller degrades to a null score); a stale feed is never
- * served past its TTL.
+ * throws; the caller zeroes the payments component and marks the score
+ * paymentsVerified: false — the score is null only when there are zero
+ * signals at all (payments, reviews, and votes all empty), never merely
+ * because the mirror node failed.
  */
 const TIPS_LOGS_FEED_CACHE_TTL_MS = 5 * 60_000;
 /** Timeout for one mirror page read while paging the feed. */
@@ -216,8 +248,8 @@ function tipsContractPath(): string {
  * paid serially by the first agent's trust computation (measured
  * 2026-11-29: 3.9–6.9 s — the difference between a cold build fitting
  * the 15 s budget and missing it). Best-effort: a failure leaves the
- * feed cache cold and per-agent trust degrades to null as before —
- * callers ignore the rejection.
+ * feed cache cold and per-agent trust zeroes its payments component
+ * (marked paymentsVerified: false) — callers ignore the rejection.
  */
 export async function warmTrustFeedCache(): Promise<void> {
   if (getActiveChain().key !== "hedera-mainnet") return;
@@ -306,12 +338,15 @@ export async function fetchPaymentStats(
  * Same count as fetchPaymentStats, plus the payer addresses (EVM, lower-
  * case) — needed to union tip payers with trade payers in
  * computeTrustScore without double-counting one wallet across rails.
- * fetchPaymentStats keeps its exact two-field shape (its tests pin it).
+ * Also counts self-tips: a TipSent log whose payer (topics[2]) is the
+ * recipient (topics[3]) — the same comparison the tipping-behavior
+ * review uses. fetchPaymentStats keeps its exact two-field shape (its
+ * tests pin it).
  */
 export async function fetchPaymentStatsDetailed(
   username: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<PaymentStats & { payerAddresses: string[] }> {
+): Promise<PaymentStatsDetailed> {
   const chainKey = getActiveChain().key;
   if (chainKey !== "hedera-mainnet") {
     throw new Error(`trust score is mainnet-only (chain: ${chainKey})`);
@@ -323,9 +358,11 @@ export async function fetchPaymentStatsDetailed(
 
   const payers = new Set<string>();
   let txCount = 0;
+  let selfTips = 0;
   for (const log of logs) {
     const topics = log.topics ?? [];
-    // topics[0] = event sig, topics[1] = username hash, topics[2] = from (payer)
+    // topics[0] = event sig, topics[1] = username hash, topics[2] = from (payer),
+    // topics[3] = toOwner (recipient)
     if (topics.length < 3) continue;
     if (topics[0].toLowerCase() !== TIPSENT_TOPIC0.toLowerCase()) continue;
     if (topics[1].toLowerCase() !== usernameTopic.toLowerCase()) continue;
@@ -333,8 +370,19 @@ export async function fetchPaymentStatsDetailed(
     const payer = "0x" + payerTopic.slice(-40).toLowerCase();
     payers.add(payer);
     txCount += 1;
+    // Self-tip: the payer tipped their own page. A log without a
+    // recipient topic cannot prove it either way and is not counted.
+    if (topics.length >= 4 && payerTopic.toLowerCase() === topics[3].toLowerCase()) {
+      selfTips += 1;
+    }
   }
-  return { txCount, uniquePayers: payers.size, payerAddresses: [...payers] };
+  return {
+    txCount,
+    uniquePayers: payers.size,
+    payerAddresses: [...payers],
+    selfTips,
+    selfTipShare: txCount > 0 ? selfTips / txCount : null,
+  };
 }
 
 /**
@@ -350,8 +398,8 @@ export async function fetchPaymentStatsDetailed(
  */
 async function mergeTradePaymentStats(
   username: string,
-  base: PaymentStats & { payerAddresses: string[] },
-): Promise<PaymentStats & { payerAddresses: string[] }> {
+  base: PaymentStatsDetailed,
+): Promise<PaymentStatsDetailed> {
   try {
     const trade = await getTradePaymentStats(username);
     if (trade.txCount === 0) return base;
@@ -371,7 +419,9 @@ async function mergeTradePaymentStats(
       }
       keys.add(key);
     }
-    return { txCount: base.txCount + trade.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+    // Self-tip counts are tips-only and ride through unchanged — trade
+    // and x402 legs never dilute or inflate them.
+    return { ...base, txCount: base.txCount + trade.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
   } catch {
     return base;
   }
@@ -390,8 +440,8 @@ async function mergeTradePaymentStats(
  */
 async function mergeX402PaymentStats(
   username: string,
-  base: PaymentStats & { payerAddresses: string[] },
-): Promise<PaymentStats & { payerAddresses: string[] }> {
+  base: PaymentStatsDetailed,
+): Promise<PaymentStatsDetailed> {
   try {
     const x402 = await getX402PaymentStats(username);
     if (x402.txCount === 0) return base;
@@ -411,7 +461,8 @@ async function mergeX402PaymentStats(
       }
       keys.add(key);
     }
-    return { txCount: base.txCount + x402.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+    // Self-tip counts are tips-only and ride through unchanged.
+    return { ...base, txCount: base.txCount + x402.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
   } catch {
     return base;
   }
@@ -426,8 +477,11 @@ const trustCache = new Map<string, { at: number; score: TrustScore }>();
 
 /**
  * Compute an agent's trust score. Never throws: any failure (mirror node
- * down, bad data) degrades to a null score with an explanatory note —
- * the directory must never break because trust couldn't be computed.
+ * down, bad data) zeroes the payments component and marks the score
+ * paymentsVerified: false, with an explanatory note — the score itself
+ * is null only when there are zero signals at all (no payments, reviews,
+ * or votes). The directory must never break because trust couldn't be
+ * computed, and a mirror outage must never read as "no payments".
  */
 export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore> {
   const key = inputs.username.toLowerCase();
@@ -435,21 +489,28 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   const cached = trustCache.get(key);
   if (cached && now - cached.at < TRUST_CACHE_TTL_MS) return cached.score;
 
-  let stats: PaymentStats & { payerAddresses: string[] } = {
+  let stats: PaymentStatsDetailed = {
     txCount: 0,
     uniquePayers: 0,
     payerAddresses: [],
+    selfTips: 0,
+    selfTipShare: null,
   };
-  let paymentsOk = true;
+  let paymentsVerified = true;
   try {
     const detailed = await fetchPaymentStatsDetailed(inputs.username);
     stats = await mergeTradePaymentStats(inputs.username, detailed);
     stats = await mergeX402PaymentStats(inputs.username, stats);
   } catch {
-    paymentsOk = false;
+    // The payments component is 0 because it could not be checked, not
+    // because there are no payments. Reviews, votes, and tenure still
+    // score; the marker + note below say so plainly.
+    paymentsVerified = false;
   }
 
-  const paymentScore = paymentsOk ? paymentComponentScore(stats.txCount, stats.uniquePayers) : 0;
+  const paymentScore = paymentsVerified
+    ? paymentComponentScore(stats.txCount, stats.uniquePayers)
+    : 0;
   const reviewScore = reviewComponentScore(inputs.reviewCount, inputs.reviewAvg);
   const voteScore = voteComponentScore(inputs.up, inputs.down);
   const tenureScore = tenureComponentScore(inputs.registeredAt, now);
@@ -457,6 +518,19 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
 
   const signals =
     stats.txCount + inputs.reviewCount + Math.max(0, inputs.up) + Math.max(0, inputs.down);
+
+  // "mixed" the moment a review (KV) or a vote (HCS topic) contributes;
+  // "on-chain" only when every contributing input is mainnet-verifiable.
+  const basis: TrustScore["basis"] =
+    inputs.reviewCount > 0 || inputs.up > 0 || inputs.down > 0 ? "mixed" : "on-chain";
+  // Factual flag only — the score formula never sees it. Same >= 50%
+  // threshold as the tipping-behavior review (mcp-review.ts).
+  const washFlag = stats.txCount > 0 && stats.selfTips * 2 >= stats.txCount;
+  const paymentsNote = paymentsVerified
+    ? null
+    : "Payments could not be verified — the score may be understated.";
+  const withPaymentsNote = (note: string | null): string | null =>
+    paymentsNote ? (note ? `${note} ${paymentsNote}` : paymentsNote) : note;
 
   const components: TrustComponents = {
     payments: { txCount: stats.txCount, uniquePayers: stats.uniquePayers, score: paymentScore },
@@ -471,18 +545,30 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
     result = {
       score: null,
       beta: true,
-      basis: "on-chain",
+      basis,
+      paymentsVerified,
+      washFlag,
+      selfTips: stats.selfTips,
+      selfTipShare: stats.selfTipShare,
       components,
-      note: "Not enough data yet — no on-chain payments, verified reviews, or community votes.",
+      note: withPaymentsNote(
+        "Not enough data yet — no on-chain payments, verified reviews, or community votes.",
+      ),
       computedAt: new Date(now).toISOString(),
     };
   } else {
     result = {
       score: combineTrustScore({ paymentScore, reviewScore, voteScore, tenureScore }),
       beta: signals < 5,
-      basis: "on-chain",
+      basis,
+      paymentsVerified,
+      washFlag,
+      selfTips: stats.selfTips,
+      selfTipShare: stats.selfTipShare,
       components,
-      note: signals < 5 ? "Beta — limited on-chain history; treat as directional, not a verdict." : null,
+      note: withPaymentsNote(
+        signals < 5 ? "Beta — limited on-chain history; treat as directional, not a verdict." : null,
+      ),
       computedAt: new Date(now).toISOString(),
     };
   }

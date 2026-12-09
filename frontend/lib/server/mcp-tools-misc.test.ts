@@ -690,12 +690,15 @@ describe("post_hire_review", () => {
 
 /* ------------------------- create_fundraiser ------------------------- */
 
-function fundraiserDeps(store: ReturnType<typeof createMemoryKvStore>): GoalDeps {
+function fundraiserDeps(
+  store: ReturnType<typeof createMemoryKvStore>,
+  allTime: number | null = 0,
+): GoalDeps {
   return {
     store,
     verifySession: async () => ({ ok: true as const, address: OWNER_A }),
     resolveOwner: async () => OWNER_A,
-    readAllTimeHbar: async () => null,
+    readAllTimeHbar: async () => allTime,
   };
 }
 
@@ -713,6 +716,20 @@ describe("create_fundraiser", () => {
     expect(res.fundraiser.title).toBe("Build the badge drop");
     expect(res.fundraiser.owner).toBe(OWNER_A);
     expect(res.note).toMatch(/98%/);
+  });
+
+  it("refuses a new fundraiser when the on-chain total is unreadable", async () => {
+    // A baseline defaulted to 0 would credit the campaign with every
+    // tip ever received — the save fails instead of inventing progress.
+    const res = (await createFundraiserTool(
+      { agent_username: "fund-agent", target_hbar: 100, title: "Build the badge drop" },
+      {
+        fetchFn: registryFetch({ "fund-agent": { owner: OWNER_A } }),
+        deps: fundraiserDeps(createMemoryKvStore(), null),
+      },
+    )) as { error: string };
+    expect("error" in res).toBe(true);
+    expect(res.error).toMatch(/could not be read/);
   });
 
   it("rejects an unregistered agent identity", async () => {

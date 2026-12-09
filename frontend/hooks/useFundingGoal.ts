@@ -38,6 +38,20 @@ export interface FundingGoalState {
   /** True once the campaign's raised total meets the target. */
   reached: boolean;
   loading: boolean;
+  /**
+   * True when the earnings read failed: `raised` is then the last-known
+   * total (stale) or null when never read — never a bare 0 on a failed
+   * read. A failed read must not look like "no tips yet".
+   */
+  raisedUnreadable: boolean;
+  /** True when the earnings all-time total was truncated at the log cap — `raised` may undercount. */
+  raisedTruncated: boolean;
+  /**
+   * True when the goal read failed: `goal` is then the last-known goal
+   * (stale) or null when never read — a failed read must not hide an
+   * existing goal (and its tip-flow pause).
+   */
+  goalUnreadable: boolean;
 }
 
 /**
@@ -59,8 +73,15 @@ export function useFundingGoal(
   const [goal, setGoal] = useState<FundingGoalInfo | null>(null);
   const [raised, setRaised] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [raisedUnreadable, setRaisedUnreadable] = useState(false);
+  const [raisedTruncated, setRaisedTruncated] = useState(false);
+  const [goalUnreadable, setGoalUnreadable] = useState(false);
 
   const mountedRef = useRef(true);
+  // Last-known values: a failed refresh keeps them (labelled stale)
+  // instead of fabricating a 0 or hiding the goal.
+  const lastRaisedRef = useRef<number | null>(null);
+  const lastGoalRef = useRef<FundingGoalInfo | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -77,30 +98,47 @@ export function useFundingGoal(
       const gRes = await fetch(`/api/goals?username=${encodeURIComponent(username)}`, {
         cache: "no-store",
       });
+      if (!gRes.ok) throw new Error("funding goal unreadable");
       const gJson = (await gRes.json()) as { goal?: FundingGoalInfo | null };
       const g = gJson.goal ?? null;
       if (!mountedRef.current) return;
       setGoal(g);
+      lastGoalRef.current = g;
+      setGoalUnreadable(false);
       if (g && ownerAddress) {
         try {
           const eRes = await fetch(`/api/earnings?address=${encodeURIComponent(ownerAddress)}`);
-          const eJson = (await eRes.json()) as { hbarAllTime?: string };
+          if (!eRes.ok) throw new Error("earnings unreadable");
+          const eJson = (await eRes.json()) as { hbarAllTime?: string; allTimeTruncated?: boolean };
           if (!mountedRef.current) return;
           const n = Number(eJson.hbarAllTime);
+          if (!Number.isFinite(n)) throw new Error("earnings unreadable");
           // Campaign progress: the slice of the all-time total raised since
           // this campaign started. Never negative.
           const baseline = typeof g.baselineHbar === "number" && Number.isFinite(g.baselineHbar) ? g.baselineHbar : 0;
-          setRaised(Number.isFinite(n) ? Math.max(0, n - baseline) : 0);
+          const next = Math.max(0, n - baseline);
+          lastRaisedRef.current = next;
+          setRaised(next);
+          setRaisedUnreadable(false);
+          setRaisedTruncated(eJson.allTimeTruncated === true);
         } catch {
-          if (mountedRef.current) setRaised(0);
+          // Keep the last-known raised total (stale) — never a bare 0 on
+          // a failed read; null when the total was never read.
+          if (!mountedRef.current) return;
+          setRaised(lastRaisedRef.current);
+          setRaisedUnreadable(true);
         }
       } else if (!g) {
         setRaised(null);
+        setRaisedUnreadable(false);
+        setRaisedTruncated(false);
       }
     } catch {
+      // Keep the last-known goal (stale) instead of hiding it; the
+      // raised total stays as-is.
       if (mountedRef.current) {
-        setGoal(null);
-        setRaised(null);
+        setGoal(lastGoalRef.current);
+        setGoalUnreadable(true);
       }
     } finally {
       if (mountedRef.current) setLoading(false);
@@ -130,5 +168,5 @@ export function useFundingGoal(
     return () => window.clearInterval(id);
   }, [goal, reached, refresh]);
 
-  return { goal, raised, reached, loading };
+  return { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable };
 }
