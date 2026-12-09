@@ -102,11 +102,16 @@ export function canonicalizeOrigin(origin: string): string {
 }
 
 /**
- * Cap on a GET desk question (?q=) — long enough for a real question,
- * short enough to bound work. Lives here (not in the route) because a
- * Next.js route file may only export Route-valid fields.
+ * Cap on a desk question — GET (?q=) and POST (message/send,
+ * message/stream) alike. Long enough for a real question, short enough
+ * to bound work. Lives here (not in the route) because a Next.js route
+ * file may only export Route-valid fields. The GET cap predates the POST
+ * cap (Dec 9: POST had no limit while GET returned 400 over 2000 chars);
+ * both forms now share this one cap and the one message below.
  */
 export const DESK_GET_MAX_QUESTION_CHARS = 2000;
+/** The too-long error text, identical on GET and POST. */
+export const DESK_TOO_LONG_MESSAGE = `Question too long — keep it under ${DESK_GET_MAX_QUESTION_CHARS} characters.`;
 const ATLAS_CHECK_URL = "https://agent-atlas-phi.vercel.app/api/check?url=";
 const ATLAS_URL = "https://agent-atlas-phi.vercel.app";
 const DESK_MANIFEST_URL = "https://deadline-desk-agent.pages.dev/agent-manifest.json";
@@ -591,11 +596,22 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   const q = rest || lower;
 
   // Writes stay in the browser: refuse plainly, never half-do.
+  // A verify-question is routed to its read-only handler, never to a
+  // write path: a transaction id (SDK or EVM form) goes to the tip
+  // verification read below, and a "want next" question goes to the
+  // WantNext read. Those two triggers are the only exceptions — the old
+  // broad carve-out (verify/explain/receipt/...) let a prompt such as
+  // "verify my tip then send 1 HBAR to danny" skip the refusal, and the
+  // day any write handler is added behind this dispatcher that skip
+  // becomes a real bypass. No handler below this refusal performs a
+  // write; a future write handler must sit behind this refusal.
   // A "want next" read is a read, not a write — even when the want
   // itself mentions buying or paying, the question is still a lookup.
+  const isVerifyRead =
+    TX_ID_RE.test(text) || EVM_TX_RE.test(text) || /\bwants?\s+next\b/.test(q);
   if (
     /\b(tip|send.*hbar|claim|post (an |my )?intro|publish|register|mint|buy|sell|pay)\b/.test(q) &&
-    !/\b(verify|verified|did.*settle|receipt|how.*tip.*work|what.*tip|explain|want\s+next)\b/.test(q)
+    !isVerifyRead
   ) {
     return { text: WRITE_REFUSAL, outcome: "refused_write", sources };
   }
@@ -953,6 +969,21 @@ function normalizeMessage(params: Record<string, unknown> | undefined): A2AMessa
   return {};
 }
 
+/**
+ * The question text a JSON-RPC request body carries, for send/stream
+ * methods only — null for every other method or a malformed body. The
+ * route uses it to enforce the length cap with the GET error shape
+ * (HTTP 400) before dispatch; the dispatcher re-checks it below.
+ */
+export function deskQuestionText(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const method = (body as { method?: unknown }).method;
+  if (typeof method !== "string") return null;
+  if (!SEND_METHODS.has(method) && !STREAM_METHODS.has(method)) return null;
+  const params = ((body as { params?: unknown }).params ?? {}) as Record<string, unknown>;
+  return extractText(normalizeMessage(params));
+}
+
 const SEND_METHODS = new Set(["SendMessage", "message/send"]);
 const STREAM_METHODS = new Set(["SendStreamingMessage", "message/stream"]);
 const GET_METHODS = new Set(["GetTask", "tasks/get"]);
@@ -994,6 +1025,13 @@ export async function handleDeskA2A(
   const params = (req.params ?? {}) as Record<string, unknown>;
 
   if (SEND_METHODS.has(method)) {
+    // POST enforces the same 2000-character cap as GET (?q=) — the
+    // route answers it as HTTP 400 with the GET error shape, and this
+    // dispatcher-level check holds the same limit for direct callers.
+    const question = deskQuestionText(body);
+    if (question !== null && question.length > DESK_GET_MAX_QUESTION_CHARS) {
+      return err(id, -32602, DESK_TOO_LONG_MESSAGE);
+    }
     return ok(id, await answerDeskMessage(params, deps));
   }
 
