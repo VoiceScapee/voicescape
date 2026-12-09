@@ -4,7 +4,7 @@
  * route files may only export HTTP handlers — same reason as
  * mcp-readonly-tools.
  *
- * The 12 read-only tools are the entry's declared MCP set
+ * The 13 discoverable tools are the entry's declared MCP set
  * (frontend/public/agent-mcp.json, mirrored in the hocon's front-agent
  * tools list): the nsdeploy runtime hands every listed tool's schema to
  * the LLM, and the full tool list is 24,071+ tokens — 3x Groq's free

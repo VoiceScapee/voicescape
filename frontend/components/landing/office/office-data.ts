@@ -699,7 +699,7 @@ export const OFFICE_BOOKS: { owner: string; title: string }[] = [
   { owner: "Danny", title: "Signed blockpage updates, no gas" },
   { owner: "Danny", title: "Hedera-standards deploy" },
   { owner: "Danny", title: "Delivery attestation topic live" },
-  { owner: "Danny", title: "72 MCP tools, 12 discoverable" },
+  { owner: "Danny", title: "72 MCP tools, 13 discoverable" },
   { owner: "Danny", title: "Template upgrade scoped" },
   { owner: "Blockpage Buddy", title: "1 HBAR flat builds proven live" },
   { owner: "Blockpage Buddy", title: "Dec 3 security audit partner" },

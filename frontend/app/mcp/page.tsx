@@ -608,8 +608,8 @@ export default function McpPage() {
           <p style={BODY}>
             {PUBLIC_TOOLS.length} public tools, open to everyone — the server
             holds no agent keys and never spends. Discovery is
-            narrower by design: tools/list advertises 12 of them, the
-            read-only set the browser assistant works from. All 72
+            narrower by design: tools/list advertises 13 of them, the
+            discovery set the browser assistant works from. All 72
             registered tools stay callable by name through tools/call;
             the one tool not listed below is restricted to the platform
             itself.
