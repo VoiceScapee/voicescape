@@ -26,17 +26,14 @@
  * price on every call (ipfs.io 403s, pinata ~6 s) and made the desk's
  * WantNext read fail on every live page (2026-12-09).
  *
- * Pinata first: the default gateway order (ipfs.io, cloudflare,
- * pinata) pays ~2 s on two gateways that fail on every cold read of
- * our pages (ipfs.io 403s, cloudflare connection-fails — measured
- * twice Dec 9, and Nov 29) before reaching pinata, which serves in
- * ~5–6 s. That pushed a cold load past the 10 s budget even though
- * the bytes were fetchable. loadBlockpage therefore passes pinata as
- * the caller-supplied firstGateway (a designed option of the shared
- * helper): cold ≈ resolve ~1 s + pinata ~6 s ≈ 7 s, inside budget.
- * The fallback order is unchanged — if pinata fails, the other
- * gateways are still tried — and the default order for the directory
- * builder and publish.js is untouched.
+ * Pinata first: the default gateway order is now pinata-first in the
+ * shared helper itself (audit G2, Dec 9 2026 — the Boardy desk fix
+ * generalized: ipfs.io 403s, cloudflare connection-fails on every cold
+ * read of our pages, pinata serves in ~5–6 s). loadBlockpage still
+ * passes pinata as the caller-supplied firstGateway (a designed option
+ * of the shared helper): the helper dedupes it, so the order is
+ * unchanged, and the fallback order is unchanged — if pinata fails,
+ * the other gateways are still tried.
  *
  * Total budget: the 5 s default is the blockpage render budget. Callers
  * that need a cold IPFS fetch to complete — the desk's WantNext read —

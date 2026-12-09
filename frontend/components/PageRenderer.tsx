@@ -14,7 +14,7 @@ import FounderBadge from "@/components/FounderBadge";
 import FounderProof from "@/components/FounderProof";
 import Logo from "@/components/Logo";
 import { getActiveChain } from "@/lib/chains";
-import { audioGatewayUrl } from "@/lib/ipfs";
+import { audioGatewayUrls } from "@/lib/ipfs";
 import { safeExternalUrl, safeImageUrl, openExternalUrl, isPlaceholderUrl } from "@/lib/url";
 import { PLATFORMS, isPlatformId } from "@/lib/socials";
 import { canonicalAddress } from "@/lib/session-message";
@@ -235,12 +235,26 @@ function MusicBlock({
       return <PlatformEmbed key={embed} src={embed} title={`Play ${trackLabel(track)}`} height={height ?? undefined} />;
     }
     // "ipfs" — the owner's own upload: native audio, visitor presses play.
+    // Single-gateway audio used to die when that gateway 403'd (audit G4):
+    // on a playback failure, step to the next gateway in pinata-first
+    // order (audioGatewayUrls). data-gw counts the gateways already tried
+    // so a repeated failure advances instead of looping on one URL.
+    const audioUrls = audioGatewayUrls(track.id);
     return (
       <audio
         className="pv-audio"
         controls
         preload="none"
-        src={audioGatewayUrl(track.id)}
+        src={audioUrls[0]}
+        onError={(e) => {
+          const el = e.currentTarget;
+          const tried = Number(el.dataset.gw ?? "0");
+          const next = audioUrls[tried + 1];
+          if (next) {
+            el.dataset.gw = String(tried + 1);
+            el.src = next;
+          }
+        }}
       >
         Your browser does not support audio playback.
       </audio>

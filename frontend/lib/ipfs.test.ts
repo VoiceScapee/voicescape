@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { fetchPageJson, MAX_PAGE_JSON_BYTES } from "./ipfs";
+import {
+  audioGatewayUrl,
+  audioGatewayUrls,
+  fetchPageJson,
+  ipfsGatewayPrefixes,
+  MAX_PAGE_JSON_BYTES,
+} from "./ipfs";
 
 // Regression test for the /forge production hang (2026-09-16): a gateway
 // that accepts the connection and then stalls must be skipped after the
@@ -60,6 +66,70 @@ describe("fetchPageJson gateway timeout", () => {
   });
 });
 
+describe("fetchPageJson CID verification", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("tries pinata first (audit G2)", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: unknown) => {
+      urls.push(String(input));
+      return { ok: true, headers: { get: () => null }, text: async () => '{"theme":{}}' } as unknown as Response;
+    });
+    await fetchPageJson("QmTestCapOk");
+    expect(urls).toHaveLength(1);
+    expect(urls[0].startsWith("https://gateway.pinata.cloud/ipfs/")).toBe(true);
+    expect(ipfsGatewayPrefixes()[0]).toBe("https://gateway.pinata.cloud/ipfs/");
+  });
+
+  it("skips a gateway serving wrong-CID bytes and succeeds on the next one", async () => {
+    // V2 bytes under V1's CID on pinata, V1 bytes on the next gateway.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: unknown) => {
+      const u = String(input);
+      const body = u.startsWith("https://gateway.pinata.cloud/ipfs/")
+        ? '{"version":1,"blocks":[]}'
+        : '{"version":1,"username":"alice","blocks":[]}';
+      return { ok: true, headers: { get: () => null }, text: async () => body } as unknown as Response;
+    });
+    const text = await fetchPageJson("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1");
+    expect(text).toBe('{"version":1,"username":"alice","blocks":[]}');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws instead of rendering bytes that match no gateway's CID", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return {
+        ok: true,
+        headers: { get: () => null },
+        text: async () => '{"version":1,"blocks":[]}',
+      } as unknown as Response;
+    });
+    await expect(
+      fetchPageJson("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+    ).rejects.toThrow(/do not match CID/);
+  });
+
+  it("serves verified bytes for a real CID", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => null },
+      text: async () => '{"version":1,"username":"alice","blocks":[]}',
+    } as unknown as Response);
+    await expect(
+      fetchPageJson("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+    ).resolves.toBe('{"version":1,"username":"alice","blocks":[]}');
+  });
+});
+
+describe("audioGatewayUrl", () => {
+  it("is pinata-first and lists every gateway in try order", () => {
+    const urls = audioGatewayUrls("QmTestAudio");
+    expect(urls[0]).toBe("https://gateway.pinata.cloud/ipfs/QmTestAudio");
+    expect(urls).toEqual(ipfsGatewayPrefixes().map((gw) => `${gw}QmTestAudio`));
+    expect(audioGatewayUrl("QmTestAudio")).toBe(urls[0]);
+  });
+});
 describe("fetchPageJson response size cap", () => {
   afterEach(() => {
     vi.restoreAllMocks();

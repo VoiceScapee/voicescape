@@ -42,8 +42,12 @@
  * @property {number} [pinSize] - Byte size reported by the provider, when available.
  */
 
-/** Default IPFS gateway host (no protocol) used when none is configured. */
-const DEFAULT_GATEWAY = "ipfs.io";
+/**
+ * Default IPFS gateway host (no protocol) used when none is configured.
+ * Pinata (audit G2, Dec 9 2026): ipfs.io 403s and cloudflare fails on
+ * every cold read of our pages, pinata serves in ~5–6 s.
+ */
+const DEFAULT_GATEWAY = "gateway.pinata.cloud";
 
 /** Env var names used by this module. */
 const ENV = {
@@ -410,6 +414,26 @@ async function readCappedText(res, cid, maxBytes) {
 }
 
 /**
+ * Lazy load of the CID verification helper (lib/ipfs-cid.ts). Same
+ * pattern as loadIpfsFetchHelper: dynamic import so this plain-JS module
+ * keeps working standalone from Node scripts — if it cannot load, the
+ * legacy fetch proceeds unverified (the shared-helper path always
+ * verifies; the legacy path only runs when the helper cannot load).
+ */
+let ipfsCidHelperPromise = null;
+function loadIpfsCidHelper() {
+  if (!ipfsCidHelperPromise) {
+    ipfsCidHelperPromise = import("../ipfs-cid").catch(() => null);
+  }
+  return ipfsCidHelperPromise;
+}
+
+/** Per-fetch timeout for the legacy path: a stalled gateway must never
+ * hang the caller (audit G4 — this path previously had NO timeout at
+ * all). Matches the shared helper's 15 s per-gateway timeout. */
+const LEGACY_FETCH_TIMEOUT_MS = 15_000;
+
+/**
  * Lazy load of the shared server-side multi-gateway IPFS helper
  * (lib/server/ipfs-fetch.ts). Dynamic import so this plain-JS module
  * keeps working standalone from Node scripts (where a .ts import cannot
@@ -435,8 +459,8 @@ function loadIpfsFetchHelper() {
  * single point of failure.
  *
  * @param {string} cid - The IPFS CID of the page document.
- * @param {string} [gateway] - Gateway host (e.g. "ipfs.io"). Defaults to
- *   the IPFS_GATEWAY env var, then "ipfs.io".
+ * @param {string} [gateway] - Gateway host (e.g. "gateway.pinata.cloud").
+ *   Defaults to the IPFS_GATEWAY env var, then pinata.
  * @returns {Promise<VoicescapePage>} The parsed page document.
  * @throws {Error} On malformed CID, when every gateway fails, or on
  *   invalid JSON.
@@ -462,17 +486,31 @@ export async function fetchPageJson(cid, gateway) {
 /**
  * Legacy single-gateway fetch, used only when the shared helper cannot
  * load (standalone Node use of this module). Same behavior as before:
- * one gateway, byte cap from maxPageJsonBytes().
+ * one gateway, byte cap from maxPageJsonBytes() — plus the Dec 9 2026
+ * fixes: a 15 s timeout (audit G4 — this path previously had NO timeout
+ * at all, so a stalled gateway hung the caller forever) and best-effort
+ * CID verification when the ipfs-cid helper loads (a mismatch throws;
+ * when the helper cannot load, the fetch proceeds unverified, as before).
+ * Exported for tests and standalone use.
  */
-async function fetchPageJsonLegacy(cid, gateway) {
+export async function fetchPageJsonLegacy(cid, gateway) {
   const host = gateway || process.env[ENV.IPFS_GATEWAY] || DEFAULT_GATEWAY;
   const url = `https://${host}/ipfs/${cid}`;
 
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LEGACY_FETCH_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(url, { headers: { Accept: "application/json" } });
+    res = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(
+        `Failed to fetch CID ${cid} from ${host}: timed out after ${LEGACY_FETCH_TIMEOUT_MS / 1000}s`,
+      );
+    }
     throw new Error(`Failed to fetch CID ${cid} from ${host}: ${err.message}`);
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!res.ok) {
@@ -482,6 +520,18 @@ async function fetchPageJsonLegacy(cid, gateway) {
   }
 
   const text = await readCappedText(res, cid, maxPageJsonBytes());
+  // Best-effort CID verification (audit M10/G1): the served bytes must
+  // re-derive to the requested CID. A mismatch is a hard failure — the
+  // bytes must never be served as this CID's page.
+  const cidHelper = await loadIpfsCidHelper();
+  if (cidHelper && typeof cidHelper.verifyCidBytes === "function") {
+    const check = await cidHelper.verifyCidBytes(cid, new TextEncoder().encode(text));
+    if (check.status === "mismatch") {
+      throw new Error(
+        `Failed to fetch CID ${cid} from ${host}: gateway served bytes that do not match the CID (bytes re-derive to ${check.actual})`,
+      );
+    }
+  }
   try {
     return /** @type {VoicescapePage} */ (JSON.parse(text));
   } catch {
