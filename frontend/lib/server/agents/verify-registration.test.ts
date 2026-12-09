@@ -2,8 +2,8 @@
  * verify-registration lib tests.
  *
  * The mirror-node fetch is stubbed (no network). Env is scrubbed of
- * HCS10_REGISTRY_TOPIC so the registry check deterministically reports
- * `unconfigured` on mainnet.
+ * HCS10_REGISTRY_TOPIC so the registry check deterministically runs
+ * against the known fallback topic (0.0.10971599) on mainnet.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -248,7 +248,7 @@ describe("validateHcs11Profile", () => {
 });
 
 describe("verifyAgentRegistration", () => {
-  it("verifies when inbound+outbound topics exist (registry unconfigured is excluded, not failed)", async () => {
+  it("does not verify from topics alone — the registry register op is required", async () => {
     vi.mocked(fetch).mockImplementation(stubMirror({ createdTopics: BOTH_TOPICS }));
     const r = await verifyAgentRegistration({
       accountId: ACCT,
@@ -259,12 +259,14 @@ describe("verifyAgentRegistration", () => {
     expect(r.checks.inboundTopic.ok).toBe(true);
     expect(r.checks.inboundTopic.topicId).toBe("0.0.11");
     expect(r.checks.outboundTopic.ok).toBe(true);
-    expect(r.checks.registryRegistration.status).toBe("unconfigured");
-    // Transitional bar: no profile is stubbed here, so the profile check
-    // fails — but while the registry is unconfigured the old formula
-    // (topics only) still applies, so verified stays true.
+    // Dec 9, 2026 audit fix: the registry topic is known (fallback
+    // 0.0.10971599), so it is always checked — no register op stubbed
+    // here means not_found, and topics alone never verify. The old
+    // topics-only formula (registry unconfigured ⇒ verified) is closed.
+    expect(r.checks.registryRegistration.status).toBe("not_found");
+    expect(r.checks.registryRegistration.topicId).toBe("0.0.10971599");
     expect(r.checks.profile.ok).toBe(false);
-    expect(r.verified).toBe(true);
+    expect(r.verified).toBe(false);
   });
 
   it("is not verified when topics are missing", async () => {
@@ -292,7 +294,9 @@ describe("verifyAgentRegistration", () => {
       network: "mainnet",
       origin: "https://example.com",
     });
-    expect(r.verified).toBe(true);
+    // The indexed=1 note is still reported — but no profile or register
+    // op is stubbed here, so the honest verdict is false.
+    expect(r.verified).toBe(false);
     expect(r.checks.inboundTopic.note).toContain("indexed=1");
   });
 

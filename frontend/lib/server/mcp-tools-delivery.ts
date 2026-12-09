@@ -42,24 +42,19 @@
  * not built here; the KV record + HashScan links are the real slice.
  *
  * ------------------------------------------------------------------
- * PENDING — DELIVERY TOPIC NOT YET CREATED (no chain tx without
- * Brandon's tap). `getDeliveryAttestationTopic()` reads
- * DELIVERY_ATTESTATION_TOPIC; until it is set, step 1 returns an honest
- * pending error (nothing to submit to) and step 2 cannot verify.
- *
- * Creation (operator, once Brandon approves) — run from the repo root
- * with the operator key in env (never in chat or code):
- *
- *   HEDERA_OPERATOR_ID=0.0.x HEDERA_OPERATOR_KEY=<operator private key> \
- *   node -e "const {Client,PrivateKey,TopicCreateTransaction}=require('@hiero-ledger/sdk');(async()=>{const client=Client.forMainnet().setOperator(process.env.HEDERA_OPERATOR_ID,PrivateKey.fromString(process.env.HEDERA_OPERATOR_KEY));const tx=await new TopicCreateTransaction().setTopicMemo('Voicescape delivery attestations').setAutoRenewPeriod(7776000).execute(client);const receipt=await tx.getReceipt(client);console.log('DELIVERY_ATTESTATION_TOPIC='+receipt.topicId.toString());client.close();})().catch(e=>{console.error(e.message);process.exit(1);})"
- *
- * Then set DELIVERY_ATTESTATION_TOPIC to the printed id in the
- * deployment env. autoRenewPeriod 7,776,000s = 90 days (required: min
- * 30d / 2,592,000s, max ~92d / 8,000,001s); autoRenewAccount is left
- * unset so it defaults to the fee payer (the operator). Cost (Hedera
- * fee schedule, 2026-11-11): $0.01 once for the create + $0.0008 per
- * message submitted; no rent is currently enforced for topics (they
- * still expire — 7-day grace, then auto-deleted if not extended).
+ * DELIVERY TOPIC — CREATED Dec 9, 2026 (was "pending" before then).
+ * `getDeliveryAttestationTopic()` reads DELIVERY_ATTESTATION_TOPIC when
+ * set, otherwise the known Voicescape delivery-attestation topic
+ * 0.0.10977494 — memo "Voicescape delivery attestations", auto-renew
+ * account 0.0.10857765, verified live on the mainnet mirror node
+ * Dec 9, 2026 (0 messages at that check: no real attestation yet).
+ * If a replacement topic is ever needed, create it the same way
+ * (memo "Voicescape delivery attestations", auto-renew 90 days) and set
+ * DELIVERY_ATTESTATION_TOPIC to the new id — the env var wins.
+ * Cost (Hedera fee schedule, 2026-11-11): $0.01 once for the create +
+ * $0.0008 per message submitted; no rent is currently enforced for
+ * topics (they still expire — 7-day grace, then auto-deleted if not
+ * extended).
  * ------------------------------------------------------------------
  */
 import { createHash } from "node:crypto";
@@ -85,35 +80,22 @@ export interface DeliveryToolDeps {
 /** HCS message kind for delivery attestations. */
 export const DELIVERY_ATTESTATION_KIND = "delivery_attestation";
 
-/** Env var carrying the delivery-attestation topic id once created. */
+/** Env var carrying the delivery-attestation topic id (overrides the known topic). */
 export const DELIVERY_ATTESTATION_TOPIC_ENV = "DELIVERY_ATTESTATION_TOPIC";
 
-/** Exact operator command that creates the topic (see the header). */
-export const DELIVERY_TOPIC_CREATE_COMMAND =
-  "HEDERA_OPERATOR_ID=0.0.x HEDERA_OPERATOR_KEY=<operator private key> " +
-  "node -e \"const {Client,PrivateKey,TopicCreateTransaction}=require('@hiero-ledger/sdk');" +
-  "(async()=>{const client=Client.forMainnet().setOperator(process.env.HEDERA_OPERATOR_ID,PrivateKey.fromString(process.env.HEDERA_OPERATOR_KEY));" +
-  "const tx=await new TopicCreateTransaction().setTopicMemo('Voicescape delivery attestations').setAutoRenewPeriod(7776000).execute(client);" +
-  "const receipt=await tx.getReceipt(client);console.log('DELIVERY_ATTESTATION_TOPIC='+receipt.topicId.toString());client.close();})().catch(e=>{console.error(e.message);process.exit(1);})\"";
+/**
+ * The Voicescape delivery-attestation topic on mainnet — NOT a guess:
+ * created Dec 9, 2026, memo "Voicescape delivery attestations",
+ * auto-renew account 0.0.10857765, verified live on the mainnet mirror
+ * node Dec 9, 2026 (and step 1 prepared against it in prod the same
+ * day). The env var wins when set, for a replacement topic.
+ */
+export const VOICESCAPE_DELIVERY_ATTESTATION_TOPIC = "0.0.10977494";
 
-/** What step 1/2 tell the caller while the topic does not exist yet.
- * STALE-NOTE CORRECTION (2026-12-08): the topic HAS been created —
- * 0.0.10977494 (see lib/server/office-live.ts DELIVERY_TOPIC_ID). This
- * note survives only for the case where DELIVERY_ATTESTATION_TOPIC is
- * unset in a fresh environment; the create command below is the
- * re-create path, not the first creation. */
-export const DELIVERY_TOPIC_PENDING_NOTE =
-  "The delivery-attestation HCS topic is not configured in this environment (the topic itself exists: 0.0.10977494 — set DELIVERY_ATTESTATION_TOPIC to it) — " +
-  "nothing can be submitted until it is set. Pending step: set " +
-  "DELIVERY_ATTESTATION_TOPIC to 0.0.10977494 (or create a fresh topic once with " +
-  "`DELIVERY_TOPIC_CREATE_COMMAND` (see lib/server/mcp-tools-delivery.ts), then set " +
-  "DELIVERY_ATTESTATION_TOPIC to the printed id). Cost: $0.01 once + $0.0008 per message; " +
-  "no rent is currently charged for topics.";
-
-/** Delivery topic id, or null while the topic is still pending creation. */
-export function getDeliveryAttestationTopic(): string | null {
+/** Delivery topic id: the env override when set, else the known topic. */
+export function getDeliveryAttestationTopic(): string {
   const raw = process.env[DELIVERY_ATTESTATION_TOPIC_ENV]?.trim();
-  return raw ? raw : null;
+  return raw ? raw : VOICESCAPE_DELIVERY_ATTESTATION_TOPIC;
 }
 
 /** Single-chunk HCS cap (see hcs-verify.ts): clients enforce ~900 bytes. */
@@ -304,7 +286,6 @@ export async function attestDeliveryTool(
   }
 
   const topic = getDeliveryAttestationTopic();
-  if (!topic) return { error: DELIVERY_TOPIC_PENDING_NOTE };
 
   // The Tips payment must be real, and its recipient must be the seller's
   // page — the attestation commits to work this payment funded. The buyer
