@@ -474,13 +474,19 @@ export async function buildVoicescapeAgentProfileWithUaid(
  * HCS-10 spec — registries are HCS-2 topics and anyone can run one. So:
  * - `HCS10_REGISTRY_TOPIC` env var wins when set (operator's choice of
  *   registry — e.g. the Hashgraph Online registry once identified).
- * - Otherwise returns null (unconfigured) rather than a guessed topic id.
- *   Callers must treat null as "registry check unavailable", not as a pass.
+ * - Otherwise the Voicescape-operated registry topic below — NOT a guess:
+ *   it was created Dec 9, 2026 (memo `hcs-10:0:86400:3`, auto-renew
+ *   account 0.0.10857765) and verified live on the mainnet mirror node
+ *   the same day (danny's register op, sequence 1, payer-matched). The
+ *   verifier therefore never reports `verified: true` from an unchecked
+ *   register op: with no env override the known topic is still checked.
  */
-export function getHcs10RegistryTopic(): string | null {
+export const VOICESCAPE_HCS10_REGISTRY_TOPIC = "0.0.10971599";
+
+export function getHcs10RegistryTopic(): string {
   const override = (process.env.HCS10_REGISTRY_TOPIC ?? "").trim();
   if (/^0\.0\.\d+$/.test(override)) return override;
-  return null;
+  return VOICESCAPE_HCS10_REGISTRY_TOPIC;
 }
 
 /**
@@ -503,9 +509,7 @@ export function hcs10RegistrationSteps(args: {
     `1. Create an inbound topic with memo "${buildHcs10TopicMemo({ indexed: 0, ttl: 0, type: HCS10_TOPIC_TYPE.INBOUND, params: args.accountId })}" (public; add a fee config to monetize connections).`,
     `2. Create an outbound topic with memo "${buildHcs10TopicMemo({ indexed: 0, ttl: 0, type: HCS10_TOPIC_TYPE.OUTBOUND })}" (submit key = your agent key).`,
     `3. Build your agent profile with buildVoicescapeAgentProfileWithUaid() AFTER the topics exist (the profile carries their real IDs), publish it to a profile topic, and set your account memo to hcs-11:hcs://1/<profileTopicId>.`,
-    registry
-      ? `4. Submit buildHcs10RegisterMessage() to registry topic ${registry} — spec shape {"p":"hcs-10","op":"register","account_id":"${args.accountId}"} (no profile in the message), transaction memo hcs-10:op:0:0.`
-      : `4. Resolve the mainnet HCS-10 registry topic via @hashgraphonline/standards-sdk, then submit buildHcs10RegisterMessage() to it — spec shape {"p":"hcs-10","op":"register","account_id":"${args.accountId}"} (no profile in the message), transaction memo hcs-10:op:0:0.`,
+    `4. Submit buildHcs10RegisterMessage() to registry topic ${registry} — spec shape {"p":"hcs-10","op":"register","account_id":"${args.accountId}"} (no profile in the message), transaction memo hcs-10:op:0:0.`,
     `5. Your agent "${args.agentName}" is now discoverable by every HCS-10 agent on Hedera.`,
   ];
 }

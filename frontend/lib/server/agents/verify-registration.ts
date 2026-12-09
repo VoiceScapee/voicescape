@@ -15,17 +15,19 @@
  *   4. Registry registration — a spec `register` op
  *      `{"p":"hcs-10","op":"register","account_id":"<account>"}` on the
  *      HCS-10 registry topic (the legacy `operator_id` shape is accepted
- *      for reads only). Reported as `unconfigured` (not a pass, not a
- *      fail) when no registry topic is configured — there is no canonical
- *      mainnet registry topic published in the (Draft) HCS-10 spec, so we
- *      never guess one (see getHcs10RegistryTopic).
+ *      for reads only). The registry topic is never skipped: it is the
+ *      Voicescape-operated topic 0.0.10971599 unless `HCS10_REGISTRY_TOPIC`
+ *      overrides it (see getHcs10RegistryTopic) — there is no canonical
+ *      mainnet registry topic published in the (Draft) HCS-10 spec, so an
+ *      operator running their own registry sets the env var.
  *
- * `verified` is true only when every check passes — with one transitional
- * exception: while no registry topic is configured, the old formula
- * (inbound + outbound only) still applies, so the verifier does not
- * hard-fail before the registry exists. Once configured, `not_found`
- * means `verified: false` and the profile check gates too. The profile
- * is verified via the account memo, never via the register message.
+ * `verified` is true only when every check passes — inbound + outbound +
+ * profile + a payer-matched register op on the registry topic. (Before
+ * Dec 9, 2026 the verifier had a transitional exception: while no
+ * registry topic was configured it verified on topics alone. That
+ * exception is closed — the registry topic is known now, so an unchecked
+ * register op can never produce `verified: true`. The profile is
+ * verified via the account memo, never via the register message.)
  */
 
 import {
@@ -81,6 +83,11 @@ export interface TopicCheck {
 }
 
 export interface RegistryCheck {
+  /**
+   * `unconfigured` is retained for results cached before Dec 9, 2026
+   * (when no registry topic was configured yet); no live check produces
+   * it anymore — getHcs10RegistryTopic always resolves a topic.
+   */
   status: "confirmed" | "not_found" | "unconfigured";
   topicId: string | null;
   detail: string;
@@ -271,14 +278,6 @@ async function checkRegistryRegistration(args: {
   network: VerifyNetwork;
 }): Promise<RegistryCheck> {
   const registryTopicId = getHcs10RegistryTopic();
-  if (!registryTopicId) {
-    return {
-      status: "unconfigured",
-      topicId: null,
-      detail:
-        "no HCS-10 registry topic configured for this network (HCS10_REGISTRY_TOPIC unset) — registry check skipped, not passed",
-    };
-  }
   // Ascending pagination from the topic's first message: the registry is
   // append-only and unbounded, so a bounded descending scan is not proof
   // of absence. The scan below is exhaustive (up to the page cap) — a
@@ -623,22 +622,17 @@ export async function verifyAgentRegistration(args: {
     }),
   ]);
 
-  // Verdict — branches on whether a registry topic is configured:
-  // - configured: ALL FOUR checks must pass (topics + profile + a
-  //   register op on the registry topic). `not_found` means
-  //   `verified: false`; a bad profile does too.
-  // - unconfigured (transitional, before the Step 3 deploy): the old
-  //   formula still applies — inbound + outbound only. The registry
-  //   check reports `unconfigured` and the profile check is reported
-  //   but does not gate, so the verifier never hard-fails while the
-  //   registry does not exist yet.
-  const registryConfigured = registryCheck.status !== "unconfigured";
-  const verified = registryConfigured
-    ? inboundCheck.ok &&
-      outboundCheck.ok &&
-      profileCheck.ok &&
-      registryCheck.status === "confirmed"
-    : inboundCheck.ok && outboundCheck.ok;
+  // Verdict — all four checks must pass (topics + profile + a
+  // payer-matched register op on the registry topic). `not_found` means
+  // `verified: false`; a bad profile does too. There is no
+  // topics-only fallback: an unchecked register op never verifies
+  // (Dec 9, 2026 audit fix — the registry topic is known now, so the
+  // old transitional exception is closed).
+  const verified =
+    inboundCheck.ok &&
+    outboundCheck.ok &&
+    profileCheck.ok &&
+    registryCheck.status === "confirmed";
 
   return {
     username,

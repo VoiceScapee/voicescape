@@ -128,7 +128,7 @@ function injected(over: Partial<DeliveryToolDeps> = {}): DeliveryToolDeps {
   return { fetchFn: mirrorFetch(1), townhallDeps: fakeDeps(), ...over };
 }
 
-describe("attest_delivery — topic pending", () => {
+describe("attest_delivery — topic fallback (known topic, Dec 9, 2026)", () => {
   let prevTopic: string | undefined;
 
   beforeEach(() => {
@@ -143,17 +143,19 @@ describe("attest_delivery — topic pending", () => {
     else process.env.DELIVERY_ATTESTATION_TOPIC = prevTopic;
   });
 
-  it("returns the honest pending error (no topic yet, no chain tx)", async () => {
-    const r = await withCtx(() => attestDeliveryTool(GOOD_ARGS, injected()));
-    expect("error" in r).toBe(true);
-    if ("error" in r) {
-      expect(r.error).toMatch(/not configured in this environment/);
-      expect(r.error).toMatch(/\$0\.01 once \+ \$0\.0008 per message/);
-    }
+  it("getDeliveryAttestationTopic falls back to the known topic when unset", () => {
+    // The delivery topic exists on mainnet (0.0.10977494, memo
+    // "Voicescape delivery attestations") — no env var, no pending
+    // error: step 1 prepares against the known topic.
+    expect(getDeliveryAttestationTopic()).toBe("0.0.10977494");
   });
 
-  it("getDeliveryAttestationTopic is null until configured", () => {
-    expect(getDeliveryAttestationTopic()).toBeNull();
+  it("step 1 prepares against the known topic with no env var set", async () => {
+    const r = await withCtx(() => attestDeliveryTool(GOOD_ARGS, injected()));
+    expect("error" in r).toBe(false);
+    const p = r as PreparedDeliveryAttestation;
+    expect(p.prepared).toBe(true);
+    expect(p.topic).toBe("0.0.10977494");
   });
 });
 

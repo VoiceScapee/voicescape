@@ -8,7 +8,9 @@
  *    well-formed account_id (spec shape — no operator_id, no data).
  * 4. Voicescape agent profiles require a name, description, valid
  *    username, and at least one capability.
- * 5. Registry topic resolution never fabricates a mainnet id.
+ * 5. Registry topic resolution falls back to the known Voicescape
+ *    registry topic (0.0.10971599, verified on mainnet) — never a
+ *    fabricated id, and an env override always wins.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -347,8 +349,11 @@ describe("buildVoicescapeAgentProfileWithUaid", () => {
 });
 
 describe("getHcs10RegistryTopic", () => {
-  it("returns null rather than guessing (mainnet only — no testnet)", () => {
-    expect(getHcs10RegistryTopic()).toBeNull();
+  it("returns the known Voicescape registry topic when no env override is set", () => {
+    // Dec 9, 2026: the registry topic exists on mainnet (0.0.10971599,
+    // memo hcs-10:0:86400:3) — the fallback is that verified topic, not
+    // a guess, so the verifier always checks the register op.
+    expect(getHcs10RegistryTopic()).toBe("0.0.10971599");
   });
 
   it("HCS10_REGISTRY_TOPIC env override wins", () => {
@@ -362,11 +367,11 @@ describe("getHcs10RegistryTopic", () => {
     }
   });
 
-  it("ignores a malformed HCS10_REGISTRY_TOPIC override", () => {
+  it("ignores a malformed HCS10_REGISTRY_TOPIC override (falls back to the known topic)", () => {
     const prev = process.env.HCS10_REGISTRY_TOPIC;
     process.env.HCS10_REGISTRY_TOPIC = "not-a-topic";
     try {
-      expect(getHcs10RegistryTopic()).toBeNull();
+      expect(getHcs10RegistryTopic()).toBe("0.0.10971599");
     } finally {
       if (prev === undefined) delete process.env.HCS10_REGISTRY_TOPIC;
       else process.env.HCS10_REGISTRY_TOPIC = prev;
@@ -383,16 +388,16 @@ describe("hcs10RegistrationSteps", () => {
     });
     expect(steps).toHaveLength(5);
     expect(steps.join("\n")).toContain("Helper Bot");
-    expect(steps.join("\n")).toContain("@hashgraphonline/standards-sdk");
+    expect(steps.join("\n")).toContain("0.0.10971599");
   });
 
-  it("tells mainnet users to resolve the registry via the SDK", () => {
+  it("step 4 names the known Voicescape registry topic", () => {
     const steps = hcs10RegistrationSteps({
       agentName: "Helper Bot",
       accountId: "0.0.222",
       network: "mainnet",
     });
-    expect(steps.join("\n")).toContain("@hashgraphonline/standards-sdk");
+    expect(steps[3]).toContain("0.0.10971599");
   });
 
   it("step-1 inbound memo uses indexed=0, matching the unsigned transaction bytes", () => {

@@ -19,12 +19,33 @@ function jsonRes(body: unknown) {
 }
 
 /** Mirror stub matching the verifier's real call pattern. */
-function stubMirror(createdTopics: Array<{ id: string; memo: string | null }> = BOTH_TOPICS) {
+function stubMirror(
+  createdTopics: Array<{ id: string; memo: string | null }> = BOTH_TOPICS,
+  opts: {
+    registryMessages?: Array<Record<string, unknown>>;
+    accountMemo?: string;
+    profileTopicId?: string;
+    profileMessages?: Array<Record<string, unknown>>;
+  } = {},
+) {
   const memos = new Map(createdTopics.map((t) => [t.id, t.memo]));
   return async (url: any) => {
     const u = String(url);
     if (u.includes("transactiontype=CONSENSUSCREATETOPIC")) {
       return jsonRes({ transactions: createdTopics.map((t) => ({ entity_id: t.id })) });
+    }
+    if (u.includes("/api/v1/accounts/")) {
+      return jsonRes({ account: ACCT, memo: opts.accountMemo ?? null });
+    }
+    if (u.includes("/messages")) {
+      const m = u.match(/\/api\/v1\/topics\/(0\.0\.\d+)\/messages/);
+      if (m && m[1] === "0.0.10971599") {
+        return jsonRes({ messages: opts.registryMessages ?? [], links: { next: null } });
+      }
+      if (m && opts.profileTopicId && m[1] === opts.profileTopicId) {
+        return jsonRes({ messages: opts.profileMessages ?? [] });
+      }
+      return jsonRes({ messages: [] });
     }
     const m = u.match(/\/api\/v1\/topics\/(0\.0\.\d+)/);
     if (m) {
@@ -33,6 +54,43 @@ function stubMirror(createdTopics: Array<{ id: string; memo: string | null }> = 
     }
     return jsonRes({});
   };
+}
+
+/** A conformant HCS-11 profile for the stubbed topics (0.0.11/0.0.12). */
+const VALID_PROFILE = {
+  version: "1.0",
+  type: 1,
+  display_name: "Test Agent",
+  uaid: "uaid:aid:test",
+  inboundTopicId: "0.0.11",
+  outboundTopicId: "0.0.12",
+  aiAgent: { type: 1, capabilities: [0, 4], model: "Muse Spark" },
+};
+
+/** stubMirror options that make the full verification pass. */
+function passingMirror() {
+  return stubMirror(BOTH_TOPICS, {
+    registryMessages: [
+      {
+        message: Buffer.from(
+          JSON.stringify({ p: "hcs-10", op: "register", account_id: ACCT }),
+        ).toString("base64"),
+        consensus_timestamp: "123.456",
+        sequence_number: "7",
+        payer_account_id: ACCT,
+      },
+    ],
+    accountMemo: "hcs-11:hcs://1/0.0.99",
+    profileTopicId: "0.0.99",
+    profileMessages: [
+      {
+        message: JSON.stringify(VALID_PROFILE),
+        consensus_timestamp: "123.000",
+        sequence_number: "1",
+        payer_account_id: ACCT,
+      },
+    ],
+  });
 }
 
 function req(query: string): NextRequest {
@@ -75,23 +133,43 @@ describe("GET /api/agents/verify-registration", () => {
     expect(first.status).toBe(200);
     const body = await first.json();
     expect(body.accountId).toBe(ACCT);
-    expect(body.verified).toBe(true);
+    // No register op or profile is stubbed here, so the honest verdict
+    // is false: the registry topic is known (fallback 0.0.10971599) and
+    // always checked — topics alone never verify (Dec 9, 2026 audit
+    // fix; the old topics-only formula is closed).
+    expect(body.verified).toBe(false);
     expect(body.checks.inboundTopic.ok).toBe(true);
     expect(body.checks.outboundTopic.ok).toBe(true);
-    expect(body.checks.registryRegistration.status).toBe("unconfigured");
-    // The profile check is present (account has no hcs-11 memo under
-    // the stub, so it fails — but the registry is unconfigured, so the
-    // old topics-only verdict still applies).
+    expect(body.checks.registryRegistration.status).toBe("not_found");
+    expect(body.checks.registryRegistration.topicId).toBe("0.0.10971599");
     expect(body.checks.profile.ok).toBe(false);
-    // 1 creation-history query + 2 per-topic memo lookups + 1 account
-    // read for the profile check (Phase 1 Step 3).
-    expect(vi.mocked(fetch).mock.calls.length).toBe(4);
+    // 1 creation-history query + 2 per-topic memo lookups + 1 registry
+    // scan + 1 account read for the profile check.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(5);
+
+    const second = await GET(req(`?accountId=${ACCT}`));
+    expect(second.status).toBe(200);
+    expect((await second.json()).verified).toBe(false);
+    // Cache hit — no second mirror-node fan-out.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(5);
+  });
+
+  it("returns verified:true when all four checks pass, and caches it", async () => {
+    vi.mocked(fetch).mockImplementation(passingMirror());
+    const first = await GET(req(`?accountId=${ACCT}`));
+    expect(first.status).toBe(200);
+    const body = await first.json();
+    expect(body.verified).toBe(true);
+    expect(body.checks.registryRegistration.status).toBe("confirmed");
+    expect(body.checks.profile.ok).toBe(true);
+    // 1 creation-history + 2 topic memos + 1 registry scan + 1 account
+    // read + 1 profile-messages read.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(6);
 
     const second = await GET(req(`?accountId=${ACCT}`));
     expect(second.status).toBe(200);
     expect((await second.json()).verified).toBe(true);
-    // Cache hit — no second mirror-node fan-out.
-    expect(vi.mocked(fetch).mock.calls.length).toBe(4);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(6);
   });
 
   it("reports unverified when topics are missing", async () => {
@@ -105,6 +183,7 @@ describe("GET /api/agents/verify-registration", () => {
     // Directory-build-timeout fix (2026-11-29): split TTL — a proven
     // `true` survives cold builds, an unproven `false` re-proves soon.
     const setSpy = vi.spyOn(getKvStore(), "set");
+    vi.mocked(fetch).mockImplementation(passingMirror());
     const first = await GET(req(`?accountId=${ACCT}`));
     expect((await first.json()).verified).toBe(true);
     const trueWrite = setSpy.mock.calls.find(
