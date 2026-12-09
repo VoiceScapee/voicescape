@@ -12,7 +12,9 @@ import {
   fetchPageJsonFromIpfs,
   ipfsGateways,
   MAX_IPFS_PAGE_JSON_BYTES,
+  PAGE_JSON_NEGATIVE_TTL_MS,
   pageJsonCacheKey,
+  pageJsonNegativeCacheKey,
 } from "./ipfs-fetch";
 import { getKvStore } from "./store";
 
@@ -362,5 +364,69 @@ describe("fetchPageJsonFromIpfs", () => {
     expect(r.data).toEqual(PAGE);
     expect(r.verified).toBe(false);
     expect(await getKvStore().get(pageJsonCacheKey(REAL_CID))).toBeNull();
+  });
+
+  describe("negative caching (audit G10)", () => {
+    it("the negative window is 5 minutes", () => {
+      expect(PAGE_JSON_NEGATIVE_TTL_MS).toBe(5 * 60_000);
+    });
+
+    it("a failed fetch is not retried within the window: the second call throws without touching the network", async () => {
+      // A dead CID re-requested on every directory build or page load
+      // used to re-pay the full multi-gateway fan-out (3 x up-to-15 s)
+      // each time; now the failure is remembered and the repeat fails
+      // fast with the same error.
+      const f = vi.fn(async () => jsonResponse({ error: "down" }, 502));
+      vi.stubGlobal("fetch", f);
+      await expect(fetchPageJsonFromIpfs("QmTestCid")).rejects.toThrow(/HTTP 502/);
+      expect(f).toHaveBeenCalledTimes(ipfsGateways().length);
+      // The marker holds the failure message — no page bytes.
+      const marker = await getKvStore().get(pageJsonNegativeCacheKey("QmTestCid"));
+      expect(marker).toMatch(/HTTP 502/);
+      await expect(fetchPageJsonFromIpfs("QmTestCid")).rejects.toThrow(
+        /HTTP 502.*negative cache/,
+      );
+      expect(f).toHaveBeenCalledTimes(ipfsGateways().length);
+    });
+
+    it("after the marker expires the next call retries the gateways and succeeds", async () => {
+      // Expiry is by KV TTL; deleting the marker simulates the window
+      // passing (the in-memory test store honors TTLs but no test waits
+      // 5 minutes).
+      const failing = vi.fn(async () => jsonResponse({ error: "down" }, 502));
+      vi.stubGlobal("fetch", failing);
+      await expect(fetchPageJsonFromIpfs("QmTestCid")).rejects.toThrow(/HTTP 502/);
+      await getKvStore().del(pageJsonNegativeCacheKey("QmTestCid"));
+      const succeeding = vi.fn(async () => textResponse(JSON.stringify(PAGE)));
+      vi.stubGlobal("fetch", succeeding);
+      const r = await fetchPageJsonFromIpfs("QmTestCid");
+      expect(r.data).toEqual(PAGE);
+      expect(succeeding).toHaveBeenCalledTimes(1);
+      // A success leaves no marker behind to block the next read.
+      expect(await getKvStore().get(pageJsonNegativeCacheKey("QmTestCid"))).toBeNull();
+    });
+
+    it("a corrupt negative marker falls through to the gateways", async () => {
+      await getKvStore().set(pageJsonNegativeCacheKey("QmTestCid"), "this is not json{", 60_000);
+      const f = vi.fn(async () => textResponse(JSON.stringify(PAGE)));
+      vi.stubGlobal("fetch", f);
+      const r = await fetchPageJsonFromIpfs("QmTestCid");
+      expect(r.data).toEqual(PAGE);
+      expect(f).toHaveBeenCalledTimes(1);
+    });
+
+    it("a negative marker for one CID does not block another CID", async () => {
+      const gateways = ipfsGateways();
+      const f = vi.fn(async (url: unknown) => {
+        const u = String(url);
+        if (u.includes("QmTestCid")) return jsonResponse({ error: "down" }, 502);
+        return textResponse(JSON.stringify(PAGE));
+      });
+      vi.stubGlobal("fetch", f);
+      await expect(fetchPageJsonFromIpfs("QmTestCid")).rejects.toThrow(/HTTP 502/);
+      const r = await fetchPageJsonFromIpfs("QmOtherCid");
+      expect(r.data).toEqual(PAGE);
+      expect(r.gateway).toBe(gateways[0]);
+    });
   });
 });

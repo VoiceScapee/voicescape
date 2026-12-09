@@ -73,6 +73,7 @@ import {
   type QuotaStore,
 } from "./quota";
 import { checkIpRateLimit } from "./rate-limit";
+import { ipfsGateways } from "./ipfs-fetch";
 import { sniffMediaKind } from "./media-safety";
 import { publishDigitalGood, MAX_DIGITAL_GOOD_BYTES } from "./publish.js";
 
@@ -97,8 +98,6 @@ export interface NftToolDeps {
 const MIRROR_BASE = "https://mainnet.mirrornode.hedera.com";
 const MIRROR_API = `${MIRROR_BASE}/api/v1`;
 const HASHSCAN_TOKEN = "https://hashscan.io/mainnet/token";
-const IPFS_GATEWAY =
-  process.env.NEXT_PUBLIC_IPFS_GATEWAY ?? "https://ipfs.io/ipfs/";
 
 export const TOKEN_ID_RE = /^0\.0\.\d+$/;
 export const ACCOUNT_ID_RE = /^\d+\.\d+\.\d+$/;
@@ -491,10 +490,23 @@ export interface ResolvedNftMedia {
   name: string | null;
 }
 
+/** One deadline covers the whole gateway loop below (was one 8 s fetch). */
+const NFT_MEDIA_TIMEOUT_MS = 8000;
+
 /**
  * Resolve an on-chain NFT metadata URI (ipfs://<cid> of the HIP-412 JSON)
  * to its artwork URL + display name. Best-effort: returns nulls (never
- * throws) when the gateway can't answer, so galleries degrade honestly.
+ * throws) when no gateway can answer, so galleries degrade honestly.
+ *
+ * Gateways are tried in the shared pinata-first order (audit G2 — the
+ * same list `fetchPageJsonFromIpfs` uses; this function was still on a
+ * single ipfs.io gateway while its tests already specified pinata-first
+ * + fallback, leaving 3 tests red on the branch-3 base). A gateway that
+ * errors, serves invalid JSON, or serves metadata failing HIP-412
+ * validation is skipped like any other failure. The artwork URL is
+ * rewritten to the gateway that actually served the metadata. One 8 s
+ * deadline covers the whole loop, so a slow first gateway cannot eat
+ * the caller's budget and starve the fallback.
  */
 export async function resolveNftMedia(
   metadataUri: string,
@@ -503,23 +515,29 @@ export async function resolveNftMedia(
   const none: ResolvedNftMedia = { imageUrl: null, name: null };
   const m = /^ipfs:\/\/([A-Za-z0-9]+)$/.exec((metadataUri ?? "").trim());
   if (!m || !isPlausibleCid(m[1])) return none;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const res = await fetchFn(`${IPFS_GATEWAY}${m[1]}`, { signal: ctrl.signal } as RequestInit);
-    if (!res.ok) return none;
-    const json = (await res.json()) as Record<string, unknown>;
-    if (validateHip412Metadata(json).length > 0) return none;
-    const image = (json.image as string).replace(/^ipfs:\/\/([A-Za-z0-9]+)$/, `${IPFS_GATEWAY}$1`);
-    return {
-      imageUrl: image,
-      name: typeof json.name === "string" ? json.name : null,
-    };
-  } catch {
-    return none;
-  } finally {
-    clearTimeout(timer);
+  const deadlineMs = Date.now() + NFT_MEDIA_TIMEOUT_MS;
+  for (const gateway of ipfsGateways()) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) return none;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), remainingMs);
+    try {
+      const res = await fetchFn(`${gateway}${m[1]}`, { signal: ctrl.signal } as RequestInit);
+      if (!res.ok) continue;
+      const json = (await res.json()) as Record<string, unknown>;
+      if (validateHip412Metadata(json).length > 0) continue;
+      const image = (json.image as string).replace(/^ipfs:\/\/([A-Za-z0-9]+)$/, `${gateway}$1`);
+      return {
+        imageUrl: image,
+        name: typeof json.name === "string" ? json.name : null,
+      };
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return none;
 }
 
 const NFT_ART_MIME: Record<string, string> = {
