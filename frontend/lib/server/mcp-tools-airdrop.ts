@@ -54,6 +54,29 @@ async function fetchJson(
   }
 }
 
+/**
+ * Token-existence check against the mirror node (GET /tokens/{id}).
+ * Returns "exists" (200), "missing" (mirror 404 — the token id is not
+ * on mainnet), or "unknown" (transport error / non-404 status — the
+ * mirror could not be read, so the caller must fail OPEN with a
+ * warning). Mirrors fetchMirrorToken's 404 handling in mcp-tools-nft.ts,
+ * kept local so this module stays free of that file's heavy imports.
+ */
+async function checkTokenExists(
+  fetchFn: FetchFn,
+  tokenId: string,
+): Promise<"exists" | "missing" | "unknown"> {
+  let res: Response;
+  try {
+    res = await fetchFn(`${MIRROR_BASE}/tokens/${tokenId}`);
+  } catch {
+    return "unknown";
+  }
+  if (res.status === 404) return "missing";
+  if (!res.ok) return "unknown";
+  return "exists";
+}
+
 export interface AirdropRecipient {
   /** Recipient 0.0.x account id. */
   account_id: string;
@@ -84,9 +107,11 @@ export interface PreparedAirdrop {
 
 /**
  * Build an unsigned HIP-904 airdrop for the sender's own key to sign.
- * Best-effort pre-checks (sender ownership/balance) run against the
- * mirror node; they fail OPEN with a warning so a mirror hiccup never
- * blocks a valid airdrop.
+ * Token existence is verified against the mirror node first (a 404 is
+ * a hard error — the old code built full unsigned bytes for a token id
+ * that does not exist, which could only fail on submit). Ownership /
+ * balance pre-checks are best-effort and fail OPEN with a warning so a
+ * mirror hiccup never blocks a valid airdrop.
  */
 export async function prepareAirdropTool(
   args: PrepareAirdropArgs,
@@ -158,6 +183,28 @@ export async function prepareAirdropTool(
     } else {
       return { error: `recipient ${accountId}: give an amount (fungible) or serial_numbers (nft)` };
     }
+  }
+
+  // Token-existence pre-check (W-2): a nonexistent token id used to
+  // sail through to fully-built unsigned bytes, which can only fail on
+  // submit (INVALID_TOKEN_ID). The mirror node 404s unknown token ids,
+  // so a 404 is a hard error; any other mirror failure fails OPEN with
+  // a warning, like the balance/ownership checks below. Runs before
+  // those checks: their empty result is ambiguous when the token
+  // itself does not exist.
+  const tokenExists = await checkTokenExists(fetchFn, tokenId);
+  if (tokenExists === "missing") {
+    return {
+      error:
+        `token_id "${tokenId}" does not exist on Hedera mainnet (mirror node) — ` +
+        `check the token id and try again`,
+    };
+  }
+  if (tokenExists === "unknown") {
+    warnings.push(
+      `could not verify that token ${tokenId} exists on the mirror node — proceeding; ` +
+        `the transaction will fail on submit if the token id is wrong`,
+    );
   }
 
   // Best-effort pre-checks against the mirror node (fail open).

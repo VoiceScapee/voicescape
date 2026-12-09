@@ -22,22 +22,41 @@ const R1 = "0.0.555101";
 const R2 = "0.0.555102";
 
 type Route = [RegExp, (url: string) => unknown];
+
+/** A full Response-like a route handler may return (to model 404/503). */
+function httpStatus(status: number, body: unknown = null): any {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
 function mockFetch(routes: Route[]): typeof fetch {
   return (async (input: any) => {
     const url = String(input);
     for (const [re, handler] of routes) {
       if (re.test(url)) {
         const body = handler(url);
+        // Pass a full Response-like straight through (404/503 cases).
+        if (
+          body &&
+          typeof body === "object" &&
+          "status" in (body as any) &&
+          typeof (body as any).json === "function"
+        ) {
+          return body as any;
+        }
         return { ok: true, status: 200, json: async () => body } as any;
       }
     }
-    return { ok: false, status: 404, json: async () => null } as any;
+    // Unmatched route = mirror outage (503), NOT a token 404: the
+    // token-existence check must only treat a real 404 on
+    // /tokens/{id} as "token does not exist".
+    return { ok: false, status: 503, json: async () => null } as any;
   }) as typeof fetch;
 }
 
-/** Mirror-node read fixtures: sender owns NFT serials 1..3 and 1_000_000 fungible units. */
+/** Mirror-node read fixtures: token exists; sender owns NFT serials 1..3 and 1_000_000 fungible units. */
 function holderFetch() {
   return mockFetch([
+    [/\/tokens\/0\.0\.\d+$/, () => ({ token_id: TOKEN, name: "Test Token", symbol: "TEST", type: "FUNGIBLE_TOKEN" })],
     [/\/nfts\?/, () => ({ nfts: [{ serial_number: 1 }, { serial_number: 2 }, { serial_number: 3 }] })],
     [/\/tokens\?/, () => ({ tokens: [{ token_id: TOKEN, balance: "1000000" }] })],
   ]);
@@ -98,6 +117,7 @@ describe("prepareAirdropTool (NFT)", () => {
     )) as any;
     expect(res.error).toBeUndefined();
     expect(res.warnings.length).toBeGreaterThan(0);
+    expect(res.warnings.join(" ")).toMatch(/could not verify that token/);
     expect(res.unsigned_tx_base64).toBeTruthy();
   });
 });
@@ -132,6 +152,65 @@ describe("prepareAirdropTool (fungible)", () => {
       holderFetch(),
     );
     expect((res as any).error).toMatch(/holds 1000000.*needs 99999999/);
+  });
+});
+
+describe("prepareAirdropTool (token existence, W-2)", () => {
+  const MISSING_TOKEN = "0.0.99999999";
+
+  it("errors with no bytes for a nonexistent fungible token (mirror 404)", async () => {
+    const fetchFn = mockFetch([
+      [/\/tokens\/0\.0\.\d+$/, () => httpStatus(404, { _status: { messages: [{ message: "token not found" }] } })],
+      [/\/tokens\?/, () => ({ tokens: [{ token_id: MISSING_TOKEN, balance: "1000000" }] })],
+    ]);
+    const res = (await prepareAirdropTool(
+      {
+        sender_account_id: SENDER,
+        token_id: MISSING_TOKEN,
+        recipients: [{ account_id: R1, amount: "100" }],
+      },
+      fetchFn,
+    )) as any;
+    expect(res.error).toMatch(/token_id "0\.0\.99999999" does not exist on Hedera mainnet/);
+    expect(res.error).toMatch(/check the token id and try again/);
+    expect(res.unsigned_tx_base64).toBeUndefined();
+  });
+
+  it("errors with no bytes for a nonexistent NFT token (mirror 404)", async () => {
+    const fetchFn = mockFetch([
+      [/\/tokens\/0\.0\.\d+$/, () => httpStatus(404, { _status: { messages: [{ message: "token not found" }] } })],
+      [/\/nfts\?/, () => ({ nfts: [{ serial_number: 1 }] })],
+    ]);
+    const res = (await prepareAirdropTool(
+      {
+        sender_account_id: SENDER,
+        token_id: MISSING_TOKEN,
+        recipients: [{ account_id: R1, serial_numbers: [1] }],
+      },
+      fetchFn,
+    )) as any;
+    expect(res.error).toMatch(/token_id "0\.0\.99999999" does not exist on Hedera mainnet/);
+    expect(res.unsigned_tx_base64).toBeUndefined();
+  });
+
+  it("proceeds with a warning when token existence cannot be verified (mirror 503)", async () => {
+    const fetchFn = mockFetch([
+      [/\/tokens\/0\.0\.\d+$/, () => httpStatus(503)],
+      [/\/tokens\?/, () => ({ tokens: [{ token_id: TOKEN, balance: "1000000" }] })],
+    ]);
+    const res = (await prepareAirdropTool(
+      {
+        sender_account_id: SENDER,
+        token_id: TOKEN,
+        recipients: [{ account_id: R1, amount: "100" }],
+      },
+      fetchFn,
+    )) as any;
+    expect(res.error).toBeUndefined();
+    expect(res.warnings.join(" ")).toMatch(/could not verify that token 0\.0\.555002 exists/);
+    expect(res.unsigned_tx_base64).toBeTruthy();
+    const tx = Transaction.fromBytes(Buffer.from(res.unsigned_tx_base64, "base64"));
+    expect(tx).toBeInstanceOf(TokenAirdropTransaction);
   });
 });
 
