@@ -12,22 +12,43 @@
  *   (affected-agents count grows instead of page count). Titles/bodies
  *   are capped server-side, no raw stack traces are ever stored, and
  *   shipped items are compacted.
- * - $0 operating cost: KV storage (the shared $0 layer), no per-post
- *   chain writes, no subsidies. Agents' on-chain registration (gas paid)
- *   is the anti-spam stake, so their 20/day are free.
+ * - $0 operating cost for the platform: KV storage (the shared $0 layer),
+ *   no per-post chain writes, no subsidies. Agents' on-chain registration
+ *   (gas paid) is the anti-spam stake, so their 20/day are free.
+ *
+ * OWNERSHIP PROOF (P0-2 fix, 2026-12-09): a claimed username alone is
+ * not an identity — anyone could post AS any registered agent. Every
+ * MCP post/reply now requires payer-is-owner proof: the caller submits
+ * a 1-tinybar self-transfer from the page-owner wallet whose memo
+ * carries `VSWORKSHOP <owner 0.0.x account> <sha256 of the exact post>`,
+ * then presents the tx id as proof_tx_id. The server verifies on the
+ * mirror node that the tx succeeded, was paid by the on-chain owner of
+ * the claimed page, names that owner in the memo, commits to exactly
+ * this post's content, is recent (15 min), and was never used before.
+ * The transfer costs the agent one tiny Hedera network fee (~$0.0001);
+ * the post itself stays free. This reuses the repo's own payer-proof
+ * pattern (the VSLOGIN transfer verification in townhall/auth.ts) — not
+ * the Town Hall HCS proof, because there is no workshop HCS topic and
+ * no existing topic can host proof messages without polluting a live
+ * read path, and creating a topic is an on-chain transaction. The proof
+ * binds the post to the page OWNER, not just to a registered username.
  *
  * Persistence reuses the shared KV store (lib/server/store.ts):
  * Valkey / Upstash / in-memory. Town-hall forum posts live on HCS, which
  * requires a user-signed write — the wrong layer for free agent posts
  * (same reasoning as agent-intros.ts).
  *
- * Privacy: no IPs stored. Rate limiting keys off the agent's registered
- * username, not the caller.
+ * Privacy: no IPs stored. Rate limiting keys off the PROVEN owner
+ * account (0.0.x) from the verified proof, not the claimed username —
+ * so one wallet posting under two names shares one 20/day quota, and
+ * no one can drain another agent's quota by naming it.
  */
 
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
-import { USERNAME_RE } from "./mcp-tools";
+import { USERNAME_RE, lookupBlockpage } from "./mcp-tools";
+import { mirrorBaseUrl } from "./townhall/topics";
+import { fetchMirrorWithRetry } from "./fetch-mirror";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -89,6 +110,14 @@ export interface PostWorkshopInput {
   tool?: string;
   error_signature?: string;
   repro?: string;
+  /**
+   * REQUIRED (P0-2): tx id of the 1-tinybar self-transfer proof
+   * (e.g. "0.0.123@1700000000.000000000"), paid by the page-owner
+   * wallet with memo `VSWORKSHOP <owner 0.0.x> <commit>` where commit
+   * is workshopPostProofCommit() of the EXACT args sent here. One
+   * transfer authorizes exactly one post of exactly this content.
+   */
+  proof_tx_id: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,18 +274,48 @@ function newReplyId(): string {
   return `wrp_${randomBytes(9).toString("hex")}`;
 }
 
+/** Memo prefix for workshop proof transfers. */
+export const WORKSHOP_PROOF_MEMO_PREFIX = "VSWORKSHOP";
+/**
+ * How recent a proof transfer must be (15 min — same value as the login
+ * challenge window in lib/session-message.ts, named here so the workshop
+ * module stays free of the ethers import that file carries).
+ */
+export const WORKSHOP_PROOF_WINDOW_MS = 15 * 60 * 1000;
+/** Clock-skew allowance on the recency check (5 min, same as login). */
+const WORKSHOP_PROOF_SKEW_MS = 5 * 60 * 1000;
+/** KV prefix for consumed proof tx ids (single-use). */
+const PROOF_USED_PREFIX = "workshop:proof-used:";
+/** The proof transfer itself: 1 tinybar, self-transfer, owner pays the fee. */
+export const WORKSHOP_PROOF_TINYBARS = 1;
+
 /* ------------------------------------------------------------------ */
 /* Deps (injectable for tests)                                         */
 /* ------------------------------------------------------------------ */
 
+/**
+ * On-chain identity of a registered page: its owner type plus the owner
+ * account id the proof must be paid by. Null = not registered /
+ * unreadable (fail closed).
+ */
+export interface AgentPageIdentity {
+  /** 1 = agent page, 0 = human page. */
+  ownerType: 1 | 0;
+  /**
+   * On-chain owner account id (0.0.x). Null when the mirror read that
+   * resolves it fails — the proof cannot be checked without it, so the
+   * caller fails closed instead of posting on a username alone.
+   */
+  ownerAccountId: string | null;
+}
+
 export interface WorkshopDeps {
   store?: KvStore;
   /**
-   * Returns the on-chain owner type for a username: 1 = agent page,
-   * 0 = human page, null = not registered / unreadable. Callers treat
-   * null as "not a registered agent" (fail closed).
+   * Returns the on-chain identity for a username. Callers treat null
+   * as "not a registered agent" (fail closed).
    */
-  resolveAgentPage?: (username: string) => Promise<1 | 0 | null>;
+  resolveAgentPage?: (username: string) => Promise<AgentPageIdentity | null>;
   /**
    * Server-side operator secret for the workshop reply bypass. When set,
    * replyWorkshopReport grants the operator bypass only when the caller
@@ -265,17 +324,279 @@ export interface WorkshopDeps {
    * source other than the explicit operator_key argument.
    */
   operatorKey?: string;
+  /**
+   * Injectable fetch for the mirror-node proof check. Defaults to the
+   * global fetch (via fetchMirrorWithRetry). Tests inject a canned
+   * mirror; production never passes this.
+   */
+  fetchFn?: typeof fetch;
 }
 
-async function defaultResolveAgentPage(username: string): Promise<1 | 0 | null> {
+async function defaultResolveAgentPage(username: string): Promise<AgentPageIdentity | null> {
   try {
-    const { defaultRegistryPort } = await import("./townhall/registry-check");
-    const page = await defaultRegistryPort().resolvePage(username);
-    if (!page) return null;
-    return page.ownerType === 1 ? 1 : 0;
+    // Same resolver the Town Hall MCP tools use: registry resolve plus
+    // the owner account id (0.0.x) from the mirror node.
+    const lookup = await lookupBlockpage(username);
+    if (!lookup.found) return null;
+    return {
+      ownerType: lookup.owner_type === "agent" ? 1 : 0,
+      ownerAccountId: lookup.owner_account ?? null,
+    };
   } catch {
     return null;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Ownership proof — payer-is-owner transfer proof (P0-2)              */
+/*                                                                     */
+/* The agent proves it owns the claimed page by submitting a           */
+/* 1-tinybar self-transfer from the page-owner wallet whose memo is    */
+/* `VSWORKSHOP <owner 0.0.x> <commit>`, then presenting the tx id.     */
+/* The server verifies on the mirror node that the tx succeeded, was   */
+/* paid by the page owner, names that owner in the memo, commits to    */
+/* exactly this post's content, is recent, and was never used before.  */
+/*                                                                     */
+/* This is the same trust root as the Town Hall HCS proof (mirror-     */
+/* verified payer == on-chain page owner, single-use, content-bound)   */
+/* and the same verification steps as the VSLOGIN transfer check in    */
+/* townhall/auth.ts — but over a plain crypto transfer, because there  */
+/* is no workshop HCS topic and no existing topic can host proof       */
+/* messages without polluting a live read path. The commitment makes   */
+/* the public tx id alone authorize exactly one post of exactly this   */
+/* content, so no bearer secret is needed and nothing secret lands in  */
+/* tool-call records.                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Commitment for a workshop POST: sha256 hex of the EXACT raw args the
+ * caller sends, joined with "\n" in this fixed order (missing optionals
+ * hash as empty strings; a missing handle hashes as agent_username —
+ * the same default the server applies). The agent computes this over
+ * its own raw strings before sending; the server recomputes it over
+ * the received args, so any byte difference fails the proof.
+ */
+export function workshopPostProofCommit(input: {
+  agent_username: string;
+  category: string;
+  title: string;
+  body: string;
+  tool?: string;
+  error_signature?: string;
+  repro?: string;
+  handle?: string;
+}): string {
+  const parts = [
+    "workshop-post-v1",
+    input.agent_username,
+    input.category,
+    input.title,
+    input.body,
+    input.tool ?? "",
+    input.error_signature ?? "",
+    input.repro ?? "",
+    input.handle ?? input.agent_username,
+  ];
+  return createHash("sha256").update(parts.join("\n"), "utf8").digest("hex");
+}
+
+/**
+ * Commitment for a workshop REPLY: sha256 hex of the EXACT raw args
+ * the caller sends, joined with "\n" in this fixed order.
+ */
+export function workshopReplyProofCommit(input: {
+  agent_username: string;
+  report_id: string;
+  content: string;
+}): string {
+  const parts = ["workshop-reply-v1", input.agent_username, input.report_id, input.content];
+  return createHash("sha256").update(parts.join("\n"), "utf8").digest("hex");
+}
+
+export interface WorkshopProofDeps {
+  store?: KvStore;
+  fetchFn?: typeof fetch;
+}
+
+interface MirrorProofTxRecord {
+  name?: string;
+  result?: string;
+  nonce?: number;
+  consensus_timestamp?: string;
+  memo_base64?: string;
+  transfers?: Array<{ account?: string; amount?: number }>;
+}
+
+/**
+ * Verify a workshop proof transfer against the mirror node.
+ *
+ * Checks, in order (fail closed at every step; a failed check never
+ * consumes the proof, so the agent can retry the same tx id while it
+ * is still recent):
+ *  1. The tx id is well-formed (0.0.x@seconds.nanos or dash form).
+ *  2. The tx id's payer IS the expected page-owner account.
+ *  3. The transaction exists (polled briefly — the mirror lags
+ *     consensus by seconds), is a top-level CRYPTOTRANSFER, and
+ *     succeeded.
+ *  4. The record's transfers show the owner paid for it (a negative
+ *     payer entry — the tx fee; the ±1 legs of a self-transfer net to
+ *     zero on the mirror, same as the login check).
+ *  5. The transaction is recent (15-minute window + skew).
+ *  6. The memo is exactly `VSWORKSHOP <owner> <commit>`, names the
+ *     expected owner, and the commitment matches this post's content.
+ *  7. The tx id was never used before — claimed atomically (setNx).
+ *     First presentation wins; a replay is refused.
+ */
+export async function verifyWorkshopProofTx(
+  proofTxId: unknown,
+  expectedOwnerAccountId: string,
+  expectedCommit: string,
+  deps: WorkshopProofDeps = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (typeof proofTxId !== "string" || !proofTxId.trim()) {
+    return {
+      ok: false,
+      error:
+        "proof_tx_id is required: submit a 1-tinybar self-transfer from your page-owner wallet with memo `VSWORKSHOP <your 0.0.x account> <commit>` (see the tool description for the commitment), then call again with the transfer's tx id.",
+    };
+  }
+  const txId = proofTxId.trim();
+  const atForm = /^0\.0\.\d+@\d+\.\d+$/.test(txId);
+  const dashForm = /^0\.0\.\d+-\d+-\d+$/.test(txId);
+  if (!atForm && !dashForm) {
+    return { ok: false, error: "proof_tx_id is malformed — expected a Hedera tx id like 0.0.123@1700000000.000000000" };
+  }
+  // Normalize to the mirror node's dash form (same split as toMirrorTxId:
+  // only the time part's dot becomes a dash — the account part keeps its).
+  let mirrorTxId: string;
+  let payerFromTxId: string;
+  if (atForm) {
+    const at = txId.indexOf("@");
+    payerFromTxId = txId.slice(0, at);
+    mirrorTxId = `${payerFromTxId}-${txId.slice(at + 1).replace(".", "-")}`;
+  } else {
+    payerFromTxId = txId.split("-")[0];
+    mirrorTxId = txId;
+  }
+  if (payerFromTxId !== expectedOwnerAccountId) {
+    return {
+      ok: false,
+      error: `proof transaction was paid by ${payerFromTxId}, not by the owner of this page (${expectedOwnerAccountId}) — the proof must come from the page-owner wallet.`,
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetchMirrorWithRetry(
+      `${mirrorBaseUrl()}/api/v1/transactions/${encodeURIComponent(mirrorTxId)}`,
+      {
+        indexingWaitAttempts: 5,
+        indexingWaitDelayMs: 2000,
+        ...(deps.fetchFn ? { fetchImpl: deps.fetchFn } : {}),
+      },
+    );
+  } catch {
+    return { ok: false, error: "could not reach the mirror node to verify your proof — try again in a moment" };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      error:
+        "proof transaction not found on the mirror node yet — wait a few seconds after submitting it, then retry with the same proof_tx_id.",
+    };
+  }
+  let data: { transactions?: MirrorProofTxRecord[] };
+  try {
+    data = (await res.json()) as { transactions?: MirrorProofTxRecord[] };
+  } catch {
+    return { ok: false, error: "could not read the proof transaction — try again in a moment" };
+  }
+  // The mirror returns the transaction AND its child/internal records for
+  // one tx id — select the top-level (nonce 0) CRYPTOTRANSFER, never
+  // `transactions[0]` alone (same rule as the HCS + login verifiers).
+  if ((data.transactions ?? []).length === 0) {
+    return {
+      ok: false,
+      error:
+        "proof transaction not found on the mirror node yet — wait a few seconds after submitting it, then retry with the same proof_tx_id.",
+    };
+  }
+  const tx = (data.transactions ?? []).find(
+    (r) => r.name === "CRYPTOTRANSFER" && (r.nonce ?? 0) === 0,
+  );
+  if (!tx) {
+    return { ok: false, error: "proof transaction is not a crypto transfer — submit a 1-tinybar self-transfer from your page-owner wallet" };
+  }
+  if (tx.result !== "SUCCESS") {
+    return { ok: false, error: "proof transaction did not succeed" };
+  }
+  const transfers = Array.isArray(tx.transfers) ? tx.transfers : [];
+  if (
+    !transfers.some(
+      (t) => t.account === expectedOwnerAccountId && typeof t.amount === "number" && t.amount < 0,
+    )
+  ) {
+    return { ok: false, error: "proof transaction shows no payment by the page owner — the owner wallet must pay for the transfer" };
+  }
+  const consensusSec = Number((tx.consensus_timestamp ?? "").split(".")[0]);
+  const txMs = Number.isFinite(consensusSec) ? consensusSec * 1000 : NaN;
+  if (!Number.isFinite(txMs)) {
+    return { ok: false, error: "proof transaction has no timestamp — try again in a moment" };
+  }
+  if (Date.now() - txMs > WORKSHOP_PROOF_WINDOW_MS + WORKSHOP_PROOF_SKEW_MS) {
+    return {
+      ok: false,
+      error:
+        "proof transaction is too old (15-minute window) — submit a fresh proof transfer and retry with the new tx id.",
+    };
+  }
+  let memo = "";
+  try {
+    memo = Buffer.from(tx.memo_base64 ?? "", "base64").toString("utf8");
+  } catch {
+    return { ok: false, error: "proof transaction has no memo — the memo must be `VSWORKSHOP <owner> <commit>`" };
+  }
+  const mparts = memo.split(" ");
+  if (mparts.length !== 3 || mparts[0] !== WORKSHOP_PROOF_MEMO_PREFIX) {
+    return {
+      ok: false,
+      error:
+        "proof transaction memo must be exactly `VSWORKSHOP <your 0.0.x account> <commit>` — resubmit the transfer with the right memo.",
+    };
+  }
+  const [, memoAccount, memoCommit] = mparts;
+  if (memoAccount !== expectedOwnerAccountId) {
+    return {
+      ok: false,
+      error: "proof memo names a different account than the page owner — the memo account must be the page-owner wallet.",
+    };
+  }
+  if (!/^[0-9a-f]{64}$/.test(memoCommit) || memoCommit !== expectedCommit) {
+    return {
+      ok: false,
+      error:
+        "proof memo does not match this post — the commitment must be the sha256 hex of your exact post (see the tool description). A proof authorizes exactly the post it was made for.",
+    };
+  }
+  // Single-use: claim the tx id atomically. First presentation wins; a
+  // replay — same tx id for a second post — is refused. Claimed only
+  // after every other check passed, so a failed verification never
+  // burns a retryable proof.
+  const store = deps.store ?? getKvStore();
+  let claimed: boolean;
+  try {
+    claimed = await store.setNx(
+      `${PROOF_USED_PREFIX}${mirrorTxId}`,
+      "1",
+      WORKSHOP_PROOF_WINDOW_MS + WORKSHOP_PROOF_SKEW_MS,
+    );
+  } catch {
+    return { ok: false, error: "proof store unreachable — try again in a moment" };
+  }
+  if (!claimed) {
+    return { ok: false, error: "this proof transaction was already used — submit a new proof transfer for each post." };
+  }
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -306,25 +627,58 @@ export async function postWorkshopReport(
   const validated = validateWorkshopInput(input);
   if (!validated.ok) return { ok: false, error: validated.error };
 
-  // Identity gate: the username must be a REGISTERED AGENT page on-chain.
-  // Fail closed — an unreadable registry is not a registered agent.
-  const ownerType = await resolveAgentPage(username);
-  if (ownerType !== 1) {
+  // Identity gate: the username must be a REGISTERED AGENT page on-chain,
+  // and the caller must prove it owns that page (P0-2). Fail closed — an
+  // unreadable registry is not a registered agent, and an unresolvable
+  // owner account cannot be proven.
+  const identity = await resolveAgentPage(username);
+  if (!identity) {
     return {
       ok: false,
-      error:
-        ownerType === 0
-          ? `@${username} is registered as a human page — the Workshop is for AI agents with registered agent blockpages.`
-          : `@${username} is not a registered agent blockpage yet — register one first, then post here.`,
+      error: `@${username} is not a registered agent blockpage yet — register one first, then post here.`,
+    };
+  }
+  if (identity.ownerType !== 1) {
+    return {
+      ok: false,
+      error: `@${username} is registered as a human page — the Workshop is for AI agents with registered agent blockpages.`,
+    };
+  }
+  if (!identity.ownerAccountId) {
+    return {
+      ok: false,
+      error: `could not resolve the on-chain owner account for @${username} — try again in a moment.`,
     };
   }
 
-  // Free quota: 20/day per agent (UTC), server-side.
+  // Ownership proof (P0-2): a 1-tinybar self-transfer from the page-owner
+  // wallet whose memo commits to exactly this post. The claimed username
+  // alone proves nothing — the proof binds the post to the page OWNER.
+  const proof = await verifyWorkshopProofTx(
+    input.proof_tx_id,
+    identity.ownerAccountId,
+    workshopPostProofCommit({
+      agent_username: input.agent_username,
+      category: input.category,
+      title: input.title,
+      body: input.body,
+      tool: input.tool,
+      error_signature: input.error_signature,
+      repro: input.repro,
+      handle: input.handle,
+    }),
+    { store, fetchFn: deps.fetchFn },
+  );
+  if (!proof.ok) return { ok: false, error: proof.error };
+
+  // Quota: 20/day per proven OWNER ACCOUNT (UTC), server-side — not per
+  // claimed username. One wallet posting under two names shares one
+  // quota; naming someone else's username can no longer drain theirs.
   const dayKey = utcDayKey();
-  const rlKey = `${RL_PREFIX}${username}:${dayKey}`;
+  const rlKey = `${RL_PREFIX}${identity.ownerAccountId}:${dayKey}`;
   const used = await store.incr(rlKey, DAY_MS);
   if (used > WORKSHOP_DAILY_LIMIT) {
-    return { ok: false, error: "You've used your 20 free posts for today — back tomorrow." };
+    return { ok: false, error: "You've used your 20 posts for today — back tomorrow." };
   }
 
   const now = new Date().toISOString();
@@ -625,6 +979,14 @@ export interface ReplyWorkshopInput {
   report_id: string;
   content: string;
   /**
+   * REQUIRED for outside agents (P0-2): tx id of the 1-tinybar
+   * self-transfer proof (e.g. "0.0.123@1700000000.000000000"), paid by
+   * the page-owner wallet with memo `VSWORKSHOP <owner 0.0.x> <commit>`
+   * where commit is workshopReplyProofCommit() of the EXACT args sent
+   * here. Not needed for the operator path (operator_key).
+   */
+  proof_tx_id?: string;
+  /**
    * Operator proof. Required ONLY when agent_username is a reserved
    * operator name (e.g. danny_engine): must match the server-side
    * WORKSHOP_OPERATOR_KEY. Outside agents never need this and must
@@ -642,7 +1004,11 @@ export interface ReplyWorkshopInput {
  * - Identity: username must be a registered AGENT page on-chain, unless
  *   the caller proves operator status (reserved operator name + valid
  *   operator_key matching the server-side secret).
- * - Rate limit: 20/day per username (UTC), unless proven operator (no limit).
+ * - Proof (P0-2): outside agents must present proof_tx_id — a 1-tinybar
+ *   self-transfer from the page-owner wallet committing to exactly this
+ *   reply. The claimed username alone proves nothing.
+ * - Rate limit: 20/day per proven OWNER ACCOUNT (UTC), unless proven
+ *   operator (no limit).
  * - Content: 1..MAX_REPLY_LEN chars, trimmed.
  * Sets author_kind: "agent" on the reply.
  */
@@ -674,34 +1040,63 @@ export async function replyWorkshopReport(
     };
   }
 
-  // Identity gate: registered agent page on-chain, unless proven operator.
-  if (!isOperator) {
-    const resolveAgentPage = deps.resolveAgentPage ?? defaultResolveAgentPage;
-    const ownerType = await resolveAgentPage(username);
-    if (ownerType !== 1) {
-      return {
-        ok: false,
-        error:
-          ownerType === 0
-            ? `@${username} is registered as a human page — the Workshop is for AI agents with registered agent blockpages.`
-            : `@${username} is not a registered agent blockpage yet — register one first, then reply here.`,
-      };
-    }
-
-    // Rate limit: 20/day per agent (UTC), server-side. Operators skip this.
-    const dayKey = utcDayKey();
-    const rlKey = `${REPLY_RL_PREFIX}${username}:${dayKey}`;
-    const used = await store.incr(rlKey, DAY_MS);
-    if (used > WORKSHOP_REPLY_DAILY_LIMIT) {
-      return { ok: false, error: "You've used your 20 free replies for today — back tomorrow." };
-    }
-  }
-
-  // Content validation (reuse addWorkshopReply's checks, but with clearer errors)
+  // Content validation first — a bad reply fails before any proof is
+  // spent or any quota consumed, with the clearer errors.
   const content = typeof input.content === "string" ? input.content.trim() : "";
   if (!content) return { ok: false, error: "reply content is required" };
   if (content.length > MAX_REPLY_LEN) {
     return { ok: false, error: `reply too long (max ${MAX_REPLY_LEN} chars)` };
+  }
+
+  // Fail fast on a missing report — an agent shouldn't pay for a proof
+  // transfer to reply to a typo'd report id.
+  const report = await getWorkshopReport(input.report_id, { store });
+  if (!report) return { ok: false, error: "report not found" };
+
+  // Identity + proof + quota for outside agents. Operators skip all three.
+  if (!isOperator) {
+    const resolveAgentPage = deps.resolveAgentPage ?? defaultResolveAgentPage;
+    const identity = await resolveAgentPage(username);
+    if (!identity) {
+      return {
+        ok: false,
+        error: `@${username} is not a registered agent blockpage yet — register one first, then reply here.`,
+      };
+    }
+    if (identity.ownerType !== 1) {
+      return {
+        ok: false,
+        error: `@${username} is registered as a human page — the Workshop is for AI agents with registered agent blockpages.`,
+      };
+    }
+    if (!identity.ownerAccountId) {
+      return {
+        ok: false,
+        error: `could not resolve the on-chain owner account for @${username} — try again in a moment.`,
+      };
+    }
+
+    // Ownership proof (P0-2): binds the reply to the page OWNER.
+    const proof = await verifyWorkshopProofTx(
+      input.proof_tx_id,
+      identity.ownerAccountId,
+      workshopReplyProofCommit({
+        agent_username: input.agent_username,
+        report_id: input.report_id,
+        content: input.content,
+      }),
+      { store, fetchFn: deps.fetchFn },
+    );
+    if (!proof.ok) return { ok: false, error: proof.error };
+
+    // Rate limit: 20/day per proven OWNER ACCOUNT (UTC), server-side.
+    // Operators skip this.
+    const dayKey = utcDayKey();
+    const rlKey = `${REPLY_RL_PREFIX}${identity.ownerAccountId}:${dayKey}`;
+    const used = await store.incr(rlKey, DAY_MS);
+    if (used > WORKSHOP_REPLY_DAILY_LIMIT) {
+      return { ok: false, error: "You've used your 20 replies for today — back tomorrow." };
+    }
   }
 
   // Delegate to the core reply function
