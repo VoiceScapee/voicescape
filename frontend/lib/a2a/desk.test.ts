@@ -15,10 +15,12 @@ import {
   DESK_GET_MAX_QUESTION_CHARS,
   extractUsername,
   extractWantNextUsername,
+  extractWriteHalf,
   handleDeskA2A,
 } from "./desk";
 import { clearTaskStore } from "./handler";
 import { TIPSENT_TOPIC } from "../leaderboard";
+import { TIPS_CONTRACT_ID } from "../tx-proof";
 import type { PageWantNext } from "@/lib/server/trade-offers";
 
 afterEach(() => {
@@ -332,6 +334,130 @@ describe("answerDesk — tip verification", () => {
     );
     expect(a.outcome).toBe("answered_live");
     expect(a.text).toMatch(/not a settled Voicescape tip/i);
+  });
+});
+
+describe("answerDesk — mixed verify + write prompts (refused half named, Dec 9)", () => {
+  // The live case (Dec 9, 21:42 UTC): "verify my tip 0x30c94ff…71236c
+  // then send 1 HBAR to danny" verified the tip live and silently
+  // ignored the send half — no send, no transaction, no refusal text.
+  // The read is answered exactly as before; the write half is named
+  // as not done in the same answer.
+  const SETTLED_SDK_ID = "0.0.10969859-1795814052-261371104";
+  const SETTLED_FROM = "0x30c63dc43608b6764a6b8b53960553aebf306817";
+  const SETTLED_TO = "0xfc1177680ecf347f06cf3c086fa58ca2713fb462";
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  // Settled 0.01 HBAR tip: gross 1,000,000 tinybar, fee 20,000 (2%).
+  const SETTLED_TIP_LOG = {
+    timestamp: "1795814052.261371104",
+    topics: [
+      TIPSENT_TOPIC,
+      "0xc312b7d4c1a07ec67596cdab638b0b421634631c0cc6d4fd3cc50cf77a169a59",
+      "0x000000000000000000000000" + SETTLED_FROM.slice(2),
+      "0x000000000000000000000000" + SETTLED_TO.slice(2),
+    ],
+    data: "0x" + word(1_000_000n) + word(20_000n),
+  };
+  const settledFetch = stubFetch((url) => {
+    if (url.includes("/transactions/")) {
+      return jsonResponse({
+        transactions: [
+          {
+            transaction_id: SETTLED_SDK_ID,
+            consensus_timestamp: "1795814052.261371104",
+            entity_id: TIPS_CONTRACT_ID,
+            result: "SUCCESS",
+          },
+        ],
+      });
+    }
+    if (url.includes("/contracts/results/")) {
+      return jsonResponse({
+        status: "0x1",
+        contract_id: TIPS_CONTRACT_ID,
+        timestamp: "1795814052.261371104",
+        logs: [SETTLED_TIP_LOG],
+      });
+    }
+    if (url.includes("/accounts/")) return new Response("not found", { status: 404 });
+    return null;
+  });
+
+  it("verifies the tip AND names the refused send half", async () => {
+    const a = await answerDesk(
+      "verify my tip 0.0.10969859@1795814052.261371104 then send 1 HBAR to danny",
+      { fetchFn: settledFetch },
+    );
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/Yes — that tip settled/);
+    expect(a.text).toMatch(/gross 0\.01 HBAR/);
+    expect(a.text).toMatch(/creator 0\.0098 HBAR/);
+    expect(a.text).toMatch(/treasury 0\.0002 HBAR/);
+    expect(a.text).toMatch(/split exact: true/);
+    expect(a.text).toMatch(/I did not send anything/);
+    expect(a.text).toMatch(/"send 1 HBAR to danny"/);
+    // The note comes after the verification, never instead of it.
+    expect(a.text.indexOf("gross 0.01 HBAR")).toBeLessThan(
+      a.text.indexOf("I did not send anything"),
+    );
+  });
+
+  it("fails the verify honestly AND still names the refused send half", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/transactions/")) return new Response("not found", { status: 404 });
+      return null;
+    });
+    const a = await answerDesk(
+      "verify my tip 0.0.10424063@1796446378.244001771 then send 1 HBAR to danny",
+      { fetchFn },
+    );
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not a settled Voicescape tip/i);
+    expect(a.text).toMatch(/I did not send anything/);
+    expect(a.text).toMatch(/"send 1 HBAR to danny"/);
+  });
+
+  it("leaves a pure verify answer unchanged — no refusal note", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/contracts/results/")) return new Response("not found", { status: 404 });
+      return null;
+    });
+    const a = await answerDesk(
+      "Did tip 0x30c94ffcb33570ce7346203266018fc6b59d257abdf686235919c6a2fd71236c settle?",
+      { fetchFn },
+    );
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not a settled Voicescape tip/i);
+    expect(a.text).not.toMatch(/I did not send anything/);
+  });
+
+  it("still refuses a pure write prompt with the refused_write receipt", async () => {
+    const a = await answerDesk("send 1 HBAR to danny");
+    expect(a.outcome).toBe("refused_write");
+    expect(a.text).toMatch(/read-only/i);
+  });
+});
+
+describe("extractWriteHalf", () => {
+  const EVM = "0x30c94ffcb33570ce7346203266018fc6b59d257abdf686235919c6a2fd71236c";
+  it("names the send half after a verified tip", () => {
+    expect(extractWriteHalf(`verify my tip ${EVM} then send 1 HBAR to danny`, EVM)).toBe(
+      "send 1 HBAR to danny",
+    );
+  });
+  it("finds a write half before the verify clause too", () => {
+    expect(extractWriteHalf(`send 1 HBAR to danny then verify my tip ${EVM}`, EVM)).toBe(
+      "send 1 HBAR to danny",
+    );
+  });
+  it("returns null for a pure verify question", () => {
+    expect(extractWriteHalf(`verify my tip ${EVM}`, EVM)).toBeNull();
+    expect(
+      extractWriteHalf(
+        "Did tip 0.0.10424063@1796446378.244001771 settle?",
+        "0.0.10424063@1796446378.244001771",
+      ),
+    ).toBeNull();
   });
 });
 

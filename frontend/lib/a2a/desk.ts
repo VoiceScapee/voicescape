@@ -606,6 +606,65 @@ export type DeskOutcome =
   | "live_data_failed"
   | "read_failed";
 
+/**
+ * Write verbs that mean "do it" — a send / tip / transfer / pay /
+ * claim / post-intro is a write even when the question also asks a
+ * read. "tip" only counts with an object (tip <username>): "verify
+ * my tip 0x…" names the tip being verified, it does not ask for a
+ * new one.
+ */
+const WRITE_COMMAND_RE =
+  /\b(send|transfer|pay|claim|mint|buy|sell|publish|register)\b|\btip\s+(?:\/|@)?[a-z0-9_-]{3,32}\b|\bpost\s+(?:an\s+|my\s+)?intro\b/i;
+
+/** The read triggers that let a question past the write refusal (same list as the gate in answerDesk). */
+const READ_TRIGGER_RE =
+  /\b(verify|verified|did.*settle|receipt|how.*tip.*work|what.*tip|explain|want\s+next)\b/i;
+
+/**
+ * Find a write command hiding in a question that also carries a
+ * transaction id to verify. The read request spans from its trigger
+ * word ("verify", "did … settle", …) through the transaction id; a
+ * write verb inside that span belongs to the read ("verify my tip
+ * 0x…"), not to a second command. A write verb outside it is a
+ * second command the desk cannot do — returned as the clause that
+ * holds it, so the answer can name what was not done. Returns null
+ * when the question is a pure read.
+ */
+export function extractWriteHalf(text: string, txId: string): string | null {
+  const txIdx = text.indexOf(txId);
+  if (txIdx < 0) return null;
+  const trigger = READ_TRIGGER_RE.exec(text);
+  const spanStart = trigger ? trigger.index : txIdx;
+  const spanEnd = Math.max(
+    trigger ? trigger.index + trigger[0].length : 0,
+    txIdx + txId.length,
+  );
+  const writeRe = new RegExp(WRITE_COMMAND_RE.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = writeRe.exec(text)) !== null) {
+    if (m.index >= spanStart && m.index < spanEnd) continue;
+    const rest = text.slice(m.index);
+    const end = rest.search(/\bthen\b|,|;|\band\b/i);
+    const clause = (end < 0 ? rest : rest.slice(0, end)).trim().replace(/\s+/g, " ");
+    return clause.slice(0, 60);
+  }
+  return null;
+}
+
+/**
+ * Plain-language note for a refused write half, appended after the
+ * read answer — never before it, never instead of it. Names the
+ * write that was not done, says the desk has no write path, and
+ * points at the browser chat where a wallet can do it.
+ */
+function refusedHalfNote(writeHalf: string): string {
+  return (
+    `\n\nNote — I did not send anything: the "${writeHalf}" part of your question was not done. ` +
+    `This desk is read-only and has no way to move HBAR. ` +
+    `To tip, use the browser chat at /intros with your wallet.`
+  );
+}
+
 export interface DeskAnswer {
   text: string;
   outcome: DeskOutcome;
@@ -671,6 +730,12 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   // Accepts SDK ids (0.0.x@seconds.nanos) and EVM hashes (0x…64 hex).
   const txMatch = TX_ID_RE.exec(text) ?? EVM_TX_RE.exec(text);
   if (txMatch) {
+    // A question can ask a read AND a write ("verify my tip 0x…
+    // then send 1 HBAR to danny"). The read is answered exactly as
+    // before; the write half is named as not done, never silently
+    // ignored (Dec 9, branch: desk-refused-half).
+    const writeHalf = extractWriteHalf(text, txMatch[0]);
+    const refusedNote = writeHalf ? refusedHalfNote(writeHalf) : "";
     try {
       const v = await verifyTip(txMatch[0], fetchFn);
       if (!v.is_tip) {
@@ -678,7 +743,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
           text:
             `That transaction is not a settled Voicescape tip: ${v.reason ?? "no proof found"}. ` +
             `A receipt proves money moved, not that work was delivered. ` +
-            `Check the id and try again, or look it up on HashScan.`,
+            `Check the id and try again, or look it up on HashScan.` + refusedNote,
           outcome: "answered_live",
           sources: ["https://mainnet.mirrornode.hedera.com"],
         };
@@ -691,12 +756,12 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
           `- gross ${v.gross_hbar} HBAR — creator ${v.creator_hbar} HBAR (98%), treasury ${v.treasury_hbar} HBAR (2%), split exact: ${String(v.split_exact_98_2)}\n` +
           `- consensus: ${v.consensus_timestamp}` +
           (v.related_party ? `\n- note: related party (operator or self-directed) — labeled, not hidden.` : "") +
-          `\nA receipt proves money moved, not that work was delivered.`,
+          `\nA receipt proves money moved, not that work was delivered.` + refusedNote,
         outcome: "answered_live",
         sources: ["https://mainnet.mirrornode.hedera.com", v.hashscan ?? ""],
       };
     } catch {
-      return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
+      return { text: MIRROR_DOWN + refusedNote, outcome: "live_data_failed", sources };
     }
   }
 
