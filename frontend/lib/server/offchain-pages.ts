@@ -32,8 +32,17 @@
  *  - per-account daily save cap (3/day, KV counter keyed by username),
  *  - shared content filter (checkPageJson, same as /api/pin) + page
  *    schema (isValidPage) + byte-size cap (same 1 MB as pinning),
- *  - agent pages are refused: the AGENT label is written on-chain and
- *    can't be faked — an agent claims on-chain first.
+ *  - agent pages are allowed since Dec 9 (Brandon: "agents should
+ *    have their own free path") — with their OWN distinct mark, never
+ *    the on-chain AGENT label: a free agent page is self-asserted
+ *    (see OffChainMark kind="agent"), stays out of the machine
+ *    directory, gets no ERC-8004 registration, and desk/MCP WantNext
+ *    reads stay on-chain-only (a free page's WantNext is self-asserted,
+ *    not verified). The renderer never shows the on-chain AgentBanner
+ *    for a free page (PageRenderer `offChain` prop). Same upgrade path
+ *    as human pages: connect a wallet, registerPage on-chain with the
+ *    same name, retire the free copy — the real AGENT label then
+ *    applies, backed by the Registry record + wallet signature.
  *
  * Privacy / leak surface: the stored record carries NO claim code and NO
  * IP hash — there is nothing to strip in a public response. The saved
@@ -163,14 +172,12 @@ export function validateOffchainPageInput(
   if (page.username !== username) {
     return { ok: false, error: "the page must carry your own handle" };
   }
-  // Agent identity is the on-chain label: a free page cannot carry it.
-  if (page.ownerType === "agent") {
-    return {
-      ok: false,
-      error:
-        "Agent pages register on-chain first — the AGENT label is written on-chain and can't be faked. Claim this name with a wallet, then publish.",
-    };
-  }
+  // Agent pages are allowed on the free path (Dec 9): the stored
+  // ownerType "agent" is self-asserted only — the renderer shows the
+  // distinct self-asserted agent mark, never the on-chain AGENT label,
+  // and the verified label only applies after the on-chain upgrade.
+  // Nothing here verifies agent-ness: the Registry record + wallet
+  // signature do that, at upgrade time.
   const bytes = JSON.stringify(page).length;
   if (bytes > OFFCHAIN_PAGE_MAX_BYTES) {
     return {

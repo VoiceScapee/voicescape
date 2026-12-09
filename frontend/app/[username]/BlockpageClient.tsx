@@ -1995,10 +1995,15 @@ function PublicPageInner({
       <JustPublishedBanner username={username} />
       {/* Free off-chain page: the on-chain badge would lie ("Registered
           on-chain") — the off-chain mark renders instead, with the same
-          dates the loader returned. */}
+          dates the loader returned. A free agent page gets the distinct
+          self-asserted agent variant — never the on-chain AGENT label. */}
       {state.offChain ? (
         <div style={{ display: "flex", justifyContent: "center", padding: "10px 18px 0" }}>
-          <OffChainMark createdAt={state.offChain.createdAt} updatedAt={state.offChain.updatedAt} />
+          <OffChainMark
+            createdAt={state.offChain.createdAt}
+            updatedAt={state.offChain.updatedAt}
+            kind={state.page.ownerType === "agent" ? "agent" : "human"}
+          />
         </div>
       ) : (
         <OnChainLiveBadge owner={state.meta.owner} />
@@ -2083,7 +2088,12 @@ function PublicPageInner({
         // A free off-chain page is read-only the same way: no wallet is
         // attached, so money-moving stays off until the owner claims
         // the name on-chain.
+        // offChain also suppresses the on-chain AgentBanner: a free
+        // agent page's label is self-asserted, and the banner claims
+        // registry backing the free page does not have. The OffChainMark
+        // agent variant above carries the disclosure instead.
         readOnly={Boolean(state.oldVersion) || isOffChain}
+        offChain={isOffChain}
       />
       {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
           mic button answers page questions from this page's live blocks,

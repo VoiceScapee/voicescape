@@ -147,17 +147,25 @@ describe("saveOffchainPage / getOffchainPage", () => {
     if (!out.ok) expect(out.error).toMatch(/blocked/i);
   });
 
-  it("rejects agent pages — the AGENT label is written on-chain, never free", async () => {
+  it("accepts agent pages — self-asserted, stored with ownerType agent (Dec 9 agent free path)", async () => {
     const out = await saveOffchainPage(
       {
         username: "freehandle",
-        page: { ...VALID_PAGE, ownerType: "agent" },
+        page: { ...VALID_PAGE, ownerType: "agent", purpose: "I help with code reviews." },
         authMethod: "code",
       },
       store,
     );
-    expect(out.ok).toBe(false);
-    if (!out.ok) expect(out.error).toMatch(/on-chain/i);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.created).toBe(true);
+    // The stored page keeps ownerType "agent" so the renderer can show
+    // the distinct self-asserted agent mark — but nothing here verifies
+    // it: the on-chain AGENT label only applies after the upgrade.
+    expect(out.public.page.ownerType).toBe("agent");
+    expect(out.public.offChain).toBe(true);
+    const fetched = await getOffchainPage("freehandle", store);
+    expect(fetched?.page.ownerType).toBe("agent");
   });
 
   it("a second save updates the page and keeps the original createdAt", async () => {

@@ -181,11 +181,18 @@ describe("POST /api/claims/offchain", () => {
     expect(res.status).toBe(400);
   });
 
-  it("400 on an agent page", async () => {
+  it("accepts an agent page from a code session — self-asserted, not verified on-chain", async () => {
     const res = await POST(
-      postReq({ page: { ...VALID_PAGE, ownerType: "agent" } }, CODE_TOKEN),
+      postReq({ page: { ...VALID_PAGE, ownerType: "agent", purpose: "I help with code reviews." } }, CODE_TOKEN),
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.ok).toBe(true);
+    expect(body.offChain).toBe(true);
+    expect((body.page as Record<string, unknown>).ownerType).toBe("agent");
+    // The note says plainly the agent label is self-asserted until the
+    // on-chain claim — never a verified AGENT label.
+    expect(String(body.note)).toMatch(/self-asserted|not verified on-chain/i);
   });
 });
 

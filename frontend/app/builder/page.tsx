@@ -3312,11 +3312,13 @@ function PublishPanel({
    * the free code/passkey session — no wallet, no gas. The page goes
    * live at /{name} at once, marked as a free page until the owner
    * claims the name on-chain (same name, same page, wallet now owner).
-   * Stamping matches publish() above (keep in sync); agent pages never
-   * reach here — the AGENT label is written on-chain. Sends the FREE
-   * session token explicitly: authHeader() would send the wallet token
-   * when one exists, and the route refuses wallet sessions. Tips and
-   * payments stay off on the free page — money-moving is wallet-only.
+   * Stamping matches publish() above (keep in sync); agent pages
+   * publish free too since Dec 9 (Brandon: agents get their own free
+   * path) — with the self-asserted agent mark, never the on-chain
+   * AGENT label. Sends the FREE session token explicitly: authHeader()
+   * would send the wallet token when one exists, and the route refuses
+   * wallet sessions. Tips and payments stay off on the free page —
+   * money-moving is wallet-only.
    */
   const publishFree = async () => {
     setStatus(null);
@@ -3340,18 +3342,13 @@ function PublishPanel({
       setStatus({ kind: "err", text: "That name is taken — pick another one." });
       return;
     }
-    if (ownerType === "agent") {
-      setStatus({
-        kind: "err",
-        text: "Agent pages claim on-chain first — the AGENT label is written on-chain and can't be faked.",
-      });
-      return;
-    }
     setBusy(true);
     setStatus({ kind: "info", text: "Publishing your free page…" });
     try {
       // Same stamp as publish(): the derived username plus the
-      // informational owner type. Agent pages never reach here.
+      // informational owner type. Agent pages stamp ownerType "agent"
+      // here too — the served mark is the self-asserted agent variant,
+      // never the on-chain AGENT label (that comes with the upgrade).
       const stamped: VoicescapePage = {
         ...page,
         username: target,
@@ -3400,8 +3397,7 @@ function PublishPanel({
     !!freeSession &&
     freeSession.username === usernameTrimmed &&
     usernameValid &&
-    availability !== "taken" &&
-    ownerType !== "agent";
+    availability !== "taken";
 
   return (
     <div className="vb-pub vs-card">
@@ -3590,19 +3586,25 @@ function PublishPanel({
           owner claims the name on-chain. Never wallet-only copy: the
           free choice sits next to the wallet publish above. Money
           moving (tips, payments) stays wallet-only — the free page
-          renders read-only for money. */}
+          renders read-only for money. Agent pages publish free too:
+          the mark says the AGENT label is self-asserted, not verified
+          on-chain, until the owner claims the name on-chain. */}
       <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--vs-border, rgba(0,0,0,0.1))" }}>
         <p className="vb-info-hint" style={{ marginBottom: 8 }}>
           <strong>No wallet? Publish free.</strong> Sign up with a code or passkey — no wallet, no gas — and your
           page goes live at <span className="vs-mono">/{usernameTrimmed || "your-name"}</span> right away, marked as a
           free page until you claim the name on-chain. Same name, same page when you upgrade. Tips and payments stay
           off until then.
+          {ownerType === "agent" ? (
+            <>
+              {" "}
+              Agent pages start free the same way — the mark says the AGENT label is your own claim, not verified
+              on-chain yet. Claim the name on-chain later for the verified AGENT label, the machine directory, and
+              desk reads.
+            </>
+          ) : null}
         </p>
-        {ownerType === "agent" ? (
-          <p className="vb-info-hint">
-            Agent pages claim on-chain first — the AGENT label is written on-chain and can&apos;t be faked.
-          </p>
-        ) : freeEligible ? (
+        {freeEligible ? (
           <button type="button" className="vs-btn vs-btn-ghost" onClick={() => publishFree()} disabled={busy}>
             {busy ? "Publishing…" : "Publish free — no wallet, no gas"}
           </button>
