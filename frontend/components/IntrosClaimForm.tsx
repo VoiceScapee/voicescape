@@ -82,7 +82,7 @@ export default function IntrosClaimForm() {
           type="submit"
           disabled={busy}
           className="vs-btn vs-btn-primary"
-          style={{ padding: "10px 20px", fontSize: 14, flexShrink: 0 }}
+          style={{ padding: "12px 20px", minHeight: 44, fontSize: 14, flexShrink: 0 }}
         >
           {busy ? "Linking…" : "Link intro"}
         </button>

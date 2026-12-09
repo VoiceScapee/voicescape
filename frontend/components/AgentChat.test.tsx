@@ -251,6 +251,18 @@ describe("AgentChat", () => {
     expect(widgetSrc).not.toContain("SEASON_NOTE");
   });
 
+  it("keeps the credit-poll 'Check again' at a 44px touch target", () => {
+    // Dec 9 2026 touch-target pass: this button already had
+    // minHeight: 44 — it stays, while the WalletConnect "Check again"
+    // (same label, different panel) was raised to 44 in the same pass.
+    // Slice the button's own style block so a minHeight elsewhere in
+    // the widget cannot satisfy this assertion by accident.
+    const labelAt = widgetSrc.indexOf("Check again");
+    const buttonAt = widgetSrc.lastIndexOf("<button", labelAt);
+    const style = widgetSrc.slice(buttonAt, labelAt);
+    expect(style).toContain("minHeight: 44");
+  });
+
   it("checks the Christmas stream live before navigating to it (honest degradation)", () => {
     // Rank 1: the stream intents fetch the dapp's own /api/youtube-live
     // check (same pattern as find-agent) and navigate only when live —

@@ -164,6 +164,29 @@ describe("WalletConnect — connected-but-unsigned panel dismissal", () => {
     expect(html).toContain("Dismiss wallet panel");
   });
 
+  it("keeps the waiting-panel buttons at 44px touch targets (source)", () => {
+    // Dec 9 2026 touch-target pass (Meta design standard / WCAG AA):
+    // "Check again", "Cancel" and "Open wallet to approve" in the
+    // wallet-approval waiting panel were padding 4px 10px, no
+    // minHeight (~22–24px tall). Each button's own style block must
+    // carry minHeight: 44.
+    const panel = src.slice(
+      src.indexOf("Waiting for your approval"),
+      src.indexOf("export function WalletConnect"),
+    );
+    expect(panel).not.toContain('padding: "4px 10px"');
+    for (const label of ["Open wallet to approve", "Check again", "Cancel"]) {
+      // Match the rendered text node (label + newline), not the prop
+      // names onCheckAgain / onCancel, which contain the same words
+      // but sit before the button's style attribute.
+      const labelAt = panel.indexOf(`${label}\n`);
+      expect(labelAt).toBeGreaterThan(-1);
+      const buttonAt = panel.lastIndexOf("<button", labelAt);
+      const style = panel.slice(buttonAt, labelAt);
+      expect(style).toContain("minHeight: 44");
+    }
+  });
+
   it("keeps the dismissal out of the route-change reset (source)", () => {
     // The pathname effect resets the picker only — the dismissal must
     // survive navigation, or the panel haunts every screen again.

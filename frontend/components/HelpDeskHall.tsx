@@ -154,8 +154,8 @@ const STATUS_BAR: React.CSSProperties = {
 };
 
 const COPY_RECEIPT_BUTTON: React.CSSProperties = {
-  padding: "6px 12px",
-  minHeight: 32,
+  padding: "10px 12px",
+  minHeight: 44,
   borderRadius: 8,
   border: "1px solid var(--vs-border)",
   background: "var(--vs-glass)",

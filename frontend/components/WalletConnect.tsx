@@ -88,7 +88,7 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiti
         <button
           onClick={onOpenWallet}
           className="vs-btn vs-btn-ghost"
-          style={{ padding: "4px 10px", fontSize: 12, marginLeft: 8 }}
+          style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginLeft: 8 }}
         >
           Open wallet to approve
         </button>
@@ -100,7 +100,7 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiti
         <button
           onClick={onCheckAgain}
           className="vs-btn vs-btn-primary"
-          style={{ padding: "4px 10px", fontSize: 12, marginTop: 8 }}
+          style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginTop: 8 }}
         >
           Check again
         </button>
@@ -108,7 +108,7 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiti
       <button
         onClick={onCancel}
         className="vs-btn vs-btn-ghost"
-        style={{ padding: "4px 10px", fontSize: 12, marginLeft: 8 }}
+        style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginLeft: 8 }}
       >
         Cancel
       </button>
