@@ -13,6 +13,7 @@ import {
   answerDesk,
   answerDeskMessage,
   DESK_GET_MAX_QUESTION_CHARS,
+  extractTipsUsername,
   extractUsername,
   extractWantNextUsername,
   extractWriteHalf,
@@ -788,6 +789,163 @@ describe("answerDesk — earnings", () => {
 
   it("says the mirror node failed when the TipSent log read does not answer — never a silent zero", async () => {
     const a = await answerDesk("how much has /danny earned?", { fetchFn: earningsFetch(502) });
+    expect(a.outcome).toBe("live_data_failed");
+    expect(a.text).toMatch(/mirror node did not answer/i);
+    expect(a.text).not.toMatch(/0 tips/);
+  });
+});
+
+describe("extractTipsUsername", () => {
+  it("pulls a username from possessive, for/of, and slashed phrasings", () => {
+    expect(extractTipsUsername("what are danny's recent tips?")).toBe("danny");
+    expect(extractTipsUsername("show me the latest tips for danny")).toBe("danny");
+    expect(extractTipsUsername("recent tips for /danny")).toBe("danny");
+    expect(extractTipsUsername("/danny recent tips")).toBe("danny");
+  });
+  it("returns null for the global question", () => {
+    expect(extractTipsUsername("what are the recent tips?")).toBeNull();
+    expect(extractTipsUsername("show me recent tips")).toBeNull();
+  });
+});
+
+describe("answerDesk — recent tips", () => {
+  const OWNER_EVM = "0xabc1230000000000000000000000000000000001";
+  const OWNER_ACCT = "0.0.99999";
+  const OPERATOR_EVM = "0x2222222222222222222222222222222222222222";
+  const OWNER_TIP_TX =
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const OTHER_TIP_TX =
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const RESOLVE_IFACE = new ethers.Interface([
+    "function resolvePage(string username) view returns (address owner, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+  ]);
+  const TIPPAGE_SEL = new ethers.Interface([
+    "function tipPage(string username) payable",
+  ]).getFunction("tipPage")!.selector;
+  const pad32 = (n: bigint) => n.toString(16).padStart(64, "0");
+  const addrTopic = (a: string) => "0x" + "0".repeat(24) + a.slice(2).toLowerCase();
+
+  function resolveResult() {
+    return RESOLVE_IFACE.encodeFunctionResult("resolvePage", [
+      "0xAbC1230000000000000000000000000000000001",
+      "QmTestHash",
+      1n,
+      "0x0000000000000000000000000000000000000000",
+      "test agent",
+    ]);
+  }
+
+  // Mirror fixture: "danny" resolves to OWNER_EVM/OWNER_ACCT. One 1-HBAR
+  // TipSent pays danny's owner, one 0.5-HBAR TipSent pays another page.
+  function scopedTipsFetch(logsStatus = 200): typeof fetch {
+    return stubFetch((url) => {
+      if (url.includes("/contracts/call")) return jsonResponse({ result: resolveResult() });
+      if (url.toLowerCase().includes("/accounts/0xabc123"))
+        return jsonResponse({ account: OWNER_ACCT });
+      if (url.includes(`/accounts/${OWNER_ACCT}`))
+        return jsonResponse({ account: OWNER_ACCT, evm_address: OWNER_EVM });
+      if (url.includes("/accounts/0.0.10857765"))
+        return jsonResponse({ account: "0.0.10857765", evm_address: OPERATOR_EVM });
+      if (url.includes("/results/logs")) {
+        if (logsStatus !== 200) return new Response("down", { status: logsStatus });
+        return jsonResponse({
+          logs: [
+            {
+              topics: [
+                TIPSENT_TOPIC,
+                addrTopic("0x1111111111111111111111111111111111111111"),
+                addrTopic(OPERATOR_EVM),
+                addrTopic(OWNER_EVM),
+              ],
+              data: "0x" + pad32(100_000_000n) + pad32(2_000_000n),
+              timestamp: "1790769255.000001045",
+              transaction_hash: OWNER_TIP_TX,
+            },
+            {
+              topics: [
+                TIPSENT_TOPIC,
+                addrTopic("0x1111111111111111111111111111111111111111"),
+                addrTopic("0x3333333333333333333333333333333333333333"),
+                addrTopic("0x9999999999999999999999999999999999999999"),
+              ],
+              data: "0x" + pad32(50_000_000n) + pad32(1_000_000n),
+              timestamp: "1790769256.000001045",
+              transaction_hash: OTHER_TIP_TX,
+            },
+          ],
+        });
+      }
+      return null;
+    });
+  }
+
+  function globalTipsFetch(): typeof fetch {
+    return stubFetch((url) => {
+      if (url.includes("/contracts/0.0.10854060/results")) {
+        return jsonResponse({
+          results: [
+            {
+              timestamp: "1790000002.000000001",
+              from: "0xaaaa",
+              amount: 100_000_000,
+              function_parameters: TIPPAGE_SEL + "00".repeat(32),
+              transaction_id: "0.0.1-2-5",
+            },
+            {
+              timestamp: "1790000001.000000001",
+              from: "0xbbbb",
+              amount: 50_000_000,
+              function_parameters: TIPPAGE_SEL + "00".repeat(32),
+              transaction_id: "0.0.1-2-6",
+            },
+          ],
+        });
+      }
+      return null;
+    });
+  }
+
+  it("scopes danny's recent tips to tips paying danny — the other page's tip never leaks in", async () => {
+    const a = await answerDesk("what are danny's recent tips?", { fetchFn: scopedTipsFetch() });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/\/danny recent tips/);
+    expect(a.text).toMatch(/1 HBAR/);
+    expect(a.text).not.toMatch(/0\.5 HBAR/);
+    expect(a.text).not.toContain(OTHER_TIP_TX);
+    expect(a.text).toContain(OWNER_TIP_TX);
+  });
+
+  it("routes 'recent tips for danny' and '/danny recent tips' to the same scoped read", async () => {
+    const a = await answerDesk("recent tips for danny", { fetchFn: scopedTipsFetch() });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/\/danny recent tips/);
+    expect(a.text).not.toMatch(/0\.5 HBAR/);
+    const b = await answerDesk("/danny recent tips", { fetchFn: scopedTipsFetch() });
+    expect(b.outcome).toBe("answered_live");
+    expect(b.text).toMatch(/\/danny recent tips/);
+    expect(b.text).not.toMatch(/0\.5 HBAR/);
+  });
+
+  it("stays global when no page is named", async () => {
+    const a = await answerDesk("what are the recent tips?", { fetchFn: globalTipsFetch() });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/Recent settled tips/);
+    expect(a.text).toMatch(/1 HBAR/);
+    expect(a.text).toMatch(/0\.5 HBAR/);
+  });
+
+  it("says the page is not registered instead of returning global tips", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/contracts/call")) return jsonResponse({ result: "0x" });
+      return null;
+    });
+    const a = await answerDesk("recent tips for no-such-user", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not registered/);
+  });
+
+  it("says the mirror node failed when the TipSent log read does not answer — never a silent zero", async () => {
+    const a = await answerDesk("what are danny's recent tips?", { fetchFn: scopedTipsFetch(502) });
     expect(a.outcome).toBe("live_data_failed");
     expect(a.text).toMatch(/mirror node did not answer/i);
     expect(a.text).not.toMatch(/0 tips/);

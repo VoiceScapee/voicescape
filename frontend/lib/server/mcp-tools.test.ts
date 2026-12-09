@@ -596,6 +596,147 @@ describe("recent_tips", () => {
   });
 });
 
+/* ------------------------- recent_tips scoped by username ------------------------- */
+
+describe("recent_tips scoped by username", () => {
+  const TIPPAGE_SEL = new ethers.Interface([
+    "function tipPage(string username) payable",
+  ]).getFunction("tipPage")!.selector;
+  const OWNER_EVM = "0xabc1230000000000000000000000000000000001";
+  const OWNER_ACCT = "0.0.99999";
+  const OPERATOR_EVM = "0x2222222222222222222222222222222222222222";
+  const OWNER_TIP_TX =
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const OTHER_TIP_TX =
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  // Mirror fixture: "danny" resolves to OWNER_EVM/OWNER_ACCT. The log
+  // feed carries one 1-HBAR TipSent paying danny's owner, one 0.5-HBAR
+  // TipSent paying a different page, and one non-TipSent log. The
+  // global results feed carries the other page's tip — the old
+  // implementation returned it for username=danny (the leak).
+  function scopedTipsFetch(logsStatus = 200) {
+    return mockFetch([
+      [/contracts\/call$/, () => ok({ result: resolvePageResult() })],
+      [/accounts\/0xabc123/, () => ok({ account: OWNER_ACCT })],
+      [/accounts\/0\.0\.99999$/, () => ok({ account: OWNER_ACCT, evm_address: OWNER_EVM })],
+      [
+        /accounts\/0\.0\.10857765$/,
+        () => ok({ account: "0.0.10857765", evm_address: OPERATOR_EVM }),
+      ],
+      [
+        /results\/logs/,
+        () =>
+          logsStatus !== 200
+            ? { status: logsStatus, body: null }
+            : ok({
+                logs: [
+                  {
+                    topics: [
+                      TIPSENT_TOPIC,
+                      addrTopic("0x1111111111111111111111111111111111111111"),
+                      addrTopic(OPERATOR_EVM),
+                      addrTopic(OWNER_EVM),
+                    ],
+                    data: "0x" + pad32(100_000_000n) + pad32(2_000_000n),
+                    timestamp: "1790769255.000001045",
+                    transaction_hash: OWNER_TIP_TX,
+                  },
+                  {
+                    topics: [
+                      TIPSENT_TOPIC,
+                      addrTopic("0x1111111111111111111111111111111111111111"),
+                      addrTopic("0x3333333333333333333333333333333333333333"),
+                      addrTopic("0x9999999999999999999999999999999999999999"),
+                    ],
+                    data: "0x" + pad32(50_000_000n) + pad32(1_000_000n),
+                    timestamp: "1790769256.000001045",
+                    transaction_hash: OTHER_TIP_TX,
+                  },
+                  {
+                    topics: [addrTopic("0x1111111111111111111111111111111111111111")],
+                    data: "0x" + pad32(1n),
+                    timestamp: "1790769257.000001045",
+                    transaction_hash:
+                      "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  },
+                ],
+              }),
+      ],
+      [
+        /results\?limit=/,
+        () =>
+          ok({
+            results: [
+              {
+                timestamp: "1790000002.000000001",
+                from: "0x3333333333333333333333333333333333333333",
+                amount: 50_000_000,
+                function_parameters: TIPPAGE_SEL + "00".repeat(32),
+                transaction_id: "0.0.1-2-9",
+              },
+            ],
+          }),
+      ],
+    ]);
+  }
+
+  it("returns only tips paying the named page's owner", async () => {
+    const r = await recentTips(10, scopedTipsFetch(), "danny");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.username).toBe("danny");
+    expect(r.tips).toHaveLength(1);
+    expect(r.tips[0].transaction_id).toBe(OWNER_TIP_TX);
+    expect(r.tips[0].amount_hbar).toBe("1");
+    expect(r.tips[0].from).toBe(OPERATOR_EVM);
+    expect(r.tips[0].kind).toBe("tip");
+    expect(r.tips[0].related_party).toBe(true);
+    expect(r.tips.every((t) => t.kind === "tip")).toBe(true);
+  });
+
+  it("a tip paid to another page never appears in danny's recent tips", async () => {
+    const r = await recentTips(10, scopedTipsFetch(), "danny");
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.tips.map((t) => t.transaction_id)).not.toContain(OTHER_TIP_TX);
+    expect(r.tips.map((t) => t.amount_hbar)).not.toContain("0.5");
+  });
+
+  it("errors for unregistered usernames instead of returning global tips", async () => {
+    const fetchFn = mockFetch([[/contracts\/call$/, () => ok({ result: "0x" })]]);
+    const r = await recentTips(10, fetchFn, "no-such-user");
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toMatch(/not registered/);
+      expect(r.code).toBe("not_registered");
+    }
+  });
+
+  it("rejects malformed usernames without hitting the network", async () => {
+    const r = await recentTips(10, mockFetch([]), "ab");
+    expect("error" in r).toBe(true);
+  });
+
+  it("global behavior is unchanged without a username", async () => {
+    const r = await recentTips(10, scopedTipsFetch());
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.username).toBeNull();
+    expect(r.tips).toHaveLength(1);
+    expect(r.tips[0].transaction_id).toBe("0.0.1-2-9");
+  });
+
+  it("a failed TipSent log read is an error, never an empty list", async () => {
+    const r = await recentTips(10, scopedTipsFetch(502), "danny");
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toMatch(/mirror node did not answer/);
+      expect(r.code).toBe("mirror_unavailable");
+    }
+  });
+});
+
 /* ------------------------- search_agents ------------------------- */
 
 /**

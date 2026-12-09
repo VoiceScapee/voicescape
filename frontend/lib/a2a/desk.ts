@@ -231,6 +231,24 @@ export function extractUsername(text: string): string | null {
 }
 
 /**
+ * Pull a blockpage username out of a "recent tips" question, or null
+ * for the global latest. Deliberately separate from extractUsername:
+ * "danny's recent tips" carries no trust/earnings/messages noun, so
+ * extractUsername returns null for it — and extending that list would
+ * route it into the wrong intent. Only the recent-tips intent reads
+ * this helper.
+ */
+export function extractTipsUsername(text: string): string | null {
+  const possessive = /([a-z0-9_-]{3,32})'s\s+(?:recent|latest)\s+tips?\b/i.exec(text);
+  if (possessive) return possessive[1].toLowerCase();
+  const forOf = /\b(?:recent|latest)\s+tips?\s+(?:for|of)\s+(?:\/|@)?([a-z0-9_-]{3,32})\b/i.exec(text);
+  if (forOf) return forOf[1].toLowerCase();
+  const slashed = /(?:\/|@)([a-z0-9_-]{3,32})\s+(?:recent|latest)\s+tips?\b/i.exec(text);
+  if (slashed) return slashed[1].toLowerCase();
+  return null;
+}
+
+/**
  * Pull a blockpage username out of a "what does X want next?" question,
  * or null. Deliberately strict — a bare "danny wants next" with no / @ /
  * "what does" / "for" framing is not a lookup, it is a prompt to name
@@ -679,6 +697,46 @@ export interface DeskAnswer {
 }
 
 /**
+ * Answer a recent-tips question, username-scoped when a page is named
+ * and global otherwise. Shared by the username intent (section 4) and
+ * the global intent (section 6) so the two paths can never drift apart:
+ * a tip paid to another page never appears in a scoped answer, and a
+ * mirror outage is a failed live read, never a silent zero.
+ */
+async function answerRecentTips(
+  fetchFn: typeof fetch,
+  username: string | null,
+): Promise<DeskAnswer> {
+  try {
+    const r = await recentTips(10, fetchFn, username ?? undefined);
+    if ("error" in r) {
+      if (r.code === "mirror_unavailable") {
+        return { text: MIRROR_DOWN, outcome: "live_data_failed", sources: [] };
+      }
+      return {
+        text: r.error,
+        outcome: "answered_live",
+        sources: ["https://mainnet.mirrornode.hedera.com"],
+      };
+    }
+    const lines = r.tips.map(
+      (t) =>
+        `- ${t.timestamp}: ${t.amount_hbar} HBAR from ${t.from} (${t.kind}${t.related_party ? ", related party" : ""}, ${t.transaction_id ?? "no tx id"})`,
+    );
+    const heading = r.username
+      ? `/${r.username} recent tips (live from the mirror node, Tips contract ${r.contract}):`
+      : `Recent settled tips (live from the mirror node, Tips contract ${r.contract}):`;
+    return {
+      text: heading + "\n" + (lines.length ? lines.join("\n") : "(none)") + `\n${r.note ?? ""}`,
+      outcome: "answered_live",
+      sources: ["https://mainnet.mirrornode.hedera.com"],
+    };
+  } catch {
+    return { text: MIRROR_DOWN, outcome: "live_data_failed", sources: [] };
+  }
+}
+
+/**
  * Answer one desk question with live data. Never throws for a bad question
  * — a question this desk cannot answer gets the honest fallback, and a
  * live read that errors gets the mirror-down text with outcome
@@ -912,6 +970,12 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
         return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
       }
     }
+    // Recent tips for a named page: scoped to tips paying that page's
+    // owner, never the global latest. (The global intent in section 6
+    // handles the no-username case.)
+    if (/\b(recent|latest)\s+tips?\b/.test(q)) {
+      return answerRecentTips(fetchFn, username);
+    }
     // Default username question: who owns this blockpage?
     try {
       const page = await lookupBlockpage(username, fetchFn);
@@ -948,25 +1012,11 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
     return { text: d, outcome: "answered_live", sources: [`${origin}/api/agents/directory`] };
   }
 
-  // 6. Recent tips / trending / treasury.
+  // 6. Recent tips / trending / treasury. The tips intent scopes to a
+  // named page when the question names one ("danny's recent tips",
+  // "recent tips for danny") and is global otherwise.
   if (/\brecent tips?\b|\blatest tips?\b|\bmost recent tip\b/.test(q)) {
-    try {
-      const r = await recentTips(10, fetchFn);
-      if ("error" in r) return { text: r.error, outcome: "answered_live", sources };
-      const lines = r.tips.map(
-        (t) => `- ${t.timestamp}: ${t.amount_hbar} HBAR from ${t.from} (${t.kind}${t.related_party ? ", related party" : ""}, ${t.transaction_id ?? "no tx id"})`,
-      );
-      return {
-        text:
-          `Recent settled tips (live from the mirror node, Tips contract ${r.contract}):\n` +
-          (lines.length ? lines.join("\n") : "(none)") +
-          `\n${r.note ?? ""}`,
-        outcome: "answered_live",
-        sources: ["https://mainnet.mirrornode.hedera.com"],
-      };
-    } catch {
-      return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
-    }
+    return answerRecentTips(fetchFn, extractTipsUsername(text));
   }
   if (/\btrending\b/.test(q)) {
     try {

@@ -906,35 +906,17 @@ export interface RecentTip {
 
 export interface RecentTips {
   contract: string;
+  /** Username the tips are scoped to, or null for the global latest. */
+  username: string | null;
   tips: RecentTip[];
   note: string;
 }
 
 /**
- * Latest successful contract calls touching the Tips contract (tips and
- * marketplace purchases), most recent first. Reads the mirror-node
- * contract-results feed; `limit` is clamped to 1..25.
+ * Operator EVM addresses, resolved once per call for the related-party
+ * flag below. Best-effort — on failure nothing is flagged, never fabricated.
  */
-export async function recentTips(
-  limit: number,
-  fetchFn: FetchFn = fetch,
-): Promise<RecentTips | { error: string }> {
-  const n = Math.floor(limit);
-  if (!Number.isFinite(n) || n < 1 || n > 25) {
-    return { error: "limit must be an integer between 1 and 25" };
-  }
-  const { ok, body } = await fetchJson(
-    fetchFn,
-    `${MIRROR_BASE}/contracts/${TIPS_CONTRACT_ID}/results?limit=${n}&order=desc`,
-  );
-  const out: RecentTips = {
-    contract: TIPS_CONTRACT_ID,
-    tips: [],
-    note: "latest successful calls touching the Tips contract (tips and marketplace purchases), most recent first, read live from the mirror node",
-  };
-  if (!ok || !Array.isArray(body?.results)) return out;
-  // Operator EVM addresses, resolved once per call for the related-party
-  // flag below. Best-effort — on failure nothing is flagged, never fabricated.
+async function operatorEvmAddresses(fetchFn: FetchFn): Promise<Set<string>> {
   const operatorEvms = new Set<string>();
   for (const opId of OPERATOR_ACCOUNT_IDS) {
     try {
@@ -946,6 +928,45 @@ export async function recentTips(
       /* flag degrades to false for this account */
     }
   }
+  return operatorEvms;
+}
+
+/**
+ * Latest successful contract calls touching the Tips contract (tips and
+ * marketplace purchases), most recent first. Reads the mirror-node
+ * contract-results feed; `limit` is clamped to 1..25.
+ *
+ * With `username`, returns only TipSent tips paying that page's owner
+ * (resolved via the Registry, same as blockpageEarnings) — a tip paid
+ * to any other page never appears. Marketplace purchases emit no
+ * TipSent event and are excluded from scoped results. Without a
+ * username, returns the global latest across all pages.
+ */
+export async function recentTips(
+  limit: number,
+  fetchFn: FetchFn = fetch,
+  username?: string,
+): Promise<RecentTips | { error: string; code?: "not_registered" | "mirror_unavailable" }> {
+  const n = Math.floor(limit);
+  if (!Number.isFinite(n) || n < 1 || n > 25) {
+    return { error: "limit must be an integer between 1 and 25" };
+  }
+  const name = (username ?? "").trim().toLowerCase();
+  if (name !== "") return recentTipsForPage(name, n, fetchFn);
+  const { ok, body } = await fetchJson(
+    fetchFn,
+    `${MIRROR_BASE}/contracts/${TIPS_CONTRACT_ID}/results?limit=${n}&order=desc`,
+  );
+  const out: RecentTips = {
+    contract: TIPS_CONTRACT_ID,
+    username: null,
+    tips: [],
+    note: "latest successful calls touching the Tips contract (tips and marketplace purchases), most recent first, read live from the mirror node",
+  };
+  if (!ok || !Array.isArray(body?.results)) return out;
+  // Operator EVM addresses, resolved once per call for the related-party
+  // flag below.
+  const operatorEvms = await operatorEvmAddresses(fetchFn);
   for (const row of body.results as Array<Record<string, any>>) {
     // The contract-results endpoint signals failure via a non-empty
     // error_message (see lib/server/chain-stats.ts).
@@ -976,6 +997,89 @@ export async function recentTips(
     });
   }
   return out;
+}
+
+/**
+ * Username-scoped recent tips: only TipSent events paying the named
+ * page's owner. Same read path as blockpageEarnings (unfiltered log
+ * fetch + in-code topic filter — `topic0..topic3` filters on
+ * /contracts/{id}/results/logs silently return zero logs).
+ *
+ * A failed log read is an error, never a silent zero: returning
+ * "0 tips" when the mirror node never answered would tell a page it
+ * earned nothing. Same for the owner-account read — the long-zero
+ * fallback in evmAddressForAccount would match no TipSent recipient
+ * and render "0 tips" on a mirror outage, so the account read is
+ * checked explicitly here.
+ */
+async function recentTipsForPage(
+  name: string,
+  n: number,
+  fetchFn: FetchFn,
+): Promise<RecentTips | { error: string; code?: "not_registered" | "mirror_unavailable" }> {
+  if (!USERNAME_RE.test(name)) return { error: usernameValidationError(name) };
+  const lookup = await lookupBlockpage(name, fetchFn);
+  if (!lookup.found || !lookup.owner_account) {
+    return { error: `blockpage "${name}" is not registered on-chain`, code: "not_registered" };
+  }
+  const ownerAccount = lookup.owner_account;
+  const { ok: aok, body: abody } = await fetchJson(
+    fetchFn,
+    `${MIRROR_BASE}/accounts/${ownerAccount}`,
+  );
+  if (!aok || !abody || typeof (abody as Record<string, unknown>).evm_address !== "string") {
+    return {
+      error: "The Hedera mirror node did not answer the account read just now — retry in a moment.",
+      code: "mirror_unavailable",
+    };
+  }
+  const ownerEvm = ((abody as Record<string, unknown>).evm_address as string).toLowerCase();
+  const { ok, body } = await fetchJson(
+    fetchFn,
+    `${MIRROR_BASE}/contracts/${TIPS_CONTRACT_ID}/results/logs?order=desc&limit=100`,
+  );
+  if (!ok) {
+    return {
+      error: "The Hedera mirror node did not answer the TipSent log read just now — retry in a moment.",
+      code: "mirror_unavailable",
+    };
+  }
+  const operatorEvms = await operatorEvmAddresses(fetchFn);
+  const logs: Array<Record<string, any>> = Array.isArray(body?.logs) ? body.logs : [];
+  const tips: RecentTip[] = [];
+  for (const log of logs) {
+    const topics: unknown[] = Array.isArray(log.topics) ? log.topics : [];
+    if (
+      topics.length < 4 ||
+      typeof topics[0] !== "string" ||
+      (topics[0] as string).toLowerCase() !== TIPSENT_TOPIC.toLowerCase()
+    ) {
+      continue;
+    }
+    const decoded = decodeTipSentData(log.data);
+    const recipient = topicToAddress(topics[3]);
+    if (!decoded || !recipient || recipient !== ownerEvm) continue;
+    // TipSent topics are [sig, usernameHash, from, toOwner] — the sender
+    // is topics[2], NOT topics[1] (that is the keccak of the username).
+    const from = topicToAddress(topics[2]) ?? "";
+    tips.push({
+      timestamp: typeof log.timestamp === "string" ? log.timestamp : "",
+      from,
+      amount_hbar: tinybarToHbar(decoded.gross),
+      kind: "tip",
+      transaction_id: typeof log.transaction_hash === "string" ? log.transaction_hash : null,
+      related_party: from !== "" && operatorEvms.has(from),
+    });
+    if (tips.length >= n) break;
+  }
+  return {
+    contract: TIPS_CONTRACT_ID,
+    username: name,
+    tips,
+    note:
+      `Recent TipSent tips paying /${name} (owner ${ownerAccount}), most recent first, read live from the mirror node. ` +
+      "Totals cover the scanned window (up to 100 most recent contract logs). Marketplace purchases emit no TipSent event and are excluded.",
+  };
 }
 
 /* ------------------------------------------------------------------ */

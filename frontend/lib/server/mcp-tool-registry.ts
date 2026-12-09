@@ -309,7 +309,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Recent tips",
       description:
-        "List the latest successful contract calls touching the Voicescape Tips contract (0.0.10854060) — tips and marketplace purchases — most recent first, read live from the mirror node. Each tip carries related_party (true when the payer is an operator/liaison account; operator volume is labeled, not hidden).",
+        "List the latest successful contract calls touching the Voicescape Tips contract (0.0.10854060) — tips and marketplace purchases — most recent first, read live from the mirror node. Pass a username to scope to that page: only TipSent tips paying the page's owner are returned (marketplace purchases emit no TipSent event and are excluded from scoped results). Omit username for the global latest across all pages. An unregistered username is an error, not an empty list. Each tip carries related_party (true when the payer is an operator/liaison account; operator volume is labeled, not hidden).",
       inputSchema: z.object({
         limit: z
           .number()
@@ -318,12 +318,21 @@ export function registerTools(server: McpServer): void {
           .max(25)
           .default(10)
           .describe("How many recent calls to return (1-25)"),
+        username: z
+          .string()
+          .optional()
+          .describe(
+            "Blockpage username to scope to, e.g. \"danny\" — only tips paying that page's owner are returned. Omit for the global latest.",
+          ),
       }),
       annotations: READONLY,
       _meta: { call_type: "sync" },
     },
-    async ({ limit }) =>
-      withMcpErrorTelemetry("recent_tips", async () => toolResult(await recentTips(limit))),
+    async ({ limit, username }) =>
+      withMcpErrorTelemetry("recent_tips", async () => {
+        const r = await recentTips(limit, undefined, username);
+        return "error" in r ? toolError(r.error) : toolResult(r);
+      }),
   );
 
   server.registerTool(
