@@ -17,9 +17,12 @@
  * Task model honesty: sending a message IS the whole unit of work here, so
  * every SendMessage completes synchronously. The returned "task" is the
  * answered message viewed through A2A's Task shape with status
- * TASK_STATE_COMPLETED. Tasks are kept in a small bounded in-memory store
- * so GetTask/ListTasks work; serverless instances are ephemeral, so the
- * store is best-effort and documented as such.
+ * TASK_STATE_COMPLETED. Tasks are kept in a small bounded KV-backed
+ * store (see below) shared by both A2A endpoints, so a GetTask resolves
+ * on any instance — not just the one that answered the message. A
+ * write-through in-memory copy keeps the endpoint answering when the
+ * store is briefly unreachable; the store itself is best-effort and
+ * documented as such.
  *
  * Next-free on purpose: the route handler (app/api/a2a/route.ts) owns HTTP
  * concerns (rate limiting, SSE framing); everything here is pure and
@@ -27,6 +30,7 @@
  */
 
 import { randomUUID } from "crypto";
+import { getKvStore, type KvStore } from "@/lib/server/store";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -232,31 +236,177 @@ export function answerOnboarding(rawText: string): string {
 }
 
 /* ------------------------------------------------------------------ */
-/* Task store (bounded, in-memory, best-effort)                        */
+/* Task store (bounded, KV-backed, write-through memory fallback)      */
 /* ------------------------------------------------------------------ */
 
+/**
+ * The A2A task store (audit G15): one KV key per task plus a bounded
+ * id index ListTasks reads. The old store was a module-level Map, so a
+ * GetTask on any other instance answered −32001 — on serverless, the
+ * answering instance is usually gone by the time the caller asks. The
+ * KV key is the fix: any instance reads what any instance wrote.
+ *
+ * - Key: `a2a:task:<id>`, value the task JSON, 1 h TTL. Tasks complete
+ *   synchronously, so an hour is generous; expiry bounds KV growth.
+ * - Index: `a2a:task:index`, a JSON array of ids, newest last, capped
+ *   at MAX_TASKS (evicted ids are deleted, best-effort). The index is
+ *   maintained read-modify-write: concurrent stores can lose an index
+ *   append, which costs ListTasks completeness only — never GetTask.
+ * - Memory fallback: every store writes through to a module-level Map
+ *   first, so a KV outage degrades to the old per-instance behavior
+ *   instead of failing an answered question. A read tries KV, then the
+ *   memory copy (covers tasks stored while KV was down). KV failures
+ *   are swallowed here on purpose — the task store must never fail an
+ *   answer; a missed KV write just means GetTask resolves on this
+ *   instance only until KV recovers.
+ * - `kv` is an injectable store (tests); production uses the shared
+ *   singleton. Callers pass nothing.
+ */
+export const A2A_TASK_TTL_MS = 60 * 60_000;
+/** KV key for the bounded id index ListTasks reads. */
+export const A2A_TASK_INDEX_KEY = "a2a:task:index";
 const MAX_TASKS = 100;
-const taskStore = new Map<string, A2ATask>();
 
-export function storeTask(task: A2ATask): void {
-  taskStore.set(task.id, task);
-  if (taskStore.size > MAX_TASKS) {
-    const oldest = taskStore.keys().next().value;
-    if (oldest) taskStore.delete(oldest);
+/** KV key for one stored task. */
+export function a2aTaskKey(id: string): string {
+  return `a2a:task:${id}`;
+}
+
+interface MemoryTaskEntry {
+  task: A2ATask;
+  atMs: number;
+}
+
+const memoryTasks = new Map<string, MemoryTaskEntry>();
+
+function memoryPrune(nowMs: number): void {
+  for (const [id, entry] of memoryTasks) {
+    if (nowMs - entry.atMs >= A2A_TASK_TTL_MS) memoryTasks.delete(id);
+  }
+  while (memoryTasks.size > MAX_TASKS) {
+    const oldest = memoryTasks.keys().next().value;
+    if (!oldest) break;
+    memoryTasks.delete(oldest);
   }
 }
 
-export function getStoredTask(id: string): A2ATask | undefined {
-  return taskStore.get(id);
+function memoryGet(id: string): A2ATask | undefined {
+  const entry = memoryTasks.get(id);
+  if (!entry) return undefined;
+  if (Date.now() - entry.atMs >= A2A_TASK_TTL_MS) {
+    memoryTasks.delete(id);
+    return undefined;
+  }
+  return entry.task;
 }
 
-export function listStoredTasks(): A2ATask[] {
-  return [...taskStore.values()];
+function parseStoredTask(raw: string | null): A2ATask | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as A2ATask;
+    if (!parsed || typeof parsed !== "object" || parsed.kind !== "task" || typeof parsed.id !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
-/** For tests: reset the store. Not part of the protocol surface. */
-export function clearTaskStore(): void {
-  taskStore.clear();
+async function readTaskIndex(kv: KvStore): Promise<string[]> {
+  try {
+    const raw = await kv.get(A2A_TASK_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export async function storeTask(task: A2ATask, kv: KvStore = getKvStore()): Promise<void> {
+  // Write-through memory first: the answer is stored even if every KV
+  // call below fails.
+  memoryTasks.set(task.id, { task, atMs: Date.now() });
+  memoryPrune(Date.now());
+  try {
+    await kv.set(a2aTaskKey(task.id), JSON.stringify(task), A2A_TASK_TTL_MS);
+  } catch {
+    /* KV down — the memory copy keeps this instance answering */
+  }
+  try {
+    const ids = await readTaskIndex(kv);
+    const trimmed = [...ids.filter((id) => id !== task.id), task.id].slice(-MAX_TASKS);
+    const evicted = ids.filter((id) => id !== task.id && !trimmed.includes(id));
+    await kv.set(A2A_TASK_INDEX_KEY, JSON.stringify(trimmed), A2A_TASK_TTL_MS);
+    for (const id of evicted) {
+      try {
+        await kv.del(a2aTaskKey(id));
+      } catch {
+        /* an un-deleted evicted key just expires by TTL */
+      }
+    }
+  } catch {
+    /* an un-maintained index costs ListTasks completeness only */
+  }
+}
+
+export async function getStoredTask(
+  id: string,
+  kv: KvStore = getKvStore(),
+): Promise<A2ATask | undefined> {
+  try {
+    const task = parseStoredTask(await kv.get(a2aTaskKey(id)));
+    if (task) return task;
+  } catch {
+    /* KV outage — fall through to the memory copy below */
+  }
+  // KV miss (or outage): the memory copy covers tasks stored while KV
+  // was down. On another instance this copy is empty, so a miss here
+  // after a KV hit elsewhere means the task genuinely expired.
+  return memoryGet(id);
+}
+
+export async function listStoredTasks(kv: KvStore = getKvStore()): Promise<A2ATask[]> {
+  try {
+    const ids = await readTaskIndex(kv);
+    if (ids.length > 0) {
+      const raws = kv.mget
+        ? await kv.mget(ids.map(a2aTaskKey))
+        : await Promise.all(ids.map((id) => kv.get(a2aTaskKey(id))));
+      const tasks = raws.map(parseStoredTask).filter((t): t is A2ATask => t !== null);
+      if (tasks.length > 0) return tasks;
+      // Index exists but every entry expired/missing: fall through to
+      // memory rather than reporting an empty list.
+    }
+  } catch {
+    /* KV outage — fall through to the memory copy below */
+  }
+  memoryPrune(Date.now());
+  return [...memoryTasks.values()].map((entry) => entry.task);
+}
+
+/**
+ * For tests: reset the store (memory + KV). Not part of the protocol
+ * surface. Async — KV clears are async.
+ */
+export async function clearTaskStore(kv: KvStore = getKvStore()): Promise<void> {
+  memoryTasks.clear();
+  try {
+    await kv.clearPrefix("a2a:task:");
+  } catch {
+    /* a failed test reset surfaces as a test failure, not here */
+  }
+}
+
+/**
+ * For tests: drop only the in-memory fallback copy, leaving KV intact —
+ * simulates a different instance whose memory never saw the task, so a
+ * GetTask after this proves the KV path (not the memory copy).
+ */
+export function clearTaskMemory(): void {
+  memoryTasks.clear();
 }
 
 function isoNow(): string {
@@ -276,7 +426,9 @@ function normalizeMessage(params: Record<string, unknown> | undefined): A2AMessa
 }
 
 /** Answer one message and wrap it in a completed A2A Task. */
-export function answerMessage(params: Record<string, unknown> | undefined): A2ATask {
+export async function answerMessage(
+  params: Record<string, unknown> | undefined,
+): Promise<A2ATask> {
   const message = normalizeMessage(params);
   const text = extractText(message);
   const answer = answerOnboarding(text);
@@ -306,7 +458,7 @@ export function answerMessage(params: Record<string, unknown> | undefined): A2AT
       },
     ],
   };
-  storeTask(task);
+  await storeTask(task);
   return task;
 }
 
@@ -341,10 +493,11 @@ function err(
 
 /**
  * Dispatch one JSON-RPC 2.0 request. Returns the response envelope.
- * Streaming requests are detected with isStreamMethod() and handled by
- * the route's SSE writer (see buildStreamEvents).
+ * Async — the task store is KV-backed (audit G15). Streaming requests
+ * are detected with isStreamMethod() and handled by the route's SSE
+ * writer (see buildStreamEvents).
  */
-export function handleA2A(body: unknown): JsonRpcResponse {
+export async function handleA2A(body: unknown): Promise<JsonRpcResponse> {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return err(null, -32600, "Invalid Request: expected a JSON-RPC 2.0 object");
   }
@@ -359,7 +512,7 @@ export function handleA2A(body: unknown): JsonRpcResponse {
 
   if (SEND_METHODS.has(method)) {
     const message = normalizeMessage(params);
-    return ok(id, answerMessage({ message }));
+    return ok(id, await answerMessage({ message }));
   }
 
   if (GET_METHODS.has(method)) {
@@ -367,9 +520,9 @@ export function handleA2A(body: unknown): JsonRpcResponse {
     if (typeof taskId !== "string" || !taskId) {
       return err(id, -32602, "Invalid params: GetTask expects params.id (string)");
     }
-    const task = getStoredTask(taskId);
+    const task = await getStoredTask(taskId);
     if (!task) {
-      return err(id, -32001, "TaskNotFoundError: no task with that id on this instance", {
+      return err(id, -32001, "TaskNotFoundError: no task with that id", {
         taskId,
       });
     }
@@ -377,7 +530,7 @@ export function handleA2A(body: unknown): JsonRpcResponse {
   }
 
   if (LIST_METHODS.has(method)) {
-    return ok(id, { tasks: listStoredTasks() });
+    return ok(id, { tasks: await listStoredTasks() });
   }
 
   if (CANCEL_METHODS.has(method)) {

@@ -23,8 +23,8 @@ import { TIPSENT_TOPIC } from "../leaderboard";
 import { TIPS_CONTRACT_ID } from "../tx-proof";
 import type { PageWantNext } from "@/lib/server/trade-offers";
 
-afterEach(() => {
-  clearTaskStore();
+afterEach(async () => {
+  await clearTaskStore();
   vi.unstubAllGlobals();
 });
 

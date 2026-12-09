@@ -44,7 +44,7 @@ function get(q: string): NextRequest {
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
   await getKvStore().clearPrefix("intro:");
-  clearTaskStore();
+  await clearTaskStore();
   mockedWantNext.mockReset();
   vi.stubEnv("IP_RATE_LIMIT_A2A_DESK", "60");
 });
