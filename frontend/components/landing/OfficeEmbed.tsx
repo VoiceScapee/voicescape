@@ -1016,6 +1016,34 @@ export default function OfficeEmbed() {
               </button>
             </div>
           )}
+          {/* Touch scroll hint (Dec 9 2026 human polish): the stage is a
+              touch-action:none drag zone, so a touch user swiping here
+              pans the office and can get stuck — the page only scrolls
+              from outside the frame. Visible on coarse pointers only
+              (.vs-office-scroll-hint); pointer-events none so it never
+              blocks the drag itself. */}
+          <div
+            className="vs-office-scroll-hint"
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: 10,
+              transform: "translateX(-50%)",
+              zIndex: 2,
+              pointerEvents: "none",
+              padding: "6px 12px",
+              borderRadius: 999,
+              background: "rgba(245, 239, 224, 0.95)",
+              color: "#5d4037",
+              fontSize: 12,
+              fontWeight: 700,
+              whiteSpace: "nowrap",
+              boxShadow: "0 2px 10px rgba(0,0,0,0.18)",
+            }}
+          >
+            Drag to explore · scroll outside the frame to move past
+          </div>
         </div>
 
         {/* Room-jump pills (Dec 8 2026 office build, Step 5): quick

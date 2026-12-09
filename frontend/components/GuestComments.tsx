@@ -79,7 +79,13 @@ export default function GuestComments({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(url, { headers: getAuthHeaders() });
+      // 15s cap (Dec 9 2026 human polish): a hung read used to leave
+      // "Loading comments…" on screen forever — the error state below
+      // could never render. A timeout surfaces it (with retry) instead.
+      const res = await fetch(url, {
+        headers: getAuthHeaders(),
+        signal: AbortSignal.timeout(15_000),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "couldn't load comments");
       setComments(Array.isArray(data.comments) ? data.comments : []);

@@ -240,6 +240,10 @@ export default function Splash() {
             width={840}
             height={280}
             priority
+            // The lockup renders at min(560px, 72vw) — tell the loader
+            // so a 375px phone gets a small variant, not w=1920 (Dec 9
+            // 2026 human polish: live crawl requested w=1920&q=75).
+            sizes="(max-width: 600px) 72vw, 560px"
             style={{
               width: "100%",
               height: "auto",

@@ -52,6 +52,8 @@ export interface FundingGoalState {
    * existing goal (and its tip-flow pause).
    */
   goalUnreadable: boolean;
+  /** Re-read the goal + raised total (powers the GoalBar retry). */
+  refresh: () => Promise<void>;
 }
 
 /**
@@ -95,8 +97,13 @@ export function useFundingGoal(
       return;
     }
     try {
+      // 15s caps (Dec 9 2026 human polish): a hung read used to leave
+      // the GoalBar rendering nothing forever — no bar, no error, no
+      // way to tell a failed read from "no goal set". A timeout lets
+      // the goalUnreadable error state render instead.
       const gRes = await fetch(`/api/goals?username=${encodeURIComponent(username)}`, {
         cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
       });
       if (!gRes.ok) throw new Error("funding goal unreadable");
       const gJson = (await gRes.json()) as { goal?: FundingGoalInfo | null };
@@ -107,7 +114,9 @@ export function useFundingGoal(
       setGoalUnreadable(false);
       if (g && ownerAddress) {
         try {
-          const eRes = await fetch(`/api/earnings?address=${encodeURIComponent(ownerAddress)}`);
+          const eRes = await fetch(`/api/earnings?address=${encodeURIComponent(ownerAddress)}`, {
+            signal: AbortSignal.timeout(15_000),
+          });
           if (!eRes.ok) throw new Error("earnings unreadable");
           const eJson = (await eRes.json()) as { hbarAllTime?: string; allTimeTruncated?: boolean };
           if (!mountedRef.current) return;
@@ -168,5 +177,5 @@ export function useFundingGoal(
     return () => window.clearInterval(id);
   }, [goal, reached, refresh]);
 
-  return { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable };
+  return { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable, refresh };
 }

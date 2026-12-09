@@ -1069,7 +1069,7 @@ export function mountApp(root, { engine, trace, manifest }) {
       `<div class="ns-mrole">${escapeHtml(meta.role)} · ${escapeHtml(host)}</div>` +
       `<h5>What it did this session</h5>` +
       (acts.length ? acts.map((a) => `<div class="ns-mact">${escapeHtml(a)}</div>`).join("") : `<div class="ns-mrole">Nothing yet.</div>`) +
-      `<details class="ns-minst"><summary>View instructions</summary>` +
+      `<details class="ns-minst"><summary>What it does</summary>` +
       `<div class="ns-mrole">${escapeHtml(summary)}</div>` +
       `</details>`;
     modalCard.querySelector(".ns-modal-close").addEventListener("click", closeModal);

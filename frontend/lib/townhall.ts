@@ -164,8 +164,12 @@ function apiErrorMessage(json: unknown, fallback: string): string {
 export async function getJson<T>(url: string): Promise<T> {
   let res: Response;
   try {
+    // 15s cap (Dec 9 2026 human polish): a hung read used to leave
+    // "Loading comments…" on screen forever — the caller's error state
+    // could never render. A timeout surfaces it (with retry) instead.
     res = await fetch(url, {
       headers: { accept: "application/json", ...getAuthHeaders() },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (e) {
     throw new Error(`Town Hall API unreachable: ${e instanceof Error ? e.message : String(e)}`);

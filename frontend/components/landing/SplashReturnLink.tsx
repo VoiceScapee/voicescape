@@ -49,7 +49,7 @@ export default function SplashReturnLink() {
       style={{
         background: "none",
         border: "none",
-        padding: "14px 8px",
+        padding: "16px 8px",
         margin: "0 8px",
         font: "inherit",
         fontSize: 13,

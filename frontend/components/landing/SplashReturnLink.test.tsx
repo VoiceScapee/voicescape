@@ -48,6 +48,15 @@ describe("splash return link", () => {
 
   it("is styled like the other footer links", () => {
     expect(link).toContain("var(--vs-soft-link)");
-    expect(link).toContain('padding: "14px 8px"');
+    expect(link).toContain('padding: "16px 8px"');
+  });
+
+  it("clears the 44px house bar (Dec 9 2026 human polish): 13px type + 16px vertical padding ≈ 47px tall", () => {
+    expect(link).toContain("fontSize: 13");
+    expect(link).toContain('padding: "16px 8px"');
+    // The homepage footer links share the same padding (app/page.tsx).
+    const page = readFileSync(join(here, "..", "..", "app", "page.tsx"), "utf8");
+    expect(page).toContain('padding: "16px 8px"');
+    expect(page).not.toContain('padding: "14px 8px"');
   });
 });
