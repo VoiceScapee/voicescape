@@ -192,9 +192,8 @@ export function DiscordPopupDialog({
         {state === "invite" && (
           <>
             <p style={{ margin: "0 0 20px", fontSize: 15, lineHeight: 1.55, color: "#c6cad8" }}>
-              Get members-only channels, early announcements, and a direct
-              line to the team. Connect your Discord to join the Voicescape
-              community.
+              Get early announcements and a direct line to the team.
+              Connect your Discord to join the Voicescape community.
             </p>
             <div
               style={{ display: "flex", flexDirection: "column", gap: 10 }}
