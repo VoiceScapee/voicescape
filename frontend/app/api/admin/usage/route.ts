@@ -11,6 +11,7 @@ export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
+import { getBudgetState } from "@/lib/server/budget-guard";
 import { getKvStore } from "@/lib/server/store";
 import { createUsageStore, dayKey, USAGE_EVENTS } from "@/lib/server/usage-telemetry";
 import { isFounderWallet } from "@/lib/server/client-errors";
@@ -35,15 +36,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const store = createUsageStore(getKvStore());
   const today = dayKey();
   try {
-    const [counts, previews] = await Promise.all([
+    const [counts, previews, budget] = await Promise.all([
       store.getCounts(today),
       store.getPreviews(),
+      // Global daily command-budget guard (G16/M9): the founder dashboard
+      // is the alert surface — no new alerting service. Null when the
+      // counter cannot be read (the guard itself sheds on doubt).
+      getBudgetState().catch(() => null),
     ]);
     const samples: Record<string, unknown> = {};
     for (const e of ["buddy.message_failed", "builder.publish_failed", "builder.preview"] as const) {
       samples[e] = await store.getSamples(e);
     }
-    return NextResponse.json({ counts, previews, samples, day: today, events: USAGE_EVENTS });
+    return NextResponse.json({ counts, previews, samples, day: today, events: USAGE_EVENTS, budget });
   } catch {
     return NextResponse.json({ error: "telemetry unavailable" }, { status: 503 });
   }

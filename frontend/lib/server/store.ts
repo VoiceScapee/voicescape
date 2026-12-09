@@ -326,6 +326,107 @@ class ValkeyKvStore implements KvStore {
 }
 
 /* ------------------------------------------------------------------ */
+/* Command counting (Upstash daily budget guard, G16/M9)               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Shared daily command counter key. Every KvStore call the app makes is
+ * (approximately) one Upstash/Valkey command, so a counting wrapper
+ * around the singleton (below) gives the global daily total the budget
+ * guard reads — no second tracking system, no new service.
+ *
+ * Approximation, stated plainly: one wrapper call counts as one
+ * command. Upstash `incr` on a fresh key also runs PEXPIRE (+1), and
+ * `clearPrefix` runs SCAN+DEL loops (many), so the true provider count
+ * runs slightly above this counter. The guard's default budget leaves
+ * headroom for that (see lib/server/budget-guard.ts).
+ */
+export const BUDGET_COMMANDS_KEY_PREFIX = "vs:budget:commands:";
+export const BUDGET_COMMANDS_KEY_TTL_MS = 48 * 60 * 60_000; // 48h — covers the UTC day + a grace day
+/** Flush the in-process tally to the shared key after this many commands. */
+export const BUDGET_FLUSH_EVERY_COMMANDS = 100;
+
+export function budgetCommandsKey(day: string): string {
+  return `${BUDGET_COMMANDS_KEY_PREFIX}${day}`;
+}
+
+/** UTC day string (YYYY-MM-DD) for the budget key. */
+export function budgetDay(d = new Date()): string {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Counts KvStore calls and flushes the tally to the shared daily key
+ * every BUDGET_FLUSH_EVERY_COMMANDS commands. One flush is ONE provider
+ * command (a single INCR) that stands for 100 counted commands — the
+ * guard multiplies the stored value by 100, so the overhead is ~1%
+ * and the undercount is bounded (≤99 unflushed commands per instance
+ * per process lifetime). The flush writes through the inner store
+ * directly, never through this wrapper, so it cannot recurse.
+ * A failed flush is swallowed: counting is best-effort, the guard
+ * reads whatever landed and sheds on doubt.
+ */
+class CountingKvStore implements KvStore {
+  private readonly inner: KvStore;
+  private pending = 0;
+
+  constructor(inner: KvStore) {
+    this.inner = inner;
+  }
+
+  private note(): void {
+    this.pending += 1;
+    if (this.pending >= BUDGET_FLUSH_EVERY_COMMANDS) {
+      this.pending = 0;
+      // Fire-and-forget: a slow/flaky flush must never block the caller.
+      void this.inner
+        .incr(budgetCommandsKey(budgetDay()), BUDGET_COMMANDS_KEY_TTL_MS)
+        .catch(() => {
+          /* counting is best-effort — the guard sheds on doubt */
+        });
+    }
+  }
+
+  async incr(key: string, ttlMs: number): Promise<number> {
+    this.note();
+    return this.inner.incr(key, ttlMs);
+  }
+
+  async setNx(key: string, value: string, ttlMs: number): Promise<boolean> {
+    this.note();
+    return this.inner.setNx(key, value, ttlMs);
+  }
+
+  async set(key: string, value: string, ttlMs: number): Promise<void> {
+    this.note();
+    await this.inner.set(key, value, ttlMs);
+  }
+
+  async get(key: string): Promise<string | null> {
+    this.note();
+    return this.inner.get(key);
+  }
+
+  async mget(keys: string[]): Promise<(string | null)[]> {
+    this.note();
+    if (typeof this.inner.mget === "function") return this.inner.mget(keys);
+    const out: (string | null)[] = [];
+    for (const k of keys) out.push(await this.inner.get(k));
+    return out;
+  }
+
+  async del(key: string): Promise<void> {
+    this.note();
+    await this.inner.del(key);
+  }
+
+  async clearPrefix(prefix: string): Promise<void> {
+    this.note();
+    await this.inner.clearPrefix(prefix);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Backend selection (singleton)                                       */
 /* ------------------------------------------------------------------ */
 
@@ -355,10 +456,11 @@ export function getKvStore(): KvStore {
     const vurl = valkeyUrl();
     const url = (process.env.UPSTASH_REDIS_REST_URL ?? "").trim();
     const token = (process.env.UPSTASH_REDIS_REST_TOKEN ?? "").trim();
+    let backend: KvStore;
     if (vurl) {
-      singleton = new ValkeyKvStore(vurl);
+      backend = new ValkeyKvStore(vurl);
     } else if (url && token) {
-      singleton = new UpstashKvStore(url, token);
+      backend = new UpstashKvStore(url, token);
     } else {
       if ((url || token) && !announced) {
         console.warn(
@@ -366,22 +468,26 @@ export function getKvStore(): KvStore {
             "falling back to the in-memory store. Set both for shared quota state.",
         );
       }
-      singleton = new MemoryKvStore();
+      backend = new MemoryKvStore();
     }
-  }
-  if (!announced) {
-    announced = true;
-    if (singleton instanceof MemoryKvStore) {
-      console.warn(
-        "[store] WARNING: using the in-memory quota/replay store — quotas and replay protection " +
-          "reset on restart and are NOT shared across instances. Set VALKEY_URL (self-hosted " +
-          "Valkey, open source) or UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (free " +
-          "tier, no credit card) before multi-instance deployment.",
-      );
-    } else if (singleton instanceof ValkeyKvStore) {
-      console.info("[store] shared quota/replay store: self-hosted Valkey (open source).");
-    } else {
-      console.info("[store] shared quota/replay store: Upstash Redis (REST).");
+    // The budget guard (G16/M9) counts provider commands through this
+    // wrapper — one flush command per 100 counted calls. The wrapper
+    // delegates everything, so quota/replay behavior is unchanged.
+    singleton = new CountingKvStore(backend);
+    if (!announced) {
+      announced = true;
+      if (backend instanceof MemoryKvStore) {
+        console.warn(
+          "[store] WARNING: using the in-memory quota/replay store — quotas and replay protection " +
+            "reset on restart and are NOT shared across instances. Set VALKEY_URL (self-hosted " +
+            "Valkey, open source) or UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (free " +
+            "tier, no credit card) before multi-instance deployment.",
+        );
+      } else if (backend instanceof ValkeyKvStore) {
+        console.info("[store] shared quota/replay store: self-hosted Valkey (open source).");
+      } else {
+        console.info("[store] shared quota/replay store: Upstash Redis (REST).");
+      }
     }
   }
   return singleton;

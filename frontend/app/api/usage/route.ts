@@ -12,6 +12,7 @@ export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkIpRateLimit, clientIpFromHeaders } from "@/lib/server/rate-limit";
+import { budgetShedBody, budgetUnknownBody, checkBudget } from "@/lib/server/budget-guard";
 import { getKvStore } from "@/lib/server/store";
 import {
   createUsageStore,
@@ -54,6 +55,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: false }, { status: 503 });
   }
   if (!rl.allowed) return NextResponse.json({ ok: false }, { status: 429 });
+
+  // Global daily command-budget guard (G16/M9), shedding order tier 1:
+  // telemetry is the first load shed when the Upstash day budget is
+  // nearly spent. A shed event gets a plain 503 naming the budget —
+  // never a fake { ok: true }. The client drops telemetry failures
+  // silently, so the visitor never sees this.
+  const budget = await checkBudget();
+  if (budget.shedTelemetry) {
+    return NextResponse.json(
+      budget.state ? budgetShedBody(budget.state, "telemetry") : budgetUnknownBody("telemetry"),
+      { status: 503 },
+    );
+  }
 
   let body: unknown;
   try {
