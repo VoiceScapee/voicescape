@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getSharedFeed } from "@/lib/server/office-feed-cache";
+import { ipGate } from "@/lib/server/rate-limit";
 import {
   BUILD_TIMEOUT_MS,
   buildRoster,
@@ -13,7 +15,8 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/office/roster — the live membership feed for the office roster
  * wall (plan §8.2): { team[], joiners[], intros[] }, resolved live on
- * every call with a 5-minute cache (same pattern as /api/office/live).
+ * every call with a 5-minute KV-shared cache (G7, same pattern as
+ * /api/office/live).
  *
  * - team[]: the 6 working-team figures from office-data.ts (static record).
  * - joiners[]: registry replay (mirror node + decodeRegisterCalldata, the
@@ -36,40 +39,34 @@ export const dynamic = "force-dynamic";
  * build ("X is not a valid Route export field").
  */
 
-/** 5-minute in-memory cache, same as /api/office/live. */
+/** 5-minute KV-shared cache (G7, same pattern as /api/office/live). */
 const CACHE_TTL_MS = 5 * 60_000;
 
-let cache: { at: number; data: RosterResponse } | null = null;
-let inFlight: Promise<RosterResponse> | null = null;
-
-export async function GET() {
-  const fresh = cache && Date.now() - cache.at < CACHE_TTL_MS;
-  if (fresh && cache) {
-    return NextResponse.json(cache.data, {
-      headers: { "Cache-Control": "public, max-age=300" },
-    });
-  }
+export async function GET(req: NextRequest) {
+  // Feed polls are unattended: bound per-IP floods (G17). 120/hr per
+  // route leaves headroom for the 5-minute poll across tabs.
+  const gated = await ipGate(
+    req,
+    "office-roster",
+    "IP_RATE_LIMIT_OFFICE_FEED",
+    120,
+    "too many office feed requests from this network — try again in a moment",
+  );
+  if (gated) return gated;
   try {
-    if (!inFlight) {
-      inFlight = (async () => {
-        try {
-          return await withTimeout(buildRoster(), BUILD_TIMEOUT_MS, "roster build");
-        } finally {
-          inFlight = null;
-        }
-      })();
-    }
-    const data = await inFlight;
-    cache = { at: Date.now(), data };
+    const { data, source } = await getSharedFeed<RosterResponse>({
+      key: "office:feed:roster",
+      ttlMs: CACHE_TTL_MS,
+      refresh: () => withTimeout(buildRoster(), BUILD_TIMEOUT_MS, "roster build"),
+    });
     return NextResponse.json(data, {
-      headers: { "Cache-Control": "public, max-age=300" },
+      headers: {
+        "Cache-Control": "public, max-age=300",
+        "x-office-cache": source,
+        ...(source === "stale" ? { "x-office-roster-stale": "true" } : {}),
+      },
     });
   } catch {
-    if (cache) {
-      return NextResponse.json(cache.data, {
-        headers: { "Cache-Control": "public, max-age=300" },
-      });
-    }
     const snapshot = await readSnapshot();
     if (snapshot) {
       return NextResponse.json(snapshot, {
