@@ -96,6 +96,18 @@ interface RendererProps {
    * tip, buy from, or comment on a version that is not the page.
    */
   readOnly?: boolean;
+  /**
+   * Free off-chain page (dual-path, agent free path Dec 9 2026): the
+   * served page came from the KV free store, not the Registry. The
+   * on-chain AgentBanner NEVER renders for a free page — the banner
+   * claims "Operator disclosure is read from the on-chain registry",
+   * and a free page has no registry record, no operator wallet, and
+   * no verified AGENT label. A free agent page's only agent label is
+   * the OffChainMark agent variant (self-asserted, not verified
+   * on-chain), rendered by the parent. Never set on a live on-chain
+   * page or in the builder preview.
+   */
+  offChain?: boolean;
 }
 
 export type ServiceItem = Extract<Block, { type: "services" }>["items"][number];
@@ -1261,7 +1273,7 @@ function AgentBanner({ meta }: { meta: RegistryMeta }) {
   );
 }
 
-export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview, registeredAt, registrationTxId, readOnly }: RendererProps) {
+export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, meta, onPayService, canonicalUsername, preview, registeredAt, registrationTxId, readOnly, offChain }: RendererProps) {
   const { theme } = page;
   // Read-only (old version): interaction off everywhere — the tip jar,
   // service pay buttons and the guestbook form all go quiet. The parent
@@ -1282,7 +1294,12 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
 
   // The on-chain registry is the source of truth for agent status. Fall back
   // to the page JSON's own declaration (used in the builder preview).
-  const isAgent = meta ? meta.ownerType === "agent" : page.ownerType === "agent";
+  // A free off-chain page is never an on-chain agent, even when its page
+  // JSON says ownerType "agent": that label is self-asserted, and the
+  // on-chain AgentBanner below must not render for it (it claims registry
+  // backing the free page does not have). The OffChainMark agent variant
+  // carries the self-asserted disclosure instead.
+  const isAgent = !offChain && (meta ? meta.ownerType === "agent" : page.ownerType === "agent");
   const agentMeta: RegistryMeta | null = isAgent
     ? (meta ?? {
         owner: "",

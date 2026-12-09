@@ -32,7 +32,13 @@ describe("builder preview mode", () => {
     expect(builderSrc).toContain("Preview mode");
     // Claim framing: the wallet connect makes the page theirs.
     expect(builderSrc).toMatch(/this blockpage isn&apos;t yours yet/i);
-    expect(builderSrc).toMatch(/connect your wallet to make it yours/i);
+    // Dual-path (Dec 9 free-claim commit): the banner offers both ways
+    // in — publish free with a code/passkey, or connect a wallet and
+    // claim on-chain. The old wallet-only "connect your wallet to make
+    // it yours" line was replaced by that commit, not by this branch.
+    expect(builderSrc).toMatch(/make it yours two ways/i);
+    expect(builderSrc).toMatch(/publish free with a code or passkey/i);
+    expect(builderSrc).toMatch(/connect your wallet and claim it on-chain/i);
   });
 
   it("the banner offers the same wallet sign-in flow as the old gate", () => {

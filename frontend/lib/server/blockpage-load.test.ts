@@ -311,6 +311,24 @@ describe("loadBlockpage — free off-chain pages (dual-path, Dec 9 2026)", () =>
     expect(offchainMocks.getOffchainPage).toHaveBeenCalledWith("freehandle-m");
   });
 
+  it("serves a free AGENT page as offchain with ownerType agent preserved (Dec 9 agent free path)", async () => {
+    mocks.resolvePage.mockResolvedValue(null);
+    offchainMocks.getOffchainPage.mockResolvedValue({
+      ...OFFCHAIN_RECORD,
+      username: "agentfree",
+      page: { ...JSON.parse(VALID_PAGE), username: "agentfree", ownerType: "agent", purpose: "I help." },
+    });
+    const out = await loadBlockpage("agentfree-m");
+    expect(out.status).toBe("offchain");
+    if (out.status === "offchain") {
+      // The loader passes the self-asserted ownerType through so the
+      // renderer can show the distinct agent mark — it never verifies
+      // it: verification only happens on-chain after the upgrade.
+      expect(out.page.ownerType).toBe("agent");
+    }
+    expect(mocks.fetchPageJsonFromIpfs).not.toHaveBeenCalled();
+  });
+
   it("still returns not-registered on a revert when no free page exists", async () => {
     mocks.resolvePage.mockResolvedValue(null);
     const out = await loadBlockpage("nobody-n");

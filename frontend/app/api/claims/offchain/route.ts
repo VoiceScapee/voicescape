@@ -17,8 +17,13 @@
  *    the name must NOT already be registered on-chain (a free page may
  *    never shadow a registered page — same rule as code signup).
  *
- * Agent pages are refused here: the AGENT label is written on-chain and
- * can't be faked — an agent claims on-chain first.
+ * Agent pages are welcome here (Dec 9 agent free path — Brandon:
+ * "agents should have their own free path"): an agent page publishes
+ * free with ownerType "agent", and the served page carries the distinct
+ * self-asserted agent mark — never the on-chain AGENT label, no machine
+ * directory listing, no ERC-8004 registration, and desk/MCP WantNext
+ * reads stay on-chain-only. The verified AGENT label comes with the
+ * on-chain upgrade (registerPage, same name, wallet now owner).
  *
  * GET ?username= — public status read: the public page shape when a free
  * page exists, { offChain: false } otherwise. No auth; IP rate-limited
@@ -203,7 +208,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     createdAt: saved.public.createdAt,
     updatedAt: saved.public.updatedAt,
     note: saved.created
-      ? "Your free page is live — off-chain, not on-chain yet. Tips and payments stay off until you claim this name on-chain with a wallet; same name, same page."
+      ? (saved.public.page.ownerType === "agent"
+        ? "Your free agent page is live — the AGENT label here is self-asserted, not verified on-chain yet: no directory listing, no desk reads, and tips and payments stay off until you claim this name on-chain with a wallet; same name, same page."
+        : "Your free page is live — off-chain, not on-chain yet. Tips and payments stay off until you claim this name on-chain with a wallet; same name, same page.")
       : "Your free page is updated.",
   });
 }
