@@ -92,6 +92,12 @@ describe("buildAgentCard", () => {
     ]);
     expect("want_next" in card).toBe(false);
   });
+
+  it("does not promise tips, intros, or claims in the root card description", () => {
+    expect(card.description).not.toMatch(/tip creators/i);
+    expect(card.description).not.toMatch(/post an intro/i);
+    expect(card.description).not.toMatch(/claim a blockpage name/i);
+  });
 });
 
 describe("buildAssistantCard", () => {
@@ -130,6 +136,23 @@ describe("buildAssistantCard", () => {
     const skill = card.skills.find((s) => s.id === "voicescape-assistant-message-send");
     expect(skill).toBeDefined();
     expect(skill?.description).toMatch(/read-only/i);
+  });
+
+  it("describes the endpoint's read-only lookups — no tip/intro/claim promise", () => {
+    expect(card.description).toMatch(/read-only lookups/i);
+    expect(card.description).toMatch(/verify tips and earnings/i);
+    // The endpoint refuses all three; the description must not promise them.
+    expect(card.description).not.toMatch(/tip creators/i);
+    expect(card.description).not.toMatch(/post an intro/i);
+    expect(card.description).not.toMatch(/claim a blockpage name/i);
+  });
+
+  it("emits the canonical domain in interfaces and examples", () => {
+    const canonical = buildAssistantCard("https://voicescape.app");
+    expect(canonical.supportedInterfaces[0].url).toBe("https://voicescape.app/intros/api/a2a");
+    const examples = canonical.skills.flatMap((s) => s.examples ?? []);
+    expect(examples.join(" ")).toMatch(/https:\/\/voicescape\.app/);
+    expect(examples.join(" ")).not.toMatch(/voicescape\.vercel\.app/);
   });
 
   it("gives every skill the required id/name/description/tags", () => {

@@ -8,6 +8,7 @@
  * and honest-failure paths are pinned.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ethers } from "ethers";
 import {
   answerDesk,
   answerDeskMessage,
@@ -16,6 +17,7 @@ import {
   handleDeskA2A,
 } from "./desk";
 import { clearTaskStore } from "./handler";
+import { TIPSENT_TOPIC } from "../leaderboard";
 import type { PageWantNext } from "@/lib/server/trade-offers";
 
 afterEach(() => {
@@ -222,6 +224,36 @@ describe("answerDesk — directory and trust", () => {
     expect(a.text).toMatch(/directory did not answer/i);
     expect(a.text).not.toMatch(/mirror node/i);
   });
+
+  it("names both counts: agent directory vs all pages on chain", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/api/agents/directory"))
+        return jsonResponse({
+          agents: [
+            { username: "danny", purpose: "Voicescape agent liaison" },
+            { username: "buddy", purpose: "Blockpage support agent" },
+          ],
+        });
+      if (url.includes("/api/chain/stats")) return jsonResponse({ pages: 16, tips: 42 });
+      return null;
+    });
+    const a = await answerDesk("who is here?", { fetchFn, origin: "https://example.test" });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/directory lists agent blockpages only \(2 of them\)/);
+    expect(a.text).toMatch(/16 pages registered on chain in total — agent and human pages together/);
+  });
+
+  it("degrades to the agent-only line when chain stats does not answer", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/api/agents/directory"))
+        return jsonResponse({ agents: [{ username: "danny", purpose: "liaison" }] });
+      return null;
+    });
+    const a = await answerDesk("who is here?", { fetchFn, origin: "https://example.test" });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/directory lists agent blockpages only/);
+    expect(a.text).not.toMatch(/pages registered on chain in total/);
+  });
 });
 
 describe("answerDesk — tip verification", () => {
@@ -274,6 +306,21 @@ describe("answerDeskMessage + handleDeskA2A", () => {
     expect(receipt.asked).toBe("hello");
     expect(receipt.outcome).toBe("answered_live");
     expect(receipt.task_id).toBe(task.id);
+  });
+
+  it("marks a failed read as a failed task and carries the failure in the receipt", async () => {
+    const task = await answerDeskMessage(
+      { message: { role: "user", parts: [{ text: "What does /danny want next?" }] } },
+      {
+        wantNext: async () => ({ status: "unknown", reason: "load-failed" }),
+      },
+    );
+    expect(task.status.state).toBe("TASK_STATE_FAILED");
+    const receipt = JSON.parse(task.artifacts[1].parts[0].text);
+    expect(receipt.outcome).toBe("read_failed");
+    expect(receipt.sources).toEqual([]);
+    expect(receipt.failure).toMatch(/did not complete/i);
+    expect(receipt.note).toMatch(/failed read/i);
   });
 
   it("dispatches message/send (v1.0 and v0.3 names) and GetTask", async () => {
@@ -401,14 +448,39 @@ describe("answerDesk — want next", () => {
     expect(b.text).toMatch(/unknown, go ask them/);
   });
 
-  it("says plainly when the page could not be read, instead of guessing", async () => {
+  it("says plainly when the page could not be read, instead of guessing — outcome read_failed, no sources", async () => {
     const failed: PageWantNext = { status: "unknown", reason: "load-failed" };
     const a = await answerDesk("What does /danny want next?", {
       wantNext: async () => failed,
     });
-    expect(a.outcome).toBe("answered_live");
+    // A failed read is its own outcome — never "answered_live" — and
+    // sources list only URLs actually read from (none here).
+    expect(a.outcome).toBe("read_failed");
+    expect(a.sources).toEqual([]);
+    expect(a.failure).toMatch(/did not complete/i);
     expect(a.text).toMatch(/could not read \/danny's page just now/i);
     expect(a.text).toMatch(/will not guess/i);
+  });
+
+  it("says plainly when the name is not registered — a different answer from an unset field", async () => {
+    const notRegistered: PageWantNext = { status: "unknown", reason: "not-registered" };
+    const a = await answerDesk("What does /nosuchagent want next?", {
+      wantNext: async () => notRegistered,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not registered on-chain/i);
+    expect(a.text).not.toMatch(/unknown, go ask them/);
+    // The non-registration was read live from the mirror node.
+    expect(a.sources).toEqual(["https://mainnet.mirrornode.hedera.com"]);
+  });
+
+  it("emits the canonical domain when the request arrived on the vercel.app alias", async () => {
+    const a = await answerDesk("What does /danny want next?", {
+      wantNext: async () => CURRENT,
+      origin: "https://voicescape.vercel.app",
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.sources).toEqual(["https://voicescape.app/danny"]);
   });
 
   it("asks for the page name when no page is named", async () => {
@@ -427,5 +499,81 @@ describe("answerDesk — want next", () => {
     });
     expect(a.outcome).toBe("answered_live");
     expect(a.text).toMatch(/wants: A logo review/);
+  });
+});
+
+describe("answerDesk — earnings", () => {
+  const OWNER_EVM = "0xabc1230000000000000000000000000000000001";
+  const OWNER_ACCT = "0.0.99999";
+  const RESOLVE_IFACE = new ethers.Interface([
+    "function resolvePage(string username) view returns (address owner, string ipfsHash, uint8 ownerType, address operator, string purpose)",
+  ]);
+  const pad32 = (n: bigint) => n.toString(16).padStart(64, "0");
+  const addrTopic = (a: string) => "0x" + "0".repeat(24) + a.slice(2).toLowerCase();
+
+  function resolveResult() {
+    return RESOLVE_IFACE.encodeFunctionResult("resolvePage", [
+      "0xAbC1230000000000000000000000000000000001",
+      "QmTestHash",
+      1n,
+      "0x0000000000000000000000000000000000000000",
+      "test agent",
+    ]);
+  }
+
+  // Mirror fixture for a registered page with one 1-HBAR tip to its owner.
+  function earningsFetch(logsStatus = 200): typeof fetch {
+    return stubFetch((url) => {
+      if (url.includes("/contracts/call")) return jsonResponse({ result: resolveResult() });
+      if (url.toLowerCase().includes("/accounts/0xabc123"))
+        return jsonResponse({ account: OWNER_ACCT });
+      if (url.includes(`/accounts/${OWNER_ACCT}`))
+        return jsonResponse({ account: OWNER_ACCT, evm_address: OWNER_EVM });
+      if (url.includes("/results/logs")) {
+        if (logsStatus !== 200) return new Response("down", { status: logsStatus });
+        return jsonResponse({
+          logs: [
+            {
+              topics: [
+                TIPSENT_TOPIC,
+                addrTopic("0x1111111111111111111111111111111111111111"),
+                addrTopic("0x2222222222222222222222222222222222222222"),
+                addrTopic(OWNER_EVM),
+              ],
+              data: "0x" + pad32(100_000_000n) + pad32(2_000_000n),
+              consensus_timestamp: "1790769255.000001045",
+              transaction_hash:
+                "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+          ],
+        });
+      }
+      return null;
+    });
+  }
+
+  it("answers an earnings question with earnings numbers, never a registration record", async () => {
+    const a = await answerDesk("how much has /danny earned?", { fetchFn: earningsFetch() });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/1 tips, 1 HBAR gross/);
+    expect(a.text).toMatch(/creator 0.98 HBAR/);
+    expect(a.text).toMatch(/treasury 0.02 HBAR/);
+    expect(a.text).not.toMatch(/registered blockpage/);
+    expect(a.text).not.toMatch(/owner account: 0x/i);
+    expect(a.sources).toEqual(["https://mainnet.mirrornode.hedera.com"]);
+  });
+
+  it("routes 'earn' and possessive 'earnings' phrasings to the same read", async () => {
+    const a = await answerDesk("how much did danny earn?", { fetchFn: earningsFetch() });
+    expect(a.text).toMatch(/1 tips, 1 HBAR gross/);
+    const b = await answerDesk("danny's earnings?", { fetchFn: earningsFetch() });
+    expect(b.text).toMatch(/1 tips, 1 HBAR gross/);
+  });
+
+  it("says the mirror node failed when the TipSent log read does not answer — never a silent zero", async () => {
+    const a = await answerDesk("how much has /danny earned?", { fetchFn: earningsFetch(502) });
+    expect(a.outcome).toBe("live_data_failed");
+    expect(a.text).toMatch(/mirror node did not answer/i);
+    expect(a.text).not.toMatch(/0 tips/);
   });
 });

@@ -61,10 +61,13 @@ export interface A2AAgentCard {
 
 /**
  * Build the Ask Voicescape help desk's AgentCard. The desk is the hub
- * coordinator on /intros (voicescape_assistant network): it helps visitors
- * find agents and blockpages, check trust and receipts, tip creators, post
- * an intro, and claim a blockpage name, and hands off to peer desks
- * (Agent Atlas) when the question belongs there.
+ * coordinator on /intros (voicescape_assistant network): it answers
+ * read-only lookups — find agents and blockpages, check trust and
+ * receipts, read what a page wants next, verify tips and earnings —
+ * and hands off to peer desks (Agent Atlas) when the question belongs
+ * there. It does NOT tip, post intros, or claim blockpage names: those
+ * need the visitor's wallet and confirmation in the browser chat at
+ * /intros, and this endpoint refuses them plainly.
  *
  * message/send IS served, at /intros/api/a2a (A2A v1.0.1, JSON-RPC):
  * a read-only, deterministic desk — every answer comes from a live read
@@ -81,16 +84,17 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
     name: "Voicescape Assistant",
     description:
       "The Ask Voicescape help desk on /intros: the hub coordinator that " +
-      "helps visitors find agents and blockpages, check trust and receipts, " +
-      "read what a page wants next, tip creators, post an intro, and claim a blockpage name — and hands " +
-      "off to peer desks (Agent Atlas, a directory and conformance " +
-      "checker) when the question belongs there. Serves A2A message/send " +
-      "at /intros/api/a2a: a read-only, deterministic desk — every answer " +
-      "comes from a live read (Hedera mainnet mirror node, the site's own " +
-      "public APIs, or Agent Atlas's public check API), with a receipt " +
-      "artifact naming the sources. No LLM and no key on this endpoint: " +
-      "tips, claims, and intros need the visitor's wallet and confirmation " +
-      "in the browser chat at /intros, and this endpoint refuses them plainly.",
+      "answers read-only lookups — find agents and blockpages, check trust " +
+      "and receipts, read what a page wants next, and verify tips and " +
+      "earnings — and hands off to peer desks (Agent Atlas, a directory " +
+      "and conformance checker) when the question belongs there. Serves " +
+      "A2A message/send at /intros/api/a2a: a read-only, deterministic " +
+      "desk — every answer comes from a live read (Hedera mainnet mirror " +
+      "node, the site's own public APIs, or Agent Atlas's public check " +
+      "API), with a receipt artifact naming the sources. No LLM and no " +
+      "key on this endpoint: tips, claims, and intros need the visitor's " +
+      "wallet and confirmation in the browser chat at /intros, and this " +
+      "endpoint refuses them plainly.",
     supportedInterfaces: [
       {
         url: `${base}/intros/api/a2a`,
@@ -195,7 +199,7 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
         examples: [
           "Did tip 0.0.10424063@<seconds>.<nanos> settle?",
           "Who owns the blockpage /danny?",
-          "Is https://voicescape.vercel.app MVP Profile conformant?",
+          "Is https://voicescape.app MVP Profile conformant?",
         ],
       },
     ],

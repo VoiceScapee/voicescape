@@ -237,7 +237,7 @@ export interface McpRequestContext {
 export const requestContextStorage = new AsyncLocalStorage<McpRequestContext>();
 
 const DEFAULT_CONTEXT: McpRequestContext = {
-  origin: "https://voicescape.vercel.app",
+  origin: "https://voicescape.app",
   clientIp: "unknown",
   requestId: null,
   authToken: null,
@@ -361,7 +361,7 @@ export interface BlockpageLookup {
   found: boolean;
   username: string;
   /**
-   * Live page URL (https://voicescape.vercel.app/<username>) — an agent
+   * Live page URL (https://voicescape.app/<username>) — an agent
    * calling this tool can share it so the user opens the real blockpage.
    */
   page_url?: string;
@@ -523,7 +523,7 @@ export async function lookupBlockpage(
   return {
     found: true,
     username: name,
-    page_url: `https://voicescape.vercel.app/${name}`,
+    page_url: `https://voicescape.app/${name}`,
     owner_evm: ownerEvm,
     owner_account: ownerAccount,
     ipfs_hash: ipfsHash,
@@ -534,7 +534,7 @@ export async function lookupBlockpage(
     // verify-registration endpoint (see the field doc above).
     ...(assessed.owner_type === "agent"
       ? {
-          hcs10_verification_url: `https://voicescape.vercel.app/api/agents/verify-registration?username=${encodeURIComponent(name)}`,
+          hcs10_verification_url: `https://voicescape.app/api/agents/verify-registration?username=${encodeURIComponent(name)}`,
         }
       : {}),
     operator: operator.toLowerCase(),
@@ -3733,7 +3733,7 @@ export async function blockpageEarnings(
   username: string,
   limit: number = 10,
   fetchFn: FetchFn = fetch,
-): Promise<BlockpageEarnings | { error: string }> {
+): Promise<BlockpageEarnings | { error: string; code?: "not_registered" | "mirror_unavailable" }> {
   const name = (username ?? "").trim().toLowerCase();
   if (!USERNAME_RE.test(name)) return { error: usernameValidationError(username) };
   const n = Math.floor(limit);
@@ -3743,7 +3743,7 @@ export async function blockpageEarnings(
 
   const lookup = await lookupBlockpage(name, fetchFn);
   if (!lookup.found || !lookup.owner_account) {
-    return { error: `blockpage "${name}" is not registered on-chain` };
+    return { error: `blockpage "${name}" is not registered on-chain`, code: "not_registered" };
   }
   const ownerAccount = lookup.owner_account;
   const ownerEvm = await evmAddressForAccount(ownerAccount, fetchFn);
@@ -3752,7 +3752,17 @@ export async function blockpageEarnings(
     fetchFn,
     `${MIRROR_BASE}/contracts/${TIPS_CONTRACT_ID}/results/logs?order=desc&limit=100`,
   );
-  const logs: Array<Record<string, any>> = ok && Array.isArray(body?.logs) ? body.logs : [];
+  // A failed logs read is an error, never a silent zero: returning
+  // "0 tips" when the mirror node never answered would tell a page it
+  // earned nothing. Callers (the desk) map mirror_unavailable to a
+  // failed live read (2026-12-09).
+  if (!ok) {
+    return {
+      error: "The Hedera mirror node did not answer the TipSent log read just now — retry in a moment.",
+      code: "mirror_unavailable",
+    };
+  }
+  const logs: Array<Record<string, any>> = Array.isArray(body?.logs) ? body.logs : [];
 
   const mine: BlockpageTipEntry[] = [];
   let totalGross = 0n;

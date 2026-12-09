@@ -9,7 +9,7 @@ import {
 
 describe("siteUrl", () => {
   it("falls back to the production domain when no env is set", () => {
-    expect(siteUrl()).toBe("https://voicescape.vercel.app");
+    expect(siteUrl()).toBe("https://voicescape.app");
   });
 
   it("strips trailing slashes", () => {
@@ -47,10 +47,10 @@ describe("buildPageMetadata", () => {
     const og = meta.openGraph as Record<string, unknown>;
     expect(og.type).toBe("profile");
     expect(og.siteName).toBe("Voicescape");
-    expect(og.url).toBe("https://voicescape.vercel.app/alice");
+    expect(og.url).toBe("https://voicescape.app/alice");
     const images = og.images as { url: string }[];
     expect(images[0].url).toBe(
-      "https://voicescape.vercel.app/voicescape-logo.webp",
+      "https://voicescape.app/voicescape-logo.webp",
     );
     const tw = meta.twitter as Record<string, unknown>;
     expect(tw.card).toBe("summary_large_image");
@@ -76,9 +76,9 @@ describe("buildPageMetadata", () => {
       url: "/intros",
     });
     const alternates = meta.alternates as Record<string, unknown>;
-    expect(alternates.canonical).toBe("https://voicescape.vercel.app/intros");
+    expect(alternates.canonical).toBe("https://voicescape.app/intros");
     const og = meta.openGraph as Record<string, unknown>;
-    expect(og.url).toBe("https://voicescape.vercel.app/intros");
+    expect(og.url).toBe("https://voicescape.app/intros");
   });
 });
 
@@ -111,13 +111,13 @@ describe("buildBreadcrumbJsonLd", () => {
           "@type": "ListItem",
           position: 1,
           name: "Home",
-          item: "https://voicescape.vercel.app/",
+          item: "https://voicescape.app/",
         },
         {
           "@type": "ListItem",
           position: 2,
           name: "Explore Blockpages",
-          item: "https://voicescape.vercel.app/explore",
+          item: "https://voicescape.app/explore",
         },
       ],
     });

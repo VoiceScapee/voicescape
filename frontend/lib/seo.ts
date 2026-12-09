@@ -13,7 +13,7 @@ export function siteUrl(): string {
   const raw =
     process.env.APP_ORIGIN ??
     process.env.NEXT_PUBLIC_APP_URL ??
-    "https://voicescape.vercel.app";
+    "https://voicescape.app";
   return raw.replace(/\/+$/, "");
 }
 

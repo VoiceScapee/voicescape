@@ -24,7 +24,25 @@ export interface WantNextWire {
 export type PageWantNext =
   | { status: "current"; field: WantNextWire }
   | { status: "stale"; expired_on: string; field: WantNextWire }
-  | { status: "unknown"; reason: "missing" | "incomplete" | "invalid-date" | "load-failed" };
+  | {
+      status: "unknown";
+      reason:
+        | "missing"
+        | "incomplete"
+        | "invalid-date"
+        | "load-failed"
+        | "not-registered";
+    };
+
+/**
+ * How long the WantNext read may wait for the page load. The load
+ * budget is 10 s (resolve ~1 s + a cold IPFS fetch ~6 s via
+ * pinata-first, measured live 2026-12-09) and the desk timeout below
+ * is 12 s — the timeout must exceed the load budget, or a cold load
+ * can never win the race. Warm reads hit the KV cache and return in
+ * ~1 s.
+ */
+const WANT_NEXT_LOAD_BUDGET_MS = 10_000;
 
 function wireOf(read: WantNextRead): PageWantNext {
   if (read.status === "current") {
@@ -56,13 +74,18 @@ function wireOf(read: WantNextRead): PageWantNext {
 /**
  * Read the "What I want next" field for a page username.
  * Best-effort: any load failure is unknown/load-failed, never a guess.
- * A page that is not registered is unknown/missing; a page whose JSON
- * could not be read is unknown/load-failed (the field might exist).
+ * A page that is not registered is unknown/not-registered — its own
+ * reason, distinct from unknown/missing (the page loaded but carries
+ * no WantNext field). A page whose JSON could not be read is
+ * unknown/load-failed (the field might exist).
  */
 export async function getPageWantNext(username: string): Promise<PageWantNext> {
   try {
-    const loaded = await loadBlockpage(username);
-    if (loaded.status === "not-registered") return { status: "unknown", reason: "missing" };
+    // Longer budget than the render default: a cold IPFS fetch (~6 s
+    // via pinata-first, measured live) cannot complete inside the 5 s
+    // render budget.
+    const loaded = await loadBlockpage(username, { totalBudgetMs: WANT_NEXT_LOAD_BUDGET_MS });
+    if (loaded.status === "not-registered") return { status: "unknown", reason: "not-registered" };
     if (loaded.status === "unavailable") return { status: "unknown", reason: "load-failed" };
     if (!loaded.page) return { status: "unknown", reason: "load-failed" };
     return wireOf(readWantNext(loaded.page.blocks));
@@ -71,10 +94,20 @@ export async function getPageWantNext(username: string): Promise<PageWantNext> {
   }
 }
 
-/** Same read with a hard timeout — for MCP, which must answer promptly. */
+/**
+ * Same read with a hard timeout — for MCP, which must answer promptly,
+ * and for the desk, which must not hang a caller.
+ *
+ * Default timeout 12 s: it must exceed the 10 s load budget, or a cold
+ * IPFS fetch can never win the race (that is why the desk's WantNext
+ * read failed on every live page at a 3 s default, 2026-12-09). The
+ * desk route has no maxDuration set (Vercel Pro default 15 s), so 12 s
+ * stays under it. The MCP caller passes its own 2 s explicitly and is
+ * unaffected.
+ */
 export async function getPageWantNextTimed(
   username: string,
-  timeoutMs = 3000,
+  timeoutMs = 12_000,
 ): Promise<PageWantNext> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

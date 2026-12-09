@@ -19,6 +19,31 @@
  * "unavailable" — so callers can tell a definitive Registry revert
  * (UsernameInvalid: the name has no blockpage) from a slow or
  * unreachable mirror node.
+ *
+ * Page JSON is read through the cached server-side IPFS fetch
+ * (lib/server/ipfs-fetch.ts: KV by CID, 7-day TTL) — never the
+ * gateway-only client fetch (lib/ipfs.ts), which paid the cold-gateway
+ * price on every call (ipfs.io 403s, pinata ~6 s) and made the desk's
+ * WantNext read fail on every live page (2026-12-09).
+ *
+ * Pinata first: the default gateway order (ipfs.io, cloudflare,
+ * pinata) pays ~2 s on two gateways that fail on every cold read of
+ * our pages (ipfs.io 403s, cloudflare connection-fails — measured
+ * twice Dec 9, and Nov 29) before reaching pinata, which serves in
+ * ~5–6 s. That pushed a cold load past the 10 s budget even though
+ * the bytes were fetchable. loadBlockpage therefore passes pinata as
+ * the caller-supplied firstGateway (a designed option of the shared
+ * helper): cold ≈ resolve ~1 s + pinata ~6 s ≈ 7 s, inside budget.
+ * The fallback order is unchanged — if pinata fails, the other
+ * gateways are still tried — and the default order for the directory
+ * builder and publish.js is untouched.
+ *
+ * Total budget: the 5 s default is the blockpage render budget. Callers
+ * that need a cold IPFS fetch to complete — the desk's WantNext read —
+ * pass a longer totalBudgetMs; the resolve race stays capped at
+ * FETCH_TIMEOUT_MS either way, and the 1 s registration-promise cap
+ * stays. A cold first call primes the KV cache in the background even
+ * when it races out, so a retry then hits KV.
  */
 import { cache } from "react";
 import { getActiveChain } from "@/lib/chains";
@@ -27,7 +52,7 @@ import {
   resolvePage,
   type ResolveResult,
 } from "@/lib/contracts";
-import { fetchPageJson } from "@/lib/ipfs";
+import { fetchPageJsonFromIpfs } from "./ipfs-fetch";
 import { isValidPage, type VoicescapePage } from "@/lib/schema";
 import {
   resolveEffectivePage,
@@ -36,6 +61,14 @@ import {
 import { getHolidayRegistration } from "./holiday-registration-index";
 
 const FETCH_TIMEOUT_MS = 5000;
+
+/**
+ * First gateway for page-JSON reads: pinata serves our pages in ~5–6 s
+ * while the default first two (ipfs.io, cloudflare) fail on every cold
+ * read — see the module doc. Passed as the shared helper's designed
+ * firstGateway option; the fallback order is unchanged.
+ */
+const PINATA_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 
 export type BlockpageLoad =
   | {
@@ -67,8 +100,15 @@ export type BlockpageLoad =
   | { status: "unavailable" };
 
 export const loadBlockpage = cache(
-  async (username: string): Promise<BlockpageLoad> => {
+  async (
+    username: string,
+    opts?: { totalBudgetMs?: number },
+  ): Promise<BlockpageLoad> => {
     const started = Date.now();
+    // Total budget for resolve + page-JSON fetch. Default 5 s is the
+    // render budget; the desk's WantNext read passes 10 s so a cold
+    // CID can complete (resolve ~1 s + cold gateways ~8 s).
+    const totalBudgetMs = opts?.totalBudgetMs ?? FETCH_TIMEOUT_MS;
     // No registry configured: cannot tell registered from unregistered —
     // fail open instead of 404ing every blockpage.
     if (!getRegistryAddress()) return { status: "unavailable" };
@@ -102,7 +142,7 @@ export const loadBlockpage = cache(
     // resolvePage returns null exactly when the Registry reverts
     // (UsernameInvalid) — the name is not registered.
     if (!resolved?.ipfsHash) return { status: "not-registered" };
-    const remaining = FETCH_TIMEOUT_MS - (Date.now() - started);
+    const remaining = totalBudgetMs - (Date.now() - started);
     if (remaining <= 0) {
       const registration = await registrationPromise;
       return {
@@ -133,9 +173,14 @@ export const loadBlockpage = cache(
         );
         const fetchOne = async (cid: string): Promise<VoicescapePage | null> => {
           try {
-            const raw = await fetchPageJson(cid);
-            const parsed: unknown = JSON.parse(raw);
-            return isValidPage(parsed) ? parsed : null;
+            // Cached server-side fetch (KV by CID): the first read of a
+            // CID pays the slow multi-gateway fetch once and primes the
+            // cache; later reads are KV hits. Pinata first (see the
+            // module doc): it is the gateway that actually serves our
+            // pages, and going to it first keeps a cold load inside
+            // the caller's budget.
+            const { data } = await fetchPageJsonFromIpfs(cid, { firstGateway: PINATA_GATEWAY });
+            return isValidPage(data) ? (data as VoicescapePage) : null;
           } catch {
             return null;
           }

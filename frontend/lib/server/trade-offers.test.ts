@@ -41,9 +41,20 @@ describe("getPageWantNext", () => {
     expect(r.field.valid_until).toBe("2099-01-01");
   });
 
-  it("missing page is unknown, never an inference", async () => {
+  it("missing page is unknown/not-registered, never an inference", async () => {
     mockedLoad.mockResolvedValue({ status: "not-registered" } as never);
-    expect(await getPageWantNext("nobody")).toEqual({ status: "unknown", reason: "missing" });
+    expect(await getPageWantNext("nobody")).toEqual({ status: "unknown", reason: "not-registered" });
+  });
+
+  it("a loaded page with no field is unknown/missing — distinct from not-registered", async () => {
+    mockedLoad.mockResolvedValue(pageWith([]) as never);
+    expect(await getPageWantNext("helperbot")).toEqual({ status: "unknown", reason: "missing" });
+  });
+
+  it("passes the longer load budget so a cold IPFS fetch can complete", async () => {
+    mockedLoad.mockResolvedValue(pageWith([]) as never);
+    await getPageWantNext("helperbot");
+    expect(mockedLoad).toHaveBeenCalledWith("helperbot", { totalBudgetMs: 10_000 });
   });
 
   it("a load failure is unknown/load-failed", async () => {

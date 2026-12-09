@@ -51,7 +51,7 @@ describe("normalizeEmbedAmount", () => {
 describe("buildEmbedTipUrl", () => {
   it("builds the canonical widget URL", () => {
     expect(buildEmbedTipUrl("bacon-the-dino")).toBe(
-      `https://voicescape.vercel.app${EMBED_TIP_PATH}/bacon-the-dino`,
+      `https://voicescape.app${EMBED_TIP_PATH}/bacon-the-dino`,
     );
   });
   it("normalizes the username in the URL", () => {
@@ -59,7 +59,7 @@ describe("buildEmbedTipUrl", () => {
   });
   it("appends a valid amount param", () => {
     expect(buildEmbedTipUrl("bacon-the-dino", { amount: 10 })).toBe(
-      `https://voicescape.vercel.app${EMBED_TIP_PATH}/bacon-the-dino?amount=10`,
+      `https://voicescape.app${EMBED_TIP_PATH}/bacon-the-dino?amount=10`,
     );
   });
   it("drops invalid amounts instead of emitting them", () => {
@@ -74,7 +74,7 @@ describe("buildEmbedTipSnippet", () => {
   it("emits a complete iframe snippet", () => {
     const s = buildEmbedTipSnippet("bacon-the-dino");
     expect(s).toContain("<iframe");
-    expect(s).toContain(`src="https://voicescape.vercel.app${EMBED_TIP_PATH}/bacon-the-dino"`);
+    expect(s).toContain(`src="https://voicescape.app${EMBED_TIP_PATH}/bacon-the-dino"`);
     expect(s).toContain(`width="${EMBED_WIDTH}"`);
     expect(s).toContain(`height="${EMBED_HEIGHT}"`);
     expect(s).toContain("sandbox=");

@@ -7,6 +7,10 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
  * "not-registered" (the layout 404s), while a timeout or transport
  * failure is "unavailable" (callers fail open to the client resolver)
  * — never a false 404 for a live page on a slow network.
+ *
+ * The page JSON comes through the cached server-side IPFS fetch
+ * (lib/server/ipfs-fetch.ts) — the mock below stands in for it, so
+ * these tests never touch the network or KV.
  */
 vi.mock("@/lib/chains", () => ({
   getActiveChain: () => "hedera-mainnet",
@@ -15,7 +19,7 @@ vi.mock("@/lib/chains", () => ({
 const mocks = vi.hoisted(() => ({
   getRegistryAddress: vi.fn(() => "0.0.10854058"),
   resolvePage: vi.fn(),
-  fetchPageJson: vi.fn(),
+  fetchPageJsonFromIpfs: vi.fn(),
 }));
 
 const signedMocks = vi.hoisted(() => ({
@@ -37,8 +41,8 @@ vi.mock("@/lib/contracts", () => ({
   resolvePage: mocks.resolvePage,
 }));
 
-vi.mock("@/lib/ipfs", () => ({
-  fetchPageJson: mocks.fetchPageJson,
+vi.mock("./ipfs-fetch", () => ({
+  fetchPageJsonFromIpfs: mocks.fetchPageJsonFromIpfs,
 }));
 
 import { loadBlockpage } from "./blockpage-load";
@@ -54,6 +58,12 @@ const VALID_PAGE = JSON.stringify({
   },
   blocks: [{ type: "bio", text: "I audit things." }],
 });
+
+const VALID_FETCH = {
+  data: JSON.parse(VALID_PAGE),
+  gateway: "test",
+  attempts: 1,
+};
 
 const RESOLVED = {
   owner: "0x0000000000000000000000000000000000000001",
@@ -71,7 +81,7 @@ describe("loadBlockpage", () => {
 
   it("resolves the page JSON when the resolve + fetch arrive in budget", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockResolvedValue(VALID_PAGE);
+    mocks.fetchPageJsonFromIpfs.mockResolvedValue(VALID_FETCH);
     const out = await loadBlockpage("helperbot-a");
     expect(out.status).toBe("resolved");
     if (out.status === "resolved") {
@@ -84,7 +94,7 @@ describe("loadBlockpage", () => {
     mocks.resolvePage.mockResolvedValue(null);
     const out = await loadBlockpage("nobody-b");
     expect(out).toEqual({ status: "not-registered" });
-    expect(mocks.fetchPageJson).not.toHaveBeenCalled();
+    expect(mocks.fetchPageJsonFromIpfs).not.toHaveBeenCalled();
   });
 
   it("returns unavailable when the resolve throws (mirror outage)", async () => {
@@ -102,7 +112,11 @@ describe("loadBlockpage", () => {
 
   it("returns resolved with a null page when the page JSON is invalid", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockResolvedValue('{"version": 99}');
+    mocks.fetchPageJsonFromIpfs.mockResolvedValue({
+      data: { version: 99 },
+      gateway: "test",
+      attempts: 1,
+    });
     const out = await loadBlockpage("helperbot-e");
     expect(out.status).toBe("resolved");
     if (out.status === "resolved") expect(out.page).toBeNull();
@@ -125,12 +139,32 @@ describe("loadBlockpage", () => {
     vi.useFakeTimers();
     try {
       mocks.resolvePage.mockResolvedValue(RESOLVED);
-      mocks.fetchPageJson.mockReturnValue(new Promise(() => {}));
+      mocks.fetchPageJsonFromIpfs.mockReturnValue(new Promise(() => {}));
       const pending = loadBlockpage("helperbot-g");
       await vi.advanceTimersByTimeAsync(5000);
       const out = await pending;
       expect(out.status).toBe("resolved");
       if (out.status === "resolved") expect(out.page).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("honours a longer total budget: a fetch landing at 9s loads with a 10s budget", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.resolvePage.mockResolvedValue(RESOLVED);
+      mocks.fetchPageJsonFromIpfs.mockImplementation(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(VALID_FETCH), 9000),
+          ),
+      );
+      const pending = loadBlockpage("helperbot-l", { totalBudgetMs: 10_000 });
+      await vi.advanceTimersByTimeAsync(9000);
+      const out = await pending;
+      expect(out.status).toBe("resolved");
+      if (out.status === "resolved") expect(out.page?.username).toBe("helperbot");
     } finally {
       vi.useRealTimers();
     }
@@ -162,7 +196,7 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
 
   it("serves the signed CID and returns the signed record when its content loads", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockResolvedValue(VALID_PAGE);
+    mocks.fetchPageJsonFromIpfs.mockResolvedValue(VALID_FETCH);
     const out = await loadBlockpage("helperbot-h");
     expect(out.status).toBe("resolved");
     if (out.status === "resolved") {
@@ -170,15 +204,20 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
       expect(out.signedUpdate?.cid).toBe("bafysignedcid");
       expect(out.signedUpdate?.nonce).toBe(2);
     }
-    expect(mocks.fetchPageJson).toHaveBeenCalledWith("bafysignedcid");
-    expect(mocks.fetchPageJson).not.toHaveBeenCalledWith("bafytest");
+    expect(mocks.fetchPageJsonFromIpfs).toHaveBeenCalledWith("bafysignedcid", {
+      firstGateway: "https://gateway.pinata.cloud/ipfs/",
+    });
+    expect(mocks.fetchPageJsonFromIpfs).not.toHaveBeenCalledWith(
+      "bafytest",
+      expect.anything(),
+    );
   });
 
   it("falls back to the on-chain CID when the signed CID fetch throws", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockImplementation(async (cid: string) => {
+    mocks.fetchPageJsonFromIpfs.mockImplementation(async (cid: string) => {
       if (cid === "bafysignedcid") throw new Error("gateway down");
-      return VALID_PAGE;
+      return VALID_FETCH;
     });
     const out = await loadBlockpage("helperbot-i");
     expect(out.status).toBe("resolved");
@@ -188,14 +227,16 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
       expect(out.page?.username).toBe("helperbot");
       expect(out.signedUpdate).toBeNull();
     }
-    expect(mocks.fetchPageJson).toHaveBeenCalledWith("bafytest");
+    expect(mocks.fetchPageJsonFromIpfs).toHaveBeenCalledWith("bafytest", {
+      firstGateway: "https://gateway.pinata.cloud/ipfs/",
+    });
   });
 
   it("falls back to the on-chain CID when the signed CID fails the schema", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockImplementation(async (cid: string) => {
-      if (cid === "bafysignedcid") return '{"version": 99}';
-      return VALID_PAGE;
+    mocks.fetchPageJsonFromIpfs.mockImplementation(async (cid: string) => {
+      if (cid === "bafysignedcid") return { data: { version: 99 }, gateway: "test", attempts: 1 };
+      return VALID_FETCH;
     });
     const out = await loadBlockpage("helperbot-j");
     expect(out.status).toBe("resolved");
@@ -207,7 +248,7 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
 
   it("returns a null page when both the signed and on-chain CIDs fail", async () => {
     mocks.resolvePage.mockResolvedValue(RESOLVED);
-    mocks.fetchPageJson.mockRejectedValue(new Error("gateway down"));
+    mocks.fetchPageJsonFromIpfs.mockRejectedValue(new Error("gateway down"));
     const out = await loadBlockpage("helperbot-k");
     expect(out.status).toBe("resolved");
     if (out.status === "resolved") {

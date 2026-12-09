@@ -174,7 +174,7 @@ describe("lookup_blockpage", () => {
     expect(r.owner_type_note).toMatch(/verified/);
     // Agent pages carry the HCS-10 proof pointer (standard route).
     expect(r.hcs10_verification_url).toBe(
-      "https://voicescape.vercel.app/api/agents/verify-registration?username=forge",
+      "https://voicescape.app/api/agents/verify-registration?username=forge",
     );
   });
 
@@ -853,7 +853,7 @@ describe("search_agents", () => {
     expect(r.matches[0].owner_type_verified).toBe(true);
     expect(r.matches[0].owner_type_note).toMatch(/verified/);
     expect(r.matches[0].hcs10_verification_url).toBe(
-      "https://voicescape.vercel.app/api/agents/verify-registration?username=forge",
+      "https://voicescape.app/api/agents/verify-registration?username=forge",
     );
     // An agent that did not disclose an operator is listed but unverified.
     agents = [
@@ -1196,7 +1196,7 @@ describe("prepare_agent_claim tool", () => {
     expect("error" in res).toBe(false);
     if ("error" in res) return;
     expect(res.claim_package_id).toMatch(/^[0-9a-f]{32}$/);
-    expect(res.approve_url).toBe(`https://voicescape.vercel.app/c/${res.claim_package_id}`);
+    expect(res.approve_url).toBe(`https://voicescape.app/c/${res.claim_package_id}`);
     expect(res.owner_account_id).toBeNull();
     expect(res.intro_claim_code).toBe("ABCD-1234");
     // No transaction bytes at prepare time — built at tap time.
@@ -1665,7 +1665,25 @@ describe("blockpage_earnings", () => {
     const fetchFn = mockFetch([[/contracts\/call$/, () => ok({ result: "0x" })]]);
     const r = await blockpageEarnings("no-such-user", 10, fetchFn);
     expect("error" in r).toBe(true);
-    if ("error" in r) expect(r.error).toMatch(/not registered/);
+    if ("error" in r) {
+      expect(r.error).toMatch(/not registered/);
+      expect(r.code).toBe("not_registered");
+    }
+  });
+
+  it("errors — never a silent zero — when the TipSent log read does not answer", async () => {
+    const fetchFn = mockFetch([
+      [/contracts\/call$/, () => ok({ result: resolvePageResult() })],
+      [/accounts\/0xabc123/, () => ok({ account: OWNER_ACCT })],
+      [/accounts\/0\.0\.99999$/, () => ok({ account: OWNER_ACCT, evm_address: OWNER_EVM })],
+      [/results\/logs/, () => ({ status: 502, body: null })],
+    ]);
+    const r = await blockpageEarnings("forge", 10, fetchFn);
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toMatch(/mirror node did not answer/i);
+      expect(r.code).toBe("mirror_unavailable");
+    }
   });
 
   it("returns zeroed totals when no tips found", async () => {

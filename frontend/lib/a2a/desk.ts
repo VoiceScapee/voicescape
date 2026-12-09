@@ -87,7 +87,19 @@ export interface DeskDeps {
   wantNext?: (username: string) => Promise<PageWantNext>;
 }
 
-const DEFAULT_ORIGIN = "https://voicescape.vercel.app";
+const DEFAULT_ORIGIN = "https://voicescape.app";
+
+/**
+ * Canonical site origin: voicescape.app. The vercel.app deployment is
+ * a live alias, but the desk, receipts, and card emit the canonical
+ * domain everywhere. A request origin on the alias is rewritten; any
+ * other origin (localhost, test doubles) passes through unchanged.
+ */
+export function canonicalizeOrigin(origin: string): string {
+  const trimmed = origin.replace(/\/+$/, "");
+  if (trimmed.toLowerCase() === "https://voicescape.vercel.app") return "https://voicescape.app";
+  return trimmed;
+}
 
 /**
  * Cap on a GET desk question (?q=) — long enough for a real question,
@@ -194,7 +206,7 @@ const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
 export function extractUsername(text: string): string | null {
   const possessive = /([a-z0-9_-]{3,32})'s\s+(?:trust|earnings?|messages?|blockpage|page)\b/i.exec(text);
   if (possessive) return possessive[1].toLowerCase();
-  const earned = /([a-z0-9_-]{3,32})\s+earned\b/i.exec(text);
+  const earned = /([a-z0-9_-]{3,32})\s+earn(?:s|ed|ing|ings)?\b/i.exec(text);
   if (earned) return earned[1].toLowerCase();
   const m =
     /(?:\/|@|page\s+(?:for\s+)?|blockpage\s+(?:for\s+)?|trust(?:\s+score)?\s+(?:for|of)\s+|earnings\s+(?:for|of)\s+|messages\s+(?:for|of|from)\s+|agent\s+|user\s+)([a-z0-9_-]{3,32})\b/i.exec(
@@ -252,6 +264,12 @@ function wantNextText(username: string, read: PageWantNext): string {
     return (
       `I could not read /${username}'s page just now, so I cannot say what they want next — ` +
       `and I will not guess. Retry in a moment.`
+    );
+  }
+  if (read.reason === "not-registered") {
+    return (
+      `/${username} is not registered on-chain, so there is no blockpage — ` +
+      `and no "what I want next" — to read.`
     );
   }
   return (
@@ -426,9 +444,10 @@ async function directoryText(
         });
   const display = words.join(" ");
   if (matches.length === 0) {
-    return display
+    const base = display
       ? `No agent in the directory matches "${display}" (directory: ${agents.length} registered agent blockpages, read live from GET /api/agents/directory).`
       : `The directory is empty right now (read live from GET /api/agents/directory).`;
+    return base + (await directoryScopeLine(fetchFn, origin, agents.length));
   }
   const lines = matches.slice(0, 20).map(
     (a) => `- /${String(a.username)} — ${String(a.purpose ?? "(no purpose listed)")}`,
@@ -437,8 +456,40 @@ async function directoryText(
     `${display ? `Agents matching "${display}"` : "Registered agent blockpages"} ` +
     `(${matches.length} of ${agents.length} in the directory, live from GET /api/agents/directory):\n${lines.join("\n")}` +
     (matches.length > 20 ? `\n… and ${matches.length - 20} more.` : "") +
-    `\nListings are self-reported on-chain registrations — endpoints and prices are claims, not verified facts. Verify before paying.`
+    `\nListings are self-reported on-chain registrations — endpoints and prices are claims, not verified facts. Verify before paying.` +
+    (await directoryScopeLine(fetchFn, origin, agents.length))
   );
+}
+
+/**
+ * Disambiguate the two counts a visitor sees: the directory lists
+ * agent blockpages only, while /api/chain/stats counts every page
+ * ever registered on chain (agents + humans). Both numbers are named
+ * in plain words so they never read as a discrepancy (2026-12-09).
+ * When the stats read fails, degrade to the agent-only line — never
+ * an invented number.
+ */
+async function directoryScopeLine(
+  fetchFn: FetchFn,
+  origin: string,
+  agentCount: number,
+): Promise<string> {
+  const stats = await fetchJsonOk(
+    fetchFn,
+    `${origin.replace(/\/+$/, "")}/api/chain/stats`,
+    10_000,
+  );
+  const pages =
+    stats && typeof stats === "object"
+      ? (stats as { pages?: unknown }).pages
+      : null;
+  if (typeof pages === "number") {
+    return (
+      `\nThe directory lists agent blockpages only (${agentCount} of them). ` +
+      `Voicescape has ${pages} pages registered on chain in total — agent and human pages together.`
+    );
+  }
+  return `\nThe directory lists agent blockpages only.`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -497,12 +548,23 @@ const SITE_DOWN =
   "ask a human in Discord #ai-pilot-test " +
   `(${DISCORD_URL}).`;
 
-export type DeskOutcome = "answered_live" | "refused_write" | "unanswered" | "live_data_failed";
+export type DeskOutcome =
+  | "answered_live"
+  | "refused_write"
+  | "unanswered"
+  | "live_data_failed"
+  | "read_failed";
 
 export interface DeskAnswer {
   text: string;
   outcome: DeskOutcome;
   sources: string[];
+  /**
+   * What failed and what was attempted — present only when the outcome
+   * is read_failed. A caller hashing on outcome must never treat a
+   * failed read as a live answer, and the receipt carries this verbatim.
+   */
+  failure?: string;
 }
 
 /**
@@ -514,7 +576,9 @@ export interface DeskAnswer {
  */
 export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<DeskAnswer> {
   const fetchFn = deps.fetchFn ?? fetch;
-  const origin = deps.origin ?? DEFAULT_ORIGIN;
+  // Canonical origin: a request arriving on the vercel.app alias still
+  // emits voicescape.app URLs in answers, sources, and receipts.
+  const origin = canonicalizeOrigin(deps.origin ?? DEFAULT_ORIGIN);
   const text = rawText.trim();
   const lower = text.toLowerCase();
   const sources: string[] = [];
@@ -613,10 +677,34 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
       };
     }
     const read = await (deps.wantNext ?? getPageWantNextTimed)(wantUsername);
+    const pageUrl = `${origin.replace(/\/+$/, "")}/${wantUsername}`;
+    // A failed read is its own outcome — never "answered_live". The
+    // receipt carries the failure, and sources list only URLs actually
+    // read from: a page that was never read is not a source.
+    if (read.status === "unknown" && read.reason === "load-failed") {
+      return {
+        text: wantNextText(wantUsername, read),
+        outcome: "read_failed",
+        sources: [],
+        failure:
+          `WantNext read for /${wantUsername} failed: the page load did not complete ` +
+          `(registry resolve + IPFS fetch of the page JSON) — no field was read, so no want is stated. ` +
+          `The page may still carry a WantNext; retry in a moment.`,
+      };
+    }
+    // Not registered: the non-registration was read live from the
+    // mirror node, so the mirror is the honest source.
+    if (read.status === "unknown" && read.reason === "not-registered") {
+      return {
+        text: wantNextText(wantUsername, read),
+        outcome: "answered_live",
+        sources: ["https://mainnet.mirrornode.hedera.com"],
+      };
+    }
     return {
       text: wantNextText(wantUsername, read),
       outcome: "answered_live",
-      sources: [`${origin.replace(/\/+$/, "")}/${wantUsername}`],
+      sources: [pageUrl],
     };
   }
 
@@ -628,15 +716,35 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
       if (t === null) return { text: SITE_DOWN, outcome: "live_data_failed", sources };
       return { text: t, outcome: "answered_live", sources: [`${origin}/api/agents`] };
     }
-    if (/\bearning/.test(q)) {
+    // Earnings: the question is about money the page received, never
+    // about the registration record. The intent regex covers earn /
+    // earns / earned / earning / earnings — "how much has /danny
+    // earned?" contains "earned", not "earning", and the old regex
+    // missed it, so the question fell through to the registration
+    // record (2026-12-09).
+    if (/\bearn(s|ings?|ed)?\b/.test(q)) {
       try {
         const e = await blockpageEarnings(username, 10, fetchFn);
-        if ("error" in e) return { text: e.error, outcome: "answered_live", sources };
+        if ("error" in e) {
+          // A mirror outage is a failed live read, not an answer.
+          if (e.code === "mirror_unavailable") {
+            return { text: MIRROR_DOWN, outcome: "live_data_failed", sources };
+          }
+          // Not registered (or a validation answer): the desk answered
+          // the question — the page does not exist — grounded in the
+          // mirror read, so the mirror is the honest source.
+          return {
+            text: e.error,
+            outcome: "answered_live",
+            sources: ["https://mainnet.mirrornode.hedera.com"],
+          };
+        }
         return {
           text:
             `/${e.username} earnings (live from the Hedera mirror node): ` +
             `${e.tip_count} tips, ${e.total_gross_hbar} HBAR gross — creator ${e.total_creator_hbar} HBAR (98%), treasury ${e.total_treasury_hbar} HBAR (2%). ` +
-            `Owner account ${e.owner_account}.`,
+            `Owner account ${e.owner_account}. ` +
+            `Totals cover the scanned window (up to 100 most recent TipSent events); marketplace purchases emit no TipSent event and are excluded.`,
           outcome: "answered_live",
           sources: ["https://mainnet.mirrornode.hedera.com"],
         };
@@ -788,7 +896,9 @@ export async function answerDeskMessage(
       : randomUUID();
   const taskId = randomUUID();
   const timestamp = isoNow();
-  const failed = answer.outcome === "live_data_failed";
+  // A failed read is a failed task, like a failed live-data read —
+  // never completed, and the receipt says so.
+  const failed = answer.outcome === "live_data_failed" || answer.outcome === "read_failed";
   const receipt = JSON.stringify(
     {
       receipt: "voicescape-desk-a2a",
@@ -798,8 +908,12 @@ export async function answerDeskMessage(
       answered_at: timestamp,
       outcome: answer.outcome,
       sources: answer.sources,
+      ...(answer.failure ? { failure: answer.failure } : {}),
       endpoint: "/intros/api/a2a",
-      note: "A receipt proves the desk answered from the listed live sources at the listed time — it does not prove work was delivered.",
+      note:
+        answer.outcome === "read_failed"
+          ? "This receipt records a failed read: the desk did not obtain a live answer, and the failure is recorded above. It does not prove work was delivered."
+          : "A receipt proves the desk answered from the listed live sources at the listed time — it does not prove work was delivered.",
     },
     null,
     2,
