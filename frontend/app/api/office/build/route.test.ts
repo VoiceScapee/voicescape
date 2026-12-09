@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 
 const DEPLOYMENT = {
   uid: "dpl_test123",
@@ -111,5 +111,56 @@ describe("GET /api/office/build (F1)", () => {
     expect(calls).toBeGreaterThan(0);
     await GET();
     expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("GET /api/office/build — stale, never live (Dec 9 2026 honest-live fix)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    delete process.env.VERCEL_READ_TOKEN;
+  });
+
+  it("refresh throws with a fresh cache → last good deployment marked live: false, stale: true", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
+    mockDeployments(fetchMock);
+    const { GET } = await loadRoute();
+    const first = (await (await GET()).json()) as Record<string, unknown>;
+    expect(first.live).toBe(true);
+    const checkedAt = first.checkedAt as string;
+
+    // Cache TTL (60s) passes, then the upstream throws.
+    vi.advanceTimersByTime(61_000);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("vercel down"); }));
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.live).toBe(false);
+    expect(body.stale).toBe(true);
+    expect(body.checkedAt).toBe(checkedAt);
+    expect(body.status).toBe("ready");
+    expect(body.deploymentId).toBe("dpl_test123");
+  });
+
+  it("refresh throws past the max-stale age → quiet payload, not an old snapshot", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    mockDeployments(vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 })));
+    const { GET } = await loadRoute();
+    await GET();
+    vi.advanceTimersByTime(61_000);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("vercel down"); }));
+    const stale = (await (await GET()).json()) as Record<string, unknown>;
+    expect(stale.stale).toBe(true);
+    // 10 more minutes of failure: past the 10-minute max-stale age.
+    vi.advanceTimersByTime(10 * 60_000);
+    const body = (await (await GET()).json()) as Record<string, unknown>;
+    expect(body.live).toBe(false);
+    expect(body.stale).toBe(false);
+    expect(body.reason).toBe("upstream_error");
+    expect(body.status).toBeUndefined();
   });
 });

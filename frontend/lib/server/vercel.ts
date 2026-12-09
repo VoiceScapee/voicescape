@@ -59,6 +59,12 @@ export const VERCEL_FETCH_TIMEOUT_MS = 10_000;
  */
 export interface BuildFeedPayload {
   live: boolean;
+  /**
+   * True when this is the last good deployment served after a failed
+   * refresh (see app/api/office/build/route.ts) — live is false
+   * whenever stale is true. Absent/false on fresh reads and quiet states.
+   */
+  stale?: boolean;
   status?: "queued" | "building" | "ready" | "error";
   branch?: string;
   commitSha?: string;
@@ -94,7 +100,7 @@ export interface DeployFeedPayload {
 }
 
 export function quietBuild(reason: BuildFeedPayload["reason"]): BuildFeedPayload {
-  return { live: false, reason, checkedAt: new Date().toISOString() };
+  return { live: false, stale: false, reason, checkedAt: new Date().toISOString() };
 }
 
 export function quietGates(reason: string): GatesFeedPayload {

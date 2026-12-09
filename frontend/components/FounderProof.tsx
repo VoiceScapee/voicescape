@@ -128,15 +128,14 @@ export default function FounderProof({
           {trust.beta ? <span className="pv-proof-beta">Beta</span> : null}
         </p>
       ) : (
+        // No score: the note explains why — including "Payments could
+        // not be verified" when the mirror read failed (score is null
+        // whenever paymentsVerified is false, so no separate marker
+        // line is needed; see trust-score.ts).
         <p className="pv-proof-note">
           {trust?.note ?? "Trust score not available yet — not enough on-chain history."}
         </p>
       )}
-      {trust?.score !== null && trust?.score !== undefined && trust?.paymentsVerified === false ? (
-        <p className="pv-proof-note">
-          Payments could not be verified — the score may be understated.
-        </p>
-      ) : null}
       {trust?.washFlag && payments ? (
         <p className="pv-proof-note">
           {trust.selfTips ?? 0} of {payments.txCount + (trust.selfTips ?? 0)} tips to this

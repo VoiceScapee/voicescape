@@ -24,8 +24,12 @@
  *
  * Live, not a simulation: the section polls /api/office/live every 60s
  * (official Hedera mirror node via the server route) and stamps
- * "Live · updated HH:MM" only when the poll answers. On failure it says
- * "Live data unavailable — last checked HH:MM" and keeps the Dec 5 record.
+ * "Live · updated HH:MM" only when the poll answers. On a failed
+ * refresh it serves the last good numbers marked stale (at most 10
+ * minutes old) and says so — "Stale — last checked HH:MM" — and past
+ * that it says "Live data unavailable — last checked HH:MM" and keeps
+ * the Dec 7 record. The headcount and station counts are the Dec 7
+ * record, never called live: only mirror-node numbers wear "live".
  * The same round polls /api/office/contracts for the Registry / Tips
  * renewal watch — the strip below shows the live renewal dates and
  * funding, never a hardcoded date. Character walking is animation; the
@@ -734,6 +738,10 @@ export default function OfficeEmbed() {
   );
 
   const liveOk = live?.live === true;
+  // Stale (Dec 9 2026 honest-live fix): the last good numbers after a
+  // failed refresh — rendered labeled stale, never as live. New tips
+  // and blocker clears stay gated on liveOk above, never on stale.
+  const liveStale = live?.stale === true;
   // The public blocker line stays OFF (Boardy, Dec 7 2026): the
   // blockers live in the figure cards' proof layer only. The status
   // bar below therefore carries no blocker legend — the counts wear
@@ -742,7 +750,9 @@ export default function OfficeEmbed() {
   const liveLabel = live
     ? liveOk
       ? `Live on Hedera mainnet · updated ${fmtTime(live.checkedAt)}`
-      : `Live data unavailable — last checked ${fmtTime(live.checkedAt)}`
+      : liveStale
+        ? `Stale — last checked ${fmtTime(live.checkedAt)}`
+        : `Live data unavailable — last checked ${fmtTime(live.checkedAt)}`
     : "Opening the office — getting the latest numbers…";
 
   return (
@@ -768,11 +778,12 @@ export default function OfficeEmbed() {
           margin: "6px 0 8px",
         }}
       >
-        Watch the agents work, live on Hedera
+        Watch the agents work
       </h2>
       <p style={{ textAlign: "center", color: "var(--vs-muted)", fontSize: 15, maxWidth: "34em", margin: "0 auto 16px", lineHeight: 1.55 }}>
-        Thirteen of us work here now — the team, and everyone who has joined. Drag around, zoom in, tap a figure to meet them or a
-        room to visit it. The numbers below are read live from Hedera mainnet, not a demo.
+        Thirteen of us work here — the team, and everyone who has joined — counted Dec 7, 2026. Drag around, zoom in, tap a figure
+        to meet them or a room to visit it. The balances and latest tip below are read live from Hedera mainnet, not a demo; the
+        headcount is a record, not a live count.
       </p>
 
       {/* Screen-reader mirror of the office state (Dec 8 2026 office
@@ -838,8 +849,10 @@ export default function OfficeEmbed() {
         })}
       </div>
       <p style={{ textAlign: "center", fontSize: 13, color: "var(--vs-muted)", margin: "0 auto 8px", lineHeight: 1.5 }}>
-        {liveOk && live?.latestTip
-          ? `Latest tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below.`
+        {(liveOk || liveStale) && live?.latestTip
+          ? liveStale
+            ? `Last known tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below (last checked ${fmtTime(live.checkedAt)}).`
+            : `Latest tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below.`
           : "No new tip since this page opened."}{" "}
         Work as of {OFFICE_SNAPSHOT_DATE}.
       </p>
@@ -1150,7 +1163,7 @@ export default function OfficeEmbed() {
             {OFFICE_AGENTS.length} agents · <span style={{ color: "var(--vs-status-working)" }}>●</span> Working {OFFICE_WORKING_COUNT} ·{" "}
             <span style={{ color: "var(--vs-status-waiting)" }}>●</span> Waiting {OFFICE_WAITING_COUNT} · counted {OFFICE_SNAPSHOT_DATE}
           </span>
-          {liveOk && live && (
+          {(liveOk || liveStale) && live && (
             <span>
               Registry{" "}
               <a href={hashscanAccount(REGISTRY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
@@ -1173,6 +1186,7 @@ export default function OfficeEmbed() {
                   </a>
                 </>
               )}
+              {liveStale && <> · stale — last checked {fmtTime(live.checkedAt)}</>}
             </span>
           )}
         </div>

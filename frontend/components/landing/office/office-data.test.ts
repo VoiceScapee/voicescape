@@ -542,6 +542,29 @@ describe("office station feeds — live lines + honest quiet states (Dec 8 2026,
     expect(formatBuildLine(parseBuildFeed({ live: true, status: "flying", checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("checking…");
   });
 
+  it("build line: stale — the last good deployment, labeled stale, never live", () => {
+    const stale = parseBuildFeed({
+      live: false,
+      stale: true,
+      status: "ready",
+      createdAt: new Date(2026, 11, 8, 9, 12).toISOString(),
+      checkedAt: new Date(2026, 11, 8, 14, 14).toISOString(),
+    });
+    expect(stale?.stale).toBe(true);
+    expect(formatBuildLine(stale)).toBe("Last build ready Dec 8 09:12 — stale, last checked Dec 8 14:14");
+    // A stale building state keeps its status line + the stale label.
+    const staleRunning = parseBuildFeed({
+      live: false,
+      stale: true,
+      status: "building",
+      branch: "danny/office-feeds-dec08",
+      checkedAt: new Date(2026, 11, 8, 14, 14).toISOString(),
+    });
+    expect(formatBuildLine(staleRunning)).toBe("Build running: danny/office-feeds-dec08 — stale, last checked Dec 8 14:14");
+    // A non-boolean stale is dropped, never coerced.
+    expect(parseBuildFeed({ live: true, stale: "yes", checkedAt: "2026-12-08T14:14:00.000Z" })?.stale).toBeUndefined();
+  });
+
   it("gates line: green only when everything passes, unknown renders as unknown, never as a pass", () => {
     const green = parseGatesFeed({
       live: true,

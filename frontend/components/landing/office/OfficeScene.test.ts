@@ -391,7 +391,11 @@ describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () =
     expect(embed).toContain("/api/office/roster");
     expect(embed).toContain("setMiniBlockTrust(");
     expect(embed).toContain("setRoster(");
-    expect(embed).toContain("Thirteen of us work here now");
+    // Dec 9 2026 honest-live fix: the headcount is the Dec 7 record,
+    // so the intro says so instead of "work here now".
+    expect(embed).toContain("Thirteen of us work here");
+    expect(embed).toContain("counted Dec 7, 2026");
+    expect(embed).not.toContain("Thirteen of us work here now");
   });
 });
 
@@ -577,9 +581,15 @@ describe("office build — wall-board hit-area, unsourced figure, book landings 
     expect(scene).not.toContain('"9px"');
   });
 
-  it("visitor copy never says 'office engine' — it says watch the agents work", () => {
+  it("visitor copy never says 'office engine' — it says watch the agents work, and never calls the snapshot counts live", () => {
     expect(embed).not.toContain("office engine");
-    expect(embed).toContain("Watch the agents work, live on Hedera");
+    expect(embed).toContain("Watch the agents work");
+    // Dec 9 2026 honest-live fix: the headcount and station counts are
+    // the Dec 7 record, so the heading and intro must not call them
+    // live — only the mirror-node numbers wear "live".
+    expect(embed).not.toContain("Watch the agents work, live on Hedera");
+    expect(embed).not.toContain("The numbers below are read live from Hedera mainnet, not a demo");
+    expect(embed).toContain("headcount is a record, not a live count");
     expect(embed).not.toContain("Checking the Hedera mirror node");
     expect(embed).toContain("Opening the office — getting the latest numbers");
   });

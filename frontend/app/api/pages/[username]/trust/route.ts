@@ -33,7 +33,8 @@ const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
  * any input that fails to load degrades its component to zero instead of
  * breaking the route — except the payments component, which carries
  * `paymentsVerified: false` and a plain note when the mirror node could
- * not be read, so an outage never reads as "no payments". The whole
+ * not be read, and the score itself is null (never a deflated number),
+ * so an outage never reads as "no payments". The whole
  * gather is bounded — a slow mirror node or topic read degrades to null
  * rather than holding the response.
  *
