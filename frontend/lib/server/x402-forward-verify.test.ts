@@ -80,6 +80,9 @@ describe("verifyX402Forward", () => {
     expect(res.forwardedAmount).toBe("20000000");
     expect(res.forwardTx).toBe("0.0.2002-1727780000-000000001");
     expect(res.hashscan).toContain(PAY_DASH);
+    // The payer is the buyer (largest negative transfer), not the
+    // fee-payer (whose -150,000 is far smaller).
+    expect(res.payerAccount).toBe(BUYER);
   });
 
   it("verifies a token payment forward in the same token", async () => {
@@ -267,5 +270,49 @@ describe("verifyX402Forward", () => {
     expect(urls[0]).toContain("transactiontype=cryptotransfer");
     expect(urls[0]).not.toContain("type=CRYPTOTRANSFER");
     if (res.ok) expect(res.pagesScanned).toBe(2);
+  });
+
+  it("reports the token payer on the token path", async () => {
+    const token = "0.0.9999";
+    const payment = {
+      transactions: [
+        {
+          transaction_id: PAY_AT,
+          result: "SUCCESS",
+          consensus_timestamp: "1727777777.123456789",
+          transfers: [{ account: "0.0.98", amount: 120000, is_approval: false }],
+          token_transfers: [
+            { token_id: token, account: BUYER, amount: -5000, is_approval: false },
+            { token_id: token, account: AGENT, amount: 5000, is_approval: false },
+          ],
+        },
+      ],
+    };
+    const fetchImpl = mockFetch([
+      [`${MIRROR}/transactions/${PAY_DASH}`, payment],
+      [`${MIRROR}/transactions?account.id=${AGENT}`, { transactions: [] }],
+    ]);
+    const res = await verifyX402Forward(PAY_AT, { fetchImpl, resolvePage });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.paidAsset).toBe(token);
+    expect(res.payerAccount).toBe(BUYER);
+  });
+
+  it("reports null payer when no negative transfer exists (never guesses)", async () => {
+    const noPayer = hbarPaymentTx({
+      transfers: [
+        { account: AGENT, amount: 1000000000, is_approval: false },
+        { account: "0.0.98", amount: 120000, is_approval: false },
+      ],
+    });
+    const fetchImpl = mockFetch([
+      [`${MIRROR}/transactions/${PAY_DASH}`, noPayer],
+      [`${MIRROR}/transactions?account.id=${AGENT}`, { transactions: [] }],
+    ]);
+    const res = await verifyX402Forward(PAY_AT, { fetchImpl, resolvePage });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.payerAccount).toBeNull();
   });
 });

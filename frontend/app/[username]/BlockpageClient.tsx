@@ -99,6 +99,7 @@ import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
 import DeliveryReceipts from "@/components/DeliveryReceipts";
+import X402ForwardFlags from "@/components/X402ForwardFlags";
 import PageHistory from "@/components/PageHistory";
 import type { HistoryVersionView } from "@/lib/server/page-history";
 
@@ -2069,6 +2070,7 @@ function PublicPageInner({
         {/* Verified delivery attestations (E2): renders only when the
             seller has a step-2-confirmed receipt — nothing otherwise. */}
         <DeliveryReceipts username={username} />
+        <X402ForwardFlags username={username} />
         <PageHistory username={username} />
         {/* danny's blockpage shows the liaison's live A2A agent card, fetched
             from /.well-known/agent.json — the same document machines read.

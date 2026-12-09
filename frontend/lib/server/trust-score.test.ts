@@ -4,8 +4,10 @@
  * injected fetch implementation, and computeTrustScore's payment leg is
  * exercised through a mocked fetch.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { ethers } from "ethers";
+import { getKvStore } from "./store";
+import { recordX402Sale, refreshX402ForwardStatus } from "./x402-sales";
 import {
   paymentComponentScore,
   reviewComponentScore,
@@ -334,5 +336,151 @@ describe("computeTrustScore", () => {
     await computeTrustScore(inputs);
     await computeTrustScore(inputs);
     expect(impl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("computeTrustScore x402 merge", () => {
+  const X402_SELLER = "x402seller";
+  const X402_TX = "0.0.10571514@1727777800.123456789";
+  const X402_TX_DASH = "0.0.10571514-1727777800-123456789";
+  const X402_TX2 = "0.0.10571514@1727777900.000000000";
+  const NOW = 1_727_778_000_000;
+
+  const emptyFetchLocal = async () =>
+    ({ ok: true, json: async () => ({ logs: [], links: { next: null } }) }) as unknown as Response;
+
+  const verifiedX402 = {
+    ok: true as const,
+    verified: true,
+    paymentTx: X402_TX_DASH,
+    agentWallet: "0.0.2002",
+    payerAccount: "0.0.1001",
+    agentPage: X402_SELLER,
+    paidAmount: "1000000000",
+    paidAsset: "HBAR",
+    paidAmountDisplay: "10 HBAR",
+    forwardTx: "0.0.2002-1727780000-000000001",
+    forwardedAmount: "20000000",
+    reason: "forward-found" as const,
+    detail: "Found it.",
+    hashscan: `https://hashscan.io/mainnet/transaction/${X402_TX_DASH}`,
+    scannedFrom: "1727777800.123456789",
+    scannedTo: "1727780000.123456789",
+    pagesScanned: 1,
+  };
+
+  const noForwardX402 = {
+    ...verifiedX402,
+    verified: false,
+    paymentTx: X402_TX2,
+    forwardTx: null,
+    forwardedAmount: null,
+    reason: "no-forward-in-window" as const,
+    detail: "No forward found.",
+  };
+
+  beforeEach(async () => {
+    await getKvStore().clearPrefix("x402-");
+  });
+
+  afterEach(async () => {
+    await getKvStore().clearPrefix("x402-");
+  });
+
+  it("counts a verified-forwarded x402 sale, ignores an unforwarded one", async () => {
+    const store = getKvStore();
+    await recordX402Sale(
+      {
+        txId: X402_TX,
+        sellerUsername: X402_SELLER,
+        sellerAccount: "0.0.2002",
+        amountTinybars: "1000000000",
+      },
+      { store, nowMs: NOW },
+    );
+    await recordX402Sale(
+      {
+        txId: X402_TX2,
+        sellerUsername: X402_SELLER,
+        sellerAccount: "0.0.2002",
+        amountTinybars: "1000000000",
+      },
+      { store, nowMs: NOW },
+    );
+    await refreshX402ForwardStatus(X402_SELLER, {
+      store,
+      verifyFn: async (txId: string) => (txId === X402_TX_DASH ? verifiedX402 : noForwardX402),
+      nowMs: NOW + 2 * 3600_000,
+    });
+    vi.stubGlobal("fetch", emptyFetchLocal);
+    const t = await computeTrustScore({
+      username: X402_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    // Only the verified-forwarded sale is a payments signal; the
+    // unforwarded sale counts for nothing.
+    expect(t.components.payments.txCount).toBe(1);
+    expect(t.components.payments.uniquePayers).toBe(1);
+    expect(t.score).not.toBeNull();
+  });
+
+  it("does not double-count one wallet that tipped and paid on x402", async () => {
+    // The same wallet tips once (TipSent log, EVM address) and pays once
+    // on x402 (buyer as a 0.0.x id). The merge resolves the 0.0.x id to
+    // the EVM address so the union counts two payments from ONE payer.
+    const store = getKvStore();
+    await recordX402Sale(
+      {
+        txId: X402_TX,
+        sellerUsername: X402_SELLER,
+        sellerAccount: "0.0.2002",
+        amountTinybars: "1000000000",
+      },
+      { store, nowMs: NOW },
+    );
+    await refreshX402ForwardStatus(X402_SELLER, {
+      store,
+      verifyFn: async () => verifiedX402,
+      nowMs: NOW + 1000,
+    });
+    const payerEvm = "0x" + "ab".repeat(20);
+    const tipLog = {
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(X402_SELLER)),
+        "0x" + "00".repeat(12) + payerEvm.slice(2),
+      ],
+      data: "0x" + "00".repeat(64),
+    };
+    vi.stubGlobal(
+      "fetch",
+      (async (input: unknown) => {
+        const url = String(input);
+        if (url.includes("/api/v1/accounts/0.0.1001")) {
+          return {
+            ok: true,
+            json: async () => ({ evm_address: payerEvm }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({ logs: [tipLog], links: { next: null } }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: X402_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(2);
+    expect(t.components.payments.uniquePayers).toBe(1);
   });
 });

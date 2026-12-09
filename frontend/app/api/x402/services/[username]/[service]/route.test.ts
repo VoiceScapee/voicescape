@@ -136,3 +136,29 @@ describe("GET /api/x402/services/:username/:service", () => {
     expect(body.endpoint).toBe("https://seller.example.com/review");
   });
 });
+
+describe("settled-sale recording (trust wiring)", () => {
+  it("records every settled sale for trust + forward tracking, before the proxy", async () => {
+    // Source assertion (repo convention): the settled path is exercised
+    // only against the live facilitator, so the record call is pinned by
+    // reading the route — a gateway that settles without recording must
+    // fail this test. The record sits after settlement and before the
+    // backing proxy, so the sale is kept even when delivery fails after
+    // payment (the 502 path), and it is best-effort so a KV failure can
+    // never break a paid response.
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const { dirname, join } = await import("node:path");
+    const here = dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(join(here, "route.ts"), "utf8");
+    expect(src).toContain('import { recordX402Sale } from "@/lib/server/x402-sales"');
+    const settledAt = src.indexOf("const txId = settled.transaction;");
+    const recordAt = src.indexOf("recordX402Sale({");
+    const proxyAt = src.indexOf("proxyToBackingService(");
+    expect(settledAt).toBeGreaterThan(-1);
+    expect(recordAt).toBeGreaterThan(settledAt);
+    expect(proxyAt).toBeGreaterThan(recordAt);
+    expect(src).toContain("amountTinybars: priced.amountTinybars.toString()");
+    expect(src).toContain(".catch(() => {})");
+  });
+});

@@ -18,6 +18,7 @@ import {
   proxyToBackingService,
   resolveSellerService,
 } from "@/lib/server/x402-seller-gateway";
+import { recordX402Sale } from "@/lib/server/x402-sales";
 import { HASHSCAN_TX_BASE } from "@/lib/tx-proof";
 
 export const runtime = "nodejs";
@@ -43,7 +44,11 @@ export const dynamic = "force-dynamic";
  * 100% of the price in one settlement. The 2% platform share on this
  * rail is the best-effort post-payment forward (checkable at
  * /api/x402/verify-forward), NOT atomic. The atomic 98/2 split lives
- * only on the contract tip/purchase path.
+ * only on the contract tip/purchase path. Settled sales are recorded
+ * (x402-sales) so the trust score can count them once the 2% forward
+ * is verified settled, and a missing forward can be shown on the
+ * seller's proof layer — the record is only a pointer; every fact is
+ * re-read from the mirror node at check time.
  *
  * Statuses:
  *   402 → unpaid (terms in PAYMENT-REQUIRED) or settlement failed.
@@ -241,6 +246,19 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
     );
   }
   const txId = settled.transaction;
+  // Record the sale for trust + forward tracking. Best-effort on purpose:
+  // a KV failure must never break a paid response — the money already
+  // moved — and the sale is re-read from the mirror node at check time
+  // anyway, so a missed record only delays trust, never invents it.
+  // Recorded before the proxy call so the sale is kept even when the
+  // backing service fails afterwards (the 502 path below).
+  await recordX402Sale({
+    txId,
+    sellerUsername: username,
+    sellerAccount,
+    serviceSlug,
+    amountTinybars: priced.amountTinybars.toString(),
+  }).catch(() => {});
   const settlementHeaders = httpServer.createSettlementHeaders(settled);
   const receiptHeaders: Record<string, string> = {
     ...settlementHeaders,

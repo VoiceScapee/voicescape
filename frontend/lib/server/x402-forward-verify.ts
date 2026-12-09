@@ -179,6 +179,8 @@ export interface ForwardVerifySuccess {
   paymentTx: string;
   /** The wallet that received the payment. */
   agentWallet: string;
+  /** The wallet that paid (largest negative transfer in the paid asset). Null when unidentifiable. */
+  payerAccount: string | null;
   /** The wallet's registered Voicescape page, if it owns one (best-effort). */
   agentPage: string | null;
   /** Paid amount, in the asset's smallest units (exact integer string). */
@@ -218,6 +220,21 @@ interface IdentifiedPayment {
   amount: bigint;
   /** "HBAR" or token id. */
   asset: string;
+  /**
+   * The wallet that paid — the largest negative transfer in the paid
+   * asset (the buyer). Null when no negative transfer is identifiable;
+   * callers must treat null as "payer unknown", never guess one.
+   */
+  payerAccount: string | null;
+}
+
+/** Largest negative transfer (the payer) in a transfer list, or null. */
+function largestNegative(transfers: Array<{ account: string; amount: bigint }>): string | null {
+  let best: { account: string; amount: bigint } | null = null;
+  for (const t of transfers) {
+    if (t.amount < 0n && (best === null || t.amount < best.amount)) best = t;
+  }
+  return best ? best.account : null;
 }
 
 /**
@@ -238,14 +255,30 @@ function identifyPayment(tx: MirrorTx): { ok: true; payment: IdentifiedPayment }
     const best = positiveTokens
       .filter((t) => t.token_id === id)
       .sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0))[0];
-    return { ok: true, payment: { agentWallet: best.account, amount: best.amount, asset: id } };
+    return {
+      ok: true,
+      payment: {
+        agentWallet: best.account,
+        amount: best.amount,
+        asset: id,
+        payerAccount: largestNegative(tx.token_transfers.filter((t) => t.token_id === id)),
+      },
+    };
   }
   const positiveHbar = tx.transfers.filter((t) => t.amount > 0n);
   if (positiveHbar.length === 0) return { ok: false, error: "no-payment-transfer" };
   const best = positiveHbar.sort((a, b) =>
     b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0,
   )[0];
-  return { ok: true, payment: { agentWallet: best.account, amount: best.amount, asset: "HBAR" } };
+  return {
+    ok: true,
+    payment: {
+      agentWallet: best.account,
+      amount: best.amount,
+      asset: "HBAR",
+      payerAccount: largestNegative(tx.transfers),
+    },
+  };
 }
 
 /** True when `forward` is within 1.5%–2.5% of `paid` (integer math, exact). */
@@ -354,7 +387,7 @@ export async function verifyX402Forward(
           : "That transaction contains no payment-like transfer to anyone — nothing was paid, so there is no forward to verify.",
     };
   }
-  const { agentWallet, amount: paidAmount, asset: paidAsset } = identified.payment;
+  const { agentWallet, amount: paidAmount, asset: paidAsset, payerAccount } = identified.payment;
   const paidDisplay = formatPaidAmount(paidAmount, paidAsset);
   const hashscan = `${HASHSCAN_TX_BASE}/${norm.txId}`;
 
@@ -378,6 +411,7 @@ export async function verifyX402Forward(
       verified: true,
       paymentTx: norm.txId,
       agentWallet,
+      payerAccount,
       agentPage,
       paidAmount: paidAmount.toString(),
       paidAsset,
@@ -404,6 +438,7 @@ export async function verifyX402Forward(
       verified: false,
       paymentTx: norm.txId,
       agentWallet,
+      payerAccount,
       agentPage,
       paidAmount: paidAmount.toString(),
       paidAsset,
@@ -465,6 +500,7 @@ export async function verifyX402Forward(
           verified: true,
           paymentTx: norm.txId,
           agentWallet,
+          payerAccount,
           agentPage,
           paidAmount: paidAmount.toString(),
           paidAsset,
@@ -493,6 +529,7 @@ export async function verifyX402Forward(
     verified: false,
     paymentTx: norm.txId,
     agentWallet,
+    payerAccount,
     agentPage,
     paidAmount: paidAmount.toString(),
     paidAsset,

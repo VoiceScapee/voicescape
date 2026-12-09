@@ -10,6 +10,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { computeTrustScore } from "@/lib/server/trust-score";
+import {
+  refreshX402ForwardStatus,
+  getX402ForwardFlags,
+} from "@/lib/server/x402-sales";
 import { getReviewSummary } from "@/lib/server/agents/reviews";
 import { scanRegisteredUsernames } from "@/lib/server/agents-directory";
 import { aggregateRepVotes } from "@/lib/server/townhall/votes";
@@ -17,6 +21,10 @@ import { getTopicId } from "@/lib/server/townhall/topics";
 import { defaultHcsPort } from "@/lib/server/townhall/hcs";
 
 vi.mock("@/lib/server/trust-score", () => ({ computeTrustScore: vi.fn() }));
+vi.mock("@/lib/server/x402-sales", () => ({
+  refreshX402ForwardStatus: vi.fn(),
+  getX402ForwardFlags: vi.fn(),
+}));
 vi.mock("@/lib/server/agents/reviews", () => ({ getReviewSummary: vi.fn() }));
 vi.mock("@/lib/server/agents-directory", () => ({
   scanRegisteredUsernames: vi.fn(),
@@ -69,6 +77,8 @@ beforeEach(() => {
     myVote: null,
   });
   vi.mocked(computeTrustScore).mockResolvedValue(SCORE);
+  vi.mocked(refreshX402ForwardStatus).mockResolvedValue([]);
+  vi.mocked(getX402ForwardFlags).mockResolvedValue([]);
 });
 
 describe("GET /api/pages/:username/trust", () => {
@@ -116,5 +126,33 @@ describe("GET /api/pages/:username/trust", () => {
     const res = await call("!!");
     expect(res.status).toBe(404);
     expect(vi.mocked(computeTrustScore)).not.toHaveBeenCalled();
+  });
+
+  it("carries the missing-forward flags next to the score, never inside it", async () => {
+    const flag = {
+      saleTx: "0.0.10571514@1727777800.123456789",
+      saleHashscan: "https://hashscan.io/mainnet/transaction/0.0.10571514@1727777800.123456789",
+      paidAmountDisplay: "10 HBAR",
+      expectedForwardDisplay: "0.2 HBAR",
+      saleAtMs: 1_727_778_000_000,
+      verifyUrl: "/api/x402/verify-forward?paymentTx=0.0.10571514%401727777800.123456789",
+    };
+    vi.mocked(getX402ForwardFlags).mockResolvedValue([flag]);
+    const res = await call(USERNAME);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.x402ForwardFlags).toEqual([flag]);
+    // The score itself is untouched by the flags.
+    expect(body.score).toBe(42);
+    expect(vi.mocked(refreshX402ForwardStatus)).toHaveBeenCalledWith(USERNAME);
+  });
+
+  it("degrades missing-forward flags to [] when the flags read fails", async () => {
+    vi.mocked(getX402ForwardFlags).mockRejectedValue(new Error("store down"));
+    const res = await call(USERNAME);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.x402ForwardFlags).toEqual([]);
+    expect(body.score).toBe(42);
   });
 });

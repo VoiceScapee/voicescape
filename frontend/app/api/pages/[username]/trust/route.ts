@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRegistryAddress } from "@/lib/contracts";
 import { computeTrustScore } from "@/lib/server/trust-score";
+import {
+  refreshX402ForwardStatus,
+  getX402ForwardFlags,
+} from "@/lib/server/x402-sales";
 import { getReviewSummary } from "@/lib/server/agents/reviews";
 import {
   scanRegisteredUsernames,
@@ -29,8 +33,18 @@ const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
  * any input that fails to load degrades its component to zero instead of
  * breaking the route. The whole gather is bounded — a slow mirror node
  * or topic read degrades to null rather than holding the response.
+ *
+ * The response also carries `x402ForwardFlags`: one entry per x402 sale
+ * whose 2% treasury forward was not found on the mirror node after the
+ * grace window (sale tx id + HashScan link + expected forward amount).
+ * The flag is a fact, not a judgment — a late forward clears it — and
+ * it lives next to the score, never inside it. The route refreshes the
+ * stored forward statuses first (bounded, best-effort), so a forward
+ * that landed since the last read shows as settled here.
  */
 const GATHER_TIMEOUT_MS = 10_000;
+/** Backstop for the x402 forward refresh (its own internal budget is 5s). */
+const X402_REFRESH_TIMEOUT_MS = 6000;
 
 /**
  * Normalize a registration timestamp for the client. The Registry scan
@@ -95,6 +109,17 @@ export async function GET(
       "trust inputs",
     );
 
+    // x402 forward refresh: re-check any stale sale against the mirror
+    // node so a late forward clears its flag (and the sale starts
+    // counting). Bounded and best-effort — a slow refresh degrades to
+    // the stored statuses, never a hang, and the score reads the
+    // refreshed statuses below.
+    await withTimeout(
+      refreshX402ForwardStatus(username).catch(() => null),
+      X402_REFRESH_TIMEOUT_MS,
+      "x402 forward refresh",
+    ).catch(() => null);
+
     const score = await withTimeout(
       computeTrustScore({
         username,
@@ -108,7 +133,14 @@ export async function GET(
       "trust score",
     );
 
-    return NextResponse.json({ username, registeredAt: toIsoRegisteredAt(registeredAt), ...score });
+    const x402ForwardFlags = await getX402ForwardFlags(username).catch(() => []);
+
+    return NextResponse.json({
+      username,
+      registeredAt: toIsoRegisteredAt(registeredAt),
+      ...score,
+      x402ForwardFlags,
+    });
   } catch {
     // A failed gather is "couldn't check", never a fabricated score.
     return NextResponse.json({
@@ -125,6 +157,7 @@ export async function GET(
       },
       note: "Trust couldn't be checked right now — the chain data didn't answer in time.",
       computedAt: new Date().toISOString(),
+      x402ForwardFlags: [],
     });
   }
 }

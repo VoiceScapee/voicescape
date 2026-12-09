@@ -11,7 +11,12 @@
  * ------------------------------------------------------------------
  * Four components, each normalized to 0..1, then weighted:
  *
- *   payments  40% — settled Tips-contract payments TO this agent.
+ *   payments  40% — settled payments TO this agent: Tips-contract
+ *                   payments (mirror-node TipSent logs), the HBAR leg of
+ *                   a verified trade receipt, and x402 sales whose 2%
+ *                   treasury forward is verified settled on the mirror
+ *                   node. An x402 sale with no verified forward counts
+ *                   for nothing — same receipt-gating as the trade leg.
  *                   Unique payers weigh 70% of this component, raw tx
  *                   count 30% (sybil-awareness: 10 tips from 10 people
  *                   outranks 100 tips from 1 person).
@@ -45,6 +50,7 @@ import { ethers } from "ethers";
 import { getActiveChain } from "../chains";
 import { getTipsAddress } from "@/lib/contracts";
 import { getTradePaymentStats } from "./trade-receipts";
+import { getX402PaymentStats } from "./x402-sales";
 
 /* ------------------------------------------------------------------ */
 /* Public types                                                        */
@@ -371,6 +377,46 @@ async function mergeTradePaymentStats(
   }
 }
 
+/**
+ * x402: merge verified-forwarded x402 sales into the payment stats. An
+ * x402 sale counts ONLY when its 2% treasury forward is verified settled
+ * on the mirror node (see x402-sales.ts) — an unforwarded sale counts
+ * for nothing, same receipt-gating as the trade HBAR leg above. x402
+ * buyers arrive as 0.0.x accounts; they are resolved to EVM addresses
+ * (mirror node, best-effort) so the union with tip payers does not
+ * double-count one wallet across rails. An unresolvable payer keeps its
+ * 0.0.x id as its key. Any failure here degrades to the pre-x402 stats,
+ * never to a broken score.
+ */
+async function mergeX402PaymentStats(
+  username: string,
+  base: PaymentStats & { payerAddresses: string[] },
+): Promise<PaymentStats & { payerAddresses: string[] }> {
+  try {
+    const x402 = await getX402PaymentStats(username);
+    if (x402.txCount === 0) return base;
+    const keys = new Set(base.payerAddresses);
+    for (const accountId of x402.uniquePayers) {
+      let key = accountId;
+      try {
+        const res = await fetch(`https://mainnet.mirrornode.hedera.com/api/v1/accounts/${encodeURIComponent(accountId)}`);
+        if (res.ok) {
+          const data = (await res.json()) as { evm_address?: string };
+          if (typeof data.evm_address === "string" && data.evm_address) {
+            key = data.evm_address.toLowerCase();
+          }
+        }
+      } catch {
+        // Keep the 0.0.x id as the key (see doc above).
+      }
+      keys.add(key);
+    }
+    return { txCount: base.txCount + x402.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+  } catch {
+    return base;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Assembly + per-agent cache (15 min)                                 */
 /* ------------------------------------------------------------------ */
@@ -389,11 +435,16 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   const cached = trustCache.get(key);
   if (cached && now - cached.at < TRUST_CACHE_TTL_MS) return cached.score;
 
-  let stats: PaymentStats = { txCount: 0, uniquePayers: 0 };
+  let stats: PaymentStats & { payerAddresses: string[] } = {
+    txCount: 0,
+    uniquePayers: 0,
+    payerAddresses: [],
+  };
   let paymentsOk = true;
   try {
     const detailed = await fetchPaymentStatsDetailed(inputs.username);
     stats = await mergeTradePaymentStats(inputs.username, detailed);
+    stats = await mergeX402PaymentStats(inputs.username, stats);
   } catch {
     paymentsOk = false;
   }
