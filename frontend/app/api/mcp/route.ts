@@ -233,7 +233,10 @@ async function handle(req: Request): Promise<Response> {
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, Authorization, MCP-Protocol-Version",
+  // Mcp-Method / Mcp-Name are the 2026-07-28 standard headers a modern
+  // (per-request _meta) client sends alongside MCP-Protocol-Version —
+  // a browser-based modern client needs them in the preflight list.
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
   "Access-Control-Max-Age": "86400",
 };
 
