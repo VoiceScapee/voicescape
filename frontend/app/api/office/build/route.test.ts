@@ -135,14 +135,14 @@ describe("GET /api/office/build — stale, never live (Dec 9 2026 honest-live fi
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
     mockDeployments(fetchMock);
     const { GET } = await loadRoute();
-    const first = (await (await GET()).json()) as Record<string, unknown>;
+    const first = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(first.live).toBe(true);
     const checkedAt = first.checkedAt as string;
 
     // Cache TTL (60s) passes, then the upstream throws.
     vi.advanceTimersByTime(61_000);
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("vercel down"); }));
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
@@ -156,14 +156,14 @@ describe("GET /api/office/build — stale, never live (Dec 9 2026 honest-live fi
     process.env.VERCEL_READ_TOKEN = "tok_test";
     mockDeployments(vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 })));
     const { GET } = await loadRoute();
-    await GET();
+    await GET(req());
     vi.advanceTimersByTime(61_000);
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("vercel down"); }));
-    const stale = (await (await GET()).json()) as Record<string, unknown>;
+    const stale = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(stale.stale).toBe(true);
     // 10 more minutes of failure: past the 10-minute max-stale age.
     vi.advanceTimersByTime(10 * 60_000);
-    const body = (await (await GET()).json()) as Record<string, unknown>;
+    const body = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
     expect(body.stale).toBe(false);
     expect(body.reason).toBe("upstream_error");
