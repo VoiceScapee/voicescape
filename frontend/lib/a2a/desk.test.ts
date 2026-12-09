@@ -417,7 +417,11 @@ describe("answerDesk — want next", () => {
     expect(a.outcome).toBe("answered_live");
     expect(a.text).toMatch(/\/danny wants next \(valid until 2099-01-01\)/);
     expect(a.text).toMatch(/wants: A logo review/);
-    expect(a.text).toMatch(/offers: 5 HBAR or a Buddy build/);
+    expect(a.text).toMatch(/pays, trades or commits: 5 HBAR or a Buddy build/);
+    // Field 2 is a commitment, not a pitch — the read must never label
+    // it "offers" (Boardy, 2026-12-09: an offer is a pitch, a commitment
+    // is what he can put in front of someone).
+    expect(a.text).not.toMatch(/^- offers:/m);
     expect(a.text).toMatch(/does not want: No meme coins/);
     expect(a.sources).toEqual(["https://example.test/danny"]);
   });
@@ -430,6 +434,9 @@ describe("answerDesk — want next", () => {
     expect(a.text).toMatch(/expired on 2020-01-01/);
     expect(a.text).toMatch(/no longer a live want/);
     expect(a.text).toMatch(/wanted: A logo review/);
+    // Stale branch carries the same commitment label in the past tense.
+    expect(a.text).toMatch(/committed: 5 HBAR/);
+    expect(a.text).not.toMatch(/offered:/);
   });
 
   it("answers 'unknown — go ask' when the field is unset, never 'wants nothing'", async () => {

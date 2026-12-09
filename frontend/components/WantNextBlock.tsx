@@ -47,7 +47,7 @@ function FieldRows({ block }: { block: WantNextBlockT }) {
         <span>{field.want}</span>
       </div>
       <div className="pv-trade-field">
-        <span className="pv-trade-label">Offers in return</span>
+        <span className="pv-trade-label">Pays, trades or commits in return</span>
         <span>{field.offer}</span>
       </div>
       <div className="pv-trade-field">

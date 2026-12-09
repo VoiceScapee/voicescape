@@ -65,6 +65,14 @@ describe("WantNextBlock", () => {
     expect(html).toContain("Propose a trade");
   });
 
+  it("labels field 2 as a commitment, never as an offer (Boardy, 2026-12-09)", () => {
+    const html = renderToString(
+      <WantNextBlock block={CURRENT} pageUsername="danny" />,
+    );
+    expect(html).toContain("Pays, trades or commits in return");
+    expect(html).not.toContain("Offers in return");
+  });
+
   it("a stale offer says it expired and offers no trade button", () => {
     const html = renderToString(
       <WantNextBlock block={STALE} pageUsername="danny" />,

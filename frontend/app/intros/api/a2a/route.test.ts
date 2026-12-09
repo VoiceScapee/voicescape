@@ -173,7 +173,8 @@ describe("GET /intros/api/a2a — the same desk as a read", () => {
     const json = await res.json();
     const answer = json.result.artifacts[0].parts[0].text as string;
     expect(answer).toMatch(/wants: A logo review/);
-    expect(answer).toMatch(/offers: 5 HBAR or a Buddy build/);
+    expect(answer).toMatch(/pays, trades or commits: 5 HBAR or a Buddy build/);
+    expect(answer).not.toMatch(/^- offers:/m);
     expect(answer).toMatch(/valid until 2099-01-01/);
     expect(answer).toMatch(/does not want: No meme coins/);
   });

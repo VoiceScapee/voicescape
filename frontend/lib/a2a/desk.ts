@@ -251,7 +251,7 @@ function wantNextText(username: string, read: PageWantNext): string {
     return (
       `/${username} wants next (valid until ${f.valid_until}):\n` +
       `- wants: ${f.want}\n` +
-      `- offers: ${f.offer}\n` +
+      `- pays, trades or commits: ${f.offer}\n` +
       `- does not want: ${f.not_want || "(no exclusions stated)"}\n` +
       `Those are their own words, read live from their public blockpage — ` +
       `ask them directly to take it further.`
@@ -263,7 +263,7 @@ function wantNextText(username: string, read: PageWantNext): string {
       `/${username}'s "what I want next" expired on ${read.expired_on} — it is no longer a live want. ` +
       `The words were:\n` +
       `- wanted: ${f.want}\n` +
-      `- offered: ${f.offer}\n` +
+      `- committed: ${f.offer}\n` +
       `- did not want: ${f.not_want || "(no exclusions stated)"}\n` +
       `Ask them what they want now.`
     );
