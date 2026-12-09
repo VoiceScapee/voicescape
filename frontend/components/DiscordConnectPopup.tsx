@@ -54,6 +54,36 @@ export const SPLASH_ENTERED_KEY = "vs_splash_entered";
 export type DiscordPopupState = "invite" | "connected" | "pending" | "error";
 
 /**
+ * Focus-trap helpers (WCAG 2.2 AA 2.4.3/2.1.1, Dec 9 2026 human
+ * polish): while the modal is open Tab must cycle inside it, never
+ * escape into the page behind.
+ *
+ * `wrapTabIndex` is the pure wrap decision — the index Tab should land
+ * on, or null when Tab stays put. `activeIndex` is the focused
+ * element's index in the dialog's focusable list, or -1 when focus
+ * sits outside the dialog (Tab then enters at the near end).
+ */
+export function wrapTabIndex(
+  count: number,
+  activeIndex: number,
+  shift: boolean,
+): number | null {
+  if (count <= 0) return null;
+  if (activeIndex < 0) return shift ? count - 1 : 0;
+  if (shift && activeIndex === 0) return count - 1;
+  if (!shift && activeIndex === count - 1) return 0;
+  return null;
+}
+
+/** Focusable, non-disabled elements inside a container, in tab order. */
+export function focusableIn(container: HTMLElement): HTMLElement[] {
+  const els = container.querySelectorAll<HTMLElement>(
+    'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])',
+  );
+  return Array.from(els).filter((el) => el.tabIndex >= 0);
+}
+
+/**
  * Pure: which popup state the OAuth callback query asks for, if any.
  * Anything other than the three known values is not a callback state.
  */
@@ -114,6 +144,7 @@ export function DiscordPopupDialog({
   /** Navigate to /api/auth/discord/login (invite + error retry). */
   onConnect: () => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
   const titleId = "discord-popup-title";
 
@@ -121,6 +152,21 @@ export function DiscordPopupDialog({
   useEffect(() => {
     primaryRef.current?.focus();
   }, [state]);
+
+  // Focus trap: Tab cycles inside the dialog; it never escapes into
+  // the page behind (WCAG 2.2 AA 2.4.3/2.1.1).
+  const onDialogKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const focusables = focusableIn(dialogRef.current);
+    const target = wrapTabIndex(
+      focusables.length,
+      focusables.indexOf(document.activeElement as HTMLElement),
+      e.shiftKey,
+    );
+    if (target === null) return;
+    e.preventDefault();
+    focusables[target].focus();
+  };
 
   const title =
     state === "connected" ? "Discord connected" : "JOIN OUR DISCORD";
@@ -141,10 +187,12 @@ export function DiscordPopupDialog({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={onDialogKeyDown}
         style={{
           width: "min(440px, calc(100vw - 32px))",
           maxHeight: "calc(100dvh - 32px - env(safe-area-inset-bottom))",
@@ -349,6 +397,10 @@ export default function DiscordConnectPopup() {
   });
   // The open/closed events fire only on transitions, never on mount.
   const wasVisibleRef = useRef(false);
+  // Focus return (WCAG 2.2 AA 2.4.3, Dec 9 2026 human polish): the
+  // element that had focus when the popup opened — the corner button
+  // on the re-open path — gets focus back when it closes.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
 
   // Mount: read the callback state + the stored flags, and listen for
   // the splash dismissal and for re-open requests from the corner button.
@@ -359,6 +411,12 @@ export default function DiscordConnectPopup() {
     if (readSplashEntered()) setSplashGone(true);
     const onSplashGone = () => setSplashGone(true);
     const onShow = () => {
+      // Capture the trigger before the dialog moves focus to CONNECT,
+      // so dismiss can return focus to it.
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
       setPopupState((prev) =>
         prev === "connected" || prev === "pending" || prev === "error"
           ? prev
@@ -435,6 +493,10 @@ export default function DiscordConnectPopup() {
   const dismiss = useCallback(() => {
     setVisible(false);
     setDismissed(true);
+    // Return focus to the trigger, when it is still on the page.
+    const trigger = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (trigger && trigger.isConnected) trigger.focus();
     try {
       localStorage.setItem(DISCORD_DISMISSED_KEY, "1");
     } catch {

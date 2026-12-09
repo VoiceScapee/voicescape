@@ -43,6 +43,7 @@ import { T } from "./T";
 import NetworkPulse from "./NetworkPulse";
 import { WalletConnect } from "./WalletConnect";
 import { useWallet } from "@/lib/wallet";
+import { useSession } from "@/lib/session";
 import { deriveUsername, getVanityName } from "@/lib/identity";
 import { useUnreadNotifications } from "@/lib/useUnreadNotifications";
 import { readLastTownhallLocation } from "@/lib/townhall-backstack";
@@ -273,12 +274,75 @@ function AvatarEntry({ account, compact }: { account: string | null; compact?: b
 }
 
 /* ------------------------------------------------------------------ */
+/* Persistent signed-in indicator (Dec 9 2026 human polish)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A signed-in user can tell at a glance they are signed in: green dot
+ * + "Signed in · @handle" (wallet, code, or passkey session — the
+ * handle is the code/passkey username when there is one, else the
+ * page username derived from the wallet). Signed out → nothing: the
+ * Connect-wallet / builder entry already says so. The words hide
+ * below 768px (`.vs-signed-in-label`) so the 375px top bar stays
+ * logo + pulse + avatar; the dot still shows.
+ */
+function SignedInBadge({
+  username,
+  account,
+  compact,
+}: {
+  username: string | null;
+  account: string | null;
+  /** Dot only (narrow rail) — the words live in the top bar already. */
+  compact?: boolean;
+}) {
+  const label = username ? `@${username}` : account ? shortAccount(account) : null;
+  if (!label) return null;
+  return (
+    <span
+      role="status"
+      aria-label={`Signed in as ${label}`}
+      title={`Signed in as ${label}`}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        fontSize: 12,
+        lineHeight: 1,
+        color: "var(--vs-muted)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          background: "#34d399",
+          flexShrink: 0,
+        }}
+      />
+      {!compact && <span className="vs-signed-in-label">Signed in · {label}</span>}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* NavShell                                                             */
 /* ------------------------------------------------------------------ */
 
 export default function NavShell() {
   const pathname = usePathname() ?? "/";
   const { account } = useWallet();
+  const { isAuthenticated, codeUsername, passkeyUsername } = useSession();
+  // The signed-in handle: code/passkey username first (no wallet), else
+  // the page username for the connected wallet (same resolution as the
+  // avatar entry).
+  const signedInName =
+    codeUsername ??
+    passkeyUsername ??
+    (account ? (getVanityName(account) ?? deriveUsername(account)) : null);
   const { unread, notifications, markSeen } = useUnreadNotifications(account);
   const [sheet, setSheet] = useState<"more" | "create" | null>(null);
   const [barHidden, setBarHidden] = useState(false);
@@ -539,6 +603,9 @@ export default function NavShell() {
               <span className="vs-topbar-wallet">
                 <WalletConnect popover />
               </span>
+              {isAuthenticated && (
+                <SignedInBadge username={signedInName} account={account} />
+              )}
               <AvatarEntry account={account} compact />
             </span>
           </nav>
@@ -569,6 +636,9 @@ export default function NavShell() {
               {destButton("more", null, <T k="nav.more" />, <MoreIcon />, { badge: true })}
             </div>
             <div className="vs-rail-foot">
+              {isAuthenticated && (
+                <SignedInBadge username={signedInName} account={account} compact />
+              )}
               <AvatarEntry account={account} />
             </div>
           </nav>

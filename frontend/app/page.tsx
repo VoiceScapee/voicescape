@@ -255,7 +255,7 @@ export default function LandingPage() {
                 <ExternalLink
                   key={l.k}
                   href={l.href}
-                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "16px 8px" }}
                 >
                   <T k={l.k} />
                 </ExternalLink>
@@ -263,7 +263,7 @@ export default function LandingPage() {
                 <Link
                   key={l.k}
                   href={l.href}
-                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "14px 8px" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "none", margin: "0 8px", padding: "16px 8px" }}
                 >
                   <T k={l.k} />
                 </Link>

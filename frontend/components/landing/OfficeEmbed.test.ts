@@ -184,6 +184,23 @@ describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Bran
   });
 });
 
+describe("office stage touch scroll hint (Dec 9 2026 human polish)", () => {
+  it("shows a visible hint on touch that the page scrolls from outside the frame", () => {
+    expect(embed).toContain("vs-office-scroll-hint");
+    expect(embed).toContain("Drag to explore · scroll outside the frame to move past");
+    // Never blocks the drag itself.
+    expect(embed).toContain('pointerEvents: "none"');
+  });
+
+  it("shows on coarse pointers only — mouse/keyboard users never see it", () => {
+    const globals = readFileSync(join(here, "..", "..", "app", "globals.css"), "utf8");
+    expect(globals).toContain(".vs-office-scroll-hint");
+    expect(globals).toMatch(
+      /@media \(pointer: coarse\) \{[^}]*\.vs-office-scroll-hint \{\s*display: block;/,
+    );
+  });
+});
+
 describe("office station feeds — F1/F2/F3 hidden completely, F5 community stays (Dec 9 2026, Brandon)", () => {
   it("polls only the community feed on the 60s cadence — no build/gates/deploy poll", () => {
     expect(embed).toContain('fetchFeed("/api/office/community")');

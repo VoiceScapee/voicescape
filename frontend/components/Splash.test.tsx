@@ -110,6 +110,14 @@ describe("splash Christmas tree + presents (Dec 6 2026 round 2)", () => {
   });
 });
 
+describe("splash hero image sizing (Dec 9 2026 human polish)", () => {
+  it("sets sizes so a 375px phone does not fetch the 1920w variant", () => {
+    expect(splash).toContain('sizes="(max-width: 600px) 72vw, 560px"');
+    // The lockup renders at min(560px, 72vw) — sizes must match that.
+    expect(splash).toContain('width: "min(560px, 72vw)"');
+  });
+});
+
 describe("splash way back (Dec 6 2026 — Brandon: no way to get back)", () => {
   it("listens for the footer button's event and clears the entered flag", () => {
     expect(splash).toContain("SHOW_SPLASH_EVENT");

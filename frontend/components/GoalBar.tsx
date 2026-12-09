@@ -21,12 +21,37 @@ export function GoalBar({
   ownerAddress: string;
 }) {
   const { t } = useLanguage();
-  const { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable } =
+  const { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable, refresh } =
     useFundingGoal(username, ownerAddress);
 
   // While loading, render nothing — showing "0.0000 / target · 0%" before
   // the on-chain total arrives is a fabricated number.
   if (loading) return null;
+  // Visible error state (Dec 9 2026 human polish): when the goal read
+  // failed and there is no last-known goal, render the failure instead
+  // of nothing — nothing is indistinguishable from "no goal set", and
+  // a failed read must not hide a fundraiser that may exist.
+  if (!goal && goalUnreadable) {
+    return (
+      <section
+        aria-label={t("goal.title")}
+        style={{
+          margin: "18px 0",
+          padding: 16,
+          borderRadius: 14,
+          border: "1px solid var(--vs-border, rgba(255,255,255,0.12))",
+          background: "var(--vs-card, rgba(255,255,255,0.03))",
+        }}
+      >
+        <p className="th-error" role="alert" style={{ margin: 0 }}>
+          Couldn&apos;t check the funding goal — the fundraiser may exist but couldn&apos;t be read.{" "}
+          <button type="button" className="th-identity-link" onClick={() => void refresh()}>
+            retry
+          </button>
+        </p>
+      </section>
+    );
+  }
   if (!goal) return null;
 
   const target = goal.targetHbar;

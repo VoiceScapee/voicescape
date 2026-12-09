@@ -34,6 +34,7 @@ import {
   SHOW_DISCORD_POPUP_EVENT,
   discordStateFromSearch,
   shouldShowDiscordInvite,
+  wrapTabIndex,
 } from "@/components/DiscordConnectPopup";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -141,6 +142,53 @@ describe("DiscordPopupDialog — callback states", () => {
     expect(html).toContain("Something went wrong — try again");
     expect(html).toContain("TRY AGAIN");
     expect(html).toContain("MAYBE NEXT TIME");
+  });
+});
+
+describe("wrapTabIndex — focus-trap wrap decision (Dec 9 2026 human polish)", () => {
+  it("Tab on the last focusable wraps to the first", () => {
+    expect(wrapTabIndex(2, 1, false)).toBe(0);
+  });
+
+  it("Shift+Tab on the first focusable wraps to the last", () => {
+    expect(wrapTabIndex(2, 0, true)).toBe(1);
+  });
+
+  it("Tab anywhere else stays put (no wrap)", () => {
+    expect(wrapTabIndex(3, 0, false)).toBeNull();
+    expect(wrapTabIndex(3, 1, false)).toBeNull();
+    expect(wrapTabIndex(3, 1, true)).toBeNull();
+    expect(wrapTabIndex(3, 2, true)).toBeNull();
+  });
+
+  it("focus outside the dialog enters at the near end", () => {
+    expect(wrapTabIndex(2, -1, false)).toBe(0);
+    expect(wrapTabIndex(2, -1, true)).toBe(1);
+  });
+
+  it("no focusables → no target", () => {
+    expect(wrapTabIndex(0, -1, false)).toBeNull();
+    expect(wrapTabIndex(0, 0, false)).toBeNull();
+  });
+});
+
+describe("DiscordPopupDialog — focus trap + focus return (Dec 9 2026 human polish)", () => {
+  it("traps Tab inside the dialog via a keydown handler on the dialog", () => {
+    expect(popupSrc).toContain("onKeyDown={onDialogKeyDown}");
+    expect(popupSrc).toContain('e.key !== "Tab"');
+    expect(popupSrc).toContain("wrapTabIndex(");
+    expect(popupSrc).toContain("focusableIn(dialogRef.current)");
+    // The wrap actually moves focus, not just prevents the default.
+    expect(popupSrc).toContain("focusables[target].focus()");
+  });
+
+  it("returns focus to the trigger on close", () => {
+    // The re-open path captures the trigger before the dialog moves
+    // focus to CONNECT; dismiss restores it when still on the page.
+    expect(popupSrc).toContain("returnFocusRef");
+    expect(popupSrc).toContain("document.activeElement instanceof HTMLElement");
+    expect(popupSrc).toContain("trigger.isConnected");
+    expect(popupSrc).toContain("trigger.focus()");
   });
 });
 
