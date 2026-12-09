@@ -4,6 +4,7 @@
  * fail-soft contract (any error → 200 { pages: null, tips: null }, never 500).
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const REGISTRY_RESULTS_1 = "/api/v1/contracts/0.0.10854058/results";
 const TIPS_RESULTS_1 = "/api/v1/contracts/0.0.10854060/results";
@@ -99,7 +100,7 @@ describe("GET /api/chain/stats", () => {
     const fetchMock = mirrorStub();
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("./route");
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
     const json = (await res.json()) as { pages: number | null; tips: number | null };
     expect(res.status).toBe(200);
     // Registry: 2 successful registerPage calls across 2 pages (noise excluded).
@@ -116,17 +117,17 @@ describe("GET /api/chain/stats", () => {
     const fetchMock = mirrorStub();
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("./route");
-    await GET();
+    await GET(new NextRequest("http://localhost/api/chain/stats"));
     const callsAfterFirst = fetchMock.mock.calls.length;
     expect(callsAfterFirst).toBeGreaterThan(0);
-    await GET();
+    await GET(new NextRequest("http://localhost/api/chain/stats"));
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
   });
 
   it("fails soft on a transport error: 200 { pages: null, tips: null }, never 500", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("network down"))));
     const { GET } = await import("./route");
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ pages: null, tips: null });
   });
@@ -134,7 +135,7 @@ describe("GET /api/chain/stats", () => {
   it("fails soft on mirror HTTP errors (non-2xx)", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("bad", { status: 503 }))));
     const { GET } = await import("./route");
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ pages: null, tips: null });
   });
@@ -145,18 +146,52 @@ describe("GET /api/chain/stats", () => {
       const fetchMock = mirrorStub();
       vi.stubGlobal("fetch", fetchMock);
       const { GET } = await import("./route");
-      const first = await GET();
+      const first = await GET(new NextRequest("http://localhost/api/chain/stats"));
       const firstJson = (await first.json()) as { pages: number | null; tips: number | null };
       expect(firstJson.pages).toBe(2);
       // The TTL lapses, then the mirror goes down: the stale entry ships
       // instead of nulls.
       vi.advanceTimersByTime(16 * 60_000);
       vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("network down"))));
-      const second = await GET();
+      const second = await GET(new NextRequest("http://localhost/api/chain/stats"));
       expect(second.status).toBe(200);
       expect(await second.json()).toEqual(firstJson);
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("GET /api/chain/stats — ?fresh=1", () => {
+  it("bypasses the 15-minute cache: a fresh GET makes new mirror calls", async () => {
+    const fetchMock = mirrorStub();
+    vi.stubGlobal("fetch", fetchMock);
+    const { GET } = await import("./route");
+    const first = await GET(new NextRequest("http://localhost/api/chain/stats"));
+    const firstJson = (await first.json()) as { pages: number | null; tips: number | null };
+    expect(firstJson.pages).toBe(2);
+    const callsAfterFirst = fetchMock.mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+    const fresh = await GET(
+      new NextRequest("http://localhost/api/chain/stats?fresh=1"),
+    );
+    expect(fresh.status).toBe(200);
+    const freshJson = (await fresh.json()) as { pages: number | null; tips: number | null };
+    expect(freshJson.pages).toBe(2);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    expect(fresh.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("never serves the stale cache on a fresh read when the mirror is down", async () => {
+    const fetchMock = mirrorStub();
+    vi.stubGlobal("fetch", fetchMock);
+    const { GET } = await import("./route");
+    await GET(new NextRequest("http://localhost/api/chain/stats"));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("network down"))));
+    const fresh = await GET(
+      new NextRequest("http://localhost/api/chain/stats?fresh=1"),
+    );
+    expect(fresh.status).toBe(200);
+    expect(await fresh.json()).toEqual({ pages: null, tips: null });
   });
 });

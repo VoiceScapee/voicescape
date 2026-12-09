@@ -115,6 +115,16 @@ export interface FetchPageJsonFromIpfsOptions {
    * The default gateways are still tried after it.
    */
   firstGateway?: string;
+  /**
+   * Skip the KV read for this CID and fetch live from the gateways —
+   * the `?fresh=1` path (desk, 2026-12-09). A CID's bytes are
+   * immutable, so the cache cannot serve stale page data — but a fresh
+   * read must not be short-circuited by any entry at all, and a
+   * caller that asked for live wants gateway truth, not a hit. The
+   * fresh result is still written back, so the cache stays warm with
+   * correct data for the next plain read.
+   */
+  skipCache?: boolean;
 }
 
 /**
@@ -198,19 +208,23 @@ export async function fetchPageJsonFromIpfs(
 
   // Content-addressed cache first: a CID's bytes never change, so a hit
   // skips the gateway fan-out entirely. A corrupt entry falls through
-  // to the gateways (and is overwritten below), never served.
-  try {
-    const cached = await getKvStore().get(pageJsonCacheKey(cid));
-    if (cached) {
-      const data: unknown = JSON.parse(cached);
-      return {
-        data,
-        gateway: "kv-cache",
-        attempts: [{ gateway: "kv-cache", ok: true }],
-      };
+  // to the gateways (and is overwritten below), never served. A fresh
+  // read (skipCache) skips this lookup entirely and goes to the
+  // gateways — the caller asked for live, not for a hit.
+  if (!options.skipCache) {
+    try {
+      const cached = await getKvStore().get(pageJsonCacheKey(cid));
+      if (cached) {
+        const data: unknown = JSON.parse(cached);
+        return {
+          data,
+          gateway: "kv-cache",
+          attempts: [{ gateway: "kv-cache", ok: true }],
+        };
+      }
+    } catch {
+      /* a broken cache read falls through to the gateways, not a failure */
     }
-  } catch {
-    /* a broken cache read falls through to the gateways, not a failure */
   }
 
   const gateways = options.firstGateway

@@ -45,6 +45,11 @@ import { getRegistryAddress } from "@/lib/contracts";
  * build; availability re-attaches fresh per request so a toggled flag
  * never lags the cache.
  *
+ * ?fresh=1 (2026-12-09, desk): skip the shared KV cache read and the
+ * in-process build cache, and never fail-stale to a retained build.
+ * A complete fresh build is still written into the shared cache, so
+ * the next plain read benefits.
+ *
  * Failure philosophy — fail loud, never fail empty: on any upstream
  * failure (mirror unreachable, build timeout, KV failure combined with
  * a cold build) this route returns 502 {ok:false, error, agents:[]}.
@@ -115,16 +120,30 @@ export async function GET(req: NextRequest) {
   if (gated) return gated;
 
   const filters = parseFilters(req.nextUrl.searchParams);
+  /**
+   * ?fresh=1 — force a live build: skip the shared KV cache read, skip
+   * the in-process build cache, and never fail-stale to a retained
+   * build. A complete fresh build is still written into the shared
+   * cache, so the next plain read benefits. The desk's GET endpoint
+   * passes this through on its self-fetch (2026-12-09). Responses
+   * carry no cacheable header in code (vercel.json no-store applies),
+   * so no header change is needed here.
+   */
+  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const host = req.headers.get("host") ?? "localhost:3000";
   const store = getKvStore();
 
   // Shared-cache read (fail-open: a broken cache must not take the
-  // directory offline — the live build below is the fallback).
+  // directory offline — the live build below is the fallback). A fresh
+  // read skips this entirely: `cached` stays null, so cacheFresh and
+  // cacheRetainable are both false and no stale build can be served.
   let cached: CachedDirectory | null = null;
-  try {
-    cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
-  } catch {
-    cached = null;
+  if (!fresh) {
+    try {
+      cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
+    } catch {
+      cached = null;
+    }
   }
   const cachedAgeMs = cached ? Date.now() - cached.storedAt : Number.POSITIVE_INFINITY;
   const cacheFresh = cached !== null && cachedAgeMs < DIRECTORY_CACHE_TTL_MS;
@@ -147,7 +166,7 @@ export async function GET(req: NextRequest) {
     const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
       host,
       {},
-      { timeoutMs: 15_000 },
+      { timeoutMs: 15_000, fresh },
     );
 
     // An incomplete build is served for this request but NEVER written

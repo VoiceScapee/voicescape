@@ -36,8 +36,38 @@ import {
  * session required. Same ipGate bucket, same read-only determinism.
  * Missing ?q= is a 400 with a plain message; questions are capped at
  * 2000 characters.
+ *
+ * GET /intros/api/a2a?q=<question>&fresh=1 forces a live read
+ * end-to-end (2026-12-09): the flag threads through the handler to
+ * every layer the answer depends on — the IPFS KV page cache, the
+ * directory/trust/stats caches behind the self-fetched site APIs, and
+ * every fetch (cache:no-store) — and the fresh URL itself is a new
+ * cache key, so no URL-keyed HTTP cache anywhere on the path can serve
+ * the old body for it. Same answer + receipt shape, with answered_at
+ * reflecting the fresh read. A plain fetch without the flag works
+ * exactly as before.
+ *
+ * Every response this route builds carries an explicit
+ * Cache-Control: no-cache, no-store, must-revalidate (in addition to
+ * the vercel.json /:path* rule) — a caller fetching the same question
+ * twice must never be served a cached answer.
  */
 export const runtime = "nodejs";
+
+/**
+ * Explicit no-store on every response this route builds. vercel.json
+ * already sets no-cache/no-store/must-revalidate on /:path*, but the
+ * desk's answers must never depend on edge config alone — a caller
+ * that fetches the same question twice must never be served a cached
+ * answer (Boardy's 2026-12-09 stale retest, old pre-fix answer
+ * timestamped 10:47 served on a retest hours later). The header is set
+ * here, on the response itself, for GET and POST alike.
+ */
+const NO_STORE_HEADERS = { "Cache-Control": "no-cache, no-store, must-revalidate" };
+
+function noStoreJson(body: unknown, status = 200): NextResponse {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
 
 export async function POST(req: NextRequest) {
   const gated = await ipGate(
@@ -53,9 +83,9 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json(
+    return noStoreJson(
       { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
-      { status: 200 },
+      200,
     );
   }
 
@@ -81,13 +111,13 @@ export async function POST(req: NextRequest) {
     return new Response(stream, {
       headers: {
         "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
+        "Cache-Control": "no-cache, no-store, must-revalidate, no-transform",
         Connection: "keep-alive",
       },
     });
   }
 
-  return NextResponse.json(await handleDeskA2A(body, deps));
+  return noStoreJson(await handleDeskA2A(body, deps));
 }
 
 export async function GET(req: NextRequest) {
@@ -100,30 +130,39 @@ export async function GET(req: NextRequest) {
   );
   if (gated) return gated;
 
-  const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
+  const params = new URL(req.url).searchParams;
+  const q = params.get("q")?.trim() ?? "";
   if (!q) {
-    return NextResponse.json(
+    return noStoreJson(
       {
         error:
           "Missing ?q= — ask the desk a question, e.g. /intros/api/a2a?q=Who+is+here%3F",
       },
-      { status: 400 },
+      400,
     );
   }
   if (q.length > DESK_GET_MAX_QUESTION_CHARS) {
-    return NextResponse.json(
+    return noStoreJson(
       {
         error: `Question too long — keep it under ${DESK_GET_MAX_QUESTION_CHARS} characters.`,
       },
-      { status: 400 },
+      400,
     );
   }
+
+  // ?fresh=1 — force a live read end-to-end (2026-12-09): the flag
+  // threads through the handler to every layer the answer depends on
+  // (IPFS KV page cache, directory/trust/stats caches, every fetch),
+  // and the fresh URL itself is a new cache key, so no URL-keyed HTTP
+  // cache anywhere on the path can serve the old body for it. A plain
+  // fetch without the flag works exactly as before.
+  const fresh = params.get("fresh") === "1";
 
   // The same question as a read: build the equivalent message/send
   // JSON-RPC request and run it through the same handler the POST uses,
   // so the answer and receipt are literally the POST shape.
-  const deps = { origin: new URL(req.url).origin };
-  return NextResponse.json(
+  const deps = { origin: new URL(req.url).origin, fresh };
+  return noStoreJson(
     await handleDeskA2A(
       {
         jsonrpc: "2.0",

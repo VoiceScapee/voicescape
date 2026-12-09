@@ -54,7 +54,10 @@ describe("getPageWantNext", () => {
   it("passes the longer load budget so a cold IPFS fetch can complete", async () => {
     mockedLoad.mockResolvedValue(pageWith([]) as never);
     await getPageWantNext("helperbot");
-    expect(mockedLoad).toHaveBeenCalledWith("helperbot", { totalBudgetMs: 10_000 });
+    expect(mockedLoad).toHaveBeenCalledWith("helperbot", {
+      totalBudgetMs: 10_000,
+      fresh: false,
+    });
   });
 
   it("a load failure is unknown/load-failed", async () => {
@@ -89,5 +92,31 @@ describe("getPageWantNext", () => {
     );
     const r = await getPageWantNextTimed("helperbot", 50);
     expect(r).toEqual({ status: "unknown", reason: "load-failed" });
+  });
+});
+
+describe("getPageWantNextTimed — ?fresh=1 threading", () => {
+  it("passes fresh through to the page load", async () => {
+    mockedLoad.mockResolvedValue({
+      status: "resolved",
+      page: { blocks: [] },
+    } as never);
+    await getPageWantNextTimed("danny", 12_000, { fresh: true });
+    expect(mockedLoad).toHaveBeenCalledWith(
+      "danny",
+      expect.objectContaining({ fresh: true }),
+    );
+  });
+
+  it("passes fresh:false on a plain read", async () => {
+    mockedLoad.mockResolvedValue({
+      status: "resolved",
+      page: { blocks: [] },
+    } as never);
+    await getPageWantNextTimed("danny");
+    expect(mockedLoad).toHaveBeenCalledWith(
+      "danny",
+      expect.objectContaining({ fresh: false }),
+    );
   });
 });

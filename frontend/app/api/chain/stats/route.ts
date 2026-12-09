@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
   REGISTER_PAGE_SELECTOR,
   REGISTRY_ID,
@@ -52,16 +52,28 @@ async function refreshStats(): Promise<StatsPayload> {
   return inFlight;
 }
 
-export async function GET() {
-  const fresh = cache && Date.now() - cache.at < CACHE_TTL_MS;
-  if (fresh && cache) return NextResponse.json(cache.data);
+export async function GET(req: NextRequest) {
+  // ?fresh=1 — force a live mirror sweep: skip the 15-minute
+  // in-memory cache read, never serve the retained stale entry on
+  // failure, and answer no-store. The desk's GET endpoint passes this
+  // through on its self-fetch (2026-12-09).
+  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const headers = fresh
+    ? { "cache-control": "no-cache, no-store, must-revalidate" }
+    : undefined;
+  const cacheFresh = !fresh && cache && Date.now() - cache.at < CACHE_TTL_MS;
+  if (cacheFresh && cache) return NextResponse.json(cache.data);
   try {
     const data = await refreshStats();
     cache = { at: Date.now(), data };
-    return NextResponse.json(data);
+    return NextResponse.json(data, headers ? { headers } : undefined);
   } catch {
     // Fail-soft: stale numbers beat fake ones; nulls beat crashing.
-    if (cache) return NextResponse.json(cache.data);
-    return NextResponse.json({ pages: null, tips: null });
+    // A fresh read never serves the stale entry — nulls instead.
+    if (!fresh && cache) return NextResponse.json(cache.data);
+    return NextResponse.json(
+      { pages: null, tips: null },
+      headers ? { headers } : undefined,
+    );
   }
 }

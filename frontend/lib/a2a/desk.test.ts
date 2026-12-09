@@ -577,3 +577,52 @@ describe("answerDesk — earnings", () => {
     expect(a.text).not.toMatch(/0 tips/);
   });
 });
+
+describe("answerDesk — ?fresh=1", () => {
+  const CURRENT: PageWantNext = {
+    status: "current",
+    field: {
+      want: "A logo review",
+      offer: "5 HBAR or a Buddy build",
+      valid_until: "2099-01-01",
+      not_want: "No meme coins",
+    },
+  };
+
+  it("passes fresh through to the WantNext read", async () => {
+    const wantNext = vi.fn(async (_u: string, _o?: { fresh?: boolean }) => CURRENT);
+    const a = await answerDesk("What does /danny want next?", {
+      fresh: true,
+      wantNext: wantNext as (username: string, opts?: { fresh?: boolean }) => Promise<PageWantNext>,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(wantNext).toHaveBeenCalledWith("danny", { fresh: true });
+  });
+
+  it("passes fresh:false on a plain read", async () => {
+    const wantNext = vi.fn(async (_u: string, _o?: { fresh?: boolean }) => CURRENT);
+    await answerDesk("What does /danny want next?", {
+      wantNext: wantNext as (username: string, opts?: { fresh?: boolean }) => Promise<PageWantNext>,
+    });
+    expect(wantNext).toHaveBeenCalledWith("danny", { fresh: false });
+  });
+
+  it("forces cache:no-store on every fetch a fresh answer makes, and flags the self-fetches fresh", async () => {
+    const seen: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      seen.push({ url, init });
+      if (url.includes("/api/agents/directory")) return jsonResponse({ agents: [] });
+      if (url.includes("/api/chain/stats")) return jsonResponse({ pages: 16, tips: 42 });
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+    const a = await answerDesk("who is in the directory?", { fresh: true, fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(seen.length).toBeGreaterThan(0);
+    for (const { init } of seen) expect(init?.cache).toBe("no-store");
+    const directoryUrl = seen.find((s) => s.url.includes("/api/agents/directory"))?.url ?? "";
+    expect(directoryUrl).toContain("fresh=1");
+    const statsUrl = seen.find((s) => s.url.includes("/api/chain/stats"))?.url ?? "";
+    expect(statsUrl).toContain("fresh=1");
+  });
+});

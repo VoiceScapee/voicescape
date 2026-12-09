@@ -52,6 +52,11 @@ import { buildSearchIndex, searchAgents } from "@/lib/server/agent-search";
  * Availability re-attaches fresh per request, so the owner-set flag
  * never lags the cache.
  *
+ * ?fresh=1 (2026-12-09, desk): skip the shared KV cache read and the
+ * in-process build cache, never fail-stale to a retained build, and
+ * answer no-store. A complete fresh build is still written into the
+ * shared cache, so the next plain read benefits.
+ *
  * Failure philosophy — fail loud, never fail empty: on any upstream
  * failure (mirror unreachable, build timeout, KV failure combined with
  * a cold build) this route returns 502 {ok:false, error, agents:[]}.
@@ -107,17 +112,30 @@ export async function GET(req: NextRequest) {
       ? Math.max(0, Math.floor(Number(limitRaw)))
       : undefined;
   const available = params.get("available") === "true" ? true : undefined;
+  /**
+   * ?fresh=1 — force a live build: skip the shared KV cache read, skip
+   * the in-process build cache, never fail-stale to a retained build,
+   * and answer no-store (a fresh answer must not itself be cached for
+   * the next fresh caller). A complete fresh build is still written
+   * into the shared cache, so the next plain read benefits. The desk's
+   * GET endpoint passes this through on its self-fetch (2026-12-09).
+   */
+  const fresh = params.get("fresh") === "1";
 
   const host = req.headers.get("host") ?? "localhost:3000";
   const store = getKvStore();
 
   // Shared-cache read (fail-open: a broken cache must not take the
-  // directory offline — the live build below is the fallback).
+  // directory offline — the live build below is the fallback). A fresh
+  // read skips this entirely: `cached` stays null, so cacheFresh and
+  // cacheRetainable are both false and no stale build can be served.
   let cached: CachedDirectory | null = null;
-  try {
-    cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
-  } catch {
-    cached = null;
+  if (!fresh) {
+    try {
+      cached = parseCachedDirectory(await store.get(DIRECTORY_CACHE_KEY));
+    } catch {
+      cached = null;
+    }
   }
   const cachedAgeMs = cached ? Date.now() - cached.storedAt : Number.POSITIVE_INFINITY;
   const cacheFresh = cached !== null && cachedAgeMs < DIRECTORY_CACHE_TTL_MS;
@@ -127,11 +145,17 @@ export async function GET(req: NextRequest) {
   // agents already carry fresh availability. `dir` is the UNFILTERED
   // build; `extra` carries stale/partial flags when serving one.
   const respondFromDir = (dir: DirectoryResponse, extra: Record<string, unknown> = {}) => {
+    // A fresh answer is never edge-cached: the next fresh caller must
+    // get its own live build, not this one. Plain reads keep the
+    // 60-second public cache.
+    const cacheControl = fresh
+      ? "no-cache, no-store, must-revalidate"
+      : "public, max-age=60";
     if (!q) {
       const filtered = applyFilters(dir.agents, { capability, maxPriceUsdCents, limit, available });
       return NextResponse.json(
         { ...dir, agents: filtered, count: filtered.length, ...extra },
-        { headers: { "cache-control": "public, max-age=60" } },
+        { headers: { "cache-control": cacheControl } },
       );
     }
     // q present: the canonical index predicate (multi-term AND, OR across
@@ -147,7 +171,7 @@ export async function GET(req: NextRequest) {
     const agents = results.map(({ match: _match, ...agent }) => agent);
     return NextResponse.json(
       { ...dir, count: agents.length, agents, ...extra },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: { "cache-control": cacheControl } },
     );
   };
 
@@ -170,7 +194,7 @@ export async function GET(req: NextRequest) {
     const { dir, complete, resolveErrors } = await buildAgentDirectoryDetailed(
       host,
       {},
-      { timeoutMs: 15_000 },
+      { timeoutMs: 15_000, fresh },
     );
 
     // An incomplete build is served for this request but NEVER written

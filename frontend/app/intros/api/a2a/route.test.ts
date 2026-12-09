@@ -271,6 +271,44 @@ describe("GET /intros/api/a2a — leak surface", () => {
     expect(dirPostBody).not.toContain(MARKER_CODE);
     expect(dirPostBody).not.toContain(MARKER_IP_HASH);
   });
+
+  it("never leaks a seeded intro's claim code or IP hash via a ?fresh=1 read", async () => {
+    await seedMarkerIntro();
+    stubDirectoryFetch();
+    mockedWantNext.mockResolvedValue({
+      status: "current",
+      field: {
+        want: "A logo review",
+        offer: "5 HBAR",
+        valid_until: "2099-01-01",
+        not_want: "",
+      },
+    });
+
+    // The fresh path re-reads every layer live — it must still never
+    // surface a stored intro row, which the desk never reads.
+    const dir = await deskGET(
+      new NextRequest("http://localhost/intros/api/a2a?q=who%20is%20here%3F&fresh=1"),
+    );
+    const dirBody = JSON.stringify(await dir.json());
+    expect(dirBody).toContain("markerhandle");
+    expect(dirBody).not.toContain(MARKER_CODE);
+    expect(dirBody).not.toContain(MARKER_IP_HASH);
+    expect(dirBody).not.toContain("claim_code");
+    expect(dirBody).not.toContain("ip_hash");
+
+    const want = await deskGET(
+      new NextRequest(
+        "http://localhost/intros/api/a2a?q=What%20does%20%2Fmarkerhandle%20want%20next%3F&fresh=1",
+      ),
+    );
+    const wantBody = JSON.stringify(await want.json());
+    expect(wantBody).toContain("A logo review");
+    expect(wantBody).not.toContain(MARKER_CODE);
+    expect(wantBody).not.toContain(MARKER_IP_HASH);
+    expect(wantBody).not.toContain("claim_code");
+    expect(wantBody).not.toContain("ip_hash");
+  });
 });
 
 describe("Desk AgentCard discovery", () => {
@@ -282,5 +320,38 @@ describe("Desk AgentCard discovery", () => {
     expect(card.supportedInterfaces[0].protocolBinding).toBe("JSONRPC");
     expect(card.supportedInterfaces[0].url).toMatch(/\/intros\/api\/a2a$/);
     expect(card.skills.length).toBeGreaterThan(0);
+  });
+});
+
+describe("GET /intros/api/a2a — ?fresh=1", () => {
+  it("returns a fresh answer with an explicit no-store header, and the fresh flag reaches the WantNext read", async () => {
+    mockedWantNext.mockResolvedValue({ status: "unknown", reason: "missing" });
+    const res = await deskGET(
+      new NextRequest(
+        "http://localhost/intros/api/a2a?q=what%20does%20%2Fdanny%20want%20next%3F&fresh=1",
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const json = await res.json();
+    expect(json.result.status.state).toBe("TASK_STATE_COMPLETED");
+    expect(mockedWantNext).toHaveBeenCalledWith("danny", 12_000, { fresh: true });
+    // Same receipt shape as a plain read — answered_at reflects the fresh read.
+    const receipt = JSON.parse(json.result.artifacts[1].parts[0].text);
+    expect(receipt.outcome).toBe("answered_live");
+    expect(typeof receipt.answered_at).toBe("string");
+  });
+
+  it("a plain GET still works exactly as before and passes fresh:false", async () => {
+    mockedWantNext.mockResolvedValue({ status: "unknown", reason: "missing" });
+    const res = await deskGET(get("What does /danny want next?"));
+    expect(res.status).toBe(200);
+    expect(mockedWantNext).toHaveBeenCalledWith("danny", 12_000, { fresh: false });
+  });
+
+  it("a plain GET keeps the explicit no-store header too", async () => {
+    const res = await deskGET(get("hello"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
   });
 });

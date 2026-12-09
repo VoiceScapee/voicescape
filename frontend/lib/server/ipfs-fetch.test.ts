@@ -283,3 +283,36 @@ describe("fetchPageJsonFromIpfs", () => {
     expect(await getKvStore().get(pageJsonCacheKey("QmTestCid"))).toBe(JSON.stringify(PAGE));
   });
 });
+
+describe("fetchPageJsonFromIpfs — skipCache (?fresh=1 support)", () => {
+  const CID = "QmFreshTestCid";
+  const STALE = { version: 1, blocks: [], marker: "stale-kv" };
+  const LIVE = { version: 1, blocks: [], marker: "live-gateway" };
+
+  async function seedStaleKv() {
+    await getKvStore().set(pageJsonCacheKey(CID), JSON.stringify(STALE), 7 * 24 * 60 * 60_000);
+  }
+
+  function gatewayServesLive() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => textResponse(JSON.stringify(LIVE))),
+    );
+  }
+
+  it("serves the KV hit by default: a seeded stale entry wins over the gateways", async () => {
+    await seedStaleKv();
+    gatewayServesLive();
+    const res = await fetchPageJsonFromIpfs(CID);
+    expect((res.data as { marker: string }).marker).toBe("stale-kv");
+    expect(res.gateway).toBe("kv-cache");
+  });
+
+  it("skipCache bypasses the seeded stale KV entry and reads the gateway live", async () => {
+    await seedStaleKv();
+    gatewayServesLive();
+    const res = await fetchPageJsonFromIpfs(CID, { skipCache: true });
+    expect((res.data as { marker: string }).marker).toBe("live-gateway");
+    expect(res.gateway).not.toBe("kv-cache");
+  });
+});

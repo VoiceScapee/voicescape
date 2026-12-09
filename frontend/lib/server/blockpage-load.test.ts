@@ -206,6 +206,7 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
     }
     expect(mocks.fetchPageJsonFromIpfs).toHaveBeenCalledWith("bafysignedcid", {
       firstGateway: "https://gateway.pinata.cloud/ipfs/",
+      skipCache: false,
     });
     expect(mocks.fetchPageJsonFromIpfs).not.toHaveBeenCalledWith(
       "bafytest",
@@ -229,6 +230,7 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
     }
     expect(mocks.fetchPageJsonFromIpfs).toHaveBeenCalledWith("bafytest", {
       firstGateway: "https://gateway.pinata.cloud/ipfs/",
+      skipCache: false,
     });
   });
 

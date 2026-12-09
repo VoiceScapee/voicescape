@@ -631,3 +631,101 @@ describe("GET /api/agents/directory — canonical projection", () => {
     expect(await getKvStore().get("agents:directory:v2")).toBeNull();
   });
 });
+
+describe("GET /api/agents/directory — ?fresh=1", () => {
+  const cachedFreshAgent = {
+    username: "fresh-agent",
+    purpose: "fresh from cache",
+    owner: "0x1111111111111111111111111111111111111111",
+    availability: null,
+    capabilities: [],
+    services: [],
+    owner_type_verified: false,
+    owner_type_note: "agent — unverified",
+    hcs10_verification_url:
+      "https://localhost/api/agents/verify-registration?username=fresh-agent",
+    page_fetch_failed: false,
+  };
+
+  async function seedFreshCache() {
+    const cached = {
+      v: 2,
+      storedAt: Date.now(),
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date().toISOString(),
+        count: 1,
+        agents: [cachedFreshAgent],
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+  }
+
+  it("skips the seeded shared-cache build and reads live", async () => {
+    await seedFreshCache();
+    const callsBefore = vi.mocked(fetch).mock.calls.length;
+    const { status, body } = await getBody("?fresh=1");
+    expect(status).toBe(200);
+    // The live build ran (network touched) and returned the live agents,
+    // not the cached one.
+    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(usernames(body)).toEqual(["bacon-the-dino", "forge", "helper"]);
+    expect(body.stale).toBeUndefined();
+  });
+
+  it("skips the shared cache on GET /api/agents too, and answers no-store", async () => {
+    await seedFreshCache();
+    const res = await GET_AGENTS(
+      new NextRequest("http://localhost/api/agents?fresh=1", { method: "GET" }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const body = (await res.json()) as { agents: { username: string }[] };
+    expect(body.agents.map((a) => a.username)).toEqual(["bacon-the-dino", "forge", "helper"]);
+  });
+
+  it("never serves a retained stale build on a fresh read: a failed live build fails loud", async () => {
+    const staleAgent = {
+      username: "stale-agent",
+      purpose: "cached before the outage",
+      owner: "0x1111111111111111111111111111111111111111",
+      availability: null,
+      capabilities: ["cached-cap"],
+      services: [],
+      owner_type_verified: false,
+      owner_type_note: "agent — unverified",
+      hcs10_verification_url:
+        "https://localhost/api/agents/verify-registration?username=stale-agent",
+      page_fetch_failed: false,
+    };
+    const cached = {
+      v: 2,
+      // 20 minutes old: past freshness, inside retention — stale-servable
+      // for a plain read, never for a fresh one.
+      storedAt: Date.now() - 20 * 60 * 1000,
+      dir: {
+        v: 1,
+        network: "hedera-mainnet",
+        registry: EVM_REGISTRY,
+        updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+        count: 1,
+        agents: [staleAgent],
+        honesty: { reputation: "", listing: "", services: "", trust: "" },
+      },
+    };
+    await getKvStore().set("agents:directory:v2", JSON.stringify(cached), 24 * 60 * 60 * 1000);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("mirror down");
+      }),
+    );
+    const { status, body } = await getBody("?fresh=1");
+    expect(status).toBe(502);
+    expect(body.agents).toEqual([]);
+    expect(body.stale).toBeUndefined();
+  });
+});

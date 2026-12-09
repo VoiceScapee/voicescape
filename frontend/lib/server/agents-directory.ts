@@ -1077,6 +1077,15 @@ export interface BuildAgentDirectoryOptions {
    * budget). A timeout rejects; it does not return a partial directory.
    */
   timeoutMs?: number;
+  /**
+   * Skip the in-process build cache and build live from the mirror node
+   * + IPFS — the desk's `?fresh=1` path (2026-12-09). A complete fresh
+   * build is still written into the cache, so the next plain read
+   * benefits; an incomplete one is never written (same rule as a
+   * normal build). Default false: plain reads keep the 5-minute
+   * in-process cache.
+   */
+  fresh?: boolean;
 }
 
 /**
@@ -1124,7 +1133,7 @@ export async function buildAgentDirectoryDetailed(
   opts: BuildAgentDirectoryOptions = {},
 ): Promise<DetailedDirectoryBuild> {
   const timeoutMs = opts.timeoutMs ?? DIRECTORY_BUILD_TIMEOUT_MS;
-  const run = buildAgentDirectoryInner(host, filters);
+  const run = buildAgentDirectoryInner(host, filters, opts);
   if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return run;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -1143,6 +1152,7 @@ export async function buildAgentDirectoryDetailed(
 async function buildAgentDirectoryInner(
   host: string,
   filters: DirectoryFilters = {},
+  opts: BuildAgentDirectoryOptions = {},
 ): Promise<DetailedDirectoryBuild> {
   const registry = getRegistryAddress();
   if (!registry) {
@@ -1153,9 +1163,11 @@ async function buildAgentDirectoryInner(
   const network = getActiveChain().key;
   const cacheKey = `${network}:${registry.toLowerCase()}:${host}`;
   const now = Date.now();
-  const cached = dirCache.get(cacheKey);
+  const cached = opts.fresh ? undefined : dirCache.get(cacheKey);
   // The in-process cache only ever holds COMPLETE builds (see below), so
   // a hit is complete by construction — no resolveErrors to report.
+  // A fresh build skips this read entirely (?fresh=1): the caller asked
+  // for live, not for a hit.
   if (cached && now - cached.at < DIR_CACHE_TTL_MS) {
     const withAvailability = await attachAvailability(cached.response.agents);
     const filtered = applyFilters(withAvailability, filters);

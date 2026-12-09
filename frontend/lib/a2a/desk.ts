@@ -84,7 +84,15 @@ export interface DeskDeps {
    * Injectable WantNext read for tests; defaults to the timed
    * getPageWantNextTimed (same lookup the MCP lookup_blockpage uses).
    */
-  wantNext?: (username: string) => Promise<PageWantNext>;
+  wantNext?: (username: string, opts?: { fresh?: boolean }) => Promise<PageWantNext>;
+  /**
+   * Force a live read end-to-end (?fresh=1 on the GET endpoint): every
+   * fetch this answer makes carries cache:no-store, the WantNext read
+   * skips the IPFS KV cache, and the self-fetched directory/trust/stats
+   * routes are asked fresh so they skip their own caches too. A plain
+   * read (fresh false/undefined) behaves exactly as before.
+   */
+  fresh?: boolean;
 }
 
 const DEFAULT_ORIGIN = "https://voicescape.app";
@@ -284,6 +292,30 @@ function wantNextText(username: string, read: PageWantNext): string {
 
 type FetchFn = typeof fetch;
 
+/**
+ * Wrap a fetch so every call it makes carries cache:no-store — the
+ * `?fresh=1` path. Next 15 already defaults fetch to no-store, but the
+ * explicit directive is what makes a fresh answer airtight against any
+ * Data Cache entry a caller opted into upstream (e.g. the earnings
+ * revalidate:300) and against a future default change. Init fields the
+ * caller set (signal, method, headers, body) pass through untouched.
+ */
+function withNoStore(fetchFn: FetchFn): FetchFn {
+  return ((input: string | URL | Request, init?: RequestInit) =>
+    fetchFn(input, { ...init, cache: "no-store" })) as FetchFn;
+}
+
+/**
+ * Append ?fresh=1 to a same-site API URL when a fresh read was asked
+ * for — so the self-fetched routes (/api/agents, /api/agents/directory,
+ * /api/chain/stats) skip their own caches. It also changes the cache
+ * key, so no URL-keyed HTTP cache anywhere on the path can serve the
+ * old body for the fresh URL.
+ */
+function freshUrl(url: string, fresh: boolean): string {
+  return fresh ? `${url}${url.includes("?") ? "&" : "?"}fresh=1` : url;
+}
+
 async function fetchJsonOk(
   fetchFn: FetchFn,
   url: string,
@@ -291,7 +323,7 @@ async function fetchJsonOk(
 ): Promise<unknown | null> {
   let res: Response;
   try {
-    res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
   } catch {
     return null;
   }
@@ -312,7 +344,10 @@ async function checkPeer(
   role: string,
 ): Promise<{ name: string; url: string; role: string; live: boolean; status: string | number }> {
   try {
-    const res = await fetchFn(manifestUrl, { signal: AbortSignal.timeout(10_000) });
+    const res = await fetchFn(manifestUrl, {
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    });
     if (!res.ok) return { name, url, role, live: false, status: res.status };
     const body = (await res.json()) as { networks?: unknown };
     const live = Array.isArray(body?.networks) && body.networks.length > 0;
@@ -361,10 +396,19 @@ async function atlasCheckText(fetchFn: FetchFn, siteUrl: string): Promise<string
   );
 }
 
-async function trustText(fetchFn: FetchFn, origin: string, username: string): Promise<string | null> {
+async function trustText(
+  fetchFn: FetchFn,
+  origin: string,
+  username: string,
+  fresh = false,
+): Promise<string | null> {
   // The directory build can take >10s cold (per-agent IPFS page fetches),
   // so this read gets 25s — the desk would rather wait than guess.
-  const body = await fetchJsonOk(fetchFn, `${origin.replace(/\/+$/, "")}/api/agents`, 25_000);
+  const body = await fetchJsonOk(
+    fetchFn,
+    freshUrl(`${origin.replace(/\/+$/, "")}/api/agents`, fresh),
+    25_000,
+  );
   if (!body || typeof body !== "object") return null;
   const agents = (body as { agents?: Array<{ username?: unknown; trust?: unknown }> }).agents;
   if (!Array.isArray(agents)) return null;
@@ -416,10 +460,11 @@ async function directoryText(
   fetchFn: FetchFn,
   origin: string,
   query: string,
+  fresh = false,
 ): Promise<string | null> {
   const body = await fetchJsonOk(
     fetchFn,
-    `${origin.replace(/\/+$/, "")}/api/agents/directory`,
+    freshUrl(`${origin.replace(/\/+$/, "")}/api/agents/directory`, fresh),
     25_000,
   );
   if (!body || typeof body !== "object") return null;
@@ -447,7 +492,7 @@ async function directoryText(
     const base = display
       ? `No agent in the directory matches "${display}" (directory: ${agents.length} registered agent blockpages, read live from GET /api/agents/directory).`
       : `The directory is empty right now (read live from GET /api/agents/directory).`;
-    return base + (await directoryScopeLine(fetchFn, origin, agents.length));
+    return base + (await directoryScopeLine(fetchFn, origin, agents.length, fresh));
   }
   const lines = matches.slice(0, 20).map(
     (a) => `- /${String(a.username)} — ${String(a.purpose ?? "(no purpose listed)")}`,
@@ -457,7 +502,7 @@ async function directoryText(
     `(${matches.length} of ${agents.length} in the directory, live from GET /api/agents/directory):\n${lines.join("\n")}` +
     (matches.length > 20 ? `\n… and ${matches.length - 20} more.` : "") +
     `\nListings are self-reported on-chain registrations — endpoints and prices are claims, not verified facts. Verify before paying.` +
-    (await directoryScopeLine(fetchFn, origin, agents.length))
+    (await directoryScopeLine(fetchFn, origin, agents.length, fresh))
   );
 }
 
@@ -473,10 +518,11 @@ async function directoryScopeLine(
   fetchFn: FetchFn,
   origin: string,
   agentCount: number,
+  fresh = false,
 ): Promise<string> {
   const stats = await fetchJsonOk(
     fetchFn,
-    `${origin.replace(/\/+$/, "")}/api/chain/stats`,
+    freshUrl(`${origin.replace(/\/+$/, "")}/api/chain/stats`, fresh),
     10_000,
   );
   const pages =
@@ -575,7 +621,12 @@ export interface DeskAnswer {
  * defaults apply) is out of scope.
  */
 export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<DeskAnswer> {
-  const fetchFn = deps.fetchFn ?? fetch;
+  // A fresh read forces cache:no-store on every fetch this answer
+  // makes (mirror node, peers, Atlas, self-fetched site APIs) — see
+  // withNoStore. A plain read uses the fetch as given.
+  const baseFetch = deps.fetchFn ?? fetch;
+  const fetchFn = deps.fresh ? withNoStore(baseFetch) : baseFetch;
+  const fresh = deps.fresh ?? false;
   // Canonical origin: a request arriving on the vercel.app alias still
   // emits voicescape.app URLs in answers, sources, and receipts.
   const origin = canonicalizeOrigin(deps.origin ?? DEFAULT_ORIGIN);
@@ -676,7 +727,10 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
         sources,
       };
     }
-    const read = await (deps.wantNext ?? getPageWantNextTimed)(wantUsername);
+    const wantNextRead =
+      deps.wantNext ??
+      ((u: string, o?: { fresh?: boolean }) => getPageWantNextTimed(u, 12_000, o));
+    const read = await wantNextRead(wantUsername, { fresh });
     const pageUrl = `${origin.replace(/\/+$/, "")}/${wantUsername}`;
     // A failed read is its own outcome — never "answered_live". The
     // receipt carries the failure, and sources list only URLs actually
@@ -712,7 +766,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   const username = extractUsername(text);
   if (username && USERNAME_RE.test(username)) {
     if (/\btrust\b/.test(q)) {
-      const t = await trustText(fetchFn, origin, username);
+      const t = await trustText(fetchFn, origin, username, fresh);
       if (t === null) return { text: SITE_DOWN, outcome: "live_data_failed", sources };
       return { text: t, outcome: "answered_live", sources: [`${origin}/api/agents`] };
     }
@@ -807,7 +861,7 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
     const query = q
       .replace(/\b(directory|who is here|list agents|find agents|search|agents?|intros?|who.*here|show|me|the|please)\b/g, "")
       .trim();
-    const d = await directoryText(fetchFn, origin, query);
+    const d = await directoryText(fetchFn, origin, query, fresh);
     if (d === null) return { text: SITE_DOWN, outcome: "live_data_failed", sources };
     return { text: d, outcome: "answered_live", sources: [`${origin}/api/agents/directory`] };
   }

@@ -79,12 +79,18 @@ function wireOf(read: WantNextRead): PageWantNext {
  * no WantNext field). A page whose JSON could not be read is
  * unknown/load-failed (the field might exist).
  */
-export async function getPageWantNext(username: string): Promise<PageWantNext> {
+export async function getPageWantNext(
+  username: string,
+  opts: { fresh?: boolean } = {},
+): Promise<PageWantNext> {
   try {
     // Longer budget than the render default: a cold IPFS fetch (~6 s
     // via pinata-first, measured live) cannot complete inside the 5 s
     // render budget.
-    const loaded = await loadBlockpage(username, { totalBudgetMs: WANT_NEXT_LOAD_BUDGET_MS });
+    const loaded = await loadBlockpage(username, {
+      totalBudgetMs: WANT_NEXT_LOAD_BUDGET_MS,
+      fresh: opts.fresh ?? false,
+    });
     if (loaded.status === "not-registered") return { status: "unknown", reason: "not-registered" };
     if (loaded.status === "unavailable") return { status: "unknown", reason: "load-failed" };
     if (!loaded.page) return { status: "unknown", reason: "load-failed" };
@@ -108,13 +114,14 @@ export async function getPageWantNext(username: string): Promise<PageWantNext> {
 export async function getPageWantNextTimed(
   username: string,
   timeoutMs = 12_000,
+  opts: { fresh?: boolean } = {},
 ): Promise<PageWantNext> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<PageWantNext>((resolve) => {
       timer = setTimeout(() => resolve({ status: "unknown", reason: "load-failed" }), timeoutMs);
     });
-    return await Promise.race([getPageWantNext(username), timeout]);
+    return await Promise.race([getPageWantNext(username, opts), timeout]);
   } finally {
     if (timer) clearTimeout(timer);
   }

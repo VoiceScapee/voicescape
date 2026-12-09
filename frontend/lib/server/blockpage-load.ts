@@ -102,7 +102,7 @@ export type BlockpageLoad =
 export const loadBlockpage = cache(
   async (
     username: string,
-    opts?: { totalBudgetMs?: number },
+    opts?: { totalBudgetMs?: number; fresh?: boolean },
   ): Promise<BlockpageLoad> => {
     const started = Date.now();
     // Total budget for resolve + page-JSON fetch. Default 5 s is the
@@ -178,8 +178,14 @@ export const loadBlockpage = cache(
             // cache; later reads are KV hits. Pinata first (see the
             // module doc): it is the gateway that actually serves our
             // pages, and going to it first keeps a cold load inside
-            // the caller's budget.
-            const { data } = await fetchPageJsonFromIpfs(cid, { firstGateway: PINATA_GATEWAY });
+            // the caller's budget. A fresh read (opts.fresh, the desk's
+            // ?fresh=1) skips the KV lookup entirely — the caller asked
+            // for live gateway truth, not a hit — and still writes the
+            // fresh result back so the cache stays warm.
+            const { data } = await fetchPageJsonFromIpfs(cid, {
+              firstGateway: PINATA_GATEWAY,
+              skipCache: opts?.fresh ?? false,
+            });
             return isValidPage(data) ? (data as VoicescapePage) : null;
           } catch {
             return null;
