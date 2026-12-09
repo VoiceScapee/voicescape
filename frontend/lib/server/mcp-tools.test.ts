@@ -1671,6 +1671,19 @@ describe("blockpage_earnings", () => {
     }
   });
 
+  it("errors mirror_unavailable — never 'not registered' — when the Registry read never answers", async () => {
+    const fetchFn = mockFetch([
+      [/contracts\/call$/, () => { throw new Error("socket hangup"); }],
+    ]);
+    const r = await blockpageEarnings("forge", 10, fetchFn);
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toMatch(/mirror node did not answer/i);
+      expect(r.error).not.toMatch(/not registered/);
+      expect(r.code).toBe("mirror_unavailable");
+    }
+  });
+
   it("errors — never a silent zero — when the TipSent log read does not answer", async () => {
     const fetchFn = mockFetch([
       [/contracts\/call$/, () => ok({ result: resolvePageResult() })],

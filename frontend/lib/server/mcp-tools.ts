@@ -420,8 +420,10 @@ export interface BlockpageLookup {
   reservation_label?: "reserved (soft, unverified)" | "availability unknown";
   /** 0x funding address of the reservation holder (public — it must be funded). */
   reservation_funding_address?: string;
-  /** "unknown" when the on-chain re-check failed at the transport level:
-   *  the name may or may not be free. Never silently open or taken. */
+  /** "unknown" when the on-chain resolve read failed at the transport level:
+   *  the name may or may not be free — and, with no reservation, may or
+   *  may not be registered. Never silently open, taken, or "not
+   *  registered": a mirror outage must never render as unregistered. */
   availability?: "unknown";
 }
 
@@ -435,7 +437,10 @@ export interface BlockpageLookup {
  * handle reservation exists, the result carries the reservation
  * (`reserved: true`, `reserved (soft, unverified)` + expiry). The read
  * re-checks on-chain availability; a timed-out re-check surfaces
- * `availability: "unknown"` instead of guessing.
+ * `availability: "unknown"` instead of guessing. The same marker is
+ * returned with no reservation when the resolve read itself never
+ * answered — callers must treat that as "mirror unavailable", never
+ * as "not registered".
  */
 export async function lookupBlockpage(
   username: string,
@@ -550,6 +555,14 @@ export async function lookupBlockpage(
   // hold. A reservation is a public signal, never a lock.
   const reservation = await getReservation(name).catch(() => null);
   if (!reservation) {
+    if (networkFailure) {
+      // The resolve read never answered and no reservation exists: we
+      // cannot say the name is free OR unregistered — only that the
+      // mirror node is unreachable. Surface "availability unknown";
+      // plain not-found here would render as "not registered"
+      // downstream (blockpage_earnings, recent tips).
+      return { found: false, username: name, availability: "unknown" };
+    }
     return { found: false, username: name };
   }
   const reserved_until = new Date(reservation.expires_at).toISOString();
@@ -3744,6 +3757,15 @@ export async function blockpageEarnings(
   }
 
   const lookup = await lookupBlockpage(name, fetchFn);
+  if (lookup.availability === "unknown") {
+    // The Registry read never answered — the page may or may not be
+    // registered. Mirror-unavailable, never "not registered" (and
+    // never a silent zero).
+    return {
+      error: "The Hedera mirror node did not answer the Registry read just now — retry in a moment.",
+      code: "mirror_unavailable",
+    };
+  }
   if (!lookup.found || !lookup.owner_account) {
     return { error: `blockpage "${name}" is not registered on-chain`, code: "not_registered" };
   }

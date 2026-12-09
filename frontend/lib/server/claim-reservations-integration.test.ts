@@ -74,9 +74,13 @@ describe("lookup_blockpage soft-hold surface (H3)", () => {
     expect(r.reservation_label).toBe("availability unknown");
   });
 
-  it("chain unreachable + no reservation → plain not-found (status quo)", async () => {
+  it("chain unreachable + no reservation → availability unknown, never plain not-found", async () => {
+    // A mirror outage must never render as "not registered": the resolve
+    // read never answered, so the name may or may not be free.
     const r = await lookupBlockpage("ghosthandle", deadChainFetch);
-    expect(r).toEqual({ found: false, username: "ghosthandle" });
+    expect(r.found).toBe(false);
+    expect(r.availability).toBe("unknown");
+    expect(r.reserved).toBeUndefined();
   });
 });
 
