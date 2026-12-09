@@ -35,7 +35,12 @@ const iface = new ethers.Interface(ABI);
 
 const AGENT = {
   username: "test-agent-1",
-  ipfsHash: "QmTestPageHash123",
+  // Real UnixFS CID of the exact page bytes the mock below serves
+  // (validPage + the capabilities/services blocks). CID verification
+  // (audit M10/G1, Dec 9 2026) only caches bytes that re-derive to the
+  // requested CID, so the cache tests must use real CIDs, not fakes —
+  // a fake CID's bytes are served but never cached.
+  ipfsHash: "QmRPo1JiVoTyLN5H7SAtEkbZv2Rkm93itMU6aKH45VGafd",
   owner: "0x1111111111111111111111111111111111111111",
   operator: "0x2222222222222222222222222222222222222222",
   purpose: "A test agent for the directory regression suite.",
@@ -45,7 +50,9 @@ const AGENT = {
 // bacon-the-dino case). Brandon's call 2026-10-08: show all agents.
 const AGENT_NO_OPERATOR = {
   username: "test-agent-2",
-  ipfsHash: "QmTestPageHash456",
+  // Real UnixFS CID of the exact page bytes the mock serves (same note
+  // as AGENT above).
+  ipfsHash: "QmWpqpqnvNu7qAR4kyshy79ogCdBemKKDcZ69v8g3MVYAd",
   owner: "0x3333333333333333333333333333333333333333",
   operator: "0x0000000000000000000000000000000000000000",
   purpose: "An agent that did not disclose an operator.",
@@ -71,6 +78,32 @@ function validPage(username: string, blocks: unknown[]): Record<string, unknown>
     },
     blocks,
   };
+}
+
+/**
+ * The page JSON every directory mock serves for the two test agents.
+ * One shared builder, not per-mock inline copies: CID verification
+ * (audit M10/G1) means the served bytes must re-derive to the agent's
+ * ipfsHash, so every mock serving a test agent's page must serve THESE
+ * bytes — two mocks serving different pages for one CID would fail
+ * verification on one of them. Served as raw text() bytes (a json()-only
+ * double is served but never cached).
+ */
+function directoryTestPage(username: string): Record<string, unknown> {
+  return validPage(username, [
+    { type: "capabilities", items: ["testing"] },
+    {
+      type: "services",
+      items: [
+        {
+          name: "test-service",
+          description: "does tests",
+          priceUsdCents: 50,
+          endpoint: "https://test-service.example/summarize",
+        },
+      ],
+    },
+  ]);
 }
 
 function registerCalldata(a: typeof AGENT): string {
@@ -170,27 +203,17 @@ describe("buildAgentDirectory with an EVM-address registry", () => {
         }
         const ipfsAgent = AGENTS.find((a) => u.includes(a.ipfsHash));
         if (ipfsAgent) {
+          // Bacon-shaped page JSON: capabilities + services live in
+          // blocks[] (the shape extractCapabilitiesAndServices reads).
+          // Served as raw text() bytes whose UnixFS CID is the agent's
+          // ipfsHash, so the fetch helper can CID-verify and cache them
+          // (audit M10/G1: json()-only doubles are served but never
+          // cached, which would break the stalled-gateway cache test).
+          const page = directoryTestPage(ipfsAgent.username);
           return {
             ok: true,
-            // Bacon-shaped page JSON: capabilities + services live in
-            // blocks[] (the shape extractCapabilitiesAndServices reads).
-            // The helper's json()-only fallback serves this (no body
-            // stream, no text() on the double).
-            json: async () =>
-              validPage(ipfsAgent.username, [
-                { type: "capabilities", items: ["testing"] },
-                {
-                  type: "services",
-                  items: [
-                    {
-                      name: "test-service",
-                      description: "does tests",
-                      priceUsdCents: 50,
-                      endpoint: "https://test-service.example/summarize",
-                    },
-                  ],
-                },
-              ]),
+            text: async () => JSON.stringify(page),
+            json: async () => page,
           };
         }
         return { ok: false, status: 404, json: async () => ({}) };
@@ -705,12 +728,14 @@ function verifyFetch(opts: { throwOnAccounts?: boolean } = {}) {
     }
     const ipfsAgent = AGENTS.find((a) => u.includes(a.ipfsHash));
     if (ipfsAgent) {
+      // Same shared bytes as every other directory mock (see
+      // directoryTestPage): the bytes must re-derive to the agent's
+      // ipfsHash or CID verification rejects them and nothing is cached.
+      const page = directoryTestPage(ipfsAgent.username);
       return {
         ok: true,
-        json: async () =>
-          validPage(ipfsAgent.username, [
-            { type: "capabilities", items: ["testing"] },
-          ]),
+        text: async () => JSON.stringify(page),
+        json: async () => page,
       };
     }
     return { ok: false, status: 404, json: async () => ({}) };

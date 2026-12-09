@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MAX_PAGE_JSON_BYTES,
   fetchPageJson,
+  fetchPageJsonLegacy,
   maxPageJsonBytes,
   publishPageJson,
 } from "./publish.js";
@@ -112,5 +113,62 @@ describe("publishPageJson size cap", () => {
     expect(bytes).toBeLessThan(100);
     process.env.PIN_MAX_PAGE_JSON_BYTES = "100";
     await expect(publishPageJson(page)).rejects.toThrow(/PINATA_UNAVAILABLE/);
+  });
+});
+
+describe("fetchPageJsonLegacy timeout + CID verification", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("times out a stalled gateway after 15s instead of hanging forever", async () => {
+    // Audit G4: the legacy path previously had NO timeout at all.
+    vi.useFakeTimers();
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      (_url: unknown, init?: RequestInit) =>
+        new Promise<never>((_resolve, reject) => {
+          const sig = init?.signal;
+          if (!sig || sig.aborted) {
+            reject(new DOMException("aborted", "AbortError"));
+            return;
+          }
+          sig.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    const pending = fetchPageJsonLegacy("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1");
+    const assertion = expect(pending).rejects.toThrow(/timed out after 15s/);
+    await vi.advanceTimersByTimeAsync(16_000);
+    await assertion;
+  });
+
+  it("rejects bytes that do not match the CID", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      headers: { get: () => null },
+      text: async () => '{"version":1,"blocks":[]}',
+    } as unknown as Response);
+    await expect(
+      fetchPageJsonLegacy("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+    ).rejects.toThrow(/do not match the CID/);
+  });
+
+  it("serves verified bytes for a real CID", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      headers: { get: () => null },
+      text: async () => '{"version":1,"username":"alice","blocks":[]}',
+    } as unknown as Response);
+    await expect(
+      fetchPageJsonLegacy("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+    ).resolves.toEqual({ version: 1, username: "alice", blocks: [] });
   });
 });
