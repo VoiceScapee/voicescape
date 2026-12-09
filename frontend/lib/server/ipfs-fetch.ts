@@ -54,6 +54,15 @@
  * the server never pins a page larger than this, so a gateway serving
  * more is bogus or abused.
  *
+ * Negative cache (audit G10, Dec 9 2026): when every gateway fails for
+ * a CID, the failure is remembered for ~5 minutes
+ * (`PAGE_JSON_NEGATIVE_TTL_MS`) and the next request for that CID
+ * fails fast with the same error instead of re-paying a multi-gateway
+ * fan-out (3 × up-to-15 s) on a CID that just failed everywhere. The
+ * marker expires by KV TTL, so a later request retries for real; a
+ * positive cache entry always wins over a marker. The marker stores
+ * only the failure message — no page bytes, no caller identity.
+ *
  * Server-only: this module runs in Node (route handlers, MCP tools).
  * The browser path stays in `lib/ipfs.ts` — do not import this there.
  */
@@ -88,6 +97,69 @@ export function pageJsonCacheKey(cid: string): string {
  * long TTL cannot serve stale page data; it only bounds KV growth.
  */
 export const PAGE_JSON_CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * KV key for a negative-cache marker on a CID whose page-JSON fetch
+ * failed on every gateway. Same `agents:pagejson:` prefix as the
+ * positive cache, so the same clearPrefix calls clean both.
+ */
+export function pageJsonNegativeCacheKey(cid: string): string {
+  return `agents:pagejson:${cid}:neg`;
+}
+
+/**
+ * How long a failed page-JSON fetch stays negatively cached (5
+ * minutes, audit G10). Long enough to stop a hot retry loop on a dead
+ * CID — a directory build or a repeated page load re-requesting the
+ * same CID fails fast instead of re-paying the gateway fan-out — and
+ * short enough that a recovered gateway is retried soon. The marker
+ * expires by KV TTL; nothing has to delete it.
+ */
+export const PAGE_JSON_NEGATIVE_TTL_MS = 5 * 60_000;
+
+/** The stored negative-marker shape: when it failed, and why. */
+interface PageJsonNegativeMarker {
+  at: number;
+  error: string;
+}
+
+/**
+ * Read the failure message a negative marker holds for this CID, or
+ * null when there is none. Fail-open: a broken cache read or a corrupt
+ * marker falls through to the gateways, never a failure of its own.
+ */
+async function readNegativeMarker(cid: string): Promise<string | null> {
+  let raw: string | null;
+  try {
+    raw = await getKvStore().get(pageJsonNegativeCacheKey(cid));
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const marker = JSON.parse(raw) as Partial<PageJsonNegativeMarker>;
+    return typeof marker?.error === "string" && marker.error ? marker.error : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remember a failed fetch for this CID for ~5 minutes. Best-effort: a
+ * missed write is not an error — the caller still gets the real
+ * failure, and the next request simply retries the gateways.
+ */
+async function writeNegativeMarker(cid: string, error: string): Promise<void> {
+  try {
+    await getKvStore().set(
+      pageJsonNegativeCacheKey(cid),
+      JSON.stringify({ at: Date.now(), error } satisfies PageJsonNegativeMarker),
+      PAGE_JSON_NEGATIVE_TTL_MS,
+    );
+  } catch {
+    /* a missed negative-cache write is not an error */
+  }
+}
 
 /**
  * Gateway URL prefixes (each ending in "/"), in try order. Pinata
@@ -240,7 +312,10 @@ async function readCappedText(
  * is skipped like any other failure and never cached). Throws the last
  * gateway's error when every gateway fails — the caller decides whether
  * that is fatal or a per-entry degradation (the directory treats it as
- * a per-entry `page_fetch_failed`, never as an empty directory).
+ * a per-entry `page_fetch_failed`, never as an empty directory). The
+ * failure is also negatively cached for ~5 minutes (audit G10): a
+ * repeat request for the same CID within the window re-throws the same
+ * error without touching the gateways; after the window it retries.
  * Only verified bytes are written to the KV cache; unverifiable bytes
  * are served but not cached (see `verified` on the result).
  */
@@ -272,6 +347,14 @@ export async function fetchPageJsonFromIpfs(
     } catch {
       /* a broken cache read falls through to the gateways, not a failure */
     }
+  }
+
+  // Negative cache (audit G10): a CID that failed on every gateway
+  // recently fails fast with the same error instead of re-paying the
+  // gateway fan-out. A positive entry above always wins over a marker.
+  const negativeError = await readNegativeMarker(cid);
+  if (negativeError) {
+    throw new Error(`${negativeError} (negative cache: not retried within 5 minutes of the failed fetch)`);
   }
 
   const gateways = options.firstGateway
@@ -368,5 +451,10 @@ export async function fetchPageJsonFromIpfs(
       clearTimeout(timer);
     }
   }
-  throw lastError ?? new Error(`IPFS fetch failed for ${cid}`);
+  // Every gateway failed: remember the failure for ~5 minutes (audit
+  // G10) so the next request for this CID fails fast instead of
+  // re-paying the fan-out, then throw the last gateway's error.
+  const failure = lastError ?? new Error(`IPFS fetch failed for ${cid}`);
+  await writeNegativeMarker(cid, failure.message);
+  throw failure;
 }
