@@ -94,7 +94,10 @@ function mirrorFetch() {
       });
     }
     if (url.includes(`/tokens/${TOKEN_ID}`)) return ok(tokenJson());
-    if (url.includes("ipfs.io/ipfs/" + META_CID)) {
+    if (
+      url.includes("gateway.pinata.cloud/ipfs/" + META_CID) ||
+      url.includes("ipfs.io/ipfs/" + META_CID)
+    ) {
       return ok(
         buildHip412Metadata({
           name: "Drip #2",
@@ -404,8 +407,9 @@ describe("get_nft_collection", () => {
     expect(res.nfts.length).toBe(2);
     expect(res.nfts[0].serial).toBe(2);
     // Artwork resolved through the HIP-412 JSON (dual visibility: the same
-    // document HashPack reads).
-    expect(res.nfts[0].imageUrl).toBe(`https://ipfs.io/ipfs/${ART_CID}`);
+    // document HashPack reads). The image URL uses the gateway that
+    // served the metadata — pinata first (audit G2).
+    expect(res.nfts[0].imageUrl).toBe(`https://gateway.pinata.cloud/ipfs/${ART_CID}`);
     expect(res.nfts[0].name).toBe("Drip #2");
   });
 
@@ -420,6 +424,58 @@ describe("resolveNftMedia", () => {
     const badFetch = (async () => ({ ok: false, status: 500, json: async () => ({}) })) as unknown as typeof fetch;
     const media = await resolveNftMedia(`ipfs://${META_CID}`, badFetch);
     expect(media).toEqual({ imageUrl: null, name: null });
+  });
+
+  it("tries pinata first and rewrites the artwork URL to the serving gateway", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: unknown) => {
+      urls.push(String(url));
+      return {
+        ok: true,
+        json: async () =>
+          buildHip412Metadata({
+            name: "Drip #2",
+            description: "Second drop",
+            imageCid: ART_CID,
+            mime: "image/png",
+            creator: "testagent",
+            collectionName: "Test Drops",
+            tokenId: TOKEN_ID,
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const media = await resolveNftMedia(`ipfs://${META_CID}`, fetchFn);
+    expect(urls[0]).toBe(`https://gateway.pinata.cloud/ipfs/${META_CID}`);
+    expect(media.imageUrl).toBe(`https://gateway.pinata.cloud/ipfs/${ART_CID}`);
+    expect(media.name).toBe("Drip #2");
+  });
+
+  it("falls back to the next gateway when pinata cannot answer", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: unknown) => {
+      urls.push(String(url));
+      if (String(url).includes("gateway.pinata.cloud")) {
+        return { ok: false, status: 403, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        json: async () =>
+          buildHip412Metadata({
+            name: "Drip #2",
+            description: "Second drop",
+            imageCid: ART_CID,
+            mime: "image/png",
+            creator: "testagent",
+            collectionName: "Test Drops",
+            tokenId: TOKEN_ID,
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const media = await resolveNftMedia(`ipfs://${META_CID}`, fetchFn);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toBe(`https://ipfs.io/ipfs/${META_CID}`);
+    expect(media.imageUrl).toBe(`https://ipfs.io/ipfs/${ART_CID}`);
+    expect(media.name).toBe("Drip #2");
   });
 });
 

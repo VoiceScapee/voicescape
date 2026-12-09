@@ -6,10 +6,35 @@
  * from a public gateway.
  */
 import { getAuthHeaders } from "./auth-client";
+import { verifyCidBytes } from "./ipfs-cid";
+
+/** Pinata serves our pages while the other public gateways fail cold
+ * reads — it is always tried first (audit G2, Dec 9 2026). */
+export const PINATA_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 
 function getGateway(): string {
   const gw = process.env.NEXT_PUBLIC_IPFS_GATEWAY ?? "https://ipfs.io/ipfs/";
   return gw.endsWith("/") ? gw : `${gw}/`;
+}
+
+/**
+ * Gateway URL prefixes (each ending in "/"), in try order — the client
+ * twin of `ipfsGateways()` in `lib/server/ipfs-fetch.ts` (keep the two
+ * in sync). Pinata first (measured Dec 9: ipfs.io 403s, cloudflare
+ * fails, pinata serves in ~5–6 s), then the configured gateway, then
+ * cloudflare. Duplicates are removed.
+ */
+export function ipfsGatewayPrefixes(): string[] {
+  const list = [PINATA_GATEWAY, getGateway(), "https://cloudflare-ipfs.com/ipfs/"];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const g of list) {
+    const gw = g.endsWith("/") ? g : `${g}/`;
+    if (seen.has(gw)) continue;
+    seen.add(gw);
+    out.push(gw);
+  }
+  return out;
 }
 
 /**
@@ -128,12 +153,9 @@ async function readCappedText(res: Response, ipfsHash: string): Promise<string> 
 }
 
 export async function fetchPageJson(ipfsHash: string): Promise<string> {
-  // KISS: try multiple gateways — ipfs.io rate-limits aggressively.
-  const gateways = [
-    getGateway(),
-    "https://cloudflare-ipfs.com/ipfs/",
-    "https://gateway.pinata.cloud/ipfs/",
-  ];
+  // Pinata first (audit G2): ipfs.io 403s and cloudflare fails on
+  // every cold read of our pages; pinata serves in ~5–6 s.
+  const gateways = ipfsGatewayPrefixes();
   let lastError: Error | null = null;
   for (const gw of gateways) {
     const ctrl = new AbortController();
@@ -160,6 +182,20 @@ export async function fetchPageJson(ipfsHash: string): Promise<string> {
         lastError = new Error(`IPFS gateway returned HTML for ${ipfsHash}`);
         continue;
       }
+      // CID verification (audit M10/G1): the served bytes must re-derive
+      // to the requested CID. A mismatch is a failed gateway — try the
+      // next one, never render these bytes as this CID's page.
+      // Unverifiable bytes (unparseable CID, unsupported hash,
+      // multi-chunk file) are still served for availability — the
+      // browser holds no 7-day cache, so the M10 caching hole cannot
+      // happen here; the render is one request, not a poisoned entry.
+      const check = await verifyCidBytes(ipfsHash, new TextEncoder().encode(text));
+      if (check.status === "mismatch") {
+        lastError = new Error(
+          `IPFS gateway served bytes that do not match CID ${ipfsHash} (bytes re-derive to ${check.actual})`,
+        );
+        continue;
+      }
       return text;
     } catch (e) {
       lastError =
@@ -178,9 +214,18 @@ export async function fetchPageJson(ipfsHash: string): Promise<string> {
 /** Max audio upload size: 25 MB (keeps pins cheap and gateway-friendly). */
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
-/** Gateway URL for an audio CID pinned to IPFS. */
+/**
+ * Gateway URLs for an audio CID pinned to IPFS, in try order (pinata
+ * first — audit G2). The renderer tries them in order on playback
+ * failure, so audio no longer depends on a single gateway.
+ */
+export function audioGatewayUrls(cid: string): string[] {
+  return ipfsGatewayPrefixes().map((gw) => `${gw}${cid}`);
+}
+
+/** Gateway URL for an audio CID pinned to IPFS (pinata first). */
 export function audioGatewayUrl(cid: string): string {
-  return `${getGateway()}${cid}`;
+  return audioGatewayUrls(cid)[0];
 }
 
 /**

@@ -18,6 +18,14 @@ import { getKvStore } from "./store";
 
 const PAGE = { version: 1, blocks: [] };
 
+/**
+ * The real UnixFS CID of the exact bytes `JSON.stringify(PAGE)`
+ * (`{"version":1,"blocks":[]}` — vector V2 in lib/ipfs-cid.test.ts).
+ * Only bytes that re-derive to the requested CID are cached, so cache
+ * tests must use a real CID, not "QmTestCid".
+ */
+const REAL_CID = "QmWYxpHQ6ijcgTgDgFfVGynSW2y2dWzczBBPMGmd2db9ye";
+
 function jsonResponse(body: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -75,26 +83,33 @@ afterEach(async () => {
 });
 
 describe("ipfsGateways", () => {
-  it("tries the configured gateway first, then the two public fallbacks", () => {
+  it("tries pinata first, then the configured gateway, then cloudflare", () => {
     process.env.NEXT_PUBLIC_IPFS_GATEWAY = "https://ipfs.io/ipfs/";
     expect(ipfsGateways()).toEqual([
+      "https://gateway.pinata.cloud/ipfs/",
       "https://ipfs.io/ipfs/",
       "https://cloudflare-ipfs.com/ipfs/",
-      "https://gateway.pinata.cloud/ipfs/",
     ]);
   });
 
   it("dedupes a configured gateway that equals a fallback", () => {
     process.env.NEXT_PUBLIC_IPFS_GATEWAY = "https://cloudflare-ipfs.com/ipfs/";
     const gateways = ipfsGateways();
-    expect(gateways).toHaveLength(2);
+    expect(gateways).toEqual([
+      "https://gateway.pinata.cloud/ipfs/",
+      "https://cloudflare-ipfs.com/ipfs/",
+    ]);
     expect(new Set(gateways).size).toBe(gateways.length);
-    expect(gateways[0]).toBe("https://cloudflare-ipfs.com/ipfs/");
+    expect(gateways[0]).toBe("https://gateway.pinata.cloud/ipfs/");
   });
 
-  it("defaults the first gateway to ipfs.io when nothing is configured", () => {
+  it("defaults to pinata first when nothing is configured", () => {
     delete process.env.NEXT_PUBLIC_IPFS_GATEWAY;
-    expect(ipfsGateways()[0]).toBe("https://ipfs.io/ipfs/");
+    expect(ipfsGateways()).toEqual([
+      "https://gateway.pinata.cloud/ipfs/",
+      "https://ipfs.io/ipfs/",
+      "https://cloudflare-ipfs.com/ipfs/",
+    ]);
   });
 });
 
@@ -261,25 +276,91 @@ describe("fetchPageJsonFromIpfs", () => {
     // addressed by CID and never change, so a second read of the same
     // CID is a cache hit instead of a multi-gateway fetch (measured:
     // 9.7–12.9 s per agent on a cold build).
-    const f = vi.fn(async () => jsonResponse(PAGE));
+    // The fixture CID is the real UnixFS CID of the exact bytes served
+    // (see lib/ipfs-cid.test.ts) — only verified bytes are cached, so
+    // the cache test must serve bytes that re-derive to the CID.
+    const f = vi.fn(async () => textResponse(JSON.stringify(PAGE)));
     vi.stubGlobal("fetch", f);
-    const first = await fetchPageJsonFromIpfs("QmTestCid");
+    const first = await fetchPageJsonFromIpfs(REAL_CID);
     expect(first.data).toEqual(PAGE);
+    expect(first.verified).toBe(true);
     expect(f).toHaveBeenCalledTimes(1);
-    const second = await fetchPageJsonFromIpfs("QmTestCid");
+    const second = await fetchPageJsonFromIpfs(REAL_CID);
     expect(second.data).toEqual(PAGE);
     expect(second.gateway).toBe("kv-cache");
+    expect(second.verified).toBe(true);
     expect(f).toHaveBeenCalledTimes(1);
   });
 
   it("a corrupt cache entry falls through to the gateways and is overwritten", async () => {
-    await getKvStore().set(pageJsonCacheKey("QmTestCid"), "this is not json{", 60_000);
-    const f = vi.fn(async () => jsonResponse(PAGE));
+    await getKvStore().set(pageJsonCacheKey(REAL_CID), "this is not json{", 60_000);
+    const f = vi.fn(async () => textResponse(JSON.stringify(PAGE)));
     vi.stubGlobal("fetch", f);
-    const r = await fetchPageJsonFromIpfs("QmTestCid");
+    const r = await fetchPageJsonFromIpfs(REAL_CID);
     expect(r.data).toEqual(PAGE);
+    expect(r.verified).toBe(true);
     expect(f).toHaveBeenCalledTimes(1);
     // The good fetch overwrote the corrupt entry.
-    expect(await getKvStore().get(pageJsonCacheKey("QmTestCid"))).toBe(JSON.stringify(PAGE));
+    expect(await getKvStore().get(pageJsonCacheKey(REAL_CID))).toBe(JSON.stringify(PAGE));
+  });
+
+  it("rejects bytes that do not match the CID on every gateway and never caches them", async () => {
+    // Audit M10/G1: a gateway returning well-formed wrong JSON must
+    // never be cached and served as that CID's page for 7 days.
+    // Here every gateway serves V2's bytes under V1's CID.
+    vi.stubGlobal("fetch", vi.fn(async () => textResponse('{"version":1,"blocks":[]}')));
+    await expect(
+      fetchPageJsonFromIpfs("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+    ).rejects.toThrow(/do not match CID/);
+    expect(
+      await getKvStore().get(
+        pageJsonCacheKey("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1"),
+      ),
+    ).toBeNull();
+  });
+
+  it("skips a gateway serving wrong-CID bytes and succeeds on the next one", async () => {
+    const gateways = ipfsGateways();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = String(url);
+        if (u.startsWith(gateways[0])) return textResponse('{"version":1,"blocks":[]}');
+        return textResponse('{"version":1,"username":"alice","blocks":[]}');
+      }),
+    );
+    const r = await fetchPageJsonFromIpfs("QmUHLZvjh8yNPbrfoTP8XU5wPUivkysQKjTuoeQ7PiPjD1");
+    expect(r.data).toEqual({ version: 1, username: "alice", blocks: [] });
+    expect(r.gateway).toBe(gateways[1]);
+    expect(r.verified).toBe(true);
+    expect(r.attempts[0].ok).toBe(false);
+    expect(r.attempts[0].error).toMatch(/do not match CID/);
+  });
+
+  it("serves unverifiable bytes but never caches them", async () => {
+    // A CID that does not parse cannot be verified: availability is
+    // kept (the bytes are served) but nothing unverified may become a
+    // 7-day cache entry.
+    const f = vi.fn(async () => textResponse(JSON.stringify(PAGE)));
+    vi.stubGlobal("fetch", f);
+    const first = await fetchPageJsonFromIpfs("QmTestCid");
+    expect(first.data).toEqual(PAGE);
+    expect(first.verified).toBe(false);
+    const second = await fetchPageJsonFromIpfs("QmTestCid");
+    expect(second.data).toEqual(PAGE);
+    expect(second.gateway).not.toBe("kv-cache");
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(await getKvStore().get(pageJsonCacheKey("QmTestCid"))).toBeNull();
+  });
+
+  it("serves a json()-only body unverified and never caches it", async () => {
+    // A fetch double with no raw body cannot be CID-verified (the text
+    // is a re-serialization, not the pinned bytes): serve, don't cache.
+    const f = vi.fn(async () => ({ ok: true, json: async () => PAGE }) as unknown as Response);
+    vi.stubGlobal("fetch", f);
+    const r = await fetchPageJsonFromIpfs(REAL_CID);
+    expect(r.data).toEqual(PAGE);
+    expect(r.verified).toBe(false);
+    expect(await getKvStore().get(pageJsonCacheKey(REAL_CID))).toBeNull();
   });
 });
