@@ -17,7 +17,14 @@ export const REGISTRY_ID = "0.0.10854058";
 export const TIPS_ID = "0.0.10854060";
 export const TREASURY_ID = "0.0.10424063";
 export const DELIVERY_TOPIC_ID = "0.0.10977494";
-export const CONTRACT_EXPIRY = "Wed Dec 9, 2026 19:09 UTC";
+/**
+ * No hardcoded contract expiry lives here anymore (Dec 9, 2026 audit,
+ * branch danny/contract-watch-dec09): the old hardcoded expiry string
+ * went stale the day it named. The live renewal status comes from
+ * /api/office/contracts (lib/server/contract-watch.ts), read fresh
+ * from the mirror node every 60s — the embed's tower-clock card and
+ * the strip below render that, never a date baked into this snapshot.
+ */
 
 export function hashscanAccount(id: string): string {
   return `https://hashscan.io/mainnet/account/${id}`;
@@ -142,7 +149,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     status: "working",
     blockedNote: null,
     instructions: "Every outward step needs the Founder's go. Real work only — no vapor.",
-    liveActivity: "Decisions queue is open — Dec 9 expiry watch, funnel growth, Dec 5 funding closed.",
+    liveActivity: "Decisions queue is open — contract renewal watch, funnel growth, Dec 5 funding closed.",
     silhouette: "human",
     deskProp: "stamp",
     blockpage: null,
@@ -165,12 +172,12 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     reportsTo: "Founder",
     directReports: [],
     color: "#14b8a6",
-    bubble: "Watching the Dec 9 deadline",
+    bubble: "Watching the contract renewals",
     books: 6,
     status: "working",
     blockedNote: null,
     instructions: "Build to the stopping point, then stop and report. Receipts for every claim.",
-    liveActivity: "Contract expiry watch — Registry and Tips expire Dec 9, 2026 19:09 UTC.",
+    liveActivity: "Contract expiry watch — Registry and Tips renewals, watched live from the mirror node.",
     silhouette: "creature",
     deskProp: "mini-block",
     blockpage: "/danny",
@@ -602,7 +609,7 @@ export interface OfficeTask {
 }
 
 export const OFFICE_TASKS: OfficeTask[] = [
-  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips expire Dec 9, 2026 19:09 UTC — check Dec 9/10 that both expiries moved." },
+  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips renew every 90 days — renewal status is read live from the mirror node; see the office strip." },
   { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Founder", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
   { id: "clearance-pilot", title: "Clearance pilot", type: "audit", owner: "Danny", manager: "Founder", stage: "Analyze", note: "Independent review of one agent payment flow — 98/2 split." },
   { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Founder", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },

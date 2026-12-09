@@ -43,6 +43,22 @@ describe("homepage office embed — Dec 7 record", () => {
       expect(t.manager.length).toBeGreaterThan(0);
     }
   });
+
+  it("no hardcoded contract expiry date survives — the UI reads the live renewal feed", () => {
+    // Dec 9 audit, branch danny/contract-watch-dec09: the old
+    // CONTRACT_EXPIRY ("Wed Dec 9, 2026 19:09 UTC") went stale the day
+    // it named. The embed polls /api/office/contracts instead.
+    const data = readFileSync(join(here, "office", "office-data.ts"), "utf8");
+    const scene = readFileSync(join(here, "office", "OfficeScene.ts"), "utf8");
+    expect(data).not.toContain("CONTRACT_EXPIRY");
+    expect(data).not.toContain("Dec 9, 2026 19:09");
+    expect(data).not.toContain("Dec 9 watch");
+    expect(data).not.toContain("Dec 9 deadline");
+    expect(scene).not.toContain("Dec 9 watch");
+    expect(embed).not.toContain("CONTRACT_EXPIRY");
+    expect(embed).toContain("/api/office/contracts");
+    expect(embed).toContain("contracts.summary");
+  });
 });
 
 describe("office live parsing — never invents a number", () => {

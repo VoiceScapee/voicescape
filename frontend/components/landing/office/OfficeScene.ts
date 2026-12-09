@@ -777,7 +777,7 @@ export class OfficeScene extends Phaser.Scene {
 
   private drawProps(): void {
     // Wall board in the Meeting Room — public receipts only (the
-    // Dec 3 audit headline, the Dec 9 watch, the funnel). Tappable:
+    // Dec 3 audit headline, the contract watch, the funnel). Tappable:
     // the board opens the receipts card.
     const board = this.add.rectangle(150, 620, 210, 110, 0xffffff).setStrokeStyle(3, 0x333333);
     board.setInteractive(new Phaser.Geom.Rectangle(0, 0, 210, 110), Phaser.Geom.Rectangle.Contains);
@@ -790,7 +790,7 @@ export class OfficeScene extends Phaser.Scene {
       .text(
         150,
         630,
-        "WORKING\nDanny · Dec 9 watch\nMarketing · funnel\nDONE · Dec 3 audit — 0 Critical",
+        "WORKING\nDanny · contract watch\nMarketing · funnel\nDONE · Dec 3 audit — 0 Critical",
         { fontFamily: "monospace", fontSize: "12px", color: "#00695c", align: "center", lineSpacing: 4 },
       )
       .setOrigin(0.5, 0.5);
@@ -798,7 +798,7 @@ export class OfficeScene extends Phaser.Scene {
     // The tower clock (real time) above the Meeting Room board, and
     // its small repeat in the CEO Cabin above the Founder's desk —
     // the one object that ties the interior to the Ep 1 exterior.
-    // Tappable: the clock opens the Dec 9 expiry-watch card.
+    // Tappable: the clock opens the expiry-watch card.
     this.drawClock(280, 548, 22);
     this.drawClock(660, 62, 15);
     // Meeting table.
@@ -1091,7 +1091,7 @@ export class OfficeScene extends Phaser.Scene {
         .setOrigin(0.5, 0.5);
       c.add(plate);
       // Speech bubble above. Wrap is 210px so the longest bubble
-      // ("Watching the Dec 9 deadline") breaks cleanly on two lines
+      // ("Watching the contract renewals") breaks cleanly on two lines
       // instead of squeezing at the edge; it sits a touch higher
       // (-100) to clear hair and dino spikes.
       const bubble = this.add

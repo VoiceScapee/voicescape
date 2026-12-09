@@ -514,7 +514,9 @@ describe("office interactivity — zoom, pan, tap to somewhere real (Dec 7 2026)
   it("the host resolves every selection to a card with a real link", () => {
     expect(embed).toContain("OfficeCard");
     expect(embed).toContain("OFFICE_ROOM_LINKS");
-    expect(embed).toContain("CONTRACT_EXPIRY");
+    // The tower-clock card reads the live renewal feed, never a
+    // hardcoded date (Dec 9 audit, branch danny/contract-watch-dec09).
+    expect(embed).toContain("/api/office/contracts");
     expect(embed).toContain("hashscanAccount(REGISTRY_ID)");
     expect(embed).toContain("Drag to explore");
   });
