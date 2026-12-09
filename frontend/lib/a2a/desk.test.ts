@@ -12,9 +12,11 @@ import {
   answerDesk,
   answerDeskMessage,
   extractUsername,
+  extractWantNextUsername,
   handleDeskA2A,
 } from "./desk";
 import { clearTaskStore } from "./handler";
+import type { PageWantNext } from "@/lib/server/trade-offers";
 
 afterEach(() => {
   clearTaskStore();
@@ -319,5 +321,111 @@ describe("answerDeskMessage + handleDeskA2A", () => {
       params: { id: "whatever" },
     });
     expect(res.error?.code).toBe(-32002);
+  });
+});
+
+describe("extractWantNextUsername", () => {
+  it("pulls a username from the strict want-next framings", () => {
+    expect(extractWantNextUsername("What does /danny want next?")).toBe("danny");
+    expect(extractWantNextUsername("what does buddy want next?")).toBe("buddy");
+    expect(extractWantNextUsername("What does @buddy want next?")).toBe("buddy");
+    expect(extractWantNextUsername("want next for /buddy")).toBe("buddy");
+    expect(extractWantNextUsername("buddy's want next")).toBe("buddy");
+    expect(extractWantNextUsername("/danny wants next")).toBe("danny");
+  });
+
+  it("returns null for a bare or write-shaped 'want next'", () => {
+    expect(extractWantNextUsername("danny wants next")).toBeNull();
+    expect(extractWantNextUsername("I want next to tip danny")).toBeNull();
+    expect(extractWantNextUsername("who is here?")).toBeNull();
+  });
+});
+
+describe("answerDesk — want next", () => {
+  const CURRENT: PageWantNext = {
+    status: "current",
+    field: {
+      want: "A logo review",
+      offer: "5 HBAR or a Buddy build",
+      valid_until: "2099-01-01",
+      not_want: "No meme coins",
+    },
+  };
+  const STALE: PageWantNext = {
+    status: "stale",
+    expired_on: "2020-01-01",
+    field: {
+      want: "A logo review",
+      offer: "5 HBAR",
+      valid_until: "2020-01-01",
+      not_want: "",
+    },
+  };
+
+  it("reads the four fields verbatim when the page has a current WantNext", async () => {
+    const a = await answerDesk("What does /danny want next?", {
+      wantNext: async () => CURRENT,
+      origin: "https://example.test",
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/\/danny wants next \(valid until 2099-01-01\)/);
+    expect(a.text).toMatch(/wants: A logo review/);
+    expect(a.text).toMatch(/offers: 5 HBAR or a Buddy build/);
+    expect(a.text).toMatch(/does not want: No meme coins/);
+    expect(a.sources).toEqual(["https://example.test/danny"]);
+  });
+
+  it("reports a stale field as expired with the words attached, never as a live want", async () => {
+    const a = await answerDesk("what does buddy want next?", {
+      wantNext: async () => STALE,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/expired on 2020-01-01/);
+    expect(a.text).toMatch(/no longer a live want/);
+    expect(a.text).toMatch(/wanted: A logo review/);
+  });
+
+  it("answers 'unknown — go ask' when the field is unset, never 'wants nothing'", async () => {
+    const missing: PageWantNext = { status: "unknown", reason: "missing" };
+    const a = await answerDesk("What does /danny want next?", {
+      wantNext: async () => missing,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/unknown, go ask them/);
+    // The "wants nothing" phrase appears only inside its own negation.
+    expect(a.text).toMatch(/is not "wants nothing"/);
+    const incomplete: PageWantNext = { status: "unknown", reason: "incomplete" };
+    const b = await answerDesk("want next for /danny", {
+      wantNext: async () => incomplete,
+    });
+    expect(b.text).toMatch(/unknown, go ask them/);
+  });
+
+  it("says plainly when the page could not be read, instead of guessing", async () => {
+    const failed: PageWantNext = { status: "unknown", reason: "load-failed" };
+    const a = await answerDesk("What does /danny want next?", {
+      wantNext: async () => failed,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/could not read \/danny's page just now/i);
+    expect(a.text).toMatch(/will not guess/i);
+  });
+
+  it("asks for the page name when no page is named", async () => {
+    const a = await answerDesk("what is want next?", {
+      wantNext: async () => {
+        throw new Error("must not be called without a username");
+      },
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/Tell me whose page/);
+  });
+
+  it("does not refuse a want-next question that mentions buying or paying", async () => {
+    const a = await answerDesk("What does /danny want next? He wants to buy a logo review", {
+      wantNext: async () => CURRENT,
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/wants: A logo review/);
   });
 });

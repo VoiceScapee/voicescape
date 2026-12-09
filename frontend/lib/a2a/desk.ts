@@ -49,6 +49,7 @@ import {
   trendingCreators,
   verifyTip,
 } from "@/lib/server/mcp-tools";
+import { getPageWantNextTimed, type PageWantNext } from "@/lib/server/trade-offers";
 import {
   buildStreamEvents,
   extractText,
@@ -79,9 +80,21 @@ export interface DeskDeps {
   fetchFn?: typeof fetch;
   /** Origin of this site, for its own public APIs. Defaults to prod. */
   origin?: string;
+  /**
+   * Injectable WantNext read for tests; defaults to the timed
+   * getPageWantNextTimed (same lookup the MCP lookup_blockpage uses).
+   */
+  wantNext?: (username: string) => Promise<PageWantNext>;
 }
 
 const DEFAULT_ORIGIN = "https://voicescape.vercel.app";
+
+/**
+ * Cap on a GET desk question (?q=) — long enough for a real question,
+ * short enough to bound work. Lives here (not in the route) because a
+ * Next.js route file may only export Route-valid fields.
+ */
+export const DESK_GET_MAX_QUESTION_CHARS = 2000;
 const ATLAS_CHECK_URL = "https://agent-atlas-phi.vercel.app/api/check?url=";
 const ATLAS_URL = "https://agent-atlas-phi.vercel.app";
 const DESK_MANIFEST_URL = "https://deadline-desk-agent.pages.dev/agent-manifest.json";
@@ -189,6 +202,62 @@ export function extractUsername(text: string): string | null {
     );
   if (m) return m[1].toLowerCase();
   return null;
+}
+
+/**
+ * Pull a blockpage username out of a "what does X want next?" question,
+ * or null. Deliberately strict — a bare "danny wants next" with no / @ /
+ * "what does" / "for" framing is not a lookup, it is a prompt to name
+ * the page. Keeps a write request ("I want next to tip danny") from
+ * ever being read as a WantNext lookup.
+ */
+export function extractWantNextUsername(text: string): string | null {
+  const possessive = /([a-z0-9_-]{3,32})'s\s+want\s+next\b/i.exec(text);
+  if (possessive) return possessive[1].toLowerCase();
+  const forOf = /want\s+next\s+(?:for|of)\s+(?:\/|@)?([a-z0-9_-]{3,32})\b/i.exec(text);
+  if (forOf) return forOf[1].toLowerCase();
+  const whatDoes =
+    /(?:what does|what's|what is)\s+(?:\/|@)?([a-z0-9_-]{3,32})\s+want(?:s)?\s+next\b/i.exec(text);
+  if (whatDoes) return whatDoes[1].toLowerCase();
+  const slashed = /(?:\/|@)([a-z0-9_-]{3,32})\s+want(?:s)?\s+next\b/i.exec(text);
+  if (slashed) return slashed[1].toLowerCase();
+  return null;
+}
+
+/** Render one page's WantNext read as desk prose. Never an inference. */
+function wantNextText(username: string, read: PageWantNext): string {
+  if (read.status === "current") {
+    const f = read.field;
+    return (
+      `/${username} wants next (valid until ${f.valid_until}):\n` +
+      `- wants: ${f.want}\n` +
+      `- offers: ${f.offer}\n` +
+      `- does not want: ${f.not_want || "(no exclusions stated)"}\n` +
+      `Those are their own words, read live from their public blockpage — ` +
+      `ask them directly to take it further.`
+    );
+  }
+  if (read.status === "stale") {
+    const f = read.field;
+    return (
+      `/${username}'s "what I want next" expired on ${read.expired_on} — it is no longer a live want. ` +
+      `The words were:\n` +
+      `- wanted: ${f.want}\n` +
+      `- offered: ${f.offer}\n` +
+      `- did not want: ${f.not_want || "(no exclusions stated)"}\n` +
+      `Ask them what they want now.`
+    );
+  }
+  if (read.reason === "load-failed") {
+    return (
+      `I could not read /${username}'s page just now, so I cannot say what they want next — ` +
+      `and I will not guess. Retry in a moment.`
+    );
+  }
+  return (
+    `/${username} has no current "what I want next" — unknown, go ask them. ` +
+    `An empty field is not "wants nothing".`
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -381,7 +450,7 @@ const GREETING =
   "I answer over A2A message/send with live data from Hedera mainnet and " +
   "this site — no LLM, no key, read-only. Ask me: did a tip settle (paste " +
   "the transaction id), who owns a blockpage, what a page earned, what an " +
-  "agent's trust score is, who is in the directory, what the recent tips " +
+  "agent's trust score is, what a page wants next, who is in the directory, what the recent tips " +
   "or treasury look like, whether a site conforms to the MVP Profile, or " +
   "whether the peer desks are live. I can't tip, claim, or post an intro " +
   "over A2A — those need your wallet and confirmation in the browser chat " +
@@ -409,7 +478,7 @@ const WRITE_REFUSAL =
 const FALLBACK =
   "I can only answer desk questions with a checkable answer — try: " +
   "'Did tip 0.0.x@… (or 0x…) settle?', 'Who owns the blockpage /danny?', 'What " +
-  "has /danny earned?', 'What is danny's trust score?', 'Who is in the " +
+  "has /danny earned?', 'What is danny's trust score?', 'What does /danny want next?', 'Who is in the " +
   "directory?', 'What are the recent tips?', 'Is this site MVP Profile " +
   "conformant?', 'Are the peer desks live?'. I answer from live Hedera " +
   "mainnet data, never from memory. For anything else — including tips, " +
@@ -458,9 +527,11 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   const q = rest || lower;
 
   // Writes stay in the browser: refuse plainly, never half-do.
+  // A "want next" read is a read, not a write — even when the want
+  // itself mentions buying or paying, the question is still a lookup.
   if (
     /\b(tip|send.*hbar|claim|post (an |my )?intro|publish|register|mint|buy|sell|pay)\b/.test(q) &&
-    !/\b(verify|verified|did.*settle|receipt|how.*tip.*work|what.*tip|explain)\b/.test(q)
+    !/\b(verify|verified|did.*settle|receipt|how.*tip.*work|what.*tip|explain|want\s+next)\b/.test(q)
   ) {
     return { text: WRITE_REFUSAL, outcome: "refused_write", sources };
   }
@@ -520,6 +591,33 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
   // 3. Peer liveness.
   if (/\b(peer|atlas|deadline desk|down|live|uptime|reachable)\b/.test(q)) {
     return { text: await peerStatusText(fetchFn), outcome: "answered_live", sources: PEERS.map((p) => p.manifestUrl) };
+  }
+
+  // 3b. "What does this page want next?" — a read of the named page's
+  // public WantNext field through the same lookup the MCP
+  // lookup_blockpage uses (getPageWantNextTimed). The desk has no page
+  // of its own, so it never invents a WantNext for itself — it only
+  // reads a named page's, and an unset/missing/stale field is
+  // "unknown — go ask", never "wants nothing".
+  if (/\bwants?\s+next\b/.test(q)) {
+    const wantUsername = extractWantNextUsername(text);
+    if (!wantUsername || !USERNAME_RE.test(wantUsername)) {
+      return {
+        text:
+          `Tell me whose page — ask "what does /danny want next?" and I will read that page's ` +
+          `public "what I want next" field (what they want, what they offer, the date it stops ` +
+          `being true, and what they do not want). When a page has none set, the answer is ` +
+          `"unknown — go ask them", never "wants nothing".`,
+        outcome: "answered_live",
+        sources,
+      };
+    }
+    const read = await (deps.wantNext ?? getPageWantNextTimed)(wantUsername);
+    return {
+      text: wantNextText(wantUsername, read),
+      outcome: "answered_live",
+      sources: [`${origin.replace(/\/+$/, "")}/${wantUsername}`],
+    };
   }
 
   // 4. Username-scoped reads.

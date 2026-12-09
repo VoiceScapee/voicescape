@@ -80,6 +80,18 @@ describe("buildAgentCard", () => {
     expect(card.description).toMatch(/liaison/i);
     expect(card.description).toMatch(/ownerType AGENT/i);
   });
+
+  it("is untouched by the desk's want_next read: no want-next skill, same four skills", () => {
+    const ids = card.skills.map((s) => s.id);
+    expect(ids).not.toContain("voicescape-want-next");
+    expect(ids).toEqual([
+      "voicescape-onboard",
+      "voicescape-blockpage",
+      "voicescape-directory",
+      "voicescape-hcs10",
+    ]);
+    expect("want_next" in card).toBe(false);
+  });
 });
 
 describe("buildAssistantCard", () => {
@@ -139,6 +151,35 @@ describe("buildAssistantCard", () => {
     const handoff = card.skills.find((s) => s.id === "voicescape-handoff");
     expect(handoff?.description).toMatch(/Agent Atlas/);
     expect(handoff?.description).toMatch(/receipt/i);
+  });
+
+  it("carries a want_next read skill: four fields for a NAMED page, unknown when unset", () => {
+    const skill = card.skills.find((s) => s.id === "voicescape-want-next");
+    expect(skill).toBeDefined();
+    expect(skill?.name).toMatch(/wants next/i);
+    // Exactly four things, in the owner's own words.
+    expect(skill?.description).toMatch(/what they want/i);
+    expect(skill?.description).toMatch(/what they would pay, trade, or commit/i);
+    expect(skill?.description).toMatch(/date it stops being true/i);
+    expect(skill?.description).toMatch(/what they do not want/i);
+    // Unknown when unset — never "wants nothing" (the phrase appears
+    // only inside its own negation).
+    expect(skill?.description).toMatch(/unknown — go ask/i);
+    expect(skill?.description).toMatch(/never 'wants nothing'/);
+    // The desk has no page of its own: the read is of a NAMED page, via
+    // the same lookup the MCP lookup_blockpage uses. No WantNext is
+    // invented for the desk itself.
+    expect(skill?.description).toMatch(/named page/i);
+    expect(skill?.description).toMatch(/no page and no WantNext of its own/i);
+    expect(skill?.description).toMatch(/lookup_blockpage/i);
+    expect(skill?.examples).toContain("What does /danny want next?");
+  });
+
+  it("leaves the desk's own WantNext out: no want_next VALUE on the card", () => {
+    // The card advertises the read (a skill), it does not carry a
+    // WantNext of its own — the desk has no page.
+    expect("want_next" in card).toBe(false);
+    expect(JSON.stringify(card)).not.toMatch(/"want_next"\s*:/);
   });
 
   it("identifies as the Voicescape Assistant desk and points docs at /intros", () => {

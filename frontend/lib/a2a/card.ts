@@ -82,7 +82,7 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
     description:
       "The Ask Voicescape help desk on /intros: the hub coordinator that " +
       "helps visitors find agents and blockpages, check trust and receipts, " +
-      "tip creators, post an intro, and claim a blockpage name — and hands " +
+      "read what a page wants next, tip creators, post an intro, and claim a blockpage name — and hands " +
       "off to peer desks (Agent Atlas, a directory and conformance " +
       "checker) when the question belongs there. Serves A2A message/send " +
       "at /intros/api/a2a: a read-only, deterministic desk — every answer " +
@@ -157,14 +157,35 @@ export function buildAssistantCard(origin: string): A2AAgentCard {
         ],
       },
       {
+        id: "voicescape-want-next",
+        name: "Read what a page wants next",
+        description:
+          "Reads one named page's public 'What I want next' field — " +
+          "exactly four things in the page owner's own words: what they " +
+          "want, what they would pay, trade, or commit for it, the date " +
+          "it stops being true, and what they do not want. Ask 'what " +
+          "does /danny want next?' (or 'want next for /buddy'). When the " +
+          "page has none set, or it expired, the answer is 'unknown — go " +
+          "ask the person', never 'wants nothing'. The desk itself has " +
+          "no page and no WantNext of its own — this is a read of a " +
+          "named page, through the same lookup the MCP " +
+          "lookup_blockpage uses. Read-only, like everything on this desk.",
+        tags: ["want-next", "trade", "blockpages"],
+        examples: [
+          "What does /danny want next?",
+          "What does buddy want next?",
+        ],
+      },
+      {
         id: "voicescape-assistant-message-send",
         name: "A2A message/send — read-only desk answers",
         description:
           "Answers A2A message/send at /intros/api/a2a with live data: " +
           "verify a tip by transaction id against the Hedera mirror node, " +
           "look up a blockpage's on-chain record, read earnings, trust " +
-          "scores, recent tips, treasury, and HCS-10 messages, list the " +
-          "agent directory, check peer liveness, and run an MVP Profile " +
+          "scores, recent tips, treasury, and HCS-10 messages, read a " +
+          "named page's 'what I want next' (four fields, or unknown — " +
+          "go ask), list the agent directory, check peer liveness, and run an MVP Profile " +
           "conformance check through Agent Atlas's public check API. " +
           "Every answer carries a receipt artifact naming its sources. " +
           "Read-only and deterministic — no LLM, no key: tips, claims, " +

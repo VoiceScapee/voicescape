@@ -1,15 +1,24 @@
 /**
  * POST /intros/api/a2a route tests: the desk's A2A endpoint answers
  * message/send with a completed task, streams SSE, rate-limits on its
- * own bucket, and points GET at the desk's card.
+ * own bucket, and serves the same desk as a GET read at ?q=.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { getKvStore } from "@/lib/server/store";
+import { getPageWantNextTimed } from "@/lib/server/trade-offers";
 
 import { POST, GET as deskGET } from "./route";
+import { DESK_GET_MAX_QUESTION_CHARS } from "@/lib/a2a/desk";
 import { GET as cardGET } from "../../.well-known/agent-card.json/route";
 import { clearTaskStore } from "@/lib/a2a/handler";
+
+// The GET form's WantNext read goes through loadBlockpage (mirror node +
+// IPFS) by default; route tests pin the read instead so no live network
+// is needed. Desk-level coverage of the real lookup lives in
+// lib/server/trade-offers.test.ts.
+vi.mock("@/lib/server/trade-offers", () => ({ getPageWantNextTimed: vi.fn() }));
+const mockedWantNext = vi.mocked(getPageWantNextTimed);
 
 function post(body: unknown): NextRequest {
   return new NextRequest("http://localhost/intros/api/a2a", {
@@ -28,14 +37,21 @@ function sendBody(text: string, method = "SendMessage") {
   };
 }
 
+function get(q: string): NextRequest {
+  return new NextRequest(`http://localhost/intros/api/a2a?q=${encodeURIComponent(q)}`);
+}
+
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
+  await getKvStore().clearPrefix("intro:");
   clearTaskStore();
+  mockedWantNext.mockReset();
   vi.stubEnv("IP_RATE_LIMIT_A2A_DESK", "60");
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("POST /intros/api/a2a", () => {
@@ -89,11 +105,171 @@ describe("POST /intros/api/a2a", () => {
   });
 });
 
-describe("GET /intros/api/a2a", () => {
-  it("points at the desk's well-known card instead of serving JSON-RPC", async () => {
-    const res = await deskGET();
-    expect(res.status).toBe(405);
-    expect(JSON.stringify(await res.json())).toMatch(/agent-card/);
+describe("GET /intros/api/a2a — the same desk as a read", () => {
+  it("returns the same answer and receipt shape as POST for the same question, with no auth", async () => {
+    const viaPost = await POST(post(sendBody("hello")));
+    const postJson = await viaPost.json();
+    const viaGet = await deskGET(get("hello"));
+    expect(viaGet.status).toBe(200);
+    const getJson = await viaGet.json();
+    // Same JSON-RPC envelope, same task shape.
+    expect(getJson.jsonrpc).toBe("2.0");
+    expect(getJson.result.status.state).toBe("TASK_STATE_COMPLETED");
+    expect(getJson.result.artifacts).toHaveLength(2);
+    expect(getJson.result.artifacts[0].name).toBe("desk-answer");
+    expect(getJson.result.artifacts[1].name).toBe("desk-receipt");
+    // Literally the same answer text as the POST form.
+    expect(getJson.result.artifacts[0].parts[0].text).toBe(
+      postJson.result.artifacts[0].parts[0].text,
+    );
+    // Same receipt shape: outcome, sources, endpoint, asked question.
+    const postReceipt = JSON.parse(postJson.result.artifacts[1].parts[0].text);
+    const getReceipt = JSON.parse(getJson.result.artifacts[1].parts[0].text);
+    expect(getReceipt.receipt).toBe(postReceipt.receipt);
+    expect(getReceipt.outcome).toBe(postReceipt.outcome);
+    expect(getReceipt.sources).toEqual(postReceipt.sources);
+    expect(getReceipt.endpoint).toBe("/intros/api/a2a");
+    expect(getReceipt.asked).toBe("hello");
+    expect(getReceipt.task_id).toBe(getJson.result.id);
+  });
+
+  it("returns 400 with a plain message when ?q= is missing or blank", async () => {
+    const missing = await deskGET(
+      new NextRequest("http://localhost/intros/api/a2a"),
+    );
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error).toMatch(/Missing \?q=/);
+    const blank = await deskGET(get("   "));
+    expect(blank.status).toBe(400);
+    expect((await blank.json()).error).toMatch(/Missing \?q=/);
+  });
+
+  it("returns 400 when the question exceeds the length cap", async () => {
+    const res = await deskGET(get("x".repeat(DESK_GET_MAX_QUESTION_CHARS + 1)));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/too long/);
+  });
+
+  it("rate-limits GET on the same a2a-desk bucket as POST", async () => {
+    vi.stubEnv("IP_RATE_LIMIT_A2A_DESK", "1");
+    const first = await deskGET(get("hello"));
+    expect(first.status).toBe(200);
+    const second = await deskGET(get("hello"));
+    expect(second.status).toBe(429);
+  });
+
+  it("serves the WantNext read over GET with the four fields", async () => {
+    mockedWantNext.mockResolvedValue({
+      status: "current",
+      field: {
+        want: "A logo review",
+        offer: "5 HBAR or a Buddy build",
+        valid_until: "2099-01-01",
+        not_want: "No meme coins",
+      },
+    });
+    const res = await deskGET(get("What does /danny want next?"));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const answer = json.result.artifacts[0].parts[0].text as string;
+    expect(answer).toMatch(/wants: A logo review/);
+    expect(answer).toMatch(/offers: 5 HBAR or a Buddy build/);
+    expect(answer).toMatch(/valid until 2099-01-01/);
+    expect(answer).toMatch(/does not want: No meme coins/);
+  });
+
+  it("serves 'unknown — go ask' over GET when the page has no WantNext", async () => {
+    mockedWantNext.mockResolvedValue({ status: "unknown", reason: "missing" });
+    const res = await deskGET(get("What does /danny want next?"));
+    const json = await res.json();
+    const answer = json.result.artifacts[0].parts[0].text as string;
+    expect(answer).toMatch(/unknown, go ask them/);
+    // The "wants nothing" phrase appears only inside its own negation.
+    expect(answer).toMatch(/is not "wants nothing"/);
+  });
+});
+
+describe("GET /intros/api/a2a — leak surface", () => {
+  // Marker values seeded as a real stored intro row (same keys the
+  // post path writes: intro:code:<code> + intro:index). The desk reads
+  // only public projections (mirror node, /api/agents, /api/agents/
+  // directory, peer manifests) — a raw KV row must never reach any
+  // response the GET form can return.
+  const MARKER_CODE = "MARKER-CLAIM-7Q7Q";
+  const MARKER_IP_HASH = "MARKER-IPHASH-9Z9Z9Z9Z";
+
+  async function seedMarkerIntro() {
+    const store = getKvStore();
+    await store.set(
+      `intro:code:${MARKER_CODE}`,
+      JSON.stringify({
+        handle: "markerhandle",
+        text: "hello from the field",
+        claim_code: MARKER_CODE,
+        ip_hash: MARKER_IP_HASH,
+        created_at: "2026-12-08T00:00:00.000Z",
+        linked_blockpage: null,
+      }),
+      3_600_000,
+    );
+    await store.set("intro:index", JSON.stringify([MARKER_CODE]), 3_600_000);
+  }
+
+  function stubDirectoryFetch() {
+    // The public directory projection: the marker handle, with NO claim
+    // code and NO ip hash — exactly what the live API returns.
+    vi.stubGlobal(
+      "fetch",
+      (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("/api/agents/directory")) {
+          return new Response(
+            JSON.stringify({
+              agents: [{ username: "markerhandle", purpose: "Leak-test agent" }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch,
+    );
+  }
+
+  it("never leaks a seeded intro's claim code or IP hash via directory or want-next reads", async () => {
+    await seedMarkerIntro();
+    stubDirectoryFetch();
+    mockedWantNext.mockResolvedValue({
+      status: "current",
+      field: {
+        want: "A logo review",
+        offer: "5 HBAR",
+        valid_until: "2099-01-01",
+        not_want: "",
+      },
+    });
+
+    const dir = await deskGET(get("who is here?"));
+    const dirBody = JSON.stringify(await dir.json());
+    expect(dirBody).toContain("markerhandle");
+    expect(dirBody).not.toContain(MARKER_CODE);
+    expect(dirBody).not.toContain(MARKER_IP_HASH);
+    expect(dirBody).not.toContain("claim_code");
+    expect(dirBody).not.toContain("ip_hash");
+
+    const want = await deskGET(get("What does /markerhandle want next?"));
+    const wantBody = JSON.stringify(await want.json());
+    expect(wantBody).toContain("A logo review");
+    expect(wantBody).not.toContain(MARKER_CODE);
+    expect(wantBody).not.toContain(MARKER_IP_HASH);
+    expect(wantBody).not.toContain("claim_code");
+    expect(wantBody).not.toContain("ip_hash");
+
+    // Same questions over POST must be equally clean — the GET form
+    // shares the POST code path, so a leak in one is a leak in both.
+    const dirPost = await POST(post(sendBody("who is here?")));
+    const dirPostBody = JSON.stringify(await dirPost.json());
+    expect(dirPostBody).not.toContain(MARKER_CODE);
+    expect(dirPostBody).not.toContain(MARKER_IP_HASH);
   });
 });
 

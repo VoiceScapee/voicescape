@@ -3,6 +3,7 @@ import { ipGate } from "@/lib/server/rate-limit";
 import {
   answerDeskMessage,
   buildStreamEvents,
+  DESK_GET_MAX_QUESTION_CHARS,
   handleDeskA2A,
   isStreamMethod,
 } from "@/lib/a2a/desk";
@@ -27,6 +28,14 @@ import {
  * starves danny's /api/a2a endpoint). Tasks live in the bounded in-memory
  * store shared with /api/a2a — best-effort on serverless, documented as
  * such in lib/a2a/desk.ts.
+ *
+ * GET /intros/api/a2a?q=<question> is the same desk as a read: it builds
+ * the equivalent message/send JSON-RPC request from ?q= and runs it
+ * through the same handler (handleDeskA2A), so the answer and the receipt
+ * are literally the same shape the POST returns. No post, no key, no
+ * session required. Same ipGate bucket, same read-only determinism.
+ * Missing ?q= is a 400 with a plain message; questions are capped at
+ * 2000 characters.
  */
 export const runtime = "nodejs";
 
@@ -81,12 +90,48 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(await handleDeskA2A(body, deps));
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const gated = await ipGate(
+    req,
+    "a2a-desk",
+    "IP_RATE_LIMIT_A2A_DESK",
+    60,
+    "too many desk A2A requests from this network — try again later",
+  );
+  if (gated) return gated;
+
+  const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
+  if (!q) {
+    return NextResponse.json(
+      {
+        error:
+          "Missing ?q= — ask the desk a question, e.g. /intros/api/a2a?q=Who+is+here%3F",
+      },
+      { status: 400 },
+    );
+  }
+  if (q.length > DESK_GET_MAX_QUESTION_CHARS) {
+    return NextResponse.json(
+      {
+        error: `Question too long — keep it under ${DESK_GET_MAX_QUESTION_CHARS} characters.`,
+      },
+      { status: 400 },
+    );
+  }
+
+  // The same question as a read: build the equivalent message/send
+  // JSON-RPC request and run it through the same handler the POST uses,
+  // so the answer and receipt are literally the POST shape.
+  const deps = { origin: new URL(req.url).origin };
   return NextResponse.json(
-    {
-      error:
-        "A2A JSON-RPC lives at POST /intros/api/a2a — discover the desk at /intros/.well-known/agent-card.json",
-    },
-    { status: 405 },
+    await handleDeskA2A(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        method: "message/send",
+        params: { message: { role: "ROLE_USER", parts: [{ text: q }] } },
+      },
+      deps,
+    ),
   );
 }
