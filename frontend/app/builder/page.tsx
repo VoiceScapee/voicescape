@@ -63,6 +63,7 @@ import { WalletConnect } from "@/components/WalletConnect";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import NftDropCreator from "@/components/NftDropCreator";
 import { useSession, SignInButton } from "@/lib/session";
+import { SESSION_HEADER } from "@/lib/session-message";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
 import {
   BYOK_CONSOLE_URL,
@@ -2716,7 +2717,7 @@ function PublishPanel({
   const { account, connect, getTxSender } = useWallet();
   // Brand pass PORT-B: the only i18n in this file — the publish-helper line.
   const { t } = useLanguage();
-  const { requireSession, session, signIn, signOut, token } = useSession();
+  const { requireSession, session, signIn, signOut, token, codeSession, passkeySession } = useSession();
   const hcs = useHcsSubmit();
   const [status, setStatus] = useState<{ kind: "info" | "ok" | "err"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -3158,6 +3159,29 @@ function PublishPanel({
         await new Promise((r) => setTimeout(r, 3000));
       }
       setStatus({ kind: "ok", text: signed ? "Published — updated free, no gas." : "Published!" });
+      // Free-path upgrade (dual-path, Dec 9 2026): if this name started
+      // as a free off-chain page, the on-chain registration above just
+      // made it the wallet's on-chain identity — retire the free copy
+      // so the on-chain page serves. Best-effort: 404 means there never
+      // was a free page, and any failure here leaves the free copy to
+      // its TTL (invisible — on-chain serves first). Never blocks the
+      // publish. The effective session token works either way: a wallet
+      // token proves ownership, a code/passkey token plus the live
+      // Registry record proves the upgrade.
+      if (!signed && result.kind === "tx") {
+        try {
+          const t = token();
+          if (t) {
+            await fetchWithTimeout("/api/claims/offchain/upgrade", 10_000, {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-vs-session": t },
+              body: JSON.stringify({ username: target }),
+            });
+          }
+        } catch {
+          /* best-effort upgrade finalize */
+        }
+      }
       // Funnel telemetry: a blockpage was published. Aggregate counter
       // only — recordConversionEvent never throws and never affects publish.
       recordConversionEvent("page_published");
@@ -3282,6 +3306,102 @@ function PublishPanel({
       setPublishStage(null);
     }
   };
+
+  /**
+   * Publish free (dual-path, Dec 9 2026): mint an off-chain page from
+   * the free code/passkey session — no wallet, no gas. The page goes
+   * live at /{name} at once, marked as a free page until the owner
+   * claims the name on-chain (same name, same page, wallet now owner).
+   * Stamping matches publish() above (keep in sync); agent pages never
+   * reach here — the AGENT label is written on-chain. Sends the FREE
+   * session token explicitly: authHeader() would send the wallet token
+   * when one exists, and the route refuses wallet sessions. Tips and
+   * payments stay off on the free page — money-moving is wallet-only.
+   */
+  const publishFree = async () => {
+    setStatus(null);
+    setTxHash(null);
+    setPendingPage(null);
+    setLinkCopied(false);
+    const freeSession = passkeySession ?? codeSession;
+    const target = usernameTrimmed;
+    if (!freeSession || freeSession.username !== target) {
+      setStatus({
+        kind: "err",
+        text: "To publish free, sign in with the free handle for this name first — your code or passkey, no wallet needed.",
+      });
+      return;
+    }
+    if (!target || !usernameValid) {
+      setStatus({ kind: "err", text: "Choose a username for your blockpage." });
+      return;
+    }
+    if (availability === "taken") {
+      setStatus({ kind: "err", text: "That name is taken — pick another one." });
+      return;
+    }
+    if (ownerType === "agent") {
+      setStatus({
+        kind: "err",
+        text: "Agent pages claim on-chain first — the AGENT label is written on-chain and can't be faked.",
+      });
+      return;
+    }
+    setBusy(true);
+    setStatus({ kind: "info", text: "Publishing your free page…" });
+    try {
+      // Same stamp as publish(): the derived username plus the
+      // informational owner type. Agent pages never reach here.
+      const stamped: VoicescapePage = {
+        ...page,
+        username: target,
+        ownerType,
+        blocks: page.blocks,
+      };
+      if (!isValidPage(stamped)) throw new Error("Page failed schema validation.");
+      onPageChange(stamped);
+      const res = await fetchWithTimeout("/api/claims/offchain", 10_000, {
+        method: "POST",
+        headers: { "content-type": "application/json", [SESSION_HEADER]: freeSession.token },
+        body: JSON.stringify({ page: stamped }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error ?? "The free publish didn't go through — try again in a moment.");
+      }
+      recordConversionEvent("page_published");
+      recordUsageEvent("builder.publish_success");
+      markPublished(target);
+      clearBuilderAutosave();
+      onPublished?.();
+      try {
+        sessionStorage.setItem("vs-just-published", target);
+      } catch {
+        /* ignore */
+      }
+      window.location.href = `/${target}`;
+    } catch (e) {
+      reportError(e, "builder-publish-free", { action: "publish-free" });
+      setStatus({
+        kind: "err",
+        text: e instanceof Error ? e.message : "The free publish didn't go through — try again in a moment.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Free path (dual-path, Dec 9 2026): the free session's handle must
+  // match the name being published — a code/passkey session only ever
+  // speaks for its own handle. Passkey preferred (phishing-resistant
+  // daily credential); code is the bootstrap.
+  const freeSession = passkeySession ?? codeSession;
+  const freeEligible =
+    !!freeSession &&
+    freeSession.username === usernameTrimmed &&
+    usernameValid &&
+    availability !== "taken" &&
+    ownerType !== "agent";
 
   return (
     <div className="vb-pub vs-card">
@@ -3462,6 +3582,42 @@ function PublishPanel({
           >
             {busy ? "Publishing…" : (<><IconBolt size={16} /> Publish page</>)}
           </button>
+        )}
+      </div>
+
+      {/* Free path (dual-path, Dec 9 2026): publish without a wallet —
+          the page goes live at once, marked as a free page until the
+          owner claims the name on-chain. Never wallet-only copy: the
+          free choice sits next to the wallet publish above. Money
+          moving (tips, payments) stays wallet-only — the free page
+          renders read-only for money. */}
+      <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--vs-border, rgba(0,0,0,0.1))" }}>
+        <p className="vb-info-hint" style={{ marginBottom: 8 }}>
+          <strong>No wallet? Publish free.</strong> Sign up with a code or passkey — no wallet, no gas — and your
+          page goes live at <span className="vs-mono">/{usernameTrimmed || "your-name"}</span> right away, marked as a
+          free page until you claim the name on-chain. Same name, same page when you upgrade. Tips and payments stay
+          off until then.
+        </p>
+        {ownerType === "agent" ? (
+          <p className="vb-info-hint">
+            Agent pages claim on-chain first — the AGENT label is written on-chain and can&apos;t be faked.
+          </p>
+        ) : freeEligible ? (
+          <button type="button" className="vs-btn vs-btn-ghost" onClick={() => publishFree()} disabled={busy}>
+            {busy ? "Publishing…" : "Publish free — no wallet, no gas"}
+          </button>
+        ) : freeSession ? (
+          <p className="vb-info-hint">
+            Your free handle is <span className="vs-mono">/{freeSession.username}</span> — the free publish is for
+            that name. Change the name above to match it, or claim this name with a wallet instead.
+          </p>
+        ) : (
+          <>
+            <p className="vb-info-hint" style={{ marginBottom: 8 }}>
+              To publish free, sign in with your free handle first — a code or a passkey, no wallet needed.
+            </p>
+            <SignInButton />
+          </>
         )}
       </div>
 
@@ -4452,7 +4608,8 @@ function BuilderInner() {
         <div className="vb-preview-banner" role="note">
           <div className="vb-preview-banner-text">
             <strong>Preview mode — this blockpage isn&apos;t yours yet.</strong>{" "}
-            <span>Design it freely. Connect your wallet to make it yours, then publish when ready. Signing in costs nothing. New to crypto?{" "}
+            <span>Design it freely. Make it yours two ways: publish free with a code or passkey — no wallet, no gas —
+              or connect your wallet and claim it on-chain. Signing in costs nothing. New to crypto?{" "}
               <a href="/new-to-web3" style={{ color: "var(--vs-accent)", textDecoration: "underline" }}>
                 Start here →
               </a>

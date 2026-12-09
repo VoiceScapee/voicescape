@@ -62,6 +62,14 @@ export async function GET(
       { status: 404 },
     );
   }
+  // A free off-chain page has no on-chain registration to describe —
+  // the ERC-8004 file is for registered pages only.
+  if (data.status === "offchain") {
+    return NextResponse.json(
+      { error: `no page registered for ${username}` },
+      { status: 404 },
+    );
+  }
   if (data.status === "unavailable") {
     return NextResponse.json(
       { error: "couldn't reach the Registry — try again in a moment" },

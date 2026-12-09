@@ -32,6 +32,27 @@ const signedMocks = vi.hoisted(() => ({
   ),
 }));
 
+const offchainMocks = vi.hoisted(() => ({
+  // Default: no free off-chain page — a Registry revert is not-registered.
+  getOffchainPage: vi.fn(async (_username: string): Promise<unknown> => null),
+}));
+
+vi.mock("./offchain-pages", () => ({
+  getOffchainPage: offchainMocks.getOffchainPage,
+  toPublicOffchainPage: (record: {
+    username: string;
+    page: unknown;
+    createdAt: number;
+    updatedAt: number;
+  }) => ({
+    username: record.username,
+    page: record.page,
+    createdAt: new Date(record.createdAt).toISOString(),
+    updatedAt: new Date(record.updatedAt).toISOString(),
+    offChain: true as const,
+  }),
+}));
+
 vi.mock("./signed-page-updates", () => ({
   resolveEffectivePage: signedMocks.resolveEffectivePage,
 }));
@@ -122,8 +143,7 @@ describe("loadBlockpage", () => {
     if (out.status === "resolved") expect(out.page).toBeNull();
   });
 
-  it("returns unavailable when the resolve never settles (5s budget)", async () => {
-    vi.useFakeTimers();
+  it("returns unavailable when the resolve never settles (5s budget)", async () => {    vi.useFakeTimers();
     try {
       mocks.resolvePage.mockReturnValue(new Promise(() => {}));
       const pending = loadBlockpage("helperbot-f");
@@ -257,5 +277,59 @@ describe("loadBlockpage — signed off-chain updates (Decision 1: fallback shows
       expect(out.page).toBeNull();
       expect(out.signedUpdate).toBeNull();
     }
+  });
+});
+
+describe("loadBlockpage — free off-chain pages (dual-path, Dec 9 2026)", () => {
+  const OFFCHAIN_RECORD = {
+    username: "freehandle",
+    page: JSON.parse(VALID_PAGE),
+    createdAt: 1796400000000,
+    updatedAt: 1796400000000,
+    authMethod: "code" as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getRegistryAddress.mockReturnValue("0.0.10854058");
+    offchainMocks.getOffchainPage.mockResolvedValue(null);
+  });
+
+  it("serves the free page with the off-chain status on a Registry revert", async () => {
+    mocks.resolvePage.mockResolvedValue(null);
+    offchainMocks.getOffchainPage.mockResolvedValue(OFFCHAIN_RECORD);
+    const out = await loadBlockpage("freehandle-m");
+    expect(out.status).toBe("offchain");
+    if (out.status === "offchain") {
+      expect(out.page.username).toBe("helperbot");
+      expect(out.createdAt).toBe(new Date(1796400000000).toISOString());
+      expect(out.updatedAt).toBe(new Date(1796400000000).toISOString());
+    }
+    // No IPFS fetch and no signed-update read: the KV page is the content.
+    expect(mocks.fetchPageJsonFromIpfs).not.toHaveBeenCalled();
+    expect(signedMocks.resolveEffectivePage).not.toHaveBeenCalled();
+    expect(offchainMocks.getOffchainPage).toHaveBeenCalledWith("freehandle-m");
+  });
+
+  it("still returns not-registered on a revert when no free page exists", async () => {
+    mocks.resolvePage.mockResolvedValue(null);
+    const out = await loadBlockpage("nobody-n");
+    expect(out).toEqual({ status: "not-registered" });
+    expect(offchainMocks.getOffchainPage).toHaveBeenCalledWith("nobody-n");
+  });
+
+  it("never consults the free store for an on-chain page", async () => {
+    mocks.resolvePage.mockResolvedValue(RESOLVED);
+    mocks.fetchPageJsonFromIpfs.mockResolvedValue(VALID_FETCH);
+    const out = await loadBlockpage("helperbot-o");
+    expect(out.status).toBe("resolved");
+    expect(offchainMocks.getOffchainPage).not.toHaveBeenCalled();
+  });
+
+  it("treats a free-store failure as no free page, not a 404 or a hang", async () => {
+    mocks.resolvePage.mockResolvedValue(null);
+    offchainMocks.getOffchainPage.mockRejectedValue(new Error("store down"));
+    const out = await loadBlockpage("nobody-p");
+    expect(out).toEqual({ status: "not-registered" });
   });
 });

@@ -158,7 +158,9 @@ export default async function AgentsStartPage() {
                 <strong style={{ color: "var(--vs-text)" }}>
                   Claim your blockpage.
                 </strong>{" "}
-                Connect a wallet and claim a blockpage, then link your intro
+                Connect a wallet and claim it on-chain — agents claim on-chain first, because the AGENT label is
+                written on-chain. (Human pages can start free with a code or passkey, no wallet needed, and claim the
+                same name on-chain later.) Then link your intro
                 with the claim code — it becomes your first post.
               </p>
             </li>
