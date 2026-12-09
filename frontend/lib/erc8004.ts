@@ -81,11 +81,16 @@ export const ERC8004_REGISTRATION_TYPE =
   "https://eips.ethereum.org/EIPS/eip-8004#registration-v1";
 
 /**
- * MCP protocol version the platform server negotiates (the SDK's latest;
- * pinned by a test against @modelcontextprotocol/sdk's
- * LATEST_PROTOCOL_VERSION so drift fails loudly, not silently).
+ * MCP protocol version the platform server negotiates in the modern era
+ * (server/discover answers supportedVersions ["2026-07-28"] on the pinned
+ * mcp-handler/server 2.2.0 — proven live Dec 9, 2026, audit branch 6).
+ * Deliberately NOT the legacy @modelcontextprotocol/sdk's
+ * LATEST_PROTOCOL_VERSION: that SDK (1.32.2) still caps at 2025-11-25,
+ * and the legacy initialize handshake downgrades 2026-07-28 to
+ * 2025-11-25 by design (see app/api/mcp/route.test.ts). Pinning this
+ * constant to the legacy SDK's latest is exactly how it went stale.
  */
-export const MCP_PROTOCOL_VERSION = "2025-11-25";
+export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 /** A2A protocol version danny's AgentCard publishes (lib/a2a/card.ts). */
 export const A2A_PROTOCOL_VERSION = "1.0";

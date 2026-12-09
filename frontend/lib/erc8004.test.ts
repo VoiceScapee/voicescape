@@ -7,7 +7,6 @@
  * against the dev server (see the lane report).
  */
 import { describe, expect, it } from "vitest";
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { buildAgentCard } from "./a2a/card";
 import {
   A2A_PROTOCOL_VERSION,
@@ -137,8 +136,26 @@ describe("formatAgentRegistry", () => {
 });
 
 describe("protocol versions", () => {
-  it("MCP version tracks the installed SDK's latest protocol version", () => {
-    expect(MCP_PROTOCOL_VERSION).toBe(LATEST_PROTOCOL_VERSION);
+  it("MCP version is the modern era the live server serves (2026-07-28)", () => {
+    // Dec 9, 2026: server/discover answers supportedVersions ["2026-07-28"]
+    // on the pinned mcp-handler/server 2.2.0 (audit branch 6, proven live).
+    // Do NOT re-pin this to @modelcontextprotocol/sdk's
+    // LATEST_PROTOCOL_VERSION: that legacy SDK (1.32.2) caps at
+    // 2025-11-25, and that pin is exactly how this constant went stale.
+    expect(MCP_PROTOCOL_VERSION).toBe("2026-07-28");
+  });
+
+  it("registration file advertises the same MCP version as the constant", () => {
+    // Cross-check: the built file's MCP service version must stay
+    // consistent with the constant (and with server/discover's
+    // supportedVersions, pinned separately in app/api/mcp/route.test.ts).
+    const file = buildRegistrationFile(dannyInput());
+    expect(
+      file.services.find((s) => s.name === "MCP")?.version,
+    ).toBe("2026-07-28");
+    expect(
+      file.services.find((s) => s.name === "MCP")?.version,
+    ).toBe(MCP_PROTOCOL_VERSION);
   });
 
   it("A2A version tracks danny's published AgentCard protocol version", () => {
