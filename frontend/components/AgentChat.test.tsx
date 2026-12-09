@@ -35,9 +35,17 @@ describe("AgentChat", () => {
   });
 
   it("degrades gracefully when the backend is unavailable or rate-limited", () => {
-    expect(widgetSrc).toContain("Buddy's taking a nap right now");
-    expect(widgetSrc).toContain("The builder works fine on its own.");
-    expect(widgetSrc).toContain("Slow down a little — try again in a bit.");
+    // The copy lives in lib/agent-chat-errors.ts (G11: named failures —
+    // quota vs timeout vs retryable 5xx in plain words); the widget maps
+    // the server's named error codes through chatFailureMessage.
+    const errorsSrc = readFileSync(join(here, "..", "lib", "agent-chat-errors.ts"), "utf8");
+    expect(errorsSrc).toContain("Buddy's taking a nap right now");
+    expect(errorsSrc).toContain("The builder works fine on its own.");
+    expect(errorsSrc).toContain("Slow down a little — try again in a bit.");
+    expect(errorsSrc).toContain("chat_timeout");
+    expect(errorsSrc).toContain("chat_failed");
+    expect(errorsSrc).toContain("Buddy's AI service hiccuped");
+    expect(widgetSrc).toContain("chatFailureMessage");
     expect(widgetSrc).toContain("503");
     expect(widgetSrc).toContain("429");
   });
