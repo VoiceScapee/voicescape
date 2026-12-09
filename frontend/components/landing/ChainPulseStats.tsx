@@ -6,7 +6,9 @@
  * (a) blockpages registered on chain and (b) tips settled on chain come from
  * /api/chain/stats (official Hedera mainnet mirror node, 15-min server
  * cache); (c) the 98% creator share is the fixed on-chain split (static).
- * Every stat carries the LIVE badge because the numbers are real.
+ * Only the two mirror-node numbers carry the LIVE badge — the 98% is a
+ * fixed constant, not a live read, so it never wears one. The badge also
+ * stays off while a number is still loading ("—" is not a live number).
  *
  * Honesty contract: while loading, show an honest shimmer skeleton with "—"
  * (never invented numbers); on error, the whole strip disappears — the page
@@ -25,17 +27,25 @@ function Stat({
   value,
   labelKey,
   loading,
+  live = false,
 }: {
   value: string;
   labelKey: "landing.pulsePages" | "landing.pulseTips" | "landing.pulseShare";
   loading: boolean;
+  /**
+   * True only for a number read live from the mirror node (pages, tips).
+   * The fixed 98% split is static — it never gets the badge.
+   */
+  live?: boolean;
 }) {
   return (
     <div className="vs-card vs-stat vs-pulse-stat">
-      <span className="vs-stat-live">
-        <span className="vs-stat-live-dot" aria-hidden="true" />
-        <T k="landing.liveBadge" />
-      </span>
+      {live && !loading && (
+        <span className="vs-stat-live">
+          <span className="vs-stat-live-dot" aria-hidden="true" />
+          <T k="landing.liveBadge" />
+        </span>
+      )}
       <div
         className={`vs-mono vs-stat-value${loading ? " vs-anim-shimmer" : ""}`}
       >
@@ -103,11 +113,13 @@ export function ChainPulseStats() {
           value={pagesValue}
           labelKey="landing.pulsePages"
           loading={loading}
+          live
         />
         <Stat
           value={tipsValue}
           labelKey="landing.pulseTips"
           loading={loading}
+          live
         />
         <Stat
           value="98%"

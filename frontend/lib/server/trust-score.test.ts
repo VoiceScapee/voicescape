@@ -302,7 +302,7 @@ describe("computeTrustScore", () => {
     expect(t.note).toMatch(/not enough data/i);
   });
 
-  it("marks payments unverified instead of silently returning payments 0 when the mirror node is down", async () => {
+  it("returns a null score with a payments-unverified marker instead of a deflated number when the mirror node is down", async () => {
     vi.stubGlobal("fetch", async () => {
       throw new Error("boom");
     });
@@ -314,12 +314,15 @@ describe("computeTrustScore", () => {
       reviewCount: 0,
       reviewAvg: null,
     });
-    // votes alone are a signal -> numeric score, payments degrade to 0
-    expect(t.score).not.toBeNull();
+    // Votes alone are a signal, but the payments leg could not be
+    // checked — a number built on payments-at-0 would be a guess
+    // presented as verified, so there is no score at all.
+    expect(t.score).toBeNull();
     expect(t.components.payments.txCount).toBe(0);
     // ...but the outage is marked, never read as "no payments".
     expect(t.paymentsVerified).toBe(false);
     expect(t.note).toMatch(/payments could not be verified/i);
+    expect(t.note).toMatch(/no score is shown/i);
   });
 
   it("marks payments verified when the mirror node answers", async () => {

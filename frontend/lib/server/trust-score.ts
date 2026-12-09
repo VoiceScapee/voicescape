@@ -48,6 +48,9 @@
  * - score is NULL ("not enough data") when the agent has zero payments,
  *   zero verified reviews, and zero community votes. We never invent
  *   history for an agent with none.
+ * - score is NULL when the mirror-node payments read failed
+ *   (`paymentsVerified: false`) — never a deflated number built on
+ *   payments-at-0 and presented as verified. The marker + note say so.
  * - `beta: true` when the score rests on thin data (< 5 total signals).
  *   Thin-data scores are directionally useful, not verdicts.
  * - Every component is exposed in the output so anyone can audit the math.
@@ -85,7 +88,9 @@ export interface TrustScore {
   /**
    * False when the mirror-node payments read failed: the payments
    * component is then 0 because it could not be checked, not because
-   * there are no payments — the score may be understated.
+   * there are no payments — and the score is null, never a deflated
+   * number presented as verified (honest-nulls rule). The note says
+   * so in plain words.
    */
   paymentsVerified: boolean;
   /**
@@ -226,10 +231,9 @@ interface MirrorLogsResponse {
  * the same build; the per-username filtering below is unchanged.
  * TTL 5 min — shorter than the 15-min per-agent trust cache, so the feed
  * is never staler than the scores built from it. A failed feed fetch
- * throws; the caller zeroes the payments component and marks the score
- * paymentsVerified: false — the score is null only when there are zero
- * signals at all (payments, reviews, and votes all empty), never merely
- * because the mirror node failed.
+ * throws; the caller zeroes the payments component, marks the score
+ * paymentsVerified: false, and returns a null score — a mirror outage
+ * never reads as "no payments" and never as a deflated number.
  */
 const TIPS_LOGS_FEED_CACHE_TTL_MS = 5 * 60_000;
 /** Timeout for one mirror page read while paging the feed. */
@@ -552,11 +556,11 @@ const trustCache = new Map<string, { at: number; score: TrustScore }>();
 
 /**
  * Compute an agent's trust score. Never throws: any failure (mirror node
- * down, bad data) zeroes the payments component and marks the score
- * paymentsVerified: false, with an explanatory note — the score itself
- * is null only when there are zero signals at all (no payments, reviews,
- * or votes). The directory must never break because trust couldn't be
- * computed, and a mirror outage must never read as "no payments".
+ * down, bad data) zeroes the payments component, marks the score
+ * paymentsVerified: false, and returns a null score with an explanatory
+ * note — never a deflated number built on payments-at-0. The directory
+ * must never break because trust couldn't be computed, and a mirror
+ * outage must never read as "no payments".
  */
 export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore> {
   const key = inputs.username.toLowerCase();
@@ -620,7 +624,7 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   const washFlag = totalTips > 0 && stats.selfTips * 2 >= totalTips;
   const paymentsNote = paymentsVerified
     ? null
-    : "Payments could not be verified — the score may be understated.";
+    : "Payments could not be verified — no score is shown.";
   const withPaymentsNote = (note: string | null): string | null =>
     paymentsNote ? (note ? `${note} ${paymentsNote}` : paymentsNote) : note;
 
@@ -632,7 +636,31 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   };
 
   let result: TrustScore;
-  if (signals === 0) {
+  if (!paymentsVerified) {
+    // Honest null, not a deflated number: the payments leg could not
+    // be checked, so any score built on payments-at-0 would be a
+    // guess presented as verified. The marker (paymentsVerified:
+    // false) + note say so plainly; reviews/votes/tenure are still
+    // exposed in components for audit, but they do not make a score.
+    result = {
+      score: null,
+      beta: true,
+      basis,
+      paymentsVerified,
+      washFlag,
+      selfTips: stats.selfTips,
+      selfTipShare: stats.selfTipShare,
+      components,
+      note: withPaymentsNote(
+        signals === 0
+          ? "Not enough data yet — no on-chain payments, verified reviews, or community votes."
+          : signals < 5
+            ? "Beta — limited on-chain history; treat as directional, not a verdict."
+            : null,
+      ),
+      computedAt: new Date(now).toISOString(),
+    };
+  } else if (signals === 0) {
     // Honest null: no payments, no reviews, no votes — never invent history.
     result = {
       score: null,

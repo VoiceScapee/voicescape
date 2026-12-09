@@ -194,4 +194,21 @@ describe("office station feeds — wired to F1/F2/F3/F5, quiet when a feed is ab
     expect(embed.match(/noteDeploy\(/g)).toHaveLength(1);
     expect(embed).not.toMatch(/setInterval\([\s\S]{0,300}?noteDeploy/);
   });
+
+  it("renders a stale live feed honestly — labeled stale, never as live (Dec 9 2026 honest-live fix)", () => {
+    // The pill says Stale with the last-checked time, not Live.
+    expect(embed).toContain("Stale — last checked");
+    // The status bar shows the last good balances only when live or
+    // stale, and the stale span carries the label.
+    expect(embed).toContain("liveOk || liveStale");
+    expect(embed).toContain("stale — last checked");
+    // The latest-tip line says "Last known tip" when stale, never
+    // presents the old tip as fresh.
+    expect(embed).toContain("Last known tip:");
+    // New-tip announcements and blocker clears stay gated on a live
+    // poll — a stale payload must never land a book or clear a "?".
+    expect(embed).toContain("if (json.live && tipId");
+    expect(embed).toContain("if (json.live && seriesBalance");
+    expect(embed).not.toContain("if (json.stale && tipId");
+  });
 });

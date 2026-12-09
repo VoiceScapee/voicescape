@@ -840,6 +840,8 @@ export interface OfficeCommunityFeed {
 
 export interface OfficeBuildFeed {
   live: boolean;
+  /** True when this is the last good deployment served after a failed refresh — live is false whenever stale is true. */
+  stale?: boolean;
   status?: "queued" | "building" | "ready" | "error";
   branch?: string;
   commitSha?: string;
@@ -941,6 +943,7 @@ export function parseBuildFeed(value: unknown): OfficeBuildFeed | null {
   const status = value.status;
   return {
     live: value.live,
+    ...(typeof value.stale === "boolean" ? { stale: value.stale } : {}),
     ...(status === "queued" || status === "building" || status === "ready" || status === "error"
       ? { status }
       : {}),
@@ -1034,7 +1037,21 @@ export function formatCommunityLine(feed: OfficeCommunityFeed | null): string {
 }
 
 export function formatBuildLine(feed: OfficeBuildFeed | null): string {
-  if (!feed || !feed.live) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  if (!feed) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  // Stale: the last good deployment, labeled stale with the time it
+  // was actually read — the status line is real data, the staleness
+  // is the honest part. Never renders as live.
+  if (feed.stale) {
+    const line = formatBuildStatusLine(feed);
+    const stamp = formatFeedStamp(feed.checkedAt);
+    return stamp ? `${line} — stale, last checked ${stamp}` : `${line} — stale`;
+  }
+  if (!feed.live) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
+  return formatBuildStatusLine(feed);
+}
+
+/** The status half of the build line, shared by the live and stale paths. */
+function formatBuildStatusLine(feed: OfficeBuildFeed): string {
   if (feed.status === "queued" || feed.status === "building") {
     return feed.branch ? `Build running: ${feed.branch}` : "Build running";
   }

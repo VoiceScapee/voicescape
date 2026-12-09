@@ -38,6 +38,14 @@ export interface OfficeLiveTip {
 
 export interface OfficeLivePayload {
   live: boolean;
+  /**
+   * True when these numbers are the last good read, not this poll's:
+   * the refresh failed and the route served its cache (see
+   * app/api/office/live/route.ts). A stale payload is NEVER live —
+   * live is false whenever stale is true — and the UI renders it
+   * labeled stale, never as live. False on every fresh read.
+   */
+  stale: boolean;
   checkedAt: string;
   registry: OfficeLiveAccount;
   tips: OfficeLiveAccount;
@@ -120,6 +128,7 @@ export async function refreshOfficeLive(fetchFn: typeof fetch): Promise<OfficeLi
   const topicParsed = parseTopicMessages(topic);
   return {
     live: true,
+    stale: false,
     checkedAt,
     registry: parseAccount(REGISTRY_ID, registry),
     tips: parseAccount(TIPS_ID, tips),
@@ -134,6 +143,7 @@ export async function refreshOfficeLive(fetchFn: typeof fetch): Promise<OfficeLi
 export function unavailableOfficeLive(): OfficeLivePayload {
   return {
     live: false,
+    stale: false,
     checkedAt: new Date().toISOString(),
     registry: { id: REGISTRY_ID, balanceHbar: null, expiry: null },
     tips: { id: TIPS_ID, balanceHbar: null, expiry: null },
