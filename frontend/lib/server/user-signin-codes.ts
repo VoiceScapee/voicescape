@@ -46,11 +46,13 @@
  * reviews, workshop replies/upvotes, guest comments / polls / pagechat
  * with attributed identity, Buddy chat metering (free leg), profile
  * actions, and — when they ship — feed posts, replies, reactions, and
- * comments (P1.4). Town Hall stays WALLET-ONLY: code sessions are
- * explicitly rejected on every Town Hall write path (see handlers.ts
- * requireSession). Tips, page content updates (on-chain or signed
- * off-chain), publishing, and minting codes/tokens are wallet-only,
- * always. A passkey session has exactly the code session's scope.
+ * comments (P1.4). Town Hall forum posts and chat are free for code /
+ * passkey sessions (dual-path, Dec 9 2026: KV-stored, badged off-chain,
+ * weight 0 — see handlers.ts); Town Hall votes, proposals, reports,
+ * events, listings, and moderation stay WALLET-ONLY. Tips, page content
+ * updates (on-chain or signed off-chain), publishing, and minting
+ * codes/tokens are wallet-only, always. A passkey session has exactly
+ * the code session's scope.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
@@ -381,6 +383,45 @@ export async function mintUserSigninCode(
       : `code issued for /${username}`,
   }, store);
   return { code, record, rotated: !!existing };
+}
+
+/**
+ * Bootstrap an account record for a registered on-chain page whose owner
+ * has never issued a code — the wallet-first half of the dual-path link
+ * (Dec 9 2026). The caller MUST have already proven the wallet owns the
+ * page on-chain (checkWalletOwnsPage); this function trusts its caller
+ * on that point and only creates the record.
+ *
+ * The record needs a code hash (the store's invariant: every account has
+ * exactly one code), so a code is minted and DISCARDED — the raw code is
+ * never returned, shown, logged, or stored. It is 16 chars from a
+ * 32-char alphabet (~80 bits) and salted-hash stored, so it is
+ * unguessable in practice; the owner mints a real, visible code later
+ * via POST /api/auth/code/issue with the same wallet proof, which
+ * rotates this placeholder away. Returns the existing record untouched
+ * when one already exists (never overwrites), null on bad input.
+ */
+export async function ensureAccountForPage(
+  usernameInput: string,
+  ownerAddressInput: string,
+  store: KvStore = getKvStore(),
+): Promise<UserSigninCodeRecord | null> {
+  const username = normalizeUsername(usernameInput);
+  const ownerAddress = canonicalOwnerAddress(ownerAddressInput);
+  if (!username || !ownerAddress) return null;
+  const existing = await readRecordByUsername(username, store);
+  if (existing) {
+    // A revoked record is dead — never bootstrap (or resurrect) from it.
+    if (existing.revokedAt !== null) return null;
+    return existing;
+  }
+  const minted = await mintUserSigninCode(username, ownerAddress, { kind: "page" }, store);
+  await appendAudit(minted.record.codeId, {
+    ts: Date.now(),
+    action: "bootstrapped",
+    detail: `account bootstrapped for /${username} from a wallet session (code minted and discarded — issue a visible code to use it)`,
+  }, store);
+  return minted.record;
 }
 
 /**

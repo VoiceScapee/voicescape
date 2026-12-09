@@ -62,6 +62,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     reserved_until: new Date(rec.expires_at).toISOString(),
     renewals_used: rec.renewals_used,
     funding_address: rec.funding_address,
+    // Dual-path (Dec 9 2026): account-held reservations name the
+    // holding account instead of a funding address.
+    holder_kind: rec.holder_kind ?? "key",
+    ...(rec.holder_kind === "account" ? { holder_account: rec.holder_account ?? rec.username } : {}),
     soft_hold: true,
     note: "reserved (soft, unverified) — a direct on-chain registerPage still wins",
   });

@@ -239,7 +239,7 @@ export interface SessionContextValue {
    * Add a passkey to this device (face/fingerprint, one tap). Needs a
    * code or wallet session — a passkey-only session cannot enroll.
    */
-  enrollPasskey: (label?: string) => Promise<{ credentialId: string; label: string | null; passkeyCount: number }>;
+  enrollPasskey: (label?: string, username?: string) => Promise<{ credentialId: string; label: string | null; passkeyCount: number }>;
   /** List this account's passkeys (needs a code or wallet session). */
   listPasskeys: () => Promise<PasskeyCredential[]>;
   /**
@@ -1557,14 +1557,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * The server stores only the public key.
    */
   const enrollPasskey = useCallback(
-    async (label?: string): Promise<{ credentialId: string; label: string | null; passkeyCount: number }> => {
+    async (
+      label?: string,
+      username?: string,
+    ): Promise<{ credentialId: string; label: string | null; passkeyCount: number }> => {
       const token = passkeyManagerToken();
+      // Wallet sessions carry no username in the token — the server
+      // resolves the handle from this body field and proves ownership
+      // on-chain (or bootstraps the account record for a page owner who
+      // never issued a code). Code/passkey sessions carry the handle in
+      // the token and ignore the field.
+      const handle =
+        username?.trim().toLowerCase() ||
+        codeSessionRef.current?.username ||
+        passkeySessionRef.current?.username ||
+        sessionRef.current?.username ||
+        "";
+      if (!handle) {
+        throw new Error("Sign in first — there's no handle to attach this passkey to.");
+      }
       setError(null);
       let optionsRes: Response;
       try {
         optionsRes = await fetch("/api/auth/passkeys/register/options", {
           method: "POST",
-          headers: { [SESSION_HEADER]: token },
+          headers: { "content-type": "application/json", [SESSION_HEADER]: token },
+          body: JSON.stringify({ username: handle }),
         });
       } catch {
         throw new Error("Could not reach the server — check your connection and try again.");
@@ -1594,7 +1612,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         verifyRes = await fetch("/api/auth/passkeys/register/verify", {
           method: "POST",
           headers: { "content-type": "application/json", [SESSION_HEADER]: token },
-          body: JSON.stringify({ attestationResponse: attestation, ...(label ? { label } : {}) }),
+          // `response` is the field the server reads; `attestationResponse`
+          // is the legacy alias it also accepts — send both so enrollment
+          // works against either field name (the old client sent only the
+          // alias while the server read only `response`, so enrollment
+          // always 400'd — dual-path, Dec 9 2026).
+          body: JSON.stringify({
+            username: handle,
+            response: attestation,
+            attestationResponse: attestation,
+            ...(label ? { label } : {}),
+          }),
         });
       } catch {
         throw new Error("Could not reach the server — check your connection and try again.");

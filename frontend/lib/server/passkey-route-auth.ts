@@ -7,6 +7,10 @@
  * - Wallet sessions take the handle from the body and prove ownership:
  *   on-chain (checkWalletOwnsPage) for registered pages, or the bound
  *   owner address on the record for handle-only accounts.
+ * - Wallet-first reverse path (dual-path, Dec 9 2026): a page owner
+ *   with no account record yet gets one bootstrapped from the proven
+ *   on-chain ownership (ensureAccountForPage) so a wallet session alone
+ *   can enroll a passkey — the reverse of attach-wallet.
  *
  * Agent tokens are rejected. A passkey session may manage passkeys
  * (it is the same credential family), but it may never mint a code
@@ -16,7 +20,11 @@ import type { NextRequest } from "next/server";
 import { defaultAuthPort } from "./townhall/auth";
 import { sessionCredentialFrom } from "./townhall/route-auth";
 import { checkWalletOwnsPage } from "./code-route-auth";
-import { getUserSigninCodeRecord, normalizeUsername } from "./user-signin-codes";
+import {
+  ensureAccountForPage,
+  getUserSigninCodeRecord,
+  normalizeUsername,
+} from "./user-signin-codes";
 
 export type PasskeyRouteAuth =
   | { ok: true; username: string }
@@ -51,7 +59,23 @@ export async function resolvePasskeyUsername(
   }
   const record = await getUserSigninCodeRecord(username);
   if (!record || record.revokedAt !== null) {
-    return { ok: false, status: 404, error: "no account for this handle" };
+    // Wallet-first reverse path (dual-path, Dec 9 2026): a page owner
+    // who never issued a code has no account record yet — bootstrap one
+    // from the proven on-chain ownership, so they can enroll a passkey
+    // from the wallet session alone. The bootstrap mints a code and
+    // discards it (see ensureAccountForPage); the owner issues a visible
+    // code later with the same wallet proof. A handle that is not a
+    // registered page owned by this wallet still 404s — there is no
+    // account to bootstrap from.
+    const owns = await checkWalletOwnsPage(username, session.address);
+    if (!owns.ok) {
+      return { ok: false, status: owns.status, error: owns.error };
+    }
+    const bootstrapped = await ensureAccountForPage(username, session.address);
+    if (!bootstrapped) {
+      return { ok: false, status: 503, error: "account store unavailable — try again in a moment" };
+    }
+    return { ok: true, username };
   }
   if (record.kind === "page") {
     const owns = await checkWalletOwnsPage(username, session.address);

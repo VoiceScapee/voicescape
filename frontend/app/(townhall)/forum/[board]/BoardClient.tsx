@@ -6,6 +6,7 @@ import { PresenceDot } from "@/components/townhall/Presence";
 import { useWriteGate } from "@/components/townhall/useTownhall";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
 import { useStreamEvents } from "@/components/townhall/useStream";
+import { useSession } from "@/lib/session";
 import { pollTransactionStatus } from "@/lib/tx-confirm";
 import { getJson, postJson, type TownhallPost } from "@/lib/townhall";
 import { reportError } from "@/lib/report-error";
@@ -89,6 +90,13 @@ function Thread({
 
 export default function BoardClient({ board }: { board: string }) {
   const { username: me, canWrite, isAuthenticated } = useWriteGate();
+  // Dual-path (Dec 9 2026): a code/passkey session posts FREE (no wallet,
+  // no HCS fee) — the server stores it off-chain, badged, weight 0. When
+  // a wallet is also connected the wallet path wins (on-chain post).
+  const { account: walletAccount, codeUsername, passkeyUsername } = useSession();
+  const freeAuthor = codeUsername ?? passkeyUsername ?? null;
+  const canPostFree = !!freeAuthor && !walletAccount;
+  const canPost = canWrite || canPostFree;
   const hcs = useHcsSubmit();
   const [posts, setPosts] = useState<TownhallPost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -176,8 +184,49 @@ export default function BoardClient({ board }: { board: string }) {
 
   const submit = async () => {
     const text = body.trim();
-    if (!text || !canWrite || !me) return;
+    if (!text) return;
     const replySeq = replyTo?.seq ?? null;
+
+    // Free path: no wallet, no HCS submit — the server stores the post
+    // off-chain under the session's handle. The optimistic entry carries
+    // the "Free account" badge immediately; the real negative seq swaps
+    // in once the server answers.
+    if (canPostFree && freeAuthor) {
+      const tempSeq = -Date.now();
+      const optimisticPost: PendingPost = {
+        seq: tempSeq,
+        board,
+        wall: undefined,
+        author: freeAuthor,
+        body: text,
+        replyTo: replySeq,
+        ts: Date.now(),
+        authorVerified: false,
+        authorKind: "offchain",
+      };
+      setBody("");
+      setReplyTo(null);
+      setPostError(null);
+      mergePosts([optimisticPost]);
+      try {
+        const res = await postJson<{ seq?: unknown }>("/api/townhall/posts", {
+          board,
+          body: text,
+          replyTo: replySeq,
+          author: freeAuthor,
+        });
+        const realSeq = typeof res?.seq === "number" ? res.seq : null;
+        if (realSeq !== null) {
+          setPosts((prev) => prev.map((p) => (p.seq === tempSeq ? { ...p, seq: realSeq } : p)));
+        }
+      } catch (e) {
+        setPosts((prev) => prev.filter((p) => p.seq !== tempSeq));
+        const msg = e instanceof Error ? e.message : String(e);
+        setPostError(`Post not published: ${msg}`);
+      }
+      return;
+    }
+    if (!canWrite || !me) return;
 
     // Construct the HCS message (user signs this in their wallet)
     const message = {
@@ -296,7 +345,15 @@ export default function BoardClient({ board }: { board: string }) {
           className="vs-input th-textarea"
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={me ? `Post to ${board} as @${me}…` : isAuthenticated ? "Set your blockpage username (top of the page) to post…" : "Sign in with your wallet to post…"}
+          placeholder={
+            me
+              ? `Post to ${board} as @${me}…`
+              : canPostFree && freeAuthor
+                ? `Post to ${board} as @${freeAuthor} (free account)…`
+                : isAuthenticated
+                  ? "Set your blockpage username (top of the page) to post…"
+                  : "Sign in with your wallet or passkey to post…"
+          }
           rows={3}
           aria-label={`New post in ${board}`}
         />
@@ -305,11 +362,16 @@ export default function BoardClient({ board }: { board: string }) {
             type="button"
             className="vs-btn vs-btn-primary th-btn-sm"
             onClick={submit}
-            disabled={!body.trim() || !canWrite || hcs.phase.kind === "submitting"}
+            disabled={!body.trim() || !canPost || hcs.phase.kind === "submitting"}
           >
             {hcs.phase.kind === "submitting" ? "Sign in wallet…" : "Post"}
           </button>
-          {!canWrite && <span className="th-muted">{isAuthenticated ? "You need a page username to post." : "Sign in with your wallet to post."}</span>}
+          {!canPost && <span className="th-muted">{isAuthenticated ? "You need a page username to post." : "Sign in with your wallet or passkey to post."}</span>}
+          {canPostFree && (
+            <span className="th-muted">
+              Free account — this posts off-chain, not on Hedera, and doesn&apos;t count toward trust or reputation.
+            </span>
+          )}
         </div>
         {postError && (
           <p className="th-error" role="alert" style={{ marginTop: 8 }}>

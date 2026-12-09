@@ -34,6 +34,7 @@ import {
   setProfileLinks,
   submitAppeal,
   submitModAction,
+  submitOffchainHide,
   submitReport,
   getModStatus,
   voteProposal,
@@ -89,6 +90,24 @@ function testCred(username: string): { message: string; signature: string } {
   return { message: `test-signin:${username}`, signature: `0xtest-${username}` };
 }
 
+/** Code-session credential for a username (dual-path free path). */
+function testCodeCred(username: string): { message: string; signature: string } {
+  return { message: `test-signin-code:${username}`, signature: `0xtest-code-${username}` };
+}
+
+/** Passkey-session credential for a username (dual-path free path). */
+function testPasskeyCred(username: string): { message: string; signature: string } {
+  return { message: `test-signin-passkey:${username}`, signature: `0xtest-passkey-${username}` };
+}
+
+/** Identity addresses for code/passkey sessions (no wallet — handle-derived). */
+const CODE_ADDRS: Record<string, string> = {
+  alice: "0x000000000000000000000000000000000000c0a1",
+  bob: "0x000000000000000000000000000000000000c0b0",
+  carol: "0x000000000000000000000000000000000000c0ca",
+  dave: "0x000000000000000000000000000000000000c0da",
+};
+
 function makeDeps(opts: { feeOk?: boolean; purchases?: [string, string][] } = {}): TownhallDeps {
   const mirror: MirrorPort = {
     verifyDustFee: async () =>
@@ -137,9 +156,28 @@ function makeDeps(opts: { feeOk?: boolean; purchases?: [string, string][] } = {}
   const auth: AuthPort = {
     verifySession: async (cred: unknown) => {
       const sig = (cred as { signature?: unknown } | null)?.signature;
-      const m = typeof sig === "string" ? /^0xtest-([a-z]+)$/.exec(sig) : null;
-      const user = m?.[1];
-      const address = user ? OWNERS[user] : undefined;
+      const m = typeof sig === "string" ? /^0xtest-(?:(code|passkey)-)?([a-z]+)$/.exec(sig) : null;
+      const method = m?.[1] as "code" | "passkey" | undefined;
+      const user = m?.[2];
+      if (!user) return { ok: false, error: "missing session: sign in with your wallet" };
+      // Code/passkey sessions act as the handle's identity (dual-path):
+      // the session address is the handle-derived identity address.
+      if (method) {
+        const address = CODE_ADDRS[user];
+        if (!address) return { ok: false, error: "missing session: sign in with your wallet" };
+        return {
+          ok: true,
+          session: {
+            address,
+            chainId: 296,
+            nonce: `test-${method}-${user}`,
+            expiresAtMs: Date.now() + 3600_000,
+            authMethod: method,
+            username: user,
+          },
+        };
+      }
+      const address = OWNERS[user];
       if (!address) return { ok: false, error: "missing session: sign in with your wallet" };
       return {
         ok: true,
@@ -2593,5 +2631,185 @@ describe("towhhall id validation", () => {
       sellerUsername: "alice", auth: testCred("alice"), status: "sold", ...fee(),
     });
     expect(r.status).toBe(400);
+  });
+});
+
+describe("free off-chain posts (dual-path, Dec 9 2026)", () => {
+  let deps: TownhallDeps;
+  beforeEach(async () => {
+    deps = makeDeps();
+    // The off-chain KV store is the shared in-memory singleton: clear it
+    // (and the quota buckets) so each test starts clean.
+    await getKvStore().clearPrefix("townhall:offchain:");
+    await globalQuotaStore().clearAll();
+  });
+
+  it("a code session posts free: 201, offchain, negative seq, visible in getPosts", async () => {
+    const r = await createPost(deps, {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "hello from a free account",
+    });
+    expect(r.status).toBe(201);
+    const j = r.json as { verified: boolean; offchain: boolean; seq: number };
+    expect(j.verified).toBe(false);
+    expect(j.offchain).toBe(true);
+    expect(j.seq).toBeLessThan(0);
+    // Nothing landed on HCS: the forum topic is still empty.
+    expect(await deps.hcs.queryAll(T.forum)).toHaveLength(0);
+    const page = ((await getPosts(deps, { board: "general" })).json as {
+      posts: { seq: number; author: string; body: string; authorKind: string; authorVerified: boolean }[];
+    }).posts;
+    expect(page).toHaveLength(1);
+    expect(page[0]).toMatchObject({
+      seq: j.seq,
+      author: "alice",
+      body: "hello from a free account",
+      authorKind: "offchain",
+      authorVerified: false,
+    });
+  });
+
+  it("a passkey session posts free, and a free reply targets a free post", async () => {
+    const parent = await createPost(deps, {
+      author: "bob",
+      auth: testPasskeyCred("bob"),
+      body: "free parent",
+    });
+    expect(parent.status).toBe(201);
+    const parentSeq = (parent.json as { seq: number }).seq;
+    const child = await createPost(deps, {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "free reply",
+      replyTo: parentSeq,
+    });
+    expect(child.status).toBe(201);
+    const page = ((await getPosts(deps, { board: "general" })).json as {
+      posts: { seq: number; replyTo: number | null }[];
+    }).posts;
+    expect(page.map((p) => p.seq).sort((a, b) => a - b)).toEqual(
+      [parentSeq, (child.json as { seq: number }).seq].sort((a, b) => a - b),
+    );
+    const childView = page.find((p) => p.seq === (child.json as { seq: number }).seq);
+    expect(childView?.replyTo).toBe(parentSeq);
+  });
+
+  it("a code session cannot post as another handle", async () => {
+    const r = await createPost(deps, {
+      author: "bob",
+      auth: testCodeCred("alice"),
+      body: "impersonation attempt",
+    });
+    expect(r.status).toBe(403);
+  });
+
+  it("free posts never feed the wallet-only actions: votes and proposals stay 403", async () => {
+    const vote = await castRepVote(deps, {
+      target: "bob",
+      voter: "alice",
+      value: 1,
+      auth: testCodeCred("alice"),
+      hcsTxId: "0.0.123@1694000000.000000001",
+    });
+    expect(vote.status).toBe(403);
+    expect((vote.json as { error: string }).error).toMatch(/wallet sign-in/);
+    const proposal = await createProposal(deps, {
+      author: "alice",
+      auth: testPasskeyCred("alice"),
+      id: "free-prop-1",
+      title: "T",
+      body: "B",
+      closesAt: "2026-12-01T00:00:00Z",
+      hcsTxId: "0.0.123@1694000000.000000002",
+    });
+    expect(proposal.status).toBe(403);
+  });
+
+  it("a code session chats free in the lobby, but not in the builders room", async () => {
+    const r = await postChat(deps, "lobby", {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "hi lobby",
+    });
+    expect(r.status).toBe(201);
+    expect((r.json as { offchain: boolean }).offchain).toBe(true);
+    const events = await queryChatMessages(deps, "lobby", 0);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ author: "alice", body: "hi lobby", authorKind: "offchain", authorVerified: false });
+    const builders = await postChat(deps, "builders", {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "let me in",
+    });
+    expect(builders.status).toBe(403);
+  });
+
+  it("queryPostViews includes free posts on the initial poll only, unless watermarked", async () => {
+    const r = await createPost(deps, {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "stream me",
+    });
+    expect(r.status).toBe(201);
+    const ts = (r.json as { ts: string }).ts;
+    const initial = await queryPostViews(deps, "general", 0);
+    expect(initial).toHaveLength(1);
+    expect(initial[0].authorKind).toBe("offchain");
+    // Later poll, no watermark: free posts are NOT re-sent.
+    expect(await queryPostViews(deps, "general", 5)).toHaveLength(0);
+    // Watermarked poll: newer-than-watermark only.
+    expect(await queryPostViews(deps, "general", 5, "")).toHaveLength(1);
+    expect(await queryPostViews(deps, "general", 5, ts)).toHaveLength(0);
+  });
+
+  it("a moderator hides a free post; it disappears from reads", async () => {
+    const r = await createPost(deps, {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "hide me",
+    });
+    expect(r.status).toBe(201);
+    const seq = (r.json as { seq: number }).seq;
+    const hide = await submitOffchainHide(deps, {
+      author: "brandon",
+      auth: testCred("brandon"),
+      targetSeq: seq,
+    });
+    expect(hide.status).toBe(201);
+    expect((hide.json as { hidden: boolean }).hidden).toBe(true);
+    const page = ((await getPosts(deps, { board: "general" })).json as { posts: unknown[] }).posts;
+    expect(page).toHaveLength(0);
+  });
+
+  it("a non-moderator cannot hide a free post", async () => {
+    const r = await createPost(deps, {
+      author: "alice",
+      auth: testCodeCred("alice"),
+      body: "try to hide me",
+    });
+    expect(r.status).toBe(201);
+    const seq = (r.json as { seq: number }).seq;
+    const hide = await submitOffchainHide(deps, {
+      author: "bob",
+      auth: testCred("bob"),
+      targetSeq: seq,
+    });
+    expect(hide.status).toBe(403);
+  });
+
+  it("free posts obey the daily quota (20/day default, env-tunable)", async () => {
+    process.env.TOWNHALL_OFFCHAIN_WRITE_DAILY_QUOTA = "2";
+    try {
+      const mk = (n: number) =>
+        createPost(deps, { author: "dave", auth: testCodeCred("dave"), body: `post ${n}` });
+      expect((await mk(1)).status).toBe(201);
+      expect((await mk(2)).status).toBe(201);
+      const third = await mk(3);
+      expect(third.status).toBe(429);
+      expect((third.json as { error: string }).error).toMatch(/daily free-post limit/);
+    } finally {
+      delete process.env.TOWNHALL_OFFCHAIN_WRITE_DAILY_QUOTA;
+    }
   });
 });

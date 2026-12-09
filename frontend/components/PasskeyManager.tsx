@@ -122,7 +122,10 @@ export default function PasskeyManager({ username }: { username?: string }) {
     setError(null);
     setNotice(null);
     try {
-      const r = await enrollPasskey(label.trim() || undefined);
+      // Wallet sessions carry no handle in the token — pass the page's
+      // handle so the server can prove on-chain ownership (or bootstrap
+      // the account record) for a wallet-first enrollment.
+      const r = await enrollPasskey(label.trim() || undefined, effectiveUsername ?? undefined);
       setNotice(
         `Passkey added to this device${r.label ? ` (“${r.label}”)` : ""}. Sign in with your face or fingerprint next time — nothing to type.`,
       );

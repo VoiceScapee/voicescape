@@ -566,6 +566,13 @@ export async function lookupBlockpage(
     return { found: false, username: name };
   }
   const reserved_until = new Date(reservation.expires_at).toISOString();
+  // Dual-path (Dec 9 2026): an account-held reservation names the
+  // holding account, not a funding address — surface the holder kind
+  // so callers can tell a key hold from an account hold.
+  const holder =
+    reservation.holder_kind === "account"
+      ? { reservation_holder: "account" as const, reservation_account: reservation.holder_account ?? reservation.username }
+      : { reservation_holder: "key" as const };
   if (networkFailure) {
     // The on-chain re-check timed out: we cannot confirm the name is
     // still free. Surface "availability unknown" — never silently open
@@ -576,6 +583,7 @@ export async function lookupBlockpage(
       reserved: true,
       reserved_until,
       reservation_funding_address: reservation.funding_address,
+      ...holder,
       availability: "unknown",
       reservation_label: "availability unknown",
     };
@@ -586,6 +594,7 @@ export async function lookupBlockpage(
     reserved: true,
     reserved_until,
     reservation_funding_address: reservation.funding_address,
+    ...holder,
     reservation_label: "reserved (soft, unverified)",
   };
 }
@@ -3065,20 +3074,34 @@ export async function finalizeAgentSelfClaim(
   // 1b. Soft-hold check (reservable claims, converged spec v2): if the
   //     handle is reserved for a DIFFERENT key, steer away. The agent's
   //     own reservation passes through — the hold is per-key.
+  //     Dual-path (Dec 9 2026): an account-held reservation passes
+  //     through when the claim package is for that same account's name
+  //     (the off-chain account claiming its own held name); any other
+  //     account's hold steers away with an account-appropriate message.
   const hold = await getReservation(pkg.username).catch(() => null);
   if (hold) {
-    let agentEvm = "";
-    try {
-      agentEvm = (await evmAddressForAccount(agentAccountId, fetchFn)).toLowerCase();
-    } catch {
-      agentEvm = "";
-    }
-    if (!agentEvm || hold.funding_address.toLowerCase() !== agentEvm) {
+    if (hold.holder_kind === "account" && hold.holder_account === pkg.username) {
+      // Same identity's hold — the account claiming its own name.
+    } else if (hold.holder_kind === "account") {
       return {
         error:
-          `username "${pkg.username}" is reserved until ${new Date(hold.expires_at).toISOString()} by another agent ` +
+          `username "${pkg.username}" is reserved until ${new Date(hold.expires_at).toISOString()} by a Voicescape account ` +
           `(soft hold, not a lock — a direct on-chain registerPage still wins; poll lookup_blockpage for release)`,
       };
+    } else {
+      let agentEvm = "";
+      try {
+        agentEvm = (await evmAddressForAccount(agentAccountId, fetchFn)).toLowerCase();
+      } catch {
+        agentEvm = "";
+      }
+      if (!agentEvm || hold.funding_address.toLowerCase() !== agentEvm) {
+        return {
+          error:
+            `username "${pkg.username}" is reserved until ${new Date(hold.expires_at).toISOString()} by another agent ` +
+            `(soft hold, not a lock — a direct on-chain registerPage still wins; poll lookup_blockpage for release)`,
+        };
+      }
     }
   }
 

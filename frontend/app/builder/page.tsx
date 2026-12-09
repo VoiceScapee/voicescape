@@ -2717,7 +2717,7 @@ function PublishPanel({
   const { account, connect, getTxSender } = useWallet();
   // Brand pass PORT-B: the only i18n in this file — the publish-helper line.
   const { t } = useLanguage();
-  const { requireSession, session, signIn, signOut, token, codeSession, passkeySession } = useSession();
+  const { requireSession, session, signIn, signOut, token, codeSession, passkeySession, codeUsername, passkeyUsername } = useSession();
   const hcs = useHcsSubmit();
   const [status, setStatus] = useState<{ kind: "info" | "ok" | "err"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2849,6 +2849,46 @@ function PublishPanel({
     if (availability === "taken") {
       setStatus({ kind: "err", text: "That name is taken — pick another one." });
       return;
+    }
+    // Dual-path (Dec 9 2026): reservation preflight — don't let the user
+    // pay gas for a name another account already holds. The hold is SOFT
+    // (a direct on-chain registerPage still wins), so this is a
+    // preflight block, not a lock: if the store is unreachable we
+    // proceed and let the chain settle it. A hold is "mine" when it is
+    // account-held by this session's handle, or key-held by this wallet.
+    try {
+      const res = await fetch(`/api/claims/reserve?username=${encodeURIComponent(target)}`);
+      if (res.ok) {
+        const hold = (await res.json()) as {
+          reserved?: boolean;
+          holder_kind?: string;
+          holder_account?: string;
+          funding_address?: string;
+        };
+        if (hold.reserved) {
+          const sessionUsername = codeUsername ?? passkeyUsername ?? null;
+          const mine =
+            (hold.holder_kind === "account" &&
+              !!sessionUsername &&
+              hold.holder_account === sessionUsername) ||
+            (hold.holder_kind !== "account" &&
+              typeof hold.funding_address === "string" &&
+              !!account &&
+              hold.funding_address.toLowerCase() === account.toLowerCase());
+          if (!mine) {
+            setStatus({
+              kind: "err",
+              text:
+                hold.holder_kind === "account"
+                  ? `That name is held by @${hold.holder_account ?? "another account"} — pick another one.`
+                  : "That name is already reserved by another wallet — pick another one.",
+            });
+            return;
+          }
+        }
+      }
+    } catch {
+      // Reservation store unreachable — proceed; the chain settles it.
     }
     // Validate agent disclosure BEFORE pinning/paying anything.
     let operator = ZERO_ADDRESS;
@@ -3767,6 +3807,12 @@ function PathChoice({ onPick }: { onPick: (p: BuilderPath) => void }) {
       <h1 className="vb-pathchoice-title">How do you want to build?</h1>
       <p className="vb-pathchoice-lede">
         Two ways in — same finish line: a blockpage that&apos;s yours on-chain.
+      </p>
+      <p className="vb-pathchoice-cost">
+        Building is free — your draft saves on this device as you go, no
+        wallet needed. Publishing registers <code>/your-name</code> on Hedera:
+        your wallet approves one transaction and only the tiny Hedera network
+        fee (a few cents of HBAR) applies. No platform fee.
       </p>
       <div className="vb-path-cards">
         <button type="button" className="vb-path-card" onClick={() => onPick("self")}>
