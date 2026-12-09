@@ -21,7 +21,7 @@ type TrustResponse = {
   basis: "on-chain" | "mixed" | "off-chain";
   /** False when the mirror-node payments read failed (see trust-score.ts). */
   paymentsVerified?: boolean;
-  /** Factual flag only — true when >= 50% of counted tips are self-tips. */
+  /** Factual flag — true when >= 50% of ALL tips to the page are self-tips. Self-tips do not count toward the score. */
   washFlag?: boolean;
   selfTips?: number;
   selfTipShare?: number | null;
@@ -139,9 +139,10 @@ export default function FounderProof({
       ) : null}
       {trust?.washFlag && payments ? (
         <p className="pv-proof-note">
-          {trust.selfTips ?? 0} of {payments.txCount} tips to this page are self-tips
-          (the same wallet tipping its own page). The score counts them like any
-          other tip — this is a fact about the tips, not a judgment.
+          {trust.selfTips ?? 0} of {payments.txCount + (trust.selfTips ?? 0)} tips to this
+          page are self-tips (the same wallet tipping its own page).
+          Self-tips do not count toward the trust score — this is a fact
+          about the tips, not a judgment.
         </p>
       ) : null}
       <dl className="pv-proof-stats">

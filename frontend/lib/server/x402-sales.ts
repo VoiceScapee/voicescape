@@ -340,16 +340,28 @@ export async function refreshX402ForwardStatus(
  * distinct buyers behind them. ONLY sales whose 2% forward is verified
  * settled on the mirror node count — an unforwarded sale counts for
  * nothing. Pure read of stored statuses (callers refresh first).
+ *
+ * SELF-PURCHASES ARE EXCLUDED (Brandon, Dec 9 2026): a sale whose
+ * buyer is the seller — buyerAccount === sellerAccount on the stored
+ * record, or a buyer in excludeBuyerAccounts — is not a payment
+ * signal. A sale with buyerAccount still null (never refreshed) cannot
+ * be proven self or not and counts as before.
  */
 export async function getX402PaymentStats(
   username: string,
-  deps: { store?: KvStore } = {},
+  deps: { store?: KvStore; excludeBuyerAccounts?: string[] } = {},
 ): Promise<{ txCount: number; uniquePayers: string[] }> {
   const sales = await listX402Sales(username, deps);
+  const excluded = new Set(deps.excludeBuyerAccounts ?? []);
   const payers = new Set<string>();
   let txCount = 0;
   for (const sale of sales) {
     if (sale.forwardStatus !== "verified") continue;
+    // Self-purchase: buyer is the seller. A sale with buyerAccount
+    // still null (never refreshed) cannot be proven self or not and
+    // counts as before — only a known self-buyer is excluded.
+    if (sale.buyerAccount && sale.buyerAccount === sale.sellerAccount) continue;
+    if (sale.buyerAccount && excluded.has(sale.buyerAccount)) continue;
     txCount += 1;
     if (sale.buyerAccount) payers.add(sale.buyerAccount);
   }

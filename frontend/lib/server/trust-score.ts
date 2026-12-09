@@ -23,6 +23,13 @@
  *                   payers = min(1, uniquePayers / 10)
  *                   volume = min(1, txCount / 25)
  *                   paymentScore = 0.7 * payers + 0.3 * volume
+ *                   SELF-PAYMENTS ARE NOT SIGNAL (Brandon, Dec 9 2026):
+ *                   a payment whose payer IS the page owner — a
+ *                   self-tip, a self-trade HBAR leg, a self-purchase
+ *                   on x402 — is excluded from txCount and uniquePayers
+ *                   on every rail. It is still counted factually
+ *                   (selfTips / selfTipShare / washFlag) and shown next
+ *                   to the score, but it never raises it.
  *
  *   reviews   30% — proof-of-payment reviews (existing system: each
  *                   review is linked to a settled Tips-contract tx).
@@ -48,7 +55,7 @@
 
 import { ethers } from "ethers";
 import { getActiveChain } from "../chains";
-import { getTipsAddress } from "@/lib/contracts";
+import { getTipsAddress, resolvePage } from "@/lib/contracts";
 import { getTradePaymentStats } from "./trade-receipts";
 import { getX402PaymentStats } from "./x402-sales";
 
@@ -82,16 +89,17 @@ export interface TrustScore {
    */
   paymentsVerified: boolean;
   /**
-   * FACTUAL FLAG ONLY — never changes the score. True when at least
-   * half of the counted Tips-contract payments are self-tips (payer ==
-   * recipient). Same >= 50% threshold as the tipping-behavior review
-   * (mcp-review.ts). A flagged page keeps its score; the flag simply
-   * states the fact next to it.
+   * FACTUAL FLAG — true when at least half of ALL Tips-contract
+   * payments to this page are self-tips (payer == recipient). Same
+   * >= 50% threshold as the tipping-behavior review (mcp-review.ts).
+   * The flag states the fact next to the score; the score itself never
+   * counts a self-tip (Brandon, Dec 9 2026 — self-payments are
+   * excluded from the payments component on every rail).
    */
   washFlag: boolean;
-  /** Counted Tips-contract payments that are self-tips (payer == recipient). */
+  /** Tips-contract payments that are self-tips (payer == recipient). Counted factually, never scored. */
   selfTips: number;
-  /** selfTips / payments.txCount, or null when there are no payments. */
+  /** selfTips / (payments.txCount + selfTips), or null when there are no payments at all. */
   selfTipShare: number | null;
   components: TrustComponents;
   /** Human-readable note, e.g. why the score is null. */
@@ -108,6 +116,14 @@ export interface TrustInputs {
   down: number;
   reviewCount: number;
   reviewAvg: number | null;
+  /**
+   * The page owner's Hedera account id (0.0.x), when the caller already
+   * knows it — used to exclude self-trades / self-purchases from the
+   * payments component. Undefined = resolve it internally (lazy, only
+   * when a trade or x402 payment exists to filter); null = skip the
+   * exclusion and count every settled payment (degrade, never break).
+   */
+  ownerAccountId?: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -338,10 +354,14 @@ export async function fetchPaymentStats(
  * Same count as fetchPaymentStats, plus the payer addresses (EVM, lower-
  * case) — needed to union tip payers with trade payers in
  * computeTrustScore without double-counting one wallet across rails.
- * Also counts self-tips: a TipSent log whose payer (topics[2]) is the
- * recipient (topics[3]) — the same comparison the tipping-behavior
- * review uses. fetchPaymentStats keeps its exact two-field shape (its
- * tests pin it).
+ *
+ * SELF-TIPS ARE EXCLUDED (Brandon, Dec 9 2026): a TipSent log whose
+ * payer (topics[2]) is the recipient (topics[3]) counts toward
+ * selfTips / selfTipShare only — never toward txCount or uniquePayers,
+ * and its payer never enters payerAddresses. A page whose only tips
+ * are self-tips therefore has zero payment signal (honest null when
+ * nothing else contributes). fetchPaymentStats keeps its exact
+ * two-field shape (its tests pin it).
  */
 export async function fetchPaymentStatsDetailed(
   username: string,
@@ -368,21 +388,52 @@ export async function fetchPaymentStatsDetailed(
     if (topics[1].toLowerCase() !== usernameTopic.toLowerCase()) continue;
     const payerTopic = topics[2];
     const payer = "0x" + payerTopic.slice(-40).toLowerCase();
-    payers.add(payer);
-    txCount += 1;
-    // Self-tip: the payer tipped their own page. A log without a
-    // recipient topic cannot prove it either way and is not counted.
+    // Self-tip: the payer tipped their own page. Counted factually
+    // only — it never enters the scored counts. A log without a
+    // recipient topic cannot prove it either way and is not counted
+    // as a self-tip (it still counts as a payment: the recipient is
+    // this page by the username topic).
     if (topics.length >= 4 && payerTopic.toLowerCase() === topics[3].toLowerCase()) {
       selfTips += 1;
+      continue;
     }
+    payers.add(payer);
+    txCount += 1;
   }
   return {
     txCount,
     uniquePayers: payers.size,
     payerAddresses: [...payers],
     selfTips,
-    selfTipShare: txCount > 0 ? selfTips / txCount : null,
+    selfTipShare: txCount + selfTips > 0 ? selfTips / (txCount + selfTips) : null,
   };
+}
+
+/**
+ * The page owner's Hedera account id (0.0.x), for excluding self-trades
+ * and self-purchases from the payments component: the Registry gives
+ * the owner EVM address, the mirror node binds it to an account id.
+ * Best-effort and null on any failure — the caller degrades to
+ * counting every settled payment rather than breaking the score.
+ * Lazy by design: computeTrustScore only calls this when a trade or
+ * x402 payment actually exists to filter.
+ */
+export async function resolveOwnerAccountId(username: string): Promise<string | null> {
+  try {
+    const page = await resolvePage(username, getActiveChain());
+    const ownerEvm = page?.owner;
+    if (!ownerEvm || !/^0x[0-9a-fA-F]{40}$/.test(ownerEvm)) return null;
+    const res = await fetch(
+      `https://mainnet.mirrornode.hedera.com/api/v1/accounts/${encodeURIComponent(ownerEvm)}`,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { account?: string };
+    return typeof data.account === "string" && /^0\.0\.\d+$/.test(data.account)
+      ? data.account
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -395,16 +446,28 @@ export async function fetchPaymentStatsDetailed(
  * as distinct, which can only over-count by that one wallet if it also
  * tipped. Any failure here degrades to the tips-only stats, never to a
  * broken score.
+ *
+ * SELF-TRADES ARE EXCLUDED (Brandon, Dec 9 2026): a receipt whose HBAR
+ * leg sender is the page owner never enters txCount or uniquePayers.
+ * The owner is resolved lazily, only when a trade receipt exists; when
+ * it cannot be resolved the receipts count as before (degrade, never
+ * break) and the exclusion is documented as skipped.
  */
 async function mergeTradePaymentStats(
   username: string,
   base: PaymentStatsDetailed,
+  getOwnerAccountId: () => Promise<string | null>,
 ): Promise<PaymentStatsDetailed> {
   try {
     const trade = await getTradePaymentStats(username);
     if (trade.txCount === 0) return base;
+    // Only now, with a receipt to filter, resolve the owner.
+    const ownerAccountId = await getOwnerAccountId();
+    const filtered = ownerAccountId
+      ? await getTradePaymentStats(username, { excludePayerAccounts: [ownerAccountId] })
+      : trade;
     const keys = new Set(base.payerAddresses);
-    for (const accountId of trade.uniquePayers) {
+    for (const accountId of filtered.uniquePayers) {
       let key = accountId;
       try {
         const res = await fetch(`https://mainnet.mirrornode.hedera.com/api/v1/accounts/${encodeURIComponent(accountId)}`);
@@ -421,7 +484,7 @@ async function mergeTradePaymentStats(
     }
     // Self-tip counts are tips-only and ride through unchanged — trade
     // and x402 legs never dilute or inflate them.
-    return { ...base, txCount: base.txCount + trade.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+    return { ...base, txCount: base.txCount + filtered.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
   } catch {
     return base;
   }
@@ -437,16 +500,28 @@ async function mergeTradePaymentStats(
  * double-count one wallet across rails. An unresolvable payer keeps its
  * 0.0.x id as its key. Any failure here degrades to the pre-x402 stats,
  * never to a broken score.
+ *
+ * SELF-PURCHASES ARE EXCLUDED (Brandon, Dec 9 2026): a sale whose buyer
+ * is the page owner never enters txCount or uniquePayers — both by the
+ * intrinsic buyer == seller check in getX402PaymentStats and, when the
+ * owner resolves, by the same owner exclusion as the trade merge.
  */
 async function mergeX402PaymentStats(
   username: string,
   base: PaymentStatsDetailed,
+  getOwnerAccountId: () => Promise<string | null>,
 ): Promise<PaymentStatsDetailed> {
   try {
     const x402 = await getX402PaymentStats(username);
     if (x402.txCount === 0) return base;
+    // Only now, with a sale to filter, resolve the owner.
+    const ownerAccountId = await getOwnerAccountId();
+    const filtered = ownerAccountId
+      ? await getX402PaymentStats(username, { excludeBuyerAccounts: [ownerAccountId] })
+      : x402;
+    if (filtered.txCount === 0) return base;
     const keys = new Set(base.payerAddresses);
-    for (const accountId of x402.uniquePayers) {
+    for (const accountId of filtered.uniquePayers) {
       let key = accountId;
       try {
         const res = await fetch(`https://mainnet.mirrornode.hedera.com/api/v1/accounts/${encodeURIComponent(accountId)}`);
@@ -462,7 +537,7 @@ async function mergeX402PaymentStats(
       keys.add(key);
     }
     // Self-tip counts are tips-only and ride through unchanged.
-    return { ...base, txCount: base.txCount + x402.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
+    return { ...base, txCount: base.txCount + filtered.txCount, uniquePayers: keys.size, payerAddresses: [...keys] };
   } catch {
     return base;
   }
@@ -497,10 +572,24 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
     selfTipShare: null,
   };
   let paymentsVerified = true;
+  // The page owner, resolved lazily and at most once: only the trade
+  // and x402 merges need it (to exclude self-payments), and only when
+  // a payment on those rails actually exists. A caller that already
+  // knows the owner passes it in TrustInputs and skips the lookup.
+  let ownerAccountIdPromise: Promise<string | null> | null = null;
+  const getOwnerAccountId = (): Promise<string | null> => {
+    if (inputs.ownerAccountId !== undefined) {
+      return Promise.resolve(inputs.ownerAccountId);
+    }
+    if (!ownerAccountIdPromise) {
+      ownerAccountIdPromise = resolveOwnerAccountId(inputs.username);
+    }
+    return ownerAccountIdPromise;
+  };
   try {
     const detailed = await fetchPaymentStatsDetailed(inputs.username);
-    stats = await mergeTradePaymentStats(inputs.username, detailed);
-    stats = await mergeX402PaymentStats(inputs.username, stats);
+    stats = await mergeTradePaymentStats(inputs.username, detailed, getOwnerAccountId);
+    stats = await mergeX402PaymentStats(inputs.username, stats, getOwnerAccountId);
   } catch {
     // The payments component is 0 because it could not be checked, not
     // because there are no payments. Reviews, votes, and tenure still
@@ -523,9 +612,12 @@ export async function computeTrustScore(inputs: TrustInputs): Promise<TrustScore
   // "on-chain" only when every contributing input is mainnet-verifiable.
   const basis: TrustScore["basis"] =
     inputs.reviewCount > 0 || inputs.up > 0 || inputs.down > 0 ? "mixed" : "on-chain";
-  // Factual flag only — the score formula never sees it. Same >= 50%
-  // threshold as the tipping-behavior review (mcp-review.ts).
-  const washFlag = stats.txCount > 0 && stats.selfTips * 2 >= stats.txCount;
+  // Factual flag: self-tips are at least half of ALL tips to the page
+  // (counted + self). The flag states the fact; the score itself never
+  // counts a self-tip (Brandon, Dec 9 2026). Same >= 50% threshold as
+  // the tipping-behavior review (mcp-review.ts).
+  const totalTips = stats.txCount + stats.selfTips;
+  const washFlag = totalTips > 0 && stats.selfTips * 2 >= totalTips;
   const paymentsNote = paymentsVerified
     ? null
     : "Payments could not be verified — the score may be understated.";

@@ -17,6 +17,7 @@ import {
   tenureDays,
   combineTrustScore,
   fetchPaymentStats,
+  fetchPaymentStatsDetailed,
   computeTrustScore,
   clearTrustCache,
   TRUST_WEIGHTS,
@@ -226,6 +227,31 @@ describe("fetchPaymentStats", () => {
     expect(stats).toEqual({ txCount: 1, uniquePayers: 1 });
   });
 
+  it("excludes self-tips from the counts but keeps them in the detail", async () => {
+    // Brandon, Dec 9 2026: a self-tip is not signal. Two self-tips + one
+    // genuine tip -> txCount 1, one payer, selfTips 2, share 2/3.
+    const self = payerA;
+    const recipient = "0x" + "33".repeat(20);
+    const tipLog = (payer: string, to: string) => ({
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes("someagent")),
+        topicFor(payer),
+        topicFor(to),
+      ],
+      data: "0x" + "00".repeat(64),
+    });
+    const { impl } = mockFetch([
+      { logs: [tipLog(self, self), tipLog(self, self), tipLog(payerB, recipient)], next: null },
+    ]);
+    const detailed = await fetchPaymentStatsDetailed("someagent", impl as unknown as typeof fetch);
+    expect(detailed.txCount).toBe(1);
+    expect(detailed.uniquePayers).toBe(1);
+    expect(detailed.payerAddresses).toEqual([payerB]);
+    expect(detailed.selfTips).toBe(2);
+    expect(detailed.selfTipShare).toBeCloseTo(2 / 3, 6);
+  });
+
   it("shares one feed fetch across agents instead of re-paging per agent", async () => {
     // Directory-build-timeout fix (2026-11-29): the logs feed is global
     // (one feed, filtered per username in code), but every agent used
@@ -380,7 +406,9 @@ describe("computeTrustScore", () => {
         ok: true,
         json: async () => ({ logs, links: { next: null } }),
       })) as unknown as typeof fetch;
-    // 2 of 2 tips are self-tips -> flagged, share 1.
+    // 2 of 2 tips are self-tips -> flagged, share 1, and zero payment
+    // signal: self-tips are excluded from the score (Brandon, Dec 9
+    // 2026), so a page with only self-tips has no signal at all.
     vi.stubGlobal(
       "fetch",
       stubWith([tipLog(self, self, "washy"), tipLog(self, self, "washy")]),
@@ -396,7 +424,9 @@ describe("computeTrustScore", () => {
     expect(flagged.washFlag).toBe(true);
     expect(flagged.selfTips).toBe(2);
     expect(flagged.selfTipShare).toBe(1);
-    expect(flagged.components.payments.txCount).toBe(2);
+    expect(flagged.components.payments.txCount).toBe(0);
+    expect(flagged.components.payments.uniquePayers).toBe(0);
+    expect(flagged.score).toBeNull();
   });
 
   it("does not flag below the 50% self-tip threshold", async () => {
@@ -412,7 +442,9 @@ describe("computeTrustScore", () => {
       ],
       data: "0x" + "00".repeat(64),
     });
-    // 1 of 4 tips is a self-tip -> not flagged, share 0.25.
+    // 1 of 4 tips is a self-tip -> not flagged, share 0.25. The
+    // self-tip is excluded from the scored counts (3 txs, 2 payers:
+    // `other` twice + `self` paying the recipient once).
     vi.stubGlobal(
       "fetch",
       (async () => ({
@@ -439,11 +471,15 @@ describe("computeTrustScore", () => {
     expect(clean.washFlag).toBe(false);
     expect(clean.selfTips).toBe(1);
     expect(clean.selfTipShare).toBe(0.25);
+    expect(clean.components.payments.txCount).toBe(3);
+    expect(clean.components.payments.uniquePayers).toBe(2);
   });
 
-  it("the wash flag never changes the score", async () => {
-    // FACTUAL FLAG ONLY: the same counts (2 txs, 1 payer) score exactly
-    // the same whether both tips are self-tips or neither is.
+  it("self-tips are excluded from the score", async () => {
+    // Brandon, Dec 9 2026: a self-tip is not signal. The same counts
+    // (2 txs, 1 payer) score differently depending on whether the tips
+    // are self-tips — the old "flag never changes the score" behavior
+    // is retired with the flag-only design.
     const self = "0x" + "11".repeat(20);
     const recipient = "0x" + "33".repeat(20);
     const tipLog = (payer: string, to: string, username: string) => ({
@@ -473,6 +509,8 @@ describe("computeTrustScore", () => {
       reviewAvg: null,
     });
     expect(flagged.washFlag).toBe(true);
+    expect(flagged.components.payments.txCount).toBe(0);
+    expect(flagged.score).toBeNull();
     // Fresh feed for the second username (the shared feed cache is
     // cleared between tests by beforeEach).
     clearTrustCache();
@@ -489,8 +527,70 @@ describe("computeTrustScore", () => {
       reviewAvg: null,
     });
     expect(sameCounts.washFlag).toBe(false);
-    expect(sameCounts.score).toBe(flagged.score);
-    expect(sameCounts.components.payments.score).toBe(flagged.components.payments.score);
+    expect(sameCounts.components.payments.txCount).toBe(2);
+    expect(sameCounts.score).toBe(4);
+    expect(flagged.score).not.toBe(sameCounts.score);
+  });
+
+  it("founder shape: 13 self-tips of 17 score as 4 txs from 2 payers", async () => {
+    // Live founder shape, Dec 9 2026 (mirror-node verified): 17 tips,
+    // 13 self-tips, 4 non-self txs from 2 payers. Excluding the
+    // self-tips drops the payments component to 0.7*(2/10)+0.3*(4/25)
+    // = 0.188, and the total to 10 at ~88 days tenure (was 19).
+    const self = "0x" + "11".repeat(20);
+    const otherA = "0x" + "22".repeat(20);
+    const otherB = "0x" + "44".repeat(20);
+    const recipient = "0x" + "33".repeat(20);
+    const tipLog = (payer: string, to: string, username: string) => ({
+      topics: [
+        ethers.id("TipSent(string,address,address,uint256,uint256)"),
+        ethers.keccak256(ethers.toUtf8Bytes(username)),
+        "0x" + "00".repeat(12) + payer.slice(2),
+        "0x" + "00".repeat(12) + to.slice(2),
+      ],
+      data: "0x" + "00".repeat(64),
+    });
+    const logs = [
+      ...Array.from({ length: 13 }, () => tipLog(self, self, "founderish")),
+      tipLog(otherA, recipient, "founderish"),
+      tipLog(otherA, recipient, "founderish"),
+      tipLog(otherB, recipient, "founderish"),
+      tipLog(otherB, recipient, "founderish"),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      (async () => ({
+        ok: true,
+        json: async () => ({ logs, links: { next: null } }),
+      })) as unknown as typeof fetch,
+    );
+    const registeredAt = `${Math.floor((Date.now() - 88 * 86_400_000) / 1000)}.000000000`;
+    const t = await computeTrustScore({
+      username: "founderish",
+      registeredAt,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(4);
+    expect(t.components.payments.uniquePayers).toBe(2);
+    expect(t.components.payments.score).toBeCloseTo(0.188, 6);
+    expect(t.selfTips).toBe(13);
+    expect(t.selfTipShare).toBeCloseTo(13 / 17, 6);
+    expect(t.washFlag).toBe(true);
+    expect(t.score).toBe(
+      combineTrustScore({
+        paymentScore: paymentComponentScore(4, 2),
+        reviewScore: 0,
+        voteScore: 0,
+        tenureScore: tenureComponentScore(registeredAt),
+      }),
+    );
+    // At the live tenure (~88 days, Dec 9 2026) that total is
+    // 0.4*0.188 + 0.1*(88/365) = 0.0993 -> score 10 (was 19).
+    expect(t.score).toBeGreaterThanOrEqual(9);
+    expect(t.score).toBeLessThanOrEqual(11);
   });
 
   it("marks thin data as beta", async () => {
@@ -627,6 +727,40 @@ describe("computeTrustScore x402 merge", () => {
     expect(t.components.payments.txCount).toBe(1);
     expect(t.components.payments.uniquePayers).toBe(1);
     expect(t.score).not.toBeNull();
+  });
+
+  it("excludes a self-purchase (buyer is the seller) from the x402 signal", async () => {
+    // Brandon, Dec 9 2026: buying your own service is not a payment
+    // signal. The sale verifies and forwards, but buyer == seller, so
+    // it counts for nothing.
+    const store = getKvStore();
+    await recordX402Sale(
+      {
+        txId: X402_TX,
+        sellerUsername: X402_SELLER,
+        sellerAccount: "0.0.2002",
+        amountTinybars: "1000000000",
+      },
+      { store, nowMs: NOW },
+    );
+    const selfPurchase = { ...verifiedX402, payerAccount: "0.0.2002" };
+    await refreshX402ForwardStatus(X402_SELLER, {
+      store,
+      verifyFn: async () => selfPurchase,
+      nowMs: NOW + 2 * 3600_000,
+    });
+    vi.stubGlobal("fetch", emptyFetchLocal);
+    const t = await computeTrustScore({
+      username: X402_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(0);
+    expect(t.components.payments.uniquePayers).toBe(0);
+    expect(t.score).toBeNull();
   });
 
   it("does not double-count one wallet that tipped and paid on x402", async () => {
@@ -777,6 +911,76 @@ describe("computeTrustScore trade merge", () => {
     });
     expect(t.components.payments.txCount).toBe(2);
     expect(t.components.payments.uniquePayers).toBe(1);
+  });
+
+  it("excludes a self-trade (HBAR leg sender is the page owner)", async () => {
+    // Brandon, Dec 9 2026: a trade whose HBAR leg sender is the page
+    // owner is not a payment signal. Two receipts — one self, one from
+    // another wallet — count as one payment from one payer.
+    const store = getKvStore();
+    await store.set(
+      tradeReceiptsHbarToKey(TRADE_SELLER),
+      JSON.stringify([
+        { txId: "0.0.222@1727777800.000000000", payerAccount: "0.0.2002", amountTinybars: "100000000", filledAtMs: NOW },
+        { txId: "0.0.222@1727777900.000000000", payerAccount: TRADE_PAYER, amountTinybars: "100000000", filledAtMs: NOW },
+      ]),
+      TRADE_RECEIPT_TTL_MS,
+    );
+    const payerEvm = "0x" + "ab".repeat(20);
+    vi.stubGlobal(
+      "fetch",
+      (async (input: unknown) => {
+        const url = String(input);
+        if (url.includes(`/api/v1/accounts/${TRADE_PAYER}`)) {
+          return { ok: true, json: async () => ({ evm_address: payerEvm }) } as unknown as Response;
+        }
+        return emptyFetchLocal();
+      }) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: TRADE_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+      ownerAccountId: "0.0.2002",
+    });
+    expect(t.components.payments.txCount).toBe(1);
+    expect(t.components.payments.uniquePayers).toBe(1);
+  });
+
+  it("degrades to counting every receipt when the owner cannot be resolved", async () => {
+    // No ownerAccountId passed and the registry lookup cannot run
+    // under the stubbed fetch: the exclusion is skipped, never a
+    // broken score. Both receipts count.
+    await seedTradeReceipt(TRADE_PAYER);
+    const store = getKvStore();
+    const raw = await store.get(tradeReceiptsHbarToKey(TRADE_SELLER));
+    const entries = JSON.parse(raw as string) as Array<Record<string, unknown>>;
+    entries.push({ txId: "0.0.222@1727777900.000000000", payerAccount: "0.0.2002", amountTinybars: "100000000", filledAtMs: NOW });
+    await store.set(tradeReceiptsHbarToKey(TRADE_SELLER), JSON.stringify(entries), TRADE_RECEIPT_TTL_MS);
+    const payerEvm = "0x" + "ab".repeat(20);
+    vi.stubGlobal(
+      "fetch",
+      (async (input: unknown) => {
+        const url = String(input);
+        if (url.includes(`/api/v1/accounts/${TRADE_PAYER}`)) {
+          return { ok: true, json: async () => ({ evm_address: payerEvm }) } as unknown as Response;
+        }
+        return emptyFetchLocal();
+      }) as unknown as typeof fetch,
+    );
+    const t = await computeTrustScore({
+      username: TRADE_SELLER,
+      registeredAt: null,
+      up: 0,
+      down: 0,
+      reviewCount: 0,
+      reviewAvg: null,
+    });
+    expect(t.components.payments.txCount).toBe(2);
+    expect(t.components.payments.uniquePayers).toBe(2);
   });
 
   it("degrades to tips-only when the trade index is unreadable", async () => {

@@ -318,7 +318,7 @@ export async function getTradeReceipt(
 /** D5: settled HBAR receipts for a page — tx count + unique payers. */
 export async function getTradePaymentStats(
   username: string,
-  deps: { store?: KvStore } = {},
+  deps: { store?: KvStore; excludePayerAccounts?: string[] } = {},
 ): Promise<{ txCount: number; uniquePayers: string[] }> {
   const store = deps.store ?? getKvStore();
   const raw = await store.get(tradeReceiptsHbarToKey(username));
@@ -326,9 +326,18 @@ export async function getTradePaymentStats(
   try {
     const entries = JSON.parse(raw) as HbarReceiptEntry[];
     if (!Array.isArray(entries)) return { txCount: 0, uniquePayers: [] };
+    const excluded = new Set(deps.excludePayerAccounts ?? []);
     const payers = new Set<string>();
-    for (const e of entries) if (typeof e.payerAccount === "string") payers.add(e.payerAccount);
-    return { txCount: entries.length, uniquePayers: [...payers] };
+    let txCount = 0;
+    for (const e of entries) {
+      if (typeof e.payerAccount !== "string") continue;
+      // Self-trades are excluded (Brandon, Dec 9 2026): a receipt whose
+      // HBAR leg sender is the page owner is not a payment signal.
+      if (excluded.has(e.payerAccount)) continue;
+      payers.add(e.payerAccount);
+      txCount += 1;
+    }
+    return { txCount, uniquePayers: [...payers] };
   } catch {
     return { txCount: 0, uniquePayers: [] };
   }
