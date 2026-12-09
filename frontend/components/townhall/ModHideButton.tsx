@@ -83,6 +83,20 @@ export default function ModHideButton({
     setBusy(true);
     setError(null);
     try {
+      // Free off-chain post: the hide is KV, not HCS — no wallet
+      // signature, no fee. Same moderator authorization server-side.
+      if (post.authorKind === "offchain") {
+        await postJson<{ seq: number }>("/api/townhall/mod-actions", {
+          author: me,
+          targetKind: "offchain-post",
+          targetSeq: post.seq,
+          board: post.board,
+          wall: post.wall ?? null,
+        });
+        setConfirming(false);
+        onHidden();
+        return;
+      }
       // Mod signs the hide action via their wallet first (transparent on-chain).
       const hcsTxId = await hcs.submit("forum", {
         v: 1,
@@ -124,7 +138,11 @@ export default function ModHideButton({
         disabled={submitting}
         title="Hide this post (moderator)"
       >
-        {submitting && !confirming ? "Sign in wallet…" : "Hide"}
+        {submitting && !confirming
+          ? post.authorKind === "offchain"
+            ? "Hiding…"
+            : "Sign in wallet…"
+          : "Hide"}
       </button>
       {error && !confirming && <span className="th-error">{error}</span>}
       {hcs.phase.kind === "error" && !confirming && (
@@ -154,8 +172,10 @@ export default function ModHideButton({
               </button>
             </div>
             <p style={{ margin: "0 0 4px" }}>
-              Hide <strong>@{post.author}</strong>&apos;s post? It stays on HCS but is
-              filtered from reads for everyone.
+              Hide <strong>@{post.author}</strong>&apos;s post?{" "}
+              {post.authorKind === "offchain"
+                ? "It stays stored but is filtered from reads for everyone."
+                : "It stays on HCS but is filtered from reads for everyone."}
             </p>
             <p className="th-muted" style={{ margin: "0 0 12px", fontSize: "0.85rem" }}>
               This can&apos;t be undone — hides are permanent.
@@ -170,7 +190,7 @@ export default function ModHideButton({
                 Failed to submit: {hcs.phase.message}
               </p>
             )}
-            {submitting && (
+            {submitting && post.authorKind !== "offchain" && (
               <p className="th-muted" role="status" style={{ marginBottom: 8 }}>
                 Sign in your wallet to approve the hide…
               </p>

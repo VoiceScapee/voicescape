@@ -24,6 +24,9 @@ import {
   verifyFundingTxid,
   checkFunderCap,
   claimFundingTxid,
+  reserveHandleForAccount,
+  renewAccountReservation,
+  releaseAccountReservation,
   FUNDER_CAP,
   MIN_FUNDING_TINYBAR,
   RESERVATION_TTL_MS,
@@ -469,5 +472,61 @@ describe("claimFundingTxid — txid replay guard", () => {
   it("malformed txid is rejected", async () => {
     const bad = await claimFundingTxid("not-a-txid", R1, store);
     expect(bad).toEqual(expect.objectContaining({ error: expect.stringMatching(/invalid funding_txid/) }));
+  });
+});
+
+describe("reserveHandleForAccount — dual-path off-chain hold", () => {
+  it("reserves a handle for its own account, idempotent on repeat", async () => {
+    const r = await reserveHandleForAccount("alice", store);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.reservation.holder_kind).toBe("account");
+    expect(r.reservation.holder_account).toBe("alice");
+    expect(r.reservation.expires_at).toBeGreaterThan(Date.now());
+    const again = await reserveHandleForAccount("alice", store);
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.existing).toBe(true);
+    expect(again.reservation.reservation_id).toBe(r.reservation.reservation_id);
+  });
+
+  it("a key-based hold blocks the account hold, and vice versa", async () => {
+    const { pub } = freshKey();
+    const keyed = await reserveHandle({ username: "agentone", claimant_pubkey: pub, nonce: "n1" }, store);
+    expect(keyed.ok).toBe(true);
+    const acct = await reserveHandleForAccount("agentone", store);
+    expect(acct.ok).toBe(false);
+    if (acct.ok) return;
+    expect(acct.error).toMatch(/reserved until/);
+
+    const acctFirst = await reserveHandleForAccount("bob", store);
+    expect(acctFirst.ok).toBe(true);
+    const keyedSecond = await reserveHandle({ username: "bob", claimant_pubkey: pub, nonce: "n2" }, store);
+    expect(keyedSecond.ok).toBe(false);
+    if (keyedSecond.ok) return;
+    expect(keyedSecond.error).toMatch(/Voicescape account/);
+  });
+
+  it("renew extends the hold; release frees the name", async () => {
+    const r = await reserveHandleForAccount("carol", store);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const before = r.reservation.expires_at;
+    expect(await renewAccountReservation("carol", store)).toBe(true);
+    const renewed = await getReservation("carol", store);
+    expect(renewed).not.toBeNull();
+    expect(renewed!.expires_at).toBeGreaterThanOrEqual(before);
+    expect(await releaseAccountReservation("carol", store)).toBe(true);
+    expect(await getReservation("carol", store)).toBeNull();
+    // A fresh hold can be taken after release.
+    expect((await reserveHandleForAccount("carol", store)).ok).toBe(true);
+  });
+
+  it("renew/release refuse another holder's name", async () => {
+    const { pub } = freshKey();
+    await reserveHandle({ username: "dave", claimant_pubkey: pub, nonce: "n1" }, store);
+    expect(await renewAccountReservation("dave", store)).toBe(false);
+    expect(await releaseAccountReservation("dave", store)).toBe(false);
+    expect(await getReservation("dave", store)).not.toBeNull();
   });
 });

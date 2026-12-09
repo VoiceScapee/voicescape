@@ -333,6 +333,14 @@ export interface PostView {
    * submissions and pre-fix messages — the UI flags, never hides.
    */
   authorVerified: boolean;
+  /**
+   * "wallet" = user-signed HCS post (the author paid the fee, the
+   * message is on-chain). "offchain" = free passkey/code post stored in
+   * KV (dual-path, Dec 9 2026): no HCS receipt, weight 0 for trust /
+   * votes / activity, rendered with a "Free account" badge. Off-chain
+   * posts always have a negative seq and authorVerified false.
+   */
+  authorKind: "wallet" | "offchain";
 }
 
 export interface ReputationView {
@@ -365,6 +373,8 @@ export interface ChatEvent {
   ts: string;
   /** See PostView.authorVerified — chat authors are flagged the same way. */
   authorVerified: boolean;
+  /** See PostView.authorKind — "offchain" chat is KV-stored, weight 0, badged. */
+  authorKind: "wallet" | "offchain";
 }
 
 /** Chatroom view: the built-in lobby plus rooms created via chatroom-create. */

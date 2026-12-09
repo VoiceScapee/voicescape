@@ -21,6 +21,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
 import { getActiveChain } from "@/lib/chains";
 import { issueSessionToken } from "@/lib/server/townhall/auth";
+import { renewAccountReservation, reserveHandleForAccount } from "@/lib/server/claim-reservations";
 import { ipGate } from "@/lib/server/rate-limit";
 import {
   accountIdentityAddress,
@@ -121,6 +122,16 @@ export async function POST(req: NextRequest) {
     // original iat0 (see /api/auth/code/refresh).
     iat0: nowMs,
   });
+  // Dual-path (Dec 9 2026): a sign-in renews the account's own name
+  // hold (or reserves it fresh for accounts created before holds
+  // shipped). Best-effort — never blocks sign-in.
+  try {
+    if (!(await renewAccountReservation(username))) {
+      await reserveHandleForAccount(username);
+    }
+  } catch {
+    /* name hold is best-effort at sign-in */
+  }
   return NextResponse.json({
     ok: true,
     token,

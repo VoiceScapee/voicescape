@@ -17,5 +17,21 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const board = url.searchParams.get("board");
   const deps = defaultDeps();
-  return createSseStream(req.signal, (afterSeq) => queryPostViews(deps, board, afterSeq), sinceParam(req.url));
+  // Dual-path (Dec 9 2026): free off-chain posts carry no HCS seq, so the
+  // stream tracks a timestamp watermark for them (closure-held, per
+  // connection) — without it the stream would re-send every free post on
+  // each 5s tick. The watermark starts empty: the first poll includes all
+  // visible free posts, later polls only newer ones.
+  let lastOffchainTs = "";
+  return createSseStream(
+    req.signal,
+    async (afterSeq) => {
+      const views = await queryPostViews(deps, board, afterSeq, lastOffchainTs);
+      for (const v of views) {
+        if (v.authorKind === "offchain" && v.ts > lastOffchainTs) lastOffchainTs = v.ts;
+      }
+      return views;
+    },
+    sinceParam(req.url),
+  );
 }

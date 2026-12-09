@@ -5,6 +5,8 @@
  * private key — only the public key is stored.
  *
  * Body: { response: RegistrationResponseJSON, label?: string }.
+ * The session client historically sent the same payload under
+ * `attestationResponse`; both field names are accepted.
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { resolvePasskeyUsername } from "@/lib/server/passkey-route-auth";
@@ -21,7 +23,8 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) {
     return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
   }
-  const response = (body as Record<string, unknown>)?.response;
+  const response =
+    (body as Record<string, unknown>)?.response ?? (body as Record<string, unknown>)?.attestationResponse;
   if (!response || typeof response !== "object") {
     return NextResponse.json({ ok: false, error: "a passkey registration response is required" }, { status: 400 });
   }

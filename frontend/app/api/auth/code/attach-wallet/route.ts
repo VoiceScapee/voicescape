@@ -22,6 +22,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { defaultAuthPort } from "@/lib/server/townhall/auth";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
 import { checkWalletOwnsPage } from "@/lib/server/code-route-auth";
+import { checkNameClaimable } from "@/lib/server/name-claim-check";
 import {
   bindWalletToAccount,
   getUserSigninCodeRecord,
@@ -84,6 +85,19 @@ export async function POST(req: NextRequest) {
     if (!owns.ok) {
       return NextResponse.json({ ok: false, error: owns.error }, { status: owns.status });
     }
+  }
+  // Dual-path (Dec 9 2026) — the "who wins" rule: a handle account may
+  // not bind a wallet when the name is already registered on-chain to a
+  // different wallet (contested — the on-chain registration wins the
+  // name) or reserved by another account. The page branch above already
+  // proved ownership, so this passes through for it.
+  const claimable = await checkNameClaimable({
+    username,
+    accountUsername: username,
+    walletAddress,
+  });
+  if (!claimable.claimable) {
+    return NextResponse.json({ ok: false, error: claimable.reason }, { status: claimable.status });
   }
   const bound = await bindWalletToAccount(username, walletAddress, record.kind);
   if (!bound) {

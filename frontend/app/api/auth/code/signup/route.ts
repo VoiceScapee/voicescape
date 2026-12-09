@@ -34,6 +34,7 @@ import {
   setAccountMeta,
 } from "@/lib/server/user-signin-codes";
 import { issueRecoveryCodes } from "@/lib/server/account-recovery-codes";
+import { reserveHandleForAccount } from "@/lib/server/claim-reservations";
 import { getActiveChain } from "@/lib/chains";
 import { issueSessionToken } from "@/lib/server/townhall/auth";
 import { randomBytes } from "node:crypto";
@@ -136,6 +137,16 @@ export async function POST(req: NextRequest) {
     );
   }
   await setAccountMeta(username, { createdAt: Date.now() });
+  // Dual-path (Dec 9 2026): the new account reserves its own name
+  // off-chain-first, so no other claimant can take it through the dapp
+  // before the account links a wallet. Best-effort — a store failure
+  // never blocks signup (the account record itself still 409s the
+  // handle, and the claim check re-reserves on demand).
+  try {
+    await reserveHandleForAccount(username);
+  } catch {
+    /* reservation is best-effort at signup */
+  }
   // Sign the new account in immediately: the code session starts now.
   const version = await getCodeSessionVersion(username);
   const acctVer = await getAccountSessionVersion(username);

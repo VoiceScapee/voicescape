@@ -1506,6 +1506,19 @@ select.vs-input option {
   font-size: 16px;
 }
 
+/* Dual-path (Dec 9 2026): honest cost copy on the first screen — building
+   is free, publishing costs only the Hedera network fee. */
+.vb-pathchoice-cost {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--vs-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.vb-pathchoice-cost code {
+  font-size: 13px;
+}
+
 .vb-path-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));

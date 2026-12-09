@@ -64,6 +64,14 @@ All routes live under `app/api/townhall/`. JSON in, JSON out.
   `400` bad body/board/wall/replyTo, `402` fee missing or invalid
   `{error,dustFeeTinybars,treasury}`, `403` author not registered in the
   on-chain registry, `403` non-mod posting to `announcements`.
+- Free path (dual-path, Dec 9 2026): a passkey / sign-in-code session may
+  post WITHOUT a wallet or HCS fee — `{author, body, replyTo?}` with no
+  `hcsTxId` → `201 {verified:false, offchain:true, seq:<negative>, ts}`.
+  Free posts are KV-stored (not on HCS), carry `authorKind:"offchain"` +
+  `authorVerified:false` in reads, show a "Free account" badge, and count
+  0 toward trust/votes/activity. Quota: 20/day per identity (env
+  `TOWNHALL_OFFCHAIN_WRITE_DAILY_QUOTA`, 429 when exceeded). Votes,
+  proposals, reports, events, listings, and moderation stay wallet-only.
 
 ### Reputation
 
@@ -89,7 +97,12 @@ Advisory polls only — no on-chain execution. UI route
 ### Chat
 
 - `POST /api/townhall/chat/[room]` `{author,body,dustFeeTxId}` → `201 {seq}`.
-  Dust fee required. Author must be registered.
+  Dust fee required. Author must be registered. Free path (dual-path,
+  Dec 9 2026): a passkey / sign-in-code session may chat WITHOUT a wallet
+  or HCS fee — `{author, body}` with no `hcsTxId` → `201 {offchain:true,
+  seq:<negative>}`; same KV store, badge, and 20/day quota as forum posts.
+  The builders room still requires the Builder badge (wallet-bound), so
+  free sessions get `403` there.
 - `GET /api/townhall/chat/[room]/stream?since=<seq>` — Server-Sent Events.
   Events: `data: {"seq":..,"room":..,"author":..,"body":..,"ts":..}`.
   Implementation: initial burst of all messages with `seq > since`, then the
@@ -108,6 +121,9 @@ Advisory polls only — no on-chain execution. UI route
   may hide on their own wall. Errors: `400` bad targetSeq, `401` no/invalid
   session, `403` not a moderator here, `404` target not found. No dust fee.
   Hides are permanent in v1 (HCS is append-only; there is no unhide action).
+  Free targets (dual-path, Dec 9 2026): `targetKind:"offchain-post"` /
+  `"offchain-chat"` with a negative `targetSeq` hides a free post/message
+  in KV instead — no HCS submit, no fee, same moderator authorization.
 - `GET /api/townhall/mod-status?username=<page>&wall=<page?>` →
   `{username, isMod, canModerateWall}`. Tells the UI whether the signed-in
   page owner may moderate (drives the Hide button visibility).

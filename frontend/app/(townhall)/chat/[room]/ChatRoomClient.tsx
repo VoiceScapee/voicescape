@@ -33,7 +33,13 @@ function isChatMessage(m: unknown): m is ChatMessage {
 
 export default function ChatRoomClient({ room }: { room: string }) {
   const { username: me, canWrite, isAuthenticated } = useWriteGate();
-  const { session, authHeader } = useSession();
+  const { session, authHeader, account: walletAccount, codeUsername, passkeyUsername } = useSession();
+  // Dual-path (Dec 9 2026): a code/passkey session chats FREE (no wallet,
+  // no HCS fee) — the server stores it off-chain, badged, weight 0. When
+  // a wallet is also connected the wallet path wins (on-chain message).
+  const freeAuthor = codeUsername ?? passkeyUsername ?? null;
+  const canChatFree = !!freeAuthor && !walletAccount;
+  const canChat = canWrite || canChatFree;
   const isBuildersRoom = room === BUILDERS_ROOM_ID;
   const hcs = useHcsSubmit();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -110,7 +116,16 @@ export default function ChatRoomClient({ room }: { room: string }) {
             )
           : prev;
       return [...prevFiltered, ...fresh]
-        .sort((a, b) => a.seq - b.seq)
+        // Chronological by timestamp, not seq: free off-chain messages
+        // carry negative seqs, which would otherwise sort before all
+        // HCS history. HCS seq order == consensus-ts order in practice,
+        // so ts ordering preserves the wallet order too.
+        .sort((a, b) => {
+          const ta = typeof a.ts === "number" ? a.ts : Date.parse(a.ts as unknown as string);
+          const tb = typeof b.ts === "number" ? b.ts : Date.parse(b.ts as unknown as string);
+          if (ta !== tb) return ta - tb;
+          return a.seq - b.seq;
+        })
         .slice(-300);
     });
   }, [me]);
@@ -193,7 +208,46 @@ export default function ChatRoomClient({ room }: { room: string }) {
 
   const send = async (resendText?: string, dropSeq?: number) => {
     const text = (resendText ?? body).trim();
-    if (!text || !canWrite || !me) return;
+    if (!text) return;
+    // Free path: no wallet, no HCS submit — the server stores the message
+    // off-chain under the session's handle. A failed free send drops the
+    // optimistic copy and reports the error (no resend flow: the text
+    // stays out of the composer only on success — on failure it is kept
+    // by the caller via resendText).
+    if (canChatFree && freeAuthor) {
+      if (dropSeq != null) {
+        setMessages((prev) => prev.filter((m) => m.seq !== dropSeq));
+      } else {
+        setBody("");
+      }
+      setVerifyError(null);
+      const tempSeq = -Date.now();
+      const optimisticMsg = {
+        seq: tempSeq,
+        room,
+        author: freeAuthor,
+        body: text,
+        ts: new Date().toISOString(),
+        authorVerified: false,
+        authorKind: "offchain",
+      } as unknown as ChatMessage;
+      addMessages([optimisticMsg]);
+      try {
+        const res = await postJson<{ seq?: unknown }>(
+          `/api/townhall/chat/${encodeURIComponent(room)}`,
+          { author: freeAuthor, body: text },
+        );
+        const realSeq = typeof res?.seq === "number" ? res.seq : null;
+        if (realSeq !== null) {
+          setMessages((prev) => prev.map((m) => (m.seq === tempSeq ? { ...m, seq: realSeq } : m)));
+        }
+      } catch (e) {
+        setMessages((prev) => prev.filter((m) => m.seq !== tempSeq));
+        setVerifyError(e instanceof Error ? e.message : "Message not sent — try again.");
+      }
+      return;
+    }
+    if (!canWrite || !me) return;
     // Submit the chat message via the user's wallet, then notify the server
     // (it verifies the HCS tx via mirror node).
     const hcsTxId = await hcs.submit("chat", {
@@ -337,12 +391,20 @@ export default function ChatRoomClient({ room }: { room: string }) {
               <Link href={`/${m.author}`} className="th-post-author">
                 @{m.author}
               </Link>
-              {m.authorVerified === false && (
+              {m.authorVerified === false && m.authorKind !== "offchain" && (
                 <span
                   className="th-muted"
                   title="This author wasn't verified through the Voicescape API — the name may not belong to the wallet that posted it"
                 >
                   {" "}⚠ unverified
+                </span>
+              )}
+              {m.authorKind === "offchain" && (
+                <span
+                  className="th-muted"
+                  title="Sent as a free account — stored off-chain, not on Hedera."
+                >
+                  {" "}Free account
                 </span>
               )}
               <span className="th-post-ts">{timeAgo(m.ts)}</span>
@@ -388,7 +450,7 @@ export default function ChatRoomClient({ room }: { room: string }) {
                 }
                 return null;
               })()}
-              {m.author !== me && <ReportButton targetKind="chat" targetSeq={m.seq} />}
+              {m.author !== me && m.authorKind !== "offchain" && <ReportButton targetKind="chat" targetSeq={m.seq} />}
             </div>
             <p className="th-chat-body">{m.body}</p>
           </div>
@@ -413,7 +475,15 @@ export default function ChatRoomClient({ room }: { room: string }) {
                 send();
               }
             }}
-            placeholder={me ? `Message #${room} as @${me}…` : isAuthenticated ? "Set your blockpage username (top of the page) to chat…" : "Sign in with your wallet to chat…"}
+            placeholder={
+              me
+                ? `Message #${room} as @${me}…`
+                : canChatFree && freeAuthor
+                  ? `Message #${room} as @${freeAuthor} (free account)…`
+                  : isAuthenticated
+                    ? "Set your blockpage username (top of the page) to chat…"
+                    : "Sign in with your wallet or passkey to chat…"
+            }
             aria-label={`Message ${room}`}
             maxLength={500}
           />
@@ -421,12 +491,17 @@ export default function ChatRoomClient({ room }: { room: string }) {
             type="button"
             className="vs-btn vs-btn-primary th-btn-sm"
             onClick={() => send()}
-            disabled={!body.trim() || !canWrite || hcs.phase.kind === "submitting"}
+            disabled={!body.trim() || !canChat || hcs.phase.kind === "submitting"}
           >
             {hcs.phase.kind === "submitting" ? "…" : "Send"}
           </button>
         </div>
-        {!canWrite && <p className="th-muted" style={{ marginTop: 8 }}>{isAuthenticated ? "You need a page username to chat." : "Sign in with your wallet to chat."}</p>}
+        {!canChat && <p className="th-muted" style={{ marginTop: 8 }}>{isAuthenticated ? "You need a page username to chat." : "Sign in with your wallet or passkey to chat."}</p>}
+        {canChatFree && (
+          <p className="th-muted" style={{ marginTop: 8 }}>
+            Free account — messages here are stored off-chain, not on Hedera.
+          </p>
+        )}
         {hcs.phase.kind === "error" && (
           <p className="th-error" style={{ marginTop: 8 }}>Failed to submit: {hcs.phase.message}</p>
         )}

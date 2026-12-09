@@ -93,6 +93,15 @@ import {
   orderNewestFirst,
 } from "./votes";
 import { hashMessageContent, isAuthorVerified, recordAttestation } from "./attestations";
+import {
+  consumeOffchainWriteQuota,
+  getOffchainPost,
+  hideOffchainPost,
+  listOffchainChat,
+  listOffchainPosts,
+  saveOffchainPost,
+  type OffchainPost,
+} from "./offchain-posts";
 
 export interface TownhallDeps {
   hcs: HcsPort;
@@ -343,19 +352,22 @@ type SessionCheck = { ok: true; session: VerifiedSession } | { ok: false; result
 async function requireSession(deps: TownhallDeps, body: AuthBody): Promise<SessionCheck> {
   // Verify with allowCode:true so a code session reaches the explicit
   // rejection below with a clear message — instead of the port's generic
-  // 401. Option B (Brandon, Dec 6 2026): Town Hall stays wallet-only.
-  // A per-page sign-in code NEVER writes to Town Hall (forum posts, chat,
-  // votes, proposals — anything that is or was a user-signed HCS
-  // message). There is no operator-submit path: the code user must sign
-  // in with their wallet to post here.
+  // 401. Option B (Brandon, Dec 6 2026) said Town Hall stays wallet-only;
+  // the Dec 9 2026 dual-path decision supersedes it for FORUM POSTS and
+  // CHAT (free off-chain path, badged, weight 0 — see createPost /
+  // postChat, which branch before this check). This rejection still
+  // governs the actions that stay wallet-only: votes, proposals,
+  // reports, events, listings, and moderation — a code/passkey session
+  // can never do those, because they move reputation or money or need
+  // an HCS receipt.
   const res = await deps.auth.verifySession(body?.auth, { allowCode: true });
   if (!res.ok) return { ok: false, result: err(401, res.error) };
-  if (res.session.authMethod === "code") {
+  if (res.session.authMethod === "code" || res.session.authMethod === "passkey") {
     return {
       ok: false,
       result: err(
         403,
-        "Town Hall posts need your wallet sign-in — a sign-in code can't post here. Sign in with your wallet to post, vote, or propose.",
+        "This needs your wallet sign-in — a sign-in code or passkey can't vote, propose, report, or moderate in Town Hall. Free accounts can still post to the forum and chat.",
       ),
     };
   }
@@ -454,6 +466,205 @@ async function requireModActor(
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === "string" && v.trim().length > 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Free (off-chain) Town Hall posts — dual-path, Dec 9 2026            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The free path's authorship check: a code/passkey session IS the
+ * handle's identity (the auth port verified the code or the WebAuthn
+ * assertion), so the claimed author must equal the session's username.
+ * No on-chain check is possible or needed — the post never touches the
+ * chain. Returns null when the session is a wallet session (the caller
+ * falls through to the wallet path) so the wallet flow is untouched.
+ *
+ * Residual, stated plainly: a sign-in code is a shared secret
+ * (phishable/forwardable, unlike a passkey). The passkey is the
+ * strong free path; the code is the bootstrap/recovery path.
+ */
+type OffchainActorCheck =
+  | { wallet: true }
+  | { wallet: false; ok: true; session: VerifiedSession }
+  | { wallet: false; ok: false; result: HandlerResult };
+
+async function checkOffchainActor(
+  deps: TownhallDeps,
+  body: AuthBody,
+  username: unknown,
+  field = "author",
+): Promise<OffchainActorCheck> {
+  const res = await deps.auth.verifySession(body?.auth, { allowCode: true });
+  if (!res.ok) return { wallet: false, ok: false, result: err(401, res.error) };
+  if (res.session.authMethod !== "code" && res.session.authMethod !== "passkey") {
+    return { wallet: true };
+  }
+  if (!username || typeof username !== "string" || !username.trim()) {
+    return { wallet: false, ok: false, result: err(400, `${field} is required`) };
+  }
+  if (!res.session.username || res.session.username.toLowerCase() !== username.trim().toLowerCase()) {
+    return {
+      wallet: false,
+      ok: false,
+      result: err(403, `this sign-in belongs to "${res.session.username ?? "?"}" — post as that handle, not "${username}"`),
+    };
+  }
+  return { wallet: false, ok: true, session: res.session };
+}
+
+/**
+ * Shared validation for a free forum post (board/wall/replyTo/body +
+ * safety filter), mirroring the wallet path's checks minus the HCS
+ * proof. replyTo accepts a negative seq (an off-chain parent) as well
+ * as a positive one (an HCS parent) — like the wallet path, existence
+ * is not verified; an orphan reply renders as a root post.
+ */
+async function validateOffchainForumPost(
+  deps: TownhallDeps,
+  body: CreatePostBody,
+): Promise<{ ok: true; board: string; wall: string | null; replyTo: number | null; text: string } | { ok: false; result: HandlerResult }> {
+  if (!isNonEmptyString(body.body)) return { ok: false, result: err(400, "body is required") };
+  const text = (body.body as string).trim();
+  if (text.length > MAX_BODY) return { ok: false, result: err(400, `body too long (max ${MAX_BODY} chars)`) };
+  const board = typeof body.board === "string" && body.board.trim() ? body.board.trim() : "general";
+  if (!DEFAULT_BOARDS.some((b) => b.id === board)) return { ok: false, result: err(400, `unknown board "${board}"`) };
+  if (board === "agent-workshop") {
+    return {
+      ok: false,
+      result: err(
+        400,
+        "The Agent Workshop takes reports through the post_agent_feedback MCP tool (agents) and replies on each report's page — not through Town Hall posts.",
+      ),
+    };
+  }
+  const wall = typeof body.wall === "string" && body.wall.trim() ? body.wall.trim() : null;
+  if (wall) {
+    const wallRegistered = await deps.registry.isRegistered(wall);
+    if (!wallRegistered) return { ok: false, result: err(400, `wall owner "${wall}" is not registered`) };
+  }
+  let replyTo: number | null = null;
+  if (body.replyTo !== undefined && body.replyTo !== null) {
+    if (typeof body.replyTo !== "number" || !Number.isInteger(body.replyTo)) {
+      return { ok: false, result: err(400, "replyTo must be a post sequence number") };
+    }
+    replyTo = body.replyTo;
+  }
+  const gate = safetyGate("post body", text, "forum post");
+  if (gate) return { ok: false, result: gate };
+  return { ok: true, board, wall, replyTo, text };
+}
+
+/**
+ * Save a free forum post: KV-stored, badged off-chain, weight 0. The
+ * response says so plainly — `offchain: true, verified: false` — so no
+ * client can mistake it for an HCS receipt.
+ */
+async function createOffchainForumPost(
+  deps: TownhallDeps,
+  body: CreatePostBody,
+  session: VerifiedSession,
+): Promise<HandlerResult> {
+  const author = session.username!;
+  // Post-only boards stay mod-only (a handle in TOWNHALL_MODS may post
+  // free — the same username check the wallet path uses).
+  const boardDef = DEFAULT_BOARDS.find((b) => b.id === (typeof body.board === "string" ? body.board.trim() : "general"));
+  if (boardDef?.postOnly && !isGlobalMod(author, session.address)) {
+    return err(403, `board "${boardDef.id}" is post-only for moderators`);
+  }
+  // Restriction check on the identity address (covers bans issued
+  // against it). Residual gap, stated: a ban keyed on the WALLET does
+  // not automatically cover the same person's code session — bans are
+  // wallet-keyed HCS events and the free identity has no wallet.
+  const restricted = await requireNotRestricted(deps, session.address);
+  if (restricted) return restricted;
+  const valid = await validateOffchainForumPost(deps, body);
+  if (!valid.ok) return valid.result;
+  const quota = await consumeOffchainWriteQuota(session.address);
+  if (!quota.allowed && quota.denied) return quota.denied;
+  let saved: OffchainPost;
+  try {
+    saved = await saveOffchainPost({
+      kind: "post",
+      board: valid.board,
+      room: null,
+      wall: valid.wall,
+      author,
+      body: valid.text,
+      replyTo: valid.replyTo,
+    });
+  } catch {
+    return err(503, "temporarily unavailable — please retry in a moment");
+  }
+  return ok(
+    {
+      verified: false,
+      offchain: true,
+      seq: saved.seq,
+      author,
+      board: valid.board,
+      ts: saved.ts,
+      note: "Posted as a free account — stored off-chain, not on Hedera. Sign in with your wallet to post on-chain.",
+    },
+    201,
+  );
+}
+
+/** Map a stored off-chain post onto the public PostView shape. */
+function offchainPostView(p: OffchainPost): PostView {
+  return {
+    seq: p.seq,
+    board: p.board ?? "general",
+    wall: p.wall,
+    author: p.author,
+    body: p.body,
+    replyTo: p.replyTo,
+    ts: p.ts,
+    authorVerified: false,
+    authorKind: "offchain",
+  };
+}
+
+/** Map a stored off-chain chat message onto the public ChatEvent shape. */
+function offchainChatView(p: OffchainPost): ChatEvent {
+  return {
+    seq: p.seq,
+    room: p.room ?? "lobby",
+    author: p.author,
+    body: p.body,
+    ts: p.ts,
+    authorVerified: false,
+    authorKind: "offchain",
+  };
+}
+
+/**
+ * Merge off-chain posts into an HCS-ordered page, newest first by
+ * timestamp (seqs cannot order the two sources — off-chain seqs are
+ * negative). `beforeSeq` is the pagination cursor: off-chain posts
+ * newer than the cursor post are excluded, so paging stays stable.
+ */
+function mergeOffchainPosts(
+  views: PostView[],
+  offchain: OffchainPost[],
+  beforeSeq: number | null,
+  cursorTs: string | null,
+): PostView[] {
+  if (offchain.length === 0) return views;
+  const eligible =
+    beforeSeq === null
+      ? offchain
+      : cursorTs === null
+        ? []
+        : offchain.filter((p) => p.ts < cursorTs);
+  const merged = [...views, ...eligible.map(offchainPostView)];
+  merged.sort((a, b) => {
+    const ta = Date.parse(a.ts);
+    const tb = Date.parse(b.ts);
+    if (tb !== ta) return tb - ta;
+    return b.seq - a.seq;
+  });
+  return merged;
 }
 
 /* ------------------------------------------------------------------ */
@@ -563,8 +774,7 @@ export async function getPosts(deps: TownhallDeps, q: GetPostsQuery): Promise<Ha
   const before = q.before ? Number(q.before) : NaN;
   const afterBefore = Number.isFinite(before) ? ordered.filter((p) => p.seq < before) : ordered;
   const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 100);
-  const page = afterBefore.slice(0, limit);
-  const views: PostView[] = page.map((p) => ({
+  let views: PostView[] = afterBefore.map((p) => ({
     seq: p.seq,
     board: p.contents.board,
     wall: p.contents.wall,
@@ -573,8 +783,45 @@ export async function getPosts(deps: TownhallDeps, q: GetPostsQuery): Promise<Ha
     replyTo: p.contents.replyTo,
     ts: p.contents.ts,
     authorVerified: isAuthorVerified(p),
+    authorKind: "wallet",
   }));
-  return ok({ posts: views });
+  // Dual-path (Dec 9 2026): merge visible free posts into the page,
+  // newest first by timestamp (seqs cannot order the two sources).
+  // The `before` cursor is honored via the cursor post's timestamp so
+  // paging stays stable; a store failure degrades to HCS-only, never
+  // fails the read.
+  try {
+    const offchain = await loadOffchainForQuery(q.board, q.wall);
+    const cursorTs = Number.isFinite(before)
+      ? (ordered.find((p) => p.seq === before)?.contents.ts ?? null)
+      : null;
+    views = mergeOffchainPosts(
+      views,
+      offchain,
+      Number.isFinite(before) ? before : null,
+      cursorTs,
+    );
+  } catch {
+    /* off-chain store down — HCS-only page */
+  }
+  const page = views.slice(0, limit);
+  return ok({ posts: page });
+}
+
+/** Load visible off-chain posts for a board/wall query (all boards when unfiltered). */
+async function loadOffchainForQuery(
+  board: string | undefined,
+  wall: string | undefined,
+): Promise<OffchainPost[]> {
+  const boards = board ? [board] : DEFAULT_BOARDS.map((b) => b.id);
+  const lists = await Promise.all(
+    boards.map((b) => {
+      if (wall !== undefined) return listOffchainPosts(b, { wall });
+      if (board) return listOffchainPosts(b, { wall: null });
+      return listOffchainPosts(b);
+    }),
+  );
+  return lists.flat();
 }
 
 /**
@@ -582,11 +829,19 @@ export async function getPosts(deps: TownhallDeps, q: GetPostsQuery): Promise<Ha
  * getPosts (mod-hides apply), but reads only messages after `afterSeq`
  * instead of the full topic history. `board` filters to one board (null =
  * all boards).
+ *
+ * Dual-path (Dec 9 2026): free off-chain posts merge in too. They carry
+ * no HCS seq, so `afterOffchainTs` is the watermark: only posts newer
+ * than it are returned. Without a watermark they are included only on
+ * the initial poll (afterSeq === 0) — otherwise the stream would
+ * re-send the same free posts every 5s tick. Stream routes pass a
+ * closure-held watermark; direct callers get the initial-poll behavior.
  */
 export async function queryPostViews(
   deps: TownhallDeps,
   board: string | null,
   afterSeq = 0,
+  afterOffchainTs?: string,
 ): Promise<PostView[]> {
   const topic = getTopicId("forum");
   if (!topic) return [];
@@ -601,7 +856,7 @@ export async function queryPostViews(
   );
   const visibleSeqs = new Set(visible.map((v) => v.seq));
   const want = board ? board.toLowerCase() : null;
-  return posts
+  const views = posts
     .filter((p) => visibleSeqs.has(p.seq))
     // Board feeds exclude wall-scoped comments — they belong on the wall.
     .filter((p) => !want || (p.contents.board.toLowerCase() === want && !p.contents.wall))
@@ -614,7 +869,19 @@ export async function queryPostViews(
       replyTo: p.contents.replyTo,
       ts: p.contents.ts,
       authorVerified: isAuthorVerified(p),
+      authorKind: "wallet" as const,
     }));
+  const includeOffchain = afterOffchainTs !== undefined ? true : afterSeq === 0;
+  if (!includeOffchain) return views;
+  try {
+    const offchain = await loadOffchainForQuery(want ?? undefined, undefined);
+    const fresh =
+      afterOffchainTs !== undefined ? offchain.filter((p) => p.ts > afterOffchainTs) : offchain;
+    fresh.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.seq - b.seq));
+    return [...views, ...fresh.map(offchainPostView)];
+  } catch {
+    return views;
+  }
 }
 
 export interface CreatePostBody extends AuthBody {
@@ -628,6 +895,14 @@ export interface CreatePostBody extends AuthBody {
 }
 
 export async function createPost(deps: TownhallDeps, body: CreatePostBody): Promise<HandlerResult> {
+  // Dual-path (Dec 9 2026): a code/passkey session posts FREE — KV-
+  // stored, badged off-chain, weight 0. No wallet, no HCS fee, no
+  // operator submit. A wallet session continues below, unchanged.
+  const free = await checkOffchainActor(deps, body, body.author);
+  if (!free.wallet) {
+    if (!free.ok) return free.result;
+    return createOffchainForumPost(deps, body, free.session);
+  }
   const actor = await requireModActor(deps, body, body.author);
   if (!actor.ok) return actor.result;
   // Restricted wallets (timed out / banned) are stopped before verification.
@@ -1057,6 +1332,7 @@ export async function queryChatMessages(
   deps: TownhallDeps,
   room: string,
   afterSeq = 0,
+  afterOffchainTs?: string,
 ): Promise<ChatEvent[]> {
   const topic = getTopicId("chat");
   if (!topic) return [];
@@ -1067,22 +1343,46 @@ export async function queryChatMessages(
     if (m.contents.kind === "chat") {
       const c = m.contents as ChatMessage;
       if (c.room !== room) continue;
-      events.push({ seq: m.seq, room: c.room, author: c.author, body: c.body, ts: c.ts, authorVerified: isAuthorVerified(m) });
+      events.push({ seq: m.seq, room: c.room, author: c.author, body: c.body, ts: c.ts, authorVerified: isAuthorVerified(m), authorKind: "wallet" });
     } else if (m.contents.kind === "mod-action") {
       modActions.push(m.contents as ModActionMessage);
     }
   }
-  if (modActions.length === 0) return events;
   // Mod-hides apply to chat as well as forum posts. Chat messages carry
   // `room` instead of `board`/`wall`, so room is mapped onto the board
   // slot; hides submitted for forum posts (targetKind "post") never match.
-  const visible = filterHiddenPosts(
-    events.map((e) => ({ ...e, board: e.room, wall: null as string | null })),
-    modActions,
-    "chat",
-  );
-  const visibleSeqs = new Set(visible.map((v) => v.seq));
-  return events.filter((e) => visibleSeqs.has(e.seq));
+  let visibleEvents = events;
+  if (modActions.length > 0) {
+    const visible = filterHiddenPosts(
+      events.map((e) => ({ ...e, board: e.room, wall: null as string | null })),
+      modActions,
+      "chat",
+    );
+    const visibleSeqs = new Set(visible.map((v) => v.seq));
+    visibleEvents = events.filter((e) => visibleSeqs.has(e.seq));
+  }
+  // Dual-path (Dec 9 2026): merge visible free chat, oldest first (the
+  // stream and the client both order chat chronologically). Same
+  // watermark rule as queryPostViews — without one, free messages are
+  // included only on the initial poll so the stream never re-sends them.
+  const includeOffchain = afterOffchainTs !== undefined ? true : afterSeq === 0;
+  if (includeOffchain) {
+    try {
+      const off = await listOffchainChat(room);
+      const fresh = afterOffchainTs !== undefined ? off.filter((p) => p.ts > afterOffchainTs) : off;
+      const merged = [...visibleEvents, ...fresh.map(offchainChatView)];
+      merged.sort((a, b) => {
+        const ta = Date.parse(a.ts);
+        const tb = Date.parse(b.ts);
+        if (ta !== tb) return ta - tb;
+        return a.seq - b.seq;
+      });
+      return merged;
+    } catch {
+      return visibleEvents;
+    }
+  }
+  return visibleEvents;
 }
 
 export interface PostChatBody extends AuthBody {
@@ -1092,6 +1392,56 @@ export interface PostChatBody extends AuthBody {
 }
 
 export async function postChat(deps: TownhallDeps, room: string, body: PostChatBody): Promise<HandlerResult> {
+  // Dual-path (Dec 9 2026): a code/passkey session chats FREE — KV-
+  // stored, badged off-chain, weight 0. A wallet session continues
+  // below, unchanged.
+  const free = await checkOffchainActor(deps, body, body.author);
+  if (!free.wallet) {
+    if (!free.ok) return free.result;
+    const session = free.session;
+    const author = session.username!;
+    // Builders-only room: the badge is wallet-bound, so a free identity
+    // can never hold it — same refusal the wallet path gives.
+    if (room === BUILDERS_ROOM_ID) {
+      const badge = await hasBuilderBadge(session.address);
+      if (!badge) return err(403, BUILDER_UNLOCK_MESSAGE);
+    }
+    if (!isNonEmptyString(body.body)) return err(400, "body is required");
+    const text = (body.body as string).trim();
+    if (text.length > MAX_BODY) return err(400, `body too long (max ${MAX_BODY} chars)`);
+    const gate = safetyGate("chat message", text, "chat message");
+    if (gate) return gate;
+    const restricted = await requireNotRestricted(deps, session.address);
+    if (restricted) return restricted;
+    const quota = await consumeOffchainWriteQuota(session.address);
+    if (!quota.allowed && quota.denied) return quota.denied;
+    let saved: OffchainPost;
+    try {
+      saved = await saveOffchainPost({
+        kind: "chat",
+        board: null,
+        room,
+        wall: null,
+        author,
+        body: text,
+        replyTo: null,
+      });
+    } catch {
+      return err(503, "temporarily unavailable — please retry in a moment");
+    }
+    return ok(
+      {
+        verified: false,
+        offchain: true,
+        seq: saved.seq,
+        author,
+        room,
+        ts: saved.ts,
+        note: "Sent as a free account — stored off-chain, not on Hedera.",
+      },
+      201,
+    );
+  }
   const own = await requirePageOwner(deps, body, body.author);
   if (!own.ok) return own.result;
   const author = own.username;
@@ -1214,6 +1564,72 @@ export async function submitModAction(
   if (verified) return verified;
   // Message verified on-chain via user's wallet.
   return ok({ verified: true, txId: body.hcsTxId }, 201);
+}
+
+export interface SubmitOffchainHideBody extends AuthBody {
+  author?: unknown;
+  /** Negative seq of the off-chain post/chat message to hide. */
+  targetSeq?: unknown;
+}
+
+/**
+ * Hide a free off-chain post or chat message (dual-path, Dec 9 2026).
+ *
+ * Same moderator authorization as the on-chain hide (global mods, or
+ * the wall owner for their own wall) — but the hide itself is KV, not
+ * HCS: there is no on-chain message to append a mod-action to, and the
+ * moderator's wallet session + mod-list membership is the authority,
+ * not an HCS submit. No HCS fee is spent (nothing is submitted), so no
+ * quota is consumed. The body is kept so the hide is reversible.
+ *
+ * The mod-actions route dispatches here when targetKind is
+ * "offchain-post" (or "offchain-chat"); the on-chain hide above keeps
+ * its positive-seq contract.
+ */
+export async function submitOffchainHide(
+  deps: TownhallDeps,
+  body: SubmitOffchainHideBody,
+): Promise<HandlerResult> {
+  const actor = await requireModActor(deps, body, body.author);
+  if (!actor.ok) return actor.result;
+  const moderator = actor.name;
+  if (typeof body.targetSeq !== "number" || !Number.isInteger(body.targetSeq) || body.targetSeq >= 0) {
+    return err(400, "targetSeq must be a negative integer: the off-chain sequence number of the message to hide");
+  }
+  const targetSeq = body.targetSeq;
+  let post: OffchainPost | null = null;
+  try {
+    post = await getOffchainPost(targetSeq);
+  } catch {
+    return err(503, "temporarily unavailable — please retry in a moment");
+  }
+  if (!post) return err(404, `off-chain message #${targetSeq} not found`);
+  const msg: ModActionMessage = {
+    v: 1,
+    kind: "mod-action",
+    ts: new Date().toISOString(),
+    author: moderator,
+    targetKind: post.kind === "chat" ? "chat" : "post",
+    board: post.kind === "chat" ? post.room : post.board,
+    wall: post.wall,
+    targetSeq,
+    action: "hide",
+    modWallet: actor.walletMod ? actor.session.address : null,
+  };
+  if (!isAuthorizedModAction(msg)) {
+    return err(
+      403,
+      "not authorized to moderate here: global mods (TOWNHALL_MODS usernames or TOWNHALL_MOD_WALLETS wallets) may hide anywhere; page owners may hide posts on their own wall",
+    );
+  }
+  let hidden: boolean;
+  try {
+    hidden = await hideOffchainPost(targetSeq, moderator);
+  } catch {
+    return err(503, "temporarily unavailable — please retry in a moment");
+  }
+  if (!hidden) return err(404, `off-chain message #${targetSeq} not found`);
+  return ok({ hidden: true, seq: targetSeq, offchain: true }, 201);
 }
 
 /* ------------------------------------------------------------------ */

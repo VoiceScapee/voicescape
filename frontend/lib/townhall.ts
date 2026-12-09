@@ -67,6 +67,12 @@ export interface TownhallPost {
   ts: number;
   /** False when the author's identity wasn't attested via the API write path. */
   authorVerified?: boolean;
+  /**
+   * "wallet" = user-signed HCS post; "offchain" = free passkey/code post
+   * (dual-path, Dec 9 2026) — KV-stored, no HCS receipt, weight 0.
+   * Absent on older payloads: read as "wallet".
+   */
+  authorKind?: "wallet" | "offchain";
 }
 
 export interface Proposal {
@@ -114,6 +120,12 @@ export interface ChatMessage {
   ts: number;
   /** False when the author's identity wasn't attested via the API write path. */
   authorVerified?: boolean;
+  /**
+   * "wallet" = user-signed HCS message; "offchain" = free passkey/code
+   * message (dual-path, Dec 9 2026) — KV-stored, no HCS receipt, weight 0.
+   * Absent on older payloads: read as "wallet".
+   */
+  authorKind?: "wallet" | "offchain";
 }
 
 export interface ReputationInfo {

@@ -26,8 +26,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ room
     const cred = sessionCredentialFrom(req);
     // Read-only gate: a per-page sign-in-code session may read the room
     // (its address is the page owner's wallet, so the badge check still
-    // binds). Posting goes through the Town Hall handlers, which reject
-    // codes.
+    // binds). Posting goes through the Town Hall handlers — free
+    // (off-chain) for code/passkey sessions in the lobby, wallet-only
+    // for the builders room (the badge is wallet-bound).
     const verified =
       typeof cred === "string"
         ? await verifySessionToken(cred, Date.now(), undefined, { allowCode: true })
@@ -43,5 +44,21 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ room
     }
   }
   const deps = defaultDeps();
-  return createSseStream(req.signal, (afterSeq) => queryChatMessages(deps, room, afterSeq), sinceParam(req.url));
+  // Dual-path (Dec 9 2026): free off-chain messages carry no HCS seq, so
+  // the stream tracks a timestamp watermark for them (closure-held, per
+  // connection) — without it the stream would re-send every free message
+  // on each 5s tick. The watermark starts empty: the first poll includes
+  // all visible free messages, later polls only newer ones.
+  let lastOffchainTs = "";
+  return createSseStream(
+    req.signal,
+    async (afterSeq) => {
+      const events = await queryChatMessages(deps, room, afterSeq, lastOffchainTs);
+      for (const e of events) {
+        if (e.authorKind === "offchain" && e.ts > lastOffchainTs) lastOffchainTs = e.ts;
+      }
+      return events;
+    },
+    sinceParam(req.url),
+  );
 }

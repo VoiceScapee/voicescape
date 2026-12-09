@@ -39,12 +39,20 @@ export default function PostCard({
         <Link href={`/${post.author}`} className="th-post-author">
           @{post.author}
         </Link>
-        {post.authorVerified === false && (
+        {post.authorVerified === false && post.authorKind !== "offchain" && (
           <span
             className="th-muted"
             title="This author wasn't verified through the Voicescape API — the name may not belong to the wallet that posted it"
           >
             {" "}⚠ unverified
+          </span>
+        )}
+        {post.authorKind === "offchain" && (
+          <span
+            className="th-muted"
+            title="Posted as a free account — stored off-chain, not on Hedera. It carries no on-chain receipt and doesn't count toward trust or reputation."
+          >
+            {" "}Free account
           </span>
         )}
         <ReputationBadge username={post.author} compact />
@@ -74,7 +82,7 @@ export default function PostCard({
           <IconTip size={14} /> Tip
         </button>
         {onHidden && <ModHideButton post={post} onHidden={onHidden} />}
-        <ReportButton targetKind="post" targetSeq={post.seq} />
+        {post.authorKind !== "offchain" && <ReportButton targetKind="post" targetSeq={post.seq} />}
       </div>
       {tipping && <TipModal author={post.author} onClose={() => setTipping(false)} />}
     </article>

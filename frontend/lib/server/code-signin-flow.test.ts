@@ -330,8 +330,8 @@ function fee() {
   return { hcsTxId: `0.0.123@1694000000.${String(feeCounter).padStart(9, "0")}` };
 }
 
-describe("Town Hall stays wallet-only (Option B)", () => {
-  it("rejects a code session on forum posts with a wallet-sign-in message", async () => {
+describe("Town Hall free path (dual-path, Dec 9 2026 — supersedes Option B)", () => {
+  it("a code session posts free to the forum: 201, offchain, no HCS claim", async () => {
     const token = await loginAsCode("alice", TOWN_OWNERS.alice);
     const r = await createPost(townDeps(), {
       author: "alice",
@@ -340,12 +340,16 @@ describe("Town Hall stays wallet-only (Option B)", () => {
       board: "general",
       ...fee(),
     });
-    expect(r.status).toBe(403);
-    const body = r.json as { error?: string };
-    expect(body.error ?? "").toMatch(/wallet sign-in/i);
+    expect(r.status).toBe(201);
+    const body = r.json as { verified?: boolean; offchain?: boolean; seq?: number };
+    // Even with an hcsTxId attached, a code session takes the free path:
+    // the tx id is ignored, nothing is verified on-chain.
+    expect(body.verified).toBe(false);
+    expect(body.offchain).toBe(true);
+    expect(body.seq ?? 0).toBeLessThan(0);
   });
 
-  it("rejects a code session on chat with a wallet-sign-in message", async () => {
+  it("a code session chats free: 201, offchain", async () => {
     const token = await loginAsCode("alice", TOWN_OWNERS.alice);
     const r = await postChat(townDeps(), "general", {
       author: "alice",
@@ -353,9 +357,10 @@ describe("Town Hall stays wallet-only (Option B)", () => {
       body: "hello from a code",
       ...fee(),
     });
-    expect(r.status).toBe(403);
-    const body = r.json as { error?: string };
-    expect(body.error ?? "").toMatch(/wallet sign-in/i);
+    expect(r.status).toBe(201);
+    const body = r.json as { verified?: boolean; offchain?: boolean; seq?: number };
+    expect(body.offchain).toBe(true);
+    expect(body.seq ?? 0).toBeLessThan(0);
   });
 
   it("a wallet session still posts (control)", async () => {

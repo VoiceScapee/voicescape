@@ -21,7 +21,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ room
     // Builders room gating (same as stream endpoint). Read-only: a
     // per-page sign-in-code session may read it (its address is the
     // page owner's wallet, so the badge check still binds). Posting
-    // still goes through the Town Hall handlers, which reject codes.
+    // goes through the Town Hall handlers — free (off-chain) for
+    // code/passkey sessions in the lobby, wallet-only for the builders
+    // room (the badge is wallet-bound).
     if (room === BUILDERS_ROOM_ID) {
       const cred = sessionCredentialFrom(req);
       const verified =
@@ -60,11 +62,39 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ room
             author: parsed.author,
             body: parsed.body,
             ts: parsed.ts,
+            authorKind: "wallet",
           });
         }
       } catch {
         // skip malformed
       }
+    }
+    // Dual-path (Dec 9 2026): free off-chain messages merge in, oldest
+    // first by timestamp (their negative seqs would otherwise sort
+    // before all HCS history). The client dedupes by seq, so re-sending
+    // the visible set on each poll is safe.
+    try {
+      const { listOffchainChat } = await import("@/lib/server/townhall/offchain-posts");
+      const offchain = await listOffchainChat(room);
+      for (const p of offchain) {
+        messages.push({
+          seq: p.seq,
+          room: p.room ?? room,
+          author: p.author,
+          body: p.body,
+          ts: p.ts,
+          authorVerified: false,
+          authorKind: "offchain",
+        });
+      }
+      messages.sort((a, b) => {
+        const ta = Date.parse(a.ts);
+        const tb = Date.parse(b.ts);
+        if (ta !== tb) return ta - tb;
+        return a.seq - b.seq;
+      });
+    } catch {
+      /* off-chain store down — HCS-only page */
     }
     return NextResponse.json({ messages });
   } catch (e) {

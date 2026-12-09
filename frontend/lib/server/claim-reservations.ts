@@ -69,6 +69,17 @@ import { getKvStore, type KvStore } from "./store";
 
 /** 7-day soft hold, per the converged spec (7+7 with one renewal). */
 export const RESERVATION_TTL_MS = 7 * 24 * 3_600_000;
+/**
+ * Off-chain account hold (dual-path, Dec 9 2026): a handle-only account
+ * reserves its own name while it has no wallet yet, so the name cannot
+ * be claimed out from under it through the dapp. 90 days, matching the
+ * 90-day absolute code-session bound; renewed on every sign-in with no
+ * renewal cap (the account itself is the holder — the cap is a
+ * claim-flow concept, not an account one). An abandoned hold lapses
+ * after 90 days without a sign-in; the account record itself still
+ * reserves the handle for signup purposes (409), per the account rules.
+ */
+export const ACCOUNT_RESERVATION_TTL_MS = 90 * 24 * 3_600_000;
 /** Reservation index outlives the reservation so TTL expiry is observable
  *  on read without a sweeper. 30 days bounds the key leak. */
 export const RESERVATION_INDEX_TTL_MS = 30 * 24 * 3_600_000;
@@ -117,6 +128,16 @@ export interface ReservationRecord {
   reservation_id: string;
   nonce: string;
   username: string;
+  /**
+   * Who holds the reservation. "key" = a claimant secp256k1 key (agent
+   * claim flow, 7+7). "account" = a Voicescape handle account holding
+   * its own name off-chain-first (dual-path, Dec 9 2026) — the key
+   * fields below are empty and `holder_account` names the handle.
+   * Absent on pre-dual-path records: read as "key".
+   */
+  holder_kind?: "key" | "account";
+  /** The holding handle when holder_kind is "account". */
+  holder_account?: string;
   pubkey_hash: string;
   /** Normalized lowercase hex, no 0x prefix. */
   secp256k1_public_key: string;
@@ -132,6 +153,7 @@ export interface ReservationRecord {
 export type TombstoneState =
   | "completed"
   | "released-by-claimant"
+  | "released-by-account"
   | "expired-by-TTL"
   | "rejected-funder-cap";
 
@@ -345,10 +367,14 @@ export async function reserveHandle(
       return { ok: true, existing: true, renewed: false, reservation: existing };
     }
     const until = existing ? new Date(existing.expires_at).toISOString() : "unknown";
+    const holder =
+      existing?.holder_kind === "account"
+        ? `a Voicescape account (/${existing.holder_account ?? existing.username})`
+        : "another agent";
     return {
       ok: false,
       error:
-        `username "${username}" is reserved until ${until} by another agent (soft hold, not a lock — ` +
+        `username "${username}" is reserved until ${until} by ${holder} (soft hold, not a lock — ` +
         `a direct on-chain registerPage still wins; poll lookup_blockpage for release)`,
     };
   }
@@ -444,7 +470,7 @@ export async function getReservation(
           pubkey_hash: idx.pubkey_hash ?? "unknown",
           created_at: idx.created_at ?? 0,
           ended_at: Date.now(),
-          reason: "7-day TTL elapsed with no completion or release",
+          reason: "reservation TTL elapsed with no completion or release",
         },
         store,
       ).catch(() => {});
@@ -509,6 +535,151 @@ export async function deleteReservation(
     if (slot === username) await store.del(byKey(rec.pubkey_hash));
     await store.del(indexKey(username)).catch(() => {});
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Account-held reservations (dual-path, Dec 9 2026)                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Reserve a handle for the off-chain account that owns it — the
+ * off-chain-first half of the dual-path link. The account holds its
+ * own name (holder_kind "account") so no other claimant — key-based or
+ * account-based — can take it through the dapp while the hold lives.
+ *
+ * The hold is SOFT, like the key-based one: a direct on-chain
+ * registerPage still wins (the Registry has no reservation function —
+ * that is the contract half, blocked, not built here). What the hold
+ * does: (1) the dapp's own claim/publish flows refuse a name held by
+ * another account; (2) the on-chain conflict check (see
+ * name-claim-check.ts) detects when the name was taken on-chain anyway
+ * and marks the hold contested instead of silently losing the name.
+ *
+ * Idempotent for the holding account; 90-day TTL, renewed on sign-in.
+ * No per-key slot: the handle key IS the per-account slot (one account
+ * holds exactly its own name).
+ */
+export async function reserveHandleForAccount(
+  usernameInput: string,
+  store: KvStore = getKvStore(),
+): Promise<ReserveOutcome> {
+  const username = (usernameInput ?? "").trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) {
+    return { ok: false, error: `invalid username "${usernameInput}" — 3-32 chars, a-z 0-9 _ -` };
+  }
+  const now = Date.now();
+  const existing = await readLiveReservation(username, store);
+  if (existing) {
+    if (existing.holder_kind === "account" && existing.holder_account === username) {
+      return { ok: true, existing: true, renewed: false, reservation: existing };
+    }
+    const until = new Date(existing.expires_at).toISOString();
+    return {
+      ok: false,
+      error: `username "${username}" is reserved until ${until} by another holder (soft hold, not a lock — a direct on-chain registerPage still wins)`,
+    };
+  }
+  const record: ReservationRecord = {
+    reservation_id: randomBytes(16).toString("hex"),
+    nonce: `account:${username}:${randomBytes(8).toString("hex")}`,
+    username,
+    holder_kind: "account",
+    holder_account: username,
+    // No claimant key: the account session is the proof, not a pubkey.
+    pubkey_hash: `account:${username}`,
+    secp256k1_public_key: "",
+    funding_address: "",
+    intro_claim_code: null,
+    created_at: now,
+    expires_at: now + ACCOUNT_RESERVATION_TTL_MS,
+    renewals_used: 0,
+  };
+  const won = await store.setNx(resKey(username), JSON.stringify(record), ACCOUNT_RESERVATION_TTL_MS);
+  if (!won) {
+    // Lost a race with another holder — re-read to report who holds it.
+    const rival = await readLiveReservation(username, store);
+    if (rival?.holder_kind === "account" && rival.holder_account === username) {
+      return { ok: true, existing: true, renewed: false, reservation: rival };
+    }
+    return {
+      ok: false,
+      error: `username "${username}" is reserved by another holder (soft hold, not a lock — a direct on-chain registerPage still wins)`,
+    };
+  }
+  await store.set(
+    indexKey(username),
+    JSON.stringify({
+      reservation_id: record.reservation_id,
+      pubkey_hash: record.pubkey_hash,
+      created_at: record.created_at,
+    }),
+    RESERVATION_INDEX_TTL_MS,
+  );
+  return { ok: true, existing: false, renewed: false, reservation: record };
+}
+
+/**
+ * Renew the account's own hold by another 90 days. No renewal cap —
+ * every sign-in renews (see the callers in the code/passkey login
+ * routes). Returns false when the account holds no live reservation
+ * (the caller then reserves fresh) or the hold belongs to another
+ * holder.
+ */
+export async function renewAccountReservation(
+  usernameInput: string,
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  const username = (usernameInput ?? "").trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) return false;
+  const existing = await readLiveReservation(username, store);
+  if (!existing || existing.holder_kind !== "account" || existing.holder_account !== username) {
+    return false;
+  }
+  const renewed: ReservationRecord = {
+    ...existing,
+    expires_at: Date.now() + ACCOUNT_RESERVATION_TTL_MS,
+  };
+  await store.set(resKey(username), JSON.stringify(renewed), ACCOUNT_RESERVATION_TTL_MS);
+  await store.set(
+    indexKey(username),
+    JSON.stringify({
+      reservation_id: renewed.reservation_id,
+      pubkey_hash: renewed.pubkey_hash,
+      created_at: renewed.created_at,
+    }),
+    RESERVATION_INDEX_TTL_MS,
+  );
+  return true;
+}
+
+/**
+ * Release the account's own hold (account revocation path). The caller
+ * must have proven the account session already. Writes a
+ * released-by-account tombstone so the release is observable in
+ * history like any other terminal state.
+ */
+export async function releaseAccountReservation(
+  usernameInput: string,
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  const username = (usernameInput ?? "").trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) return false;
+  const rec = await getReservation(username, store).catch(() => null);
+  if (!rec || rec.holder_kind !== "account" || rec.holder_account !== username) return false;
+  await deleteReservation(username, rec.reservation_id, store);
+  await writeTombstone(
+    {
+      reservation_id: rec.reservation_id,
+      username,
+      terminal_state: "released-by-account",
+      pubkey_hash: rec.pubkey_hash,
+      created_at: rec.created_at,
+      ended_at: Date.now(),
+      reason: "account released its own name hold",
+    },
+    store,
+  ).catch(() => {});
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
