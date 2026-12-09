@@ -18,7 +18,7 @@ server.registerTool(
   {
     title: "Prepare airdrop",
     description:
-      "Build the UNSIGNED HIP-904 TokenAirdropTransaction bytes to distribute HTS tokens or NFT serials to a list of accounts — no pre-association needed. Recipients without an association slot get a PENDING airdrop automatically (they claim it; you can cancel unclaimed ones). Returns the frozen transaction bytes for the SENDER's own Hedera key to sign, plus best-effort ownership/balance pre-checks. This server never signs and never holds keys — you sign and submit. The sender pays all network fees, custom fees, royalties, and association rent; the platform pays and takes nothing. Check what's pending with check_pending_airdrops.",
+      "Build the UNSIGNED HIP-904 TokenAirdropTransaction bytes to distribute HTS tokens or NFT serials to a list of accounts — no pre-association needed. Recipients without an association slot get a PENDING airdrop automatically (they claim it; you can cancel unclaimed ones). Returns the frozen transaction bytes for the SENDER's own Hedera key to sign, plus a token-existence check and best-effort ownership/balance pre-checks. This server never signs and never holds keys — you sign and submit. The sender pays all network fees, custom fees, royalties, and association rent; the platform pays and takes nothing. Check what's pending with check_pending_airdrops.",
     inputSchema: z.object({
       sender_account_id: z.string().describe("Sender's 0.0.x account id — must hold the tokens; pays all fees"),
       token_id: z.string().describe("Token being airdropped, e.g. 0.0.123456 (fungible or NFT collection)"),
