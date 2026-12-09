@@ -77,6 +77,18 @@ describe("HelpDeskHall", () => {
     expect(html).not.toContain("Copy receipt");
   });
 
+  it("keeps the 'Copy receipt' button at a 44px touch target", () => {
+    // Dec 9 2026 touch-target pass (Meta design standard / WCAG AA):
+    // COPY_RECEIPT_BUTTON was padding 6px 12px, minHeight 32 (~32px
+    // tall). The style const is the button's only style, so asserting
+    // on it pins the rendered target.
+    const src = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
+    const start = src.indexOf("const COPY_RECEIPT_BUTTON");
+    const end = src.indexOf("};", start);
+    const style = src.slice(start, end);
+    expect(style).toContain("minHeight: 44");
+  });
+
   it("mounts the wallet bridge (source-level: stubbed in the render above)", () => {
     const src = readFileSync(join(__dirname, "HelpDeskHall.tsx"), "utf8");
     expect(src).toContain('import AssistantWalletBridge from "@/components/AssistantWalletBridge"');
