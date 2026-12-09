@@ -93,6 +93,12 @@ export async function getPageWantNext(
     });
     if (loaded.status === "not-registered") return { status: "unknown", reason: "not-registered" };
     if (loaded.status === "unavailable") return { status: "unknown", reason: "load-failed" };
+    // Free off-chain pages carry a WantNext field, but the desk/MCP
+    // read stays on-chain-only: the desk reads a dated WantNext from
+    // an on-chain-verified identity, and a free page is self-asserted.
+    // The free owner is told to claim on-chain; until then the desk
+    // reads "unknown — go ask", never a free-page value.
+    if (loaded.status === "offchain") return { status: "unknown", reason: "not-registered" };
     if (!loaded.page) return { status: "unknown", reason: "load-failed" };
     return wireOf(readWantNext(loaded.page.blocks));
   } catch {

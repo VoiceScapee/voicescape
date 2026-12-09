@@ -15,10 +15,12 @@
  *    resolver. A timeout or transport failure is "couldn't ask", never
  *    "not registered": only a definitive contract revert 404s.
  *
- * Real 404s: the loader is tri-state — "resolved" / "not-registered" /
- * "unavailable" — so callers can tell a definitive Registry revert
- * (UsernameInvalid: the name has no blockpage) from a slow or
- * unreachable mirror node.
+ * Real 404s: the loader is four-state — "resolved" / "offchain" /
+ * "not-registered" / "unavailable" — so callers can tell a definitive
+ * Registry revert (UsernameInvalid: the name has no blockpage) from a
+ * slow or unreachable mirror node. "offchain" is a free page published
+ * from a code/passkey session with no on-chain registration: it serves
+ * with the honest off-chain mark instead of 404ing.
  *
  * Page JSON is read through the cached server-side IPFS fetch
  * (lib/server/ipfs-fetch.ts: KV by CID, 7-day TTL) — never the
@@ -56,6 +58,7 @@ import {
   type SignedPageUpdateRecord,
 } from "./signed-page-updates";
 import { getHolidayRegistration } from "./holiday-registration-index";
+import { getOffchainPage, toPublicOffchainPage } from "./offchain-pages";
 
 const FETCH_TIMEOUT_MS = 5000;
 
@@ -92,6 +95,22 @@ export type BlockpageLoad =
        */
       registeredAt: string | null;
       registrationTxId: string | null;
+    }
+  | {
+      /**
+       * Free off-chain page (dual-path, Dec 9 2026): the name never
+       * registered on-chain, but the owner published a free page from
+       * a code/passkey session. Served with the honest off-chain mark
+       * instead of 404ing — on-chain pages never take this branch
+       * (it only runs after a definitive Registry revert). No
+       * Registry record exists, so there is no owner wallet, no
+       * registration timestamp, and no tx id — callers must not
+       * invent them. Money-moving stays off for this status.
+       */
+      status: "offchain";
+      page: VoicescapePage;
+      createdAt: string;
+      updatedAt: string;
     }
   | { status: "not-registered" }
   | { status: "unavailable" };
@@ -137,8 +156,28 @@ export const loadBlockpage = cache(
       return { status: "unavailable" };
     }
     // resolvePage returns null exactly when the Registry reverts
-    // (UsernameInvalid) — the name is not registered.
-    if (!resolved?.ipfsHash) return { status: "not-registered" };
+    // (UsernameInvalid) — the name is not registered. Before calling
+    // it "not-registered", check the free off-chain store: a free page
+    // serves here with the off-chain mark instead of 404ing. Bounded
+    // at 1 s like the registration-index race — a slow or missing
+    // store must never eat the render budget, and a store failure
+    // reads as "no free page", so this never blocks the render.
+    if (!resolved?.ipfsHash) {
+      const offchain = await Promise.race([
+        getOffchainPage(username).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+      ]);
+      if (offchain) {
+        const pub = toPublicOffchainPage(offchain);
+        return {
+          status: "offchain",
+          page: pub.page,
+          createdAt: pub.createdAt,
+          updatedAt: pub.updatedAt,
+        };
+      }
+      return { status: "not-registered" };
+    }
     const remaining = totalBudgetMs - (Date.now() - started);
     if (remaining <= 0) {
       const registration = await registrationPromise;

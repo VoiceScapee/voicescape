@@ -2,6 +2,7 @@ import { loadBlockpage } from "@/lib/server/blockpage-load";
 import { assessOwnerType } from "@/lib/owner-type";
 import { fetchEarningsSummary } from "@/lib/server/earnings";
 import { normalizeUsername } from "@/lib/identity";
+import { accountIdentityAddress } from "@/lib/server/user-signin-codes";
 import type { RegistryMeta } from "@/lib/schema";
 import BlockpageClient from "./BlockpageClient";
 
@@ -20,6 +21,12 @@ import BlockpageClient from "./BlockpageClient";
  * server render never invents content and never turns a slow network
  * into a false 404 — only the layout's definitive Registry revert
  * 404s, and that happens in layout.tsx before this page renders.
+ *
+ * Free off-chain pages (dual-path, Dec 9 2026) take their own branch
+ * below: the loader returns "offchain" after a definitive Registry
+ * revert plus a stored free page, and the page renders with the
+ * off-chain mark and money-moving UI off — no owner wallet, no tip
+ * totals, no on-chain claims.
  */
 export default async function BlockpagePage({
   params,
@@ -32,6 +39,36 @@ export default async function BlockpagePage({
   const username = normalizeUsername(raw);
 
   const data = await loadBlockpage(username);
+  if (data.status === "offchain") {
+    // Free page: no Registry record, so no owner wallet and no tip
+    // totals. The identity address is the deterministic handle-derived
+    // address the code session already carries (no key exists for it)
+    // — it keeps every downstream component type-correct while
+    // guaranteeing no wallet can own it, and TipModal refuses
+    // unregistered pages anyway. The client island renders the
+    // off-chain mark and disables money-moving UI for this status.
+    const meta: RegistryMeta = {
+      owner: accountIdentityAddress(username, null),
+      ownerType: data.page.ownerType ?? "human",
+      ownerTypeVerified: false,
+      operator: "",
+      purpose: data.page.purpose ?? "",
+    };
+    return (
+      <BlockpageClient
+        username={username}
+        initialPage={{
+          page: data.page,
+          meta,
+          signedUpdate: null,
+          registeredAt: null,
+          registrationTxId: null,
+          offChain: { createdAt: data.createdAt, updatedAt: data.updatedAt },
+        }}
+        initialEarnings={null}
+      />
+    );
+  }
   if (data.status !== "resolved" || !data.page) {
     // Unregistered → the layout already 404'd. Unavailable or
     // slow/bad page JSON → let the client resolve (or show its own

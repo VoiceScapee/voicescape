@@ -54,6 +54,17 @@ describe("[username] server component", () => {
     expect(src).toContain("<BlockpageClient username={username} />");
   });
 
+  it("renders a free off-chain page with the off-chain mark and no tip totals", () => {
+    expect(body).toContain('if (data.status === "offchain")');
+    expect(body).toContain("offChain: { createdAt: data.createdAt, updatedAt: data.updatedAt }");
+    // No owner wallet exists for a free page: the meta carries the
+    // deterministic handle-derived address (no key exists for it) and
+    // the type is never presented as on-chain-verified.
+    expect(body).toContain("accountIdentityAddress(username, null)");
+    expect(body).toContain("ownerTypeVerified: false");
+    expect(body).toContain("initialEarnings={null}");
+  });
+
   it("never renders the resolving shell itself", () => {
     expect(body).not.toContain("Resolving");
   });

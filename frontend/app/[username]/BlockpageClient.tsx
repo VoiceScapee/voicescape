@@ -28,6 +28,7 @@ import { approveTokenSpender, resolvePage, swapTokenForHbar, tipPage } from "@/l
 import { fetchPageJson } from "@/lib/ipfs";
 import { getEffectivePage, type SignedUpdateSummary } from "@/lib/signed-page-updates";
 import SignedUpdateMark from "@/components/SignedUpdateMark";
+import OffChainMark from "@/components/OffChainMark";
 import { friendlyWalletError, getHederaPairing, isStaleConnectionError, isWalletSessionAlive, repairStaleConnection, STALE_CONNECTION_COPY, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useConfirmedTransaction } from "@/hooks/useConfirmedTransaction";
 import { useFundingGoal, TIP_CONFIRMED_EVENT } from "@/hooks/useFundingGoal";
@@ -134,6 +135,15 @@ type LoadState =
        * widget — and the banner replaces the SignedUpdateMark.
        */
       oldVersion?: HistoryVersionView | null;
+      /**
+       * Free off-chain page (dual-path, Dec 9 2026): the served page
+       * came from the KV free store, not the Registry — no owner
+       * wallet, no on-chain identity. Drives the visitor-facing
+       * off-chain mark and the money-moving gates below (tips,
+       * service pay, auto-tip all off). Null/absent on every
+       * on-chain page.
+       */
+      offChain?: { createdAt: string; updatedAt: string } | null;
     }
   | {
       status: "old-version-unrenderable";
@@ -1513,11 +1523,15 @@ function PublicPageInner({
    *  could not resolve — the client then resolves as before).
    *  `signedUpdate` is the signed off-chain update the served page
    *  came from, or null when the on-chain version was served — it
-   *  drives the visitor-facing mark. */
+   *  drives the visitor-facing mark. `offChain` is the free
+   *  off-chain page the served page came from, or null on every
+   *  on-chain page — it drives the off-chain mark and the
+   *  money-moving gates. */
   initialPage?: {
     page: VoicescapePage;
     meta: RegistryMeta;
     signedUpdate?: SignedUpdateSummary | null;
+    offChain?: { createdAt: string; updatedAt: string } | null;
     /** On-chain registration timestamp + registerPage tx id (server
      *  index). Absent/null on the client fallback — no badges there. */
     registeredAt?: string | null;
@@ -1533,11 +1547,16 @@ function PublicPageInner({
           page: initialPage.page,
           meta: initialPage.meta,
           signedUpdate: initialPage.signedUpdate ?? null,
+          offChain: initialPage.offChain ?? null,
           registeredAt: initialPage.registeredAt ?? null,
           registrationTxId: initialPage.registrationTxId ?? null,
         }
       : { status: "loading" },
   );
+  // Free off-chain page, derived once per render: no owner wallet, no
+  // on-chain identity — tips, service pay, and auto-tip stay off.
+  const isOffChain =
+    state.status === "ready" && Boolean(state.offChain);
   // Tip dialog target: the page username, or a guest-jar recipient when a
   // tipJar block carries a `username` (the dialog tips THAT page's owner).
   // Null = closed. The toggle keeps the old behaviour: tapping the same
@@ -1578,9 +1597,10 @@ function PublicPageInner({
     autoGoal = false;
   }
   useEffect(() => {
-    // No auto-tip on an old version — it is read-only.
-    if (autoTip && !vParam) setTipTarget(username);
-  }, [autoTip, vParam]);
+    // No auto-tip on an old version — it is read-only. No auto-tip on
+    // a free off-chain page either — there is no wallet to tip.
+    if (autoTip && !vParam && !isOffChain) setTipTarget(username);
+  }, [autoTip, vParam, isOffChain]);
   const widBeaconFired = useRef(false);
   useEffect(() => {
     if (!widgetId || widBeaconFired.current) return;
@@ -1708,6 +1728,7 @@ function PublicPageInner({
         page: initialPage.page,
         meta: initialPage.meta,
         signedUpdate: initialPage.signedUpdate ?? null,
+        offChain: initialPage.offChain ?? null,
         registeredAt: initialPage.registeredAt ?? null,
         registrationTxId: initialPage.registrationTxId ?? null,
       });
@@ -1972,7 +1993,16 @@ function PublicPageInner({
     <>
       <ClaimCongratsCard routeUsername={username} />
       <JustPublishedBanner username={username} />
-      <OnChainLiveBadge owner={state.meta.owner} />
+      {/* Free off-chain page: the on-chain badge would lie ("Registered
+          on-chain") — the off-chain mark renders instead, with the same
+          dates the loader returned. */}
+      {state.offChain ? (
+        <div style={{ display: "flex", justifyContent: "center", padding: "10px 18px 0" }}>
+          <OffChainMark createdAt={state.offChain.createdAt} updatedAt={state.offChain.updatedAt} />
+        </div>
+      ) : (
+        <OnChainLiveBadge owner={state.meta.owner} />
+      )}
       {/* Reputation at a glance, next to the on-chain badge: the same +N
           badge the forum shows on this owner's posts, so a human landing
           here from a reputation link sees the answer in words. The badge
@@ -2030,15 +2060,15 @@ function PublicPageInner({
       <PageRenderer
         page={state.page}
         meta={state.meta}
-        tipInteractive={!state.oldVersion}
+        tipInteractive={!state.oldVersion && !isOffChain}
         onTip={
-          state.oldVersion
+          state.oldVersion || isOffChain
             ? undefined
             : (recipient) =>
                 setTipTarget((prev) => (prev === (recipient ?? username) ? null : (recipient ?? username)))
         }
         tipPaused={goalReached}
-        onPayService={state.oldVersion ? undefined : setService}
+        onPayService={state.oldVersion || isOffChain ? undefined : setService}
         // Canonical identity: the route username, which only renders after
         // /api/resolve confirms the on-chain registration. The Founder badge
         // is gated on this — never on the IPFS page JSON.
@@ -2050,12 +2080,15 @@ function PublicPageInner({
         registrationTxId={state.registrationTxId}
         // Old-version view: read-only — tip-jar interaction, the bottom
         // tip CTA, service pay buttons and the guestbook form all off.
-        readOnly={Boolean(state.oldVersion)}
+        // A free off-chain page is read-only the same way: no wallet is
+        // attached, so money-moving stays off until the owner claims
+        // the name on-chain.
+        readOnly={Boolean(state.oldVersion) || isOffChain}
       />
       {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
           mic button answers page questions from this page's live blocks,
           with the page username as context. No second widget here. */}
-      {tipTarget !== null && !state.oldVersion && (
+      {tipTarget !== null && !state.oldVersion && !isOffChain && (
         <TipBox
           username={tipTarget}
           // The page's funding goal (paused state + target) applies only
@@ -2065,7 +2098,7 @@ function PublicPageInner({
           onClose={() => setTipTarget(null)}
         />
       )}
-      {service && !state.oldVersion && <ServicePayModal service={service} onClose={() => setService(null)} />}
+      {service && !state.oldVersion && !isOffChain && <ServicePayModal service={service} onClose={() => setService(null)} />}
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "0 18px 72px" }}>
         {/* Verified delivery attestations (E2): renders only when the
             seller has a step-2-confirmed receipt — nothing otherwise. */}
@@ -2128,6 +2161,7 @@ export default function BlockpageClient({
     page: VoicescapePage;
     meta: RegistryMeta;
     signedUpdate?: SignedUpdateSummary | null;
+    offChain?: { createdAt: string; updatedAt: string } | null;
     registeredAt?: string | null;
     registrationTxId?: string | null;
   } | null;
