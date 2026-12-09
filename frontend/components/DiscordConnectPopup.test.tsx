@@ -101,10 +101,15 @@ describe("DiscordPopupDialog — invite state (exact brief copy)", () => {
   it("uses the exact title, body and button copy", () => {
     expect(html).toContain("JOIN OUR DISCORD");
     expect(html).toContain(
-      "Get members-only channels, early announcements, and a direct line to the team. Connect your Discord to join the Voicescape community.",
+      "Get early announcements and a direct line to the team. Connect your Discord to join the Voicescape community.",
     );
     expect(html).toContain("MAYBE NEXT TIME");
     expect(html).toContain("CONNECT DISCORD");
+  });
+
+  it("never promises members-only channels — v1 has no bot role work", () => {
+    expect(html).not.toContain("members-only");
+    expect(popupSrc).not.toContain("members-only");
   });
 
   it("never presents Discord as a login method", () => {
