@@ -26,8 +26,10 @@
  * (official Hedera mirror node via the server route) and stamps
  * "Live · updated HH:MM" only when the poll answers. On failure it says
  * "Live data unavailable — last checked HH:MM" and keeps the Dec 5 record.
- * Character walking is animation; the work, the money, the times and the
- * HashScan links are live.
+ * The same round polls /api/office/contracts for the Registry / Tips
+ * renewal watch — the strip below shows the live renewal dates and
+ * funding, never a hardcoded date. Character walking is animation; the
+ * work, the money, the times and the HashScan links are live.
  *
  * Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): the same 60s
  * cadence polls /api/office/community (intros + Colony karma, Idea),
@@ -49,6 +51,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { OfficeLivePayload } from "@/lib/server/office-live";
+import type { ContractWatchPayload } from "@/lib/server/contract-watch";
 import {
   OFFICE_AGENTS,
   OFFICE_BLOCKERS,
@@ -61,7 +64,6 @@ import {
   OFFICE_WORKING_COUNT,
   SERIES_WALLET_BASELINE_HBAR,
   blockerMetaFor,
-  CONTRACT_EXPIRY,
   formatBuildLine,
   formatCommunityLine,
   formatDeployLine,
@@ -92,6 +94,21 @@ function fmtTime(iso: string): string {
   }
 }
 
+/**
+ * One short line for the tower-clock card: the two live renewal dates
+ * plus the funding verdict. When a date is unreadable the full summary
+ * (which names the gap) is the honest fallback — never a stale date.
+ */
+function shortRenewalLine(c: ContractWatchPayload): string {
+  const r = c.registry;
+  const t = c.tips;
+  if (r.expiresDisplay && t.expiresDisplay) {
+    const funded = r.coversRenewal === true && t.coversRenewal === true ? " — both funded" : "";
+    return `Registry renews ${r.expiresDisplay} · Tips renews ${t.expiresDisplay}${funded}.`;
+  }
+  return c.summary;
+}
+
 const ZOOM_BTN: React.CSSProperties = {
   background: "rgba(93, 64, 55, 0.88)",
   color: "#f5efe0",
@@ -119,11 +136,13 @@ function OfficeCard({
   onClose,
   clearedAgents,
   latestBook,
+  contracts,
 }: {
   selection: OfficeSelection;
   onClose: () => void;
   clearedAgents: ReadonlySet<string>;
   latestBook: { title: string; owner: string } | null;
+  contracts: ContractWatchPayload | null;
 }) {
   let title = "";
   let body = "";
@@ -185,7 +204,7 @@ function OfficeCard({
     cta = "Enter the dapp →";
   } else if (selection.objectId === "wall-board") {
     title = "The wall board";
-    body = "Real work, real receipts. Working: Danny on the Dec 9 watch, Marketing on the funnel. Done: Dec 3 security audit — 0 Critical.";
+    body = "Real work, real receipts. Working: Danny on the contract watch, Marketing on the funnel. Done: Dec 3 security audit — 0 Critical.";
     href = hashscanAccount(REGISTRY_ID);
     cta = "Verify the contracts on HashScan →";
     external = true;
@@ -197,7 +216,10 @@ function OfficeCard({
     cta = "Browse the directory →";
   } else if (selection.objectId === "tower-clock") {
     title = "The tower clock";
-    body = `The clock from the Town Hall tower, inside. Registry and Tips expire ${CONTRACT_EXPIRY} — the watch is live on the strip below.`;
+    body =
+      contracts?.live === true
+        ? `The clock from the Town Hall tower, inside. ${shortRenewalLine(contracts)} The watch is live on the strip below.`
+        : "The clock from the Town Hall tower, inside. Registry and Tips renew automatically every 90 days — the live renewal status is unavailable right now.";
     href = hashscanAccount(REGISTRY_ID);
     cta = "Check the Registry on HashScan →";
     external = true;
@@ -316,6 +338,11 @@ export default function OfficeEmbed() {
   const [inView, setInView] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState<OfficeLivePayload | null>(null);
+  /** Contract renewal watch (Dec 9 2026, branch danny/contract-watch-dec09):
+   * live Registry/Tips expiry + funding from /api/office/contracts, on
+   * the same 60s poll as the live Hedera numbers. Null until it answers;
+   * a live:false payload renders "unavailable", never a stale date. */
+  const [contracts, setContracts] = useState<ContractWatchPayload | null>(null);
   /** Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): null until
    * a feed answers; a null feed renders its honest quiet state. */
   const [communityFeed, setCommunityFeed] = useState<OfficeCommunityFeed | null>(null);
@@ -475,6 +502,8 @@ export default function OfficeEmbed() {
   // and say so — and lands a book on the shelf (scope §4: real events
   // only). A series-wallet balance above the Dec 7 baseline means the
   // Ep 2 top-up landed, so the red "?" clears for both blocked figures.
+  // The same round also polls /api/office/contracts for the Registry /
+  // Tips renewal watch — one round per route per minute, no new timer.
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -519,6 +548,19 @@ export default function OfficeEmbed() {
         }
       } catch {
         /* keep the last good state; the pill shows unavailable */
+      }
+      // Contract renewal watch — same round, independent of the live
+      // feed: one failing route never takes the other down. A live:false
+      // payload still lands (the strip says "unavailable"); only a
+      // transport failure keeps the last good state.
+      try {
+        const cres = await fetch("/api/office/contracts", { cache: "no-store" });
+        if (cres.ok) {
+          const cjson = (await cres.json()) as ContractWatchPayload;
+          if (alive) setContracts(cjson);
+        }
+      } catch {
+        /* keep the last good state; the strip shows unavailable */
       }
     };
     void load();
@@ -828,6 +870,19 @@ export default function OfficeEmbed() {
             </p>
           );
         })}
+        {/* Contract renewal watch (Dec 9 2026, branch
+            danny/contract-watch-dec09): the strip's dated line — the
+            live Registry/Tips renewal dates + funding from
+            /api/office/contracts, or the honest unavailable state.
+            Never a hardcoded date. */}
+        <p style={{ margin: "2px 0", fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.5 }}>
+          <strong>Contracts:</strong>{" "}
+          {contracts
+            ? contracts.live
+              ? `${contracts.summary} Checked ${fmtTime(contracts.checkedAt)}.`
+              : `Renewal status unavailable — last checked ${fmtTime(contracts.checkedAt)}.`
+            : "Checking renewal status…"}
+        </p>
       </div>
 
       {/* Town Hall frame — warm mid-tone wood, not near-black chrome
@@ -1059,7 +1114,7 @@ export default function OfficeEmbed() {
 
         {/* Info card for the visitor's tap — every card links somewhere real. */}
         {selection && (
-          <OfficeCard selection={selection} onClose={() => setSelection(null)} clearedAgents={clearedAgents} latestBook={latestBook} />
+          <OfficeCard selection={selection} onClose={() => setSelection(null)} clearedAgents={clearedAgents} latestBook={latestBook} contracts={contracts} />
         )}
 
         {/* Hint bar — how to explore the office. */}
