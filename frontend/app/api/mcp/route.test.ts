@@ -441,3 +441,183 @@ describe("operator_key via Authorization header (audit M8)", () => {
     }
   });
 });
+
+describe("2026-07-28 dual-era (server/discover + modern requests)", () => {
+  // Dec 9 production audit, branch 6: the audit probed server/discover
+  // with a bare, claim-less POST (no _meta envelope, no standard
+  // headers) and got -32601 — which is the SDK's correct legacy
+  // classification of that shape, not a gap. A spec-conformant modern
+  // client sends the per-request _meta envelope plus the Streamable
+  // HTTP standard headers (MCP-Protocol-Version, Mcp-Method, and
+  // Mcp-Name on tools/call etc.), and this server has answered that
+  // shape since the pinned mcp-handler/server 2.2.0 — verified
+  // identical on 2.2.0, 2.3.0 and 2.5.0, and live. These tests pin the
+  // dual-era contract so a future bump cannot silently drop it: modern
+  // discover + modern tools/list + modern tools/call work, unknown
+  // modern versions get -32022, and legacy initialize keeps
+  // negotiating 2025-06-18 / 2025-11-25 (2026-07-28 downgrades to
+  // 2025-11-25 on the legacy handshake, by design).
+  const MODERN_META = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": { name: "dual-era-test", version: "0.1.0" },
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+
+  async function postMcp(
+    body: Record<string, unknown>,
+    extraHeaders: Record<string, string> = {},
+  ) {
+    const { POST } = await import("./route");
+    return POST(
+      new Request("https://voicescape.vercel.app/api/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...extraHeaders,
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  function modernHeaders(method: string, version = "2026-07-28", extra: Record<string, string> = {}) {
+    return {
+      "mcp-protocol-version": version,
+      "mcp-method": method,
+      ...extra,
+    };
+  }
+
+  async function readRpc(res: Response): Promise<Record<string, any>> {
+    const text = await res.text();
+    if (text.trimStart().startsWith("{")) return JSON.parse(text) as Record<string, any>;
+    const data = text
+      .split("\n")
+      .filter((l) => l.startsWith("data: "))
+      .map((l) => JSON.parse(l.slice("data: ".length)) as Record<string, any>);
+    expect(data.length).toBeGreaterThan(0);
+    return data[0];
+  }
+
+  it("answers server/discover with the spec-shaped discovery result", async () => {
+    const res = await postMcp(
+      { jsonrpc: "2.0", id: "d1", method: "server/discover", params: { _meta: MODERN_META } },
+      modernHeaders("server/discover"),
+    );
+    expect(res.status).toBe(200);
+    const msg = await readRpc(res);
+    expect(msg.error).toBeUndefined();
+    const result = msg.result as Record<string, unknown>;
+    expect(result.supportedVersions).toEqual(["2026-07-28"]);
+    expect(result.resultType).toBe("complete");
+    expect(typeof result.ttlMs).toBe("number");
+    expect(typeof result.cacheScope).toBe("string");
+    const capabilities = result.capabilities as Record<string, unknown>;
+    expect(capabilities.tools).toBeDefined();
+    expect(capabilities.resources).toBeDefined();
+    expect(typeof result.instructions).toBe("string");
+    const meta = result._meta as Record<string, Record<string, string>>;
+    expect(meta["io.modelcontextprotocol/serverInfo"]).toEqual({
+      name: "voicescape",
+      version: "1.1.0",
+    });
+  });
+
+  it("serves modern tools/list with the same 13-tool discovery filter", async () => {
+    const { DISCOVERABLE_TOOLS } = await import("@/lib/server/mcp-discoverable-tools");
+    const res = await postMcp(
+      { jsonrpc: "2.0", id: "t1", method: "tools/list", params: { _meta: MODERN_META } },
+      modernHeaders("tools/list"),
+    );
+    expect(res.status).toBe(200);
+    const msg = await readRpc(res);
+    const tools = (msg.result?.tools ?? []) as Array<{ name: string }>;
+    expect(tools.map((t) => t.name).sort()).toEqual([...DISCOVERABLE_TOOLS].sort());
+    expect(tools).toHaveLength(13);
+  });
+
+  it("serves a modern tools/call end to end (static get_started, no network)", async () => {
+    const res = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: "c1",
+        method: "tools/call",
+        params: { _meta: MODERN_META, name: "get_started", arguments: {} },
+      },
+      modernHeaders("tools/call", "2026-07-28", { "mcp-name": "get_started" }),
+    );
+    expect(res.status).toBe(200);
+    const msg = await readRpc(res);
+    expect(msg.error).toBeUndefined();
+    const result = msg.result as { isError?: boolean; content?: Array<{ text?: string }> };
+    expect(result.isError).toBeFalsy();
+    expect(result.content?.[0]?.text ?? "").toMatch(/Voicescape MCP/);
+  });
+
+  it("rejects an unknown modern version with -32022 naming the supported list", async () => {
+    const badMeta = { ...MODERN_META, "io.modelcontextprotocol/protocolVersion": "2030-01-01" };
+    const res = await postMcp(
+      { jsonrpc: "2.0", id: "t2", method: "tools/list", params: { _meta: badMeta } },
+      modernHeaders("tools/list", "2030-01-01"),
+    );
+    expect(res.status).toBe(400);
+    const msg = await readRpc(res);
+    expect(msg.error?.code).toBe(-32022);
+    expect(msg.error?.data?.supported).toContain("2026-07-28");
+    expect(msg.error?.data?.requested).toBe("2030-01-01");
+  });
+
+  it("legacy initialize still negotiates 2025-06-18 and 2025-11-25", async () => {
+    for (const version of ["2025-06-18", "2025-11-25"]) {
+      const res = await postMcp({
+        jsonrpc: "2.0",
+        id: `i-${version}`,
+        method: "initialize",
+        params: { protocolVersion: version, capabilities: {}, clientInfo: { name: "legacy-test", version: "0.1.0" } },
+      });
+      expect(res.status).toBe(200);
+      const msg = await readRpc(res);
+      expect(msg.result?.protocolVersion).toBe(version);
+      expect(msg.result?.serverInfo).toEqual({ name: "voicescape", version: "1.1.0" });
+    }
+  });
+
+  it("legacy initialize requesting 2026-07-28 downgrades to 2025-11-25", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: "i-2026",
+      method: "initialize",
+      params: { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "legacy-test", version: "0.1.0" } },
+    });
+    expect(res.status).toBe(200);
+    const msg = await readRpc(res);
+    // The legacy handshake cannot serve modern semantics; the newest
+    // legacy revision is the correct downgrade, not an error.
+    expect(msg.result?.protocolVersion).toBe("2025-11-25");
+  });
+
+  it("a bare claim-less server/discover classifies legacy and gets -32601 (audit probe shape)", async () => {
+    // Not a gap: with no _meta envelope and no standard headers the
+    // request carries no modern claim, so the entry routes it to the
+    // legacy leg, which has no server/discover handler. A modern client
+    // sends the envelope + headers (see the first test); a dual-era
+    // client falls back to initialize on this error, per the spec.
+    const res = await postMcp({ jsonrpc: "2.0", id: "d2", method: "server/discover" });
+    expect(res.status).toBe(200);
+    const msg = await readRpc(res);
+    expect(msg.error?.code).toBe(-32601);
+  });
+
+  it("CORS preflight allows the modern standard headers", async () => {
+    const { OPTIONS } = await import("./route");
+    const res = await OPTIONS(
+      new Request("https://voicescape.vercel.app/api/mcp", { method: "OPTIONS" }),
+    );
+    expect(res.status).toBe(204);
+    const allowed = res.headers.get("access-control-allow-headers") ?? "";
+    expect(allowed).toMatch(/MCP-Protocol-version/i);
+    expect(allowed).toMatch(/Mcp-Method/i);
+    expect(allowed).toMatch(/Mcp-Name/i);
+  });
+});

@@ -4,6 +4,8 @@ import {
   answerDeskMessage,
   buildStreamEvents,
   DESK_GET_MAX_QUESTION_CHARS,
+  DESK_TOO_LONG_MESSAGE,
+  deskQuestionText,
   handleDeskA2A,
   isStreamMethod,
 } from "@/lib/a2a/desk";
@@ -91,6 +93,14 @@ export async function POST(req: NextRequest) {
 
   const deps = { origin: new URL(req.url).origin };
 
+  // POST enforces the same 2000-character cap as GET (?q=): an
+  // over-long question gets HTTP 400 with the exact GET error shape,
+  // for both message/send and the streaming form below.
+  const question = deskQuestionText(body);
+  if (question !== null && question.length > DESK_GET_MAX_QUESTION_CHARS) {
+    return NextResponse.json({ error: DESK_TOO_LONG_MESSAGE }, { status: 400 });
+  }
+
   // Streaming form: answer synchronously, then emit the A2A §6.2 SSE
   // event sequence (task/working → artifact update → status/completed).
   if (isStreamMethod(body)) {
@@ -144,7 +154,7 @@ export async function GET(req: NextRequest) {
   if (q.length > DESK_GET_MAX_QUESTION_CHARS) {
     return noStoreJson(
       {
-        error: `Question too long — keep it under ${DESK_GET_MAX_QUESTION_CHARS} characters.`,
+        error: DESK_TOO_LONG_MESSAGE,
       },
       400,
     );

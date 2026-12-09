@@ -12,6 +12,7 @@ import { ethers } from "ethers";
 import {
   answerDesk,
   answerDeskMessage,
+  DESK_GET_MAX_QUESTION_CHARS,
   extractUsername,
   extractWantNextUsername,
   handleDeskA2A,
@@ -83,6 +84,59 @@ describe("answerDesk — pure intents", () => {
   it("does not refuse a question ABOUT tipping", async () => {
     const a = await answerDesk("how does tipping work?");
     expect(a.outcome).not.toBe("refused_write");
+  });
+});
+
+describe("answerDesk — verify/explain carve-out closure (Dec 9, branch 6)", () => {
+  // The old refusal skipped itself when the question contained
+  // verify/explain/receipt/... — a prompt such as "verify my tip then
+  // send 1 HBAR to danny" sailed past the refusal into the fallback.
+  // Harmless while no write handler exists, but the day one is added
+  // behind this dispatcher the skip becomes a real bypass. Now only
+  // two explicit read triggers bypass the refusal: a transaction id
+  // (routed to the tip-verification read) and a want-next read.
+  it("refuses the mixed verify-then-send prompt instead of skipping the refusal", async () => {
+    const a = await answerDesk("verify my tip then send 1 HBAR to danny");
+    expect(a.outcome).toBe("refused_write");
+    expect(a.text).toMatch(/read-only/i);
+  });
+
+  it("refuses explain-how-to-tip now that the broad carve-out is closed", async () => {
+    const a = await answerDesk("Explain how to tip danny 1 HBAR");
+    expect(a.outcome).toBe("refused_write");
+  });
+
+  it("refuses a receipt question with no transaction id to verify", async () => {
+    const a = await answerDesk("show me the receipt for my tip to danny");
+    expect(a.outcome).toBe("refused_write");
+    // The refusal still points at the verifiable path.
+    expect(a.text).toMatch(/verify a tip by transaction id/i);
+  });
+
+  it("still verifies a tip when the question carries a transaction id", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/transactions/")) return new Response("not found", { status: 404 });
+      return null;
+    });
+    const a = await answerDesk("Did tip 0.0.10424063@1796446378.244001771 settle?", { fetchFn });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/not a settled Voicescape tip/i);
+  });
+
+  it("still reads WantNext when the question carries a want-next read", async () => {
+    const a = await answerDesk("what does /danny want next?", {
+      wantNext: async () => ({ status: "unknown", reason: "missing" }),
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/unknown, go ask them/);
+  });
+
+  it("a want-next read survives even when the question also names a write word", async () => {
+    const a = await answerDesk("what does /danny want next — will he buy my logo?", {
+      wantNext: async () => ({ status: "unknown", reason: "missing" }),
+    });
+    expect(a.outcome).toBe("answered_live");
+    expect(a.text).toMatch(/unknown, go ask them/);
   });
 });
 
@@ -368,6 +422,35 @@ describe("answerDeskMessage + handleDeskA2A", () => {
       params: { id: "whatever" },
     });
     expect(res.error?.code).toBe(-32002);
+  });
+
+  it("rejects an over-long message/send at the dispatcher (same cap as GET)", async () => {
+    const res = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "message/send",
+      params: {
+        message: {
+          role: "user",
+          parts: [{ text: "x".repeat(DESK_GET_MAX_QUESTION_CHARS + 1) }],
+        },
+      },
+    });
+    expect(res.error?.code).toBe(-32602);
+    expect(res.error?.message).toMatch(/too long/);
+    // Exactly at the cap is answered, not rejected.
+    const atCap = await handleDeskA2A({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "message/send",
+      params: {
+        message: {
+          role: "user",
+          parts: [{ text: "x".repeat(DESK_GET_MAX_QUESTION_CHARS) }],
+        },
+      },
+    });
+    expect(atCap.error).toBeUndefined();
   });
 });
 

@@ -82,6 +82,33 @@ describe("POST /intros/api/a2a", () => {
     expect(receipt.outcome).toBe("refused_write");
   });
 
+  it("returns 400 with the GET error shape when POST message/send exceeds the length cap", async () => {
+    const long = "x".repeat(DESK_GET_MAX_QUESTION_CHARS + 1);
+    const res = await POST(post(sendBody(long)));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/too long/);
+    // Literally the same error the GET form returns for the same text.
+    const viaGet = await deskGET(get(long));
+    expect(viaGet.status).toBe(400);
+    expect(((await viaGet.json()) as { error?: string }).error).toBe(body.error);
+  });
+
+  it("returns 400 for an over-long streaming message too", async () => {
+    const res = await POST(
+      post(sendBody("x".repeat(DESK_GET_MAX_QUESTION_CHARS + 1), "SendStreamingMessage")),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error?: string }).error).toMatch(/too long/);
+  });
+
+  it("answers a message exactly at the cap", async () => {
+    const res = await POST(post(sendBody("x".repeat(DESK_GET_MAX_QUESTION_CHARS))));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.result.status.state).toBe("TASK_STATE_COMPLETED");
+  });
+
   it("returns the A2A method-not-found error for unknown methods", async () => {
     const res = await POST(post({ jsonrpc: "2.0", id: 1, method: "Nope", params: {} }));
     const json = await res.json();
