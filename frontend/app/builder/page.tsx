@@ -4432,6 +4432,19 @@ function BuilderInner() {
   // the wallet account is known; fails open (blank template stays editable).
   const [loadedPublished, setLoadedPublished] = useState(false);
   const [publishedUsername, setPublishedUsername] = useState<string | null>(null);
+  // Published-page load state for the owner banner (Dec 9 2026, Brandon's
+  // phone): while the wallet's page is being looked up the banner must say
+  // so — never the "isn't yours yet" new-page pitch for a wallet that owns
+  // a registered page. "none" = wallet owns no page (genuine new visitor).
+  // "failed" keeps the builder usable (fail-open) with an honest retry.
+  const [publishedLoad, setPublishedLoad] = useState<
+    "idle" | "loading" | "loaded" | "failed" | "none"
+  >("idle");
+  const [publishedLoadNonce, setPublishedLoadNonce] = useState(0);
+  const retryPublishedLoad = () => {
+    setPublishedLoad("loading");
+    setPublishedLoadNonce((n) => n + 1);
+  };
   useEffect(() => {
     if (!account) return;
     if (searchParams.get("draft")) return; // explicit shared link wins
@@ -4441,21 +4454,38 @@ function BuilderInner() {
     } catch {
       /* storage unavailable — fall through to the on-chain check */
     }
+    setPublishedLoad("loading");
     let live = true;
     (async () => {
       try {
         const username = await fetchRegisteredUsername(account);
-        if (!live || !username) return;
+        if (!live) return;
+        if (!username) {
+          setPublishedLoad("none");
+          return;
+        }
         const res = await fetchWithTimeout(
           `/api/resolve?username=${encodeURIComponent(username)}`,
           10_000,
           { cache: "no-store" },
         );
-        if (!live || !res.ok) return;
+        if (!live) return;
+        if (!res.ok) {
+          setPublishedLoad("failed");
+          return;
+        }
         const data = (await res.json()) as { ipfsHash?: unknown };
-        if (!live || typeof data?.ipfsHash !== "string" || !data.ipfsHash) return;
+        if (!live) return;
+        if (typeof data?.ipfsHash !== "string" || !data.ipfsHash) {
+          setPublishedLoad("failed");
+          return;
+        }
         const pageJson = JSON.parse(await fetchPageJson(data.ipfsHash)) as unknown;
-        if (!live || !isValidPage(pageJson)) return;
+        if (!live) return;
+        if (!isValidPage(pageJson)) {
+          setPublishedLoad("failed");
+          return;
+        }
         const loaded = JSON.parse(JSON.stringify(pageJson)) as VoicescapePage;
         editPage(loaded);
         setDraftOwnerType(loaded.ownerType === "agent" ? "agent" : "human");
@@ -4463,16 +4493,27 @@ function BuilderInner() {
           setPublishedUsername(loaded.username.toLowerCase());
         }
         setLoadedPublished(true);
+        setPublishedLoad("loaded");
+        // Owner landing: the loaded page already has its design — jump
+        // straight to editing it. The path choice + template step would
+        // make the owner start over, and picking a template replaces the
+        // loaded page outright.
+        if (path === "undecided") {
+          setPath("self");
+          setSelfStep("customize");
+        }
       } catch {
-        // Fail open: the blank template stays editable.
+        // Fail open: the blank template stays editable — but say so, so
+        // the owner knows the load failed instead of seeing new-page copy.
+        if (live) setPublishedLoad("failed");
       }
     })();
     return () => {
       live = false;
     };
-    // Runs when the wallet account becomes known.
+    // Runs when the wallet account becomes known, or on an explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account]);
+  }, [account, publishedLoadNonce]);
 
   // Name auto-fill (name-first, 2026-09-28): draft suggestions (?draft=
   // link, Buddy handoff, or this wallet's already-published name) win until
@@ -4652,7 +4693,47 @@ function BuilderInner() {
           </button>
         </div>
       )}
-      {!isAuthenticated && path !== "ai" && (
+      {/* Owner banner (Dec 9 2026, Brandon's phone): the "isn't yours yet"
+          pitch must never show for a wallet that owns a registered page.
+          While the lookup runs the banner says so; once the published page
+          is loaded it says so; a failed load says so with a retry. The
+          new-page pitch below only shows once we know the wallet owns
+          nothing ("none") or no lookup ran ("idle"). */}
+      {!isAuthenticated && path !== "ai" && publishedLoad === "loading" && (
+        <div className="vb-preview-banner" role="note">
+          <div className="vb-preview-banner-text">
+            <strong>Loading your published page…</strong>{" "}
+            <span>Checking whether this wallet already owns a blockpage — one moment.</span>
+          </div>
+          <SignInButton />
+        </div>
+      )}
+      {!isAuthenticated && path !== "ai" && loadedPublished && (
+        <div className="vb-preview-banner" role="note">
+          <div className="vb-preview-banner-text">
+            <strong>Your published page is loaded.</strong>{" "}
+            <span>Edit it below, then sign in to publish your updates. Signing in costs nothing.</span>
+          </div>
+          <SignInButton />
+        </div>
+      )}
+      {!isAuthenticated && path !== "ai" && publishedLoad === "failed" && (
+        <div className="vb-preview-banner" role="note">
+          <div className="vb-preview-banner-text">
+            <strong>We couldn&apos;t load your published page.</strong>{" "}
+            <span>Check your connection and try again — you can still design freely below.</span>
+          </div>
+          <button type="button" className="vs-btn vs-btn-ghost" onClick={retryPublishedLoad}>
+            Try again
+          </button>
+          <SignInButton />
+        </div>
+      )}
+      {!isAuthenticated &&
+        path !== "ai" &&
+        publishedLoad !== "loading" &&
+        !loadedPublished &&
+        publishedLoad !== "failed" && (
         <div className="vb-preview-banner" role="note">
           <div className="vb-preview-banner-text">
             <strong>Preview mode — this blockpage isn&apos;t yours yet.</strong>{" "}
@@ -4702,6 +4783,11 @@ function BuilderInner() {
                   <h2 className="vb-step-title">Pick a template</h2>
                   <p className="vb-step-lede">A starting point, not a copy — every pick mints a one-of-a-kind variant of the design.</p>
                 </div>
+            {loadedPublished && (
+              <p className="vb-step-lede" role="note">
+                Your published page is loaded — picking a template replaces it. Stay on Customize to keep your design.
+              </p>
+            )}
             <TemplatePicker
               activeId={templateId}
               onPick={pickTemplate}

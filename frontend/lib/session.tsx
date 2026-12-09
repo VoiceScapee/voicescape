@@ -2066,6 +2066,76 @@ export function RequireSession({
 }
 
 /**
+ * Elapsed-time + deep-link guidance while a wallet sign-in waits (Dec 9
+ * 2026, Brandon's phone: the builder's "Waiting for approval…" button
+ * showed no way forward). Mirrors components/WalletConnect's
+ * SignInProgress — same words, same deep link, same "just a yes" copy —
+ * kept here (not imported) because WalletConnect imports this module
+ * and the reverse import would cycle.
+ */
+function SignInWaitGuidance({
+  startedAt,
+  waiting,
+  onOpenWallet,
+  onCheckAgain,
+  onCancel,
+}: {
+  startedAt: number | null;
+  waiting: boolean;
+  onOpenWallet?: () => void;
+  onCheckAgain?: () => void;
+  onCancel: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        fontSize: 12,
+        color: "var(--vs-muted)",
+        textAlign: "center",
+        maxWidth: 300,
+      }}
+    >
+      Waiting for your approval in your wallet app… {secs}s
+      {onOpenWallet ? (
+        <button
+          onClick={onOpenWallet}
+          className="vs-btn vs-btn-ghost"
+          style={{ padding: "4px 10px", fontSize: 12, marginLeft: 8 }}
+        >
+          Open wallet to approve
+        </button>
+      ) : null}
+      <div style={{ marginTop: 2 }}>
+        Open your wallet and tap Approve — it&apos;s just a yes, no payment, no fee.
+      </div>
+      {waiting && onCheckAgain ? (
+        <button
+          onClick={onCheckAgain}
+          className="vs-btn vs-btn-primary"
+          style={{ padding: "4px 10px", fontSize: 12, marginTop: 8 }}
+        >
+          Check again
+        </button>
+      ) : null}
+      <button
+        onClick={onCancel}
+        className="vs-btn vs-btn-ghost"
+        style={{ padding: "4px 10px", fontSize: 12, marginLeft: 8 }}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/**
  * Standalone sign-in button. Imported lazily-safe: it lives next to the
  * session context so gated pages don't need the wallet module's component.
  * (The header/nav `WalletConnect` in components/WalletConnect.tsx is the
@@ -2081,6 +2151,10 @@ export function SignInButton() {
     status,
     error,
     cancelSignIn,
+    openWalletApp,
+    signInStartedAt,
+    signInWaiting,
+    checkSignInAgain,
   } = useSession();
   const chain = getActiveChain();
   const [showOptions, setShowOptions] = useState(false);
@@ -2211,13 +2285,21 @@ export function SignInButton() {
         {busy ? "Waiting for approval…" : "Sign in with wallet"}
       </button>
       {busy && (
-        <button
-          onClick={() => cancelSignIn()}
-          className="vs-btn vs-btn-ghost"
-          style={{ display: "block", margin: "8px auto 0", padding: "8px 14px", fontSize: 13 }}
-        >
-          Cancel
-        </button>
+        <SignInWaitGuidance
+          startedAt={signInStartedAt}
+          waiting={signInWaiting}
+          onOpenWallet={isMobileUserAgent() ? openWalletApp : undefined}
+          onCheckAgain={
+            signInWaiting
+              ? () => {
+                  void checkSignInAgain().catch(() => {
+                    // Error surfaces via session.error.
+                  });
+                }
+              : undefined
+          }
+          onCancel={() => cancelSignIn()}
+        />
       )}
       {error && !busy && (
         <div

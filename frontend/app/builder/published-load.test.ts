@@ -43,4 +43,49 @@ describe("builder published-page load", () => {
     expect(src).toContain("setLoadedPublished(true)");
     expect(src).toContain("loadedPublished");
   });
+
+  it("tracks the load honestly: loading, loaded, failed, none — never silent", () => {
+    // Dec 9 2026, Brandon's phone: the load failed open silently and the
+    // owner saw the new-page flow. The banner now names the state.
+    expect(src).toContain("publishedLoad");
+    expect(src).toContain('"loading"');
+    expect(src).toContain("setPublishedLoad(\"loaded\")");
+    expect(src).toContain("setPublishedLoad(\"failed\")");
+    expect(src).toContain("setPublishedLoad(\"none\")");
+    // A failed resolve / missing CID / invalid page is a failed load,
+    // not a silent fall-through to the blank template.
+    expect(src).toMatch(/if \(!res\.ok\)[\s\S]{0,120}setPublishedLoad\("failed"\)/);
+    expect(src).toMatch(/if \(!isValidPage\(pageJson\)\)[\s\S]{0,120}setPublishedLoad\("failed"\)/);
+  });
+
+  it("never shows the 'isn't yours yet' pitch while the page loads or is loaded", () => {
+    // The new-page banner is gated off during loading, once loaded, and
+    // on a failed load (which gets its own banner + retry instead).
+    expect(src).toMatch(
+      /publishedLoad !== "loading" &&[\s\S]{0,80}!loadedPublished &&[\s\S]{0,80}publishedLoad !== "failed" &&/,
+    );
+    expect(src).toContain("Loading your published page");
+    expect(src).toContain("Your published page is loaded.");
+    expect(src).toContain("We couldn&apos;t load your published page.");
+  });
+
+  it("a failed load offers an honest retry that re-runs the lookup", () => {
+    expect(src).toContain("retryPublishedLoad");
+    expect(src).toContain("Try again");
+    expect(src).toContain("publishedLoadNonce");
+  });
+
+  it("a loaded page jumps straight to editing — no path choice, no template pick", () => {
+    // The owner lands on Customize with their design intact. The path
+    // choice + template step would make them start over, and picking a
+    // template replaces the loaded page outright.
+    expect(src).toMatch(
+      /setPublishedLoad\("loaded"\);[\s\S]{0,400}setPath\("self"\);[\s\S]{0,80}setSelfStep\("customize"\)/,
+    );
+    expect(src).toMatch(/if \(path === "undecided"\) \{[\s\S]{0,120}setPath\("self"\)/);
+  });
+
+  it("the template step warns that picking a template replaces the loaded page", () => {
+    expect(src).toContain("picking a template replaces it");
+  });
 });

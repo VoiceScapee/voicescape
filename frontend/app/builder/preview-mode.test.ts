@@ -41,12 +41,34 @@ describe("builder preview mode", () => {
     expect(builderSrc).toMatch(/connect your wallet and claim it on-chain/i);
   });
 
+  it("the 'isn't yours yet' pitch never shows for a wallet whose page loaded", () => {
+    // Dec 9 2026, Brandon's phone: the published page WAS loaded (the
+    // "Published" chip showed) but the banner still said "isn't yours
+    // yet" because it keyed on sign-in alone. The pitch is now gated
+    // off once the page is loaded.
+    expect(builderSrc).toContain("Your published page is loaded.");
+  });
+
   it("the banner offers the same wallet sign-in flow as the old gate", () => {
     expect(builderSrc).toContain("<SignInButton />");
   });
 
   it("lib/session exports SignInButton for reuse", () => {
     expect(sessionSrc).toMatch(/export function SignInButton/);
+  });
+
+  it("the waiting sign-in shows the same guidance as the wallet menu", () => {
+    // Dec 9 2026, Brandon's phone: the builder's "Waiting for approval…"
+    // button had no way forward, while the site menu had elapsed time,
+    // "Open wallet to approve", and "just a yes, no payment, no fee".
+    // The SignInButton busy state now carries the same guidance.
+    expect(sessionSrc).toContain("SignInWaitGuidance");
+    expect(sessionSrc).toContain("Waiting for your approval in your wallet app");
+    expect(sessionSrc).toContain("Open wallet to approve");
+    expect(sessionSrc).toContain("it&apos;s just a yes, no payment, no fee");
+    expect(sessionSrc).toContain("Check again");
+    // The deep link is mobile-only, mirroring the wallet menu.
+    expect(sessionSrc).toMatch(/onOpenWallet=\{isMobileUserAgent\(\) \? openWalletApp : undefined\}/);
   });
 
   it("the publish flow still requests the wallet signature before publishing", () => {

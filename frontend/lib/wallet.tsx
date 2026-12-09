@@ -704,6 +704,59 @@ export function sessionTopic(session: unknown): string | null {
 }
 
 /**
+ * Origin a restored WalletConnect session was paired on, from the live
+ * session's peer metadata — the URL the wallet shows for every request
+ * on that session. Null when unreadable (fail open: never disconnect a
+ * pairing we can't prove is stale). Same session-walking pattern as
+ * buildWalletDeepLinkUri (signer → session topic → session struct).
+ */
+export function getRestoredSessionOrigin(connector: DAppConnector): string | null {
+  try {
+    const client = connector.walletConnectClient;
+    const signer = connector.signers?.[0];
+    const topic = signer?.topic;
+    if (!client || !topic) return null;
+    const session = client.session.get(topic);
+    const url = session?.peer?.metadata?.url;
+    return typeof url === "string" && url ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when a stored pairing was created on the old vercel.app alias
+ * while the user is on the canonical voicescape.app. WalletConnect
+ * sessions persist across visits, and the wallet shows the session's
+ * peer metadata — the origin the pairing was created on — for every
+ * sign request, even though the page (and the EIP-4361 message) is on
+ * the canonical origin. Only the alias→canonical direction repairs
+ * automatically: a pairing created on the canonical origin is never
+ * touched, and a pairing on the alias while visiting the alias is
+ * honest (it shows the origin the user is actually on). Unknown or
+ * unparseable origins fail open (false — pairing kept).
+ */
+export function isStaleOriginPairing(
+  sessionOrigin: string | null | undefined,
+  currentOrigin: string,
+): boolean {
+  if (!sessionOrigin) return false;
+  let session: URL;
+  let current: URL;
+  try {
+    session = new URL(sessionOrigin);
+    current = new URL(currentOrigin);
+  } catch {
+    return false;
+  }
+  if (session.origin === current.origin) return false;
+  return (
+    session.origin === "https://voicescape.vercel.app" &&
+    current.origin === "https://voicescape.app"
+  );
+}
+
+/**
  * Access the live Hedera pairing for wallet-backed flows that need more
  * than contract calls — e.g. signing x402 payment transactions or direct
  * token transfers. Returns null when no Hedera wallet is paired.
@@ -1148,6 +1201,20 @@ export async function restoreHederaPairingOutcome(): Promise<RestorePairingOutco
     const signer = connector.signers?.[0];
     const accountId = normalizeRestoredAccountId(signer?.getAccountId?.()?.toString?.() ?? null);
     if (!accountId) return { status: "absent", accountId: null };
+    // Stale-origin repair (Dec 9 2026, Brandon's phone): a pairing created
+    // on the old vercel.app alias keeps showing the alias in the wallet
+    // for every sign request, even on voicescape.app. Drop it here — the
+    // user re-pairs once on the canonical origin and every later prompt
+    // shows voicescape.app. Returning "absent" (not "failed") so boot
+    // doesn't retry or show an error: the wallet just looks
+    // disconnected until the next connect tap.
+    if (
+      typeof window !== "undefined" &&
+      isStaleOriginPairing(getRestoredSessionOrigin(connector), window.location.origin)
+    ) {
+      await disconnectHedera();
+      return { status: "absent", accountId: null };
+    }
     hcAccountId = accountId;
     markPairedNow();
     // No session object here (signer-derived) — reconstruct the HIP-30

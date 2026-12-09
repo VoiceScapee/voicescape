@@ -22,12 +22,29 @@ import type { NextRequest } from "next/server";
 import { after } from "next/server";
 import { clientIpFromHeaders, dayKey, shouldRecord } from "./lib/crawlers";
 import { recordCrawlerHit } from "./lib/crawlers-store";
+import { canonicalRedirectTarget } from "./lib/canonical-host";
 
 export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
 
 export function middleware(req: NextRequest): NextResponse {
+  // Canonical-host redirect (Dec 9 2026): the vercel.app alias serves
+  // the same app, but wallet pairings created on it keep showing the
+  // alias in the wallet for every sign request. Bounce page navigations
+  // to voicescape.app (308, method preserved); API + .well-known stay
+  // put. Fail-open: a redirect error falls through to the normal
+  // response below.
+  try {
+    const target = canonicalRedirectTarget(
+      req.nextUrl.host,
+      req.nextUrl.pathname,
+      req.nextUrl.search,
+    );
+    if (target) return NextResponse.redirect(new URL(target), 308);
+  } catch {
+    /* fall through — the tracker + response below still run */
+  }
   const res = NextResponse.next();
   try {
     const signal = shouldRecord(

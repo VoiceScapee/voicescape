@@ -6,10 +6,12 @@ import {
   detectInjectedHederaWallet,
   disconnectStaleSessions,
   friendlyWalletError,
+  getRestoredSessionOrigin,
   IN_APP_HANDSHAKE_FAILED_COPY,
   IN_APP_MODAL_BLOCKED_COPY,
   isPairingCancelled,
   isPairingFresh,
+  isStaleOriginPairing,
   isValidPairingUri,
   isValidWalletConnectProjectId,
   PairingCancelledError,
@@ -522,5 +524,74 @@ describe("pairing-failure copy — never suggests the wallet's built-in browser 
   it("a rejected pairing publish is retried once before surfacing the error", () => {
     expect(walletLibSrc).toContain("setTimeout(r, PAIRING_PUBLISH_RETRY_DELAY_MS)");
     expect(walletLibSrc).toContain("attemptPairing");
+  });
+});
+
+describe("isStaleOriginPairing — alias pairing on the canonical domain", () => {
+  it("flags a pairing created on the vercel.app alias while on voicescape.app", () => {
+    expect(
+      isStaleOriginPairing("https://voicescape.vercel.app", "https://voicescape.app"),
+    ).toBe(true);
+  });
+
+  it("does not flag a pairing created on the origin the user is on", () => {
+    expect(
+      isStaleOriginPairing("https://voicescape.app", "https://voicescape.app"),
+    ).toBe(false);
+    expect(
+      isStaleOriginPairing("https://voicescape.vercel.app", "https://voicescape.vercel.app"),
+    ).toBe(false);
+  });
+
+  it("does not flag other origins (a pairing on a preview or localhost stays)", () => {
+    expect(
+      isStaleOriginPairing(
+        "https://voicescape-git-x.vercel.app",
+        "https://voicescape.app",
+      ),
+    ).toBe(false);
+    expect(isStaleOriginPairing("http://localhost:3000", "https://voicescape.app")).toBe(
+      false,
+    );
+  });
+
+  it("fails open on unknown or unparseable origins — the pairing is kept", () => {
+    expect(isStaleOriginPairing(null, "https://voicescape.app")).toBe(false);
+    expect(isStaleOriginPairing(undefined, "https://voicescape.app")).toBe(false);
+    expect(isStaleOriginPairing("not-a-url", "https://voicescape.app")).toBe(false);
+    expect(isStaleOriginPairing("https://voicescape.vercel.app", "not-a-url")).toBe(
+      false,
+    );
+  });
+
+  it("the restore path drops a stale-origin pairing instead of adopting it", () => {
+    expect(walletLibSrc).toContain("isStaleOriginPairing(getRestoredSessionOrigin(connector)");
+    expect(walletLibSrc).toContain("await disconnectHedera()");
+  });
+});
+
+describe("getRestoredSessionOrigin — session peer metadata", () => {
+  type Conn = Parameters<typeof getRestoredSessionOrigin>[0];
+
+  const fakeConnector = (url: unknown) =>
+    ({
+      walletConnectClient: {
+        session: {
+          get: () => ({ peer: { metadata: { url } } }),
+        },
+      },
+      signers: [{ topic: "topic-1" }],
+    }) as unknown as Conn;
+
+  it("reads the peer metadata URL of the live session", () => {
+    expect(
+      getRestoredSessionOrigin(fakeConnector("https://voicescape.vercel.app")),
+    ).toBe("https://voicescape.vercel.app");
+  });
+
+  it("returns null when the session, topic, or URL is missing", () => {
+    expect(getRestoredSessionOrigin({} as unknown as Conn)).toBeNull();
+    expect(getRestoredSessionOrigin(fakeConnector(null))).toBeNull();
+    expect(getRestoredSessionOrigin(fakeConnector(42))).toBeNull();
   });
 });
