@@ -19,8 +19,8 @@ import {
  * app's real routes/docs. No secrets, no chain writes, no money movement.
  *
  * Guardrails: per-IP flood gate (same middleware as the other public
- * agent endpoints). The task store is in-memory and bounded — see
- * lib/a2a/handler.ts.
+ * agent endpoints). The task store is KV-backed and bounded (1 h TTL,
+ * write-through memory fallback) — see lib/a2a/handler.ts.
  */
 export const runtime = "nodejs";
 
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       string,
       unknown
     >;
-    const task = answerMessage(params);
+    const task = await answerMessage(params);
     const events = buildStreamEvents(task);
     const stream = new ReadableStream({
       start(controller) {
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json(handleA2A(body));
+  return NextResponse.json(await handleA2A(body));
 }
 
 export async function GET() {

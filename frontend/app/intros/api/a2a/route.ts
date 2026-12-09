@@ -27,9 +27,9 @@ import {
  * them plainly. See lib/a2a/desk.ts.
  *
  * Guardrails: per-IP flood gate (its own bucket so desk traffic never
- * starves danny's /api/a2a endpoint). Tasks live in the bounded in-memory
- * store shared with /api/a2a — best-effort on serverless, documented as
- * such in lib/a2a/desk.ts.
+ * starves danny's /api/a2a endpoint). Tasks live in the bounded
+ * KV-backed store shared with /api/a2a (1 h TTL, write-through memory
+ * fallback) — documented as such in lib/a2a/desk.ts.
  *
  * GET /intros/api/a2a?q=<question> is the same desk as a read: it builds
  * the equivalent message/send JSON-RPC request from ?q= and runs it

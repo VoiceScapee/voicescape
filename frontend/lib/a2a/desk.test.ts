@@ -21,8 +21,8 @@ import { clearTaskStore } from "./handler";
 import { TIPSENT_TOPIC } from "../leaderboard";
 import type { PageWantNext } from "@/lib/server/trade-offers";
 
-afterEach(() => {
-  clearTaskStore();
+afterEach(async () => {
+  await clearTaskStore();
   vi.unstubAllGlobals();
 });
 

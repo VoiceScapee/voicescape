@@ -30,7 +30,7 @@ function sendBody(text: string, method = "SendMessage") {
 
 beforeEach(async () => {
   await getKvStore().clearPrefix("vs:iprl:");
-  clearTaskStore();
+  await clearTaskStore();
   vi.stubEnv("IP_RATE_LIMIT_A2A", "60");
 });
 

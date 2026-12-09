@@ -30,9 +30,10 @@
  * the live read it needed errored). The returned task carries two
  * artifacts: the answer, and a machine-readable receipt (question,
  * outcome, sources, timestamps) so a caller can verify the answer without
- * trusting the prose. Tasks live in the same bounded in-memory store as
- * danny's endpoint (see lib/a2a/handler.ts) — best-effort on serverless,
- * documented as such.
+ * trusting the prose. Tasks live in the same bounded KV-backed store as
+ * danny's endpoint (see lib/a2a/handler.ts) — a GetTask resolves on any
+ * instance, with a write-through in-memory copy when the store is
+ * briefly unreachable.
  *
  * Next-free on purpose: the route (app/intros/api/a2a/route.ts) owns HTTP
  * concerns (rate limiting, SSE framing); everything here is pure and
@@ -953,7 +954,7 @@ export async function answerDeskMessage(
       { artifactId: randomUUID(), name: "desk-receipt", parts: [{ text: receipt }] },
     ],
   };
-  storeTask(task);
+  await storeTask(task);
   return task;
 }
 
@@ -1040,9 +1041,9 @@ export async function handleDeskA2A(
     if (typeof taskId !== "string" || !taskId) {
       return err(id, -32602, "Invalid params: GetTask expects params.id (string)");
     }
-    const task = getStoredTask(taskId);
+    const task = await getStoredTask(taskId);
     if (!task) {
-      return err(id, -32001, "TaskNotFoundError: no task with that id on this instance", {
+      return err(id, -32001, "TaskNotFoundError: no task with that id", {
         taskId,
       });
     }
@@ -1050,7 +1051,7 @@ export async function handleDeskA2A(
   }
 
   if (LIST_METHODS.has(method)) {
-    return ok(id, { tasks: listStoredTasks() });
+    return ok(id, { tasks: await listStoredTasks() });
   }
 
   if (CANCEL_METHODS.has(method)) {
