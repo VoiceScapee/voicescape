@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const DEPLOYMENT = {
   uid: "dpl_test123",
@@ -15,7 +16,12 @@ const DEPLOYMENT = {
 
 async function loadRoute() {
   vi.resetModules();
-  return (await import("./route")) as { GET: () => Promise<Response> };
+  return (await import("./route")) as { GET: (req: NextRequest) => Promise<Response> };
+}
+
+/** Fake GET request: no client IP headers → the shared "unknown" bucket. */
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/office/feed");
 }
 
 describe("GET /api/office/deploy (F3)", () => {
@@ -29,7 +35,7 @@ describe("GET /api/office/deploy (F3)", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
@@ -41,7 +47,7 @@ describe("GET /api/office/deploy (F3)", () => {
     process.env.VERCEL_READ_TOKEN = "tok_test";
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 500 })));
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     expect(((await res.json()) as Record<string, unknown>).reason).toBe("upstream_error");
   });
@@ -53,7 +59,7 @@ describe("GET /api/office/deploy (F3)", () => {
       vi.fn(async () => new Response(JSON.stringify({ deployments: [] }), { status: 200 })),
     );
     const { GET } = await loadRoute();
-    expect(((await (await GET()).json()) as Record<string, unknown>).reason).toBe("not_found");
+    expect(((await (await GET(req())).json()) as Record<string, unknown>).reason).toBe("not_found");
   });
 
   it("happy path (READY production) → the exact F3 contract, token never in the response", async () => {
@@ -64,7 +70,7 @@ describe("GET /api/office/deploy (F3)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(true);
@@ -86,7 +92,7 @@ describe("GET /api/office/deploy (F3)", () => {
       ),
     );
     const { GET } = await loadRoute();
-    const body = (await (await GET()).json()) as Record<string, unknown>;
+    const body = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(body.live).toBe(true);
     expect(body.state).toBe("BUILDING");
   });
@@ -96,10 +102,35 @@ describe("GET /api/office/deploy (F3)", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await loadRoute();
-    await GET();
+    await GET(req());
     const calls = fetchMock.mock.calls.length;
     expect(calls).toBeGreaterThan(0);
-    await GET();
+    await GET(req());
     expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+
+  it("marks the cache source: first call 'fresh', second call 'kv' (G7)", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 })));
+    const { GET } = await loadRoute();
+    const first = await GET(req());
+    expect(first.headers.get("x-office-cache")).toBe("fresh");
+    const second = await GET(req());
+    expect(second.headers.get("x-office-cache")).toBe("kv");
+  });
+
+  it("rate-limits per IP (G17): the call past the limit answers 429", async () => {
+    process.env.VERCEL_READ_TOKEN = "tok_test";
+    vi.stubEnv("IP_RATE_LIMIT_OFFICE_FEED", "2");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ deployments: [DEPLOYMENT] }), { status: 200 })));
+    const { GET } = await loadRoute();
+    expect((await GET(req())).status).toBe(200);
+    expect((await GET(req())).status).toBe(200);
+    const limited = await GET(req());
+    expect(limited.status).toBe(429);
+    expect(((await limited.json()) as Record<string, unknown>).error).toMatch(
+      /too many office feed requests/,
+    );
+    vi.unstubAllEnvs();
   });
 });

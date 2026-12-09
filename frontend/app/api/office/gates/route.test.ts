@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const DEPLOYMENT = {
   uid: "dpl_test123",
@@ -15,7 +16,7 @@ const DEPLOYMENT = {
 
 async function loadRoute() {
   vi.resetModules();
-  return (await import("./route")) as { GET: () => Promise<Response> };
+  return (await import("./route")) as { GET: (req: NextRequest) => Promise<Response> };
 }
 
 function mockFetch(handler: (url: string) => Response | Promise<Response>) {
@@ -23,6 +24,11 @@ function mockFetch(handler: (url: string) => Response | Promise<Response>) {
     "fetch",
     vi.fn(async (input: string | URL) => handler(String(input))),
   );
+}
+
+/** Fake GET request: no client IP headers → the shared "unknown" bucket. */
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/office/feed");
 }
 
 describe("GET /api/office/gates (F2)", () => {
@@ -36,7 +42,7 @@ describe("GET /api/office/gates (F2)", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
@@ -48,7 +54,7 @@ describe("GET /api/office/gates (F2)", () => {
     process.env.VERCEL_READ_TOKEN = "tok_test";
     mockFetch(async () => new Response("nope", { status: 500 }));
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     expect(((await res.json()) as Record<string, unknown>).reason).toBe("upstream_error");
   });
@@ -62,7 +68,7 @@ describe("GET /api/office/gates (F2)", () => {
       return new Response("nope", { status: 500 });
     });
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     expect(((await res.json()) as Record<string, unknown>).reason).toBe("upstream_error");
   });
@@ -71,7 +77,7 @@ describe("GET /api/office/gates (F2)", () => {
     process.env.VERCEL_READ_TOKEN = "tok_test";
     mockFetch(async () => new Response(JSON.stringify({ deployments: [] }), { status: 200 }));
     const { GET } = await loadRoute();
-    expect(((await (await GET()).json()) as Record<string, unknown>).reason).toBe("not_found");
+    expect(((await (await GET(req())).json()) as Record<string, unknown>).reason).toBe("not_found");
   });
 
   it("happy path, NO checks registered → build from the deployment, tsc 'unknown', vitest null — never invented", async () => {
@@ -83,7 +89,7 @@ describe("GET /api/office/gates (F2)", () => {
       return new Response(JSON.stringify({ checks: [] }), { status: 200 });
     });
     const { GET } = await loadRoute();
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(true);
@@ -114,7 +120,7 @@ describe("GET /api/office/gates (F2)", () => {
       );
     });
     const { GET } = await loadRoute();
-    const body = (await (await GET()).json()) as Record<string, unknown>;
+    const body = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(body.tsc).toBe("pass");
     expect(body.vitest).toBeNull();
     expect(body.build).toBe("pass");
@@ -133,7 +139,7 @@ describe("GET /api/office/gates (F2)", () => {
       return new Response(JSON.stringify({ checks: [] }), { status: 200 });
     });
     const { GET } = await loadRoute();
-    const body = (await (await GET()).json()) as Record<string, unknown>;
+    const body = (await (await GET(req())).json()) as Record<string, unknown>;
     expect(body.build).toBe("fail");
     expect(body.tsc).toBe("unknown");
     expect(body.vitest).toBeNull();

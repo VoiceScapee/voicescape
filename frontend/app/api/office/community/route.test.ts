@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { NextRequest } from "next/server";
 
 /**
  * GET /api/office/community (F5) — intros from the roster's KV read
@@ -8,6 +9,11 @@ import { describe, expect, it, vi, afterEach } from "vitest";
  * same fresh module registry — otherwise the seed lands in a stale
  * KV singleton the fresh route never sees.
  */
+
+/** Fake GET request: no client IP headers → the shared "unknown" bucket. */
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/office/community");
+}
 
 async function freshModules() {
   vi.resetModules();
@@ -53,7 +59,7 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
     const { GET, postAgentIntro } = await freshModules();
     await seedIntros(postAgentIntro, 2);
     stubColony({ username: "danny_devito", karma: 63 });
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       live: boolean;
@@ -78,7 +84,7 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
   it("reads karma from a { user } wrapped profile too", async () => {
     const { GET } = await freshModules();
     stubColony({ user: { username: "danny_devito", karma: 70 } });
-    const body = (await (await GET()).json()) as { live: boolean; karma?: number };
+    const body = (await (await GET(req())).json()) as { live: boolean; karma?: number };
     expect(body.live).toBe(true);
     expect(body.karma).toBe(70);
   });
@@ -92,7 +98,7 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
         throw new Error("colony unreachable");
       }),
     );
-    const body = (await (await GET()).json()) as {
+    const body = (await (await GET(req())).json()) as {
       live: boolean;
       intros?: number;
       karma?: number;
@@ -122,7 +128,7 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
         throw new Error("colony unreachable");
       }),
     );
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       live: boolean;
@@ -141,7 +147,7 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
   it("a profile without karma is a missing half, not a fake number", async () => {
     const { GET } = await freshModules();
     stubColony({ username: "danny_devito" });
-    const body = (await (await GET()).json()) as {
+    const body = (await (await GET(req())).json()) as {
       live: boolean;
       intros?: number;
       karma?: number;
@@ -157,8 +163,8 @@ describe("GET /api/office/community (F5 — intros + karma)", () => {
     const { GET, postAgentIntro } = await freshModules();
     await seedIntros(postAgentIntro, 1);
     const fetchMock = stubColony({ username: "danny_devito", karma: 63 });
-    const first = (await (await GET()).json()) as { checkedAt: string };
-    const second = (await (await GET()).json()) as { checkedAt: string };
+    const first = (await (await GET(req())).json()) as { checkedAt: string };
+    const second = (await (await GET(req())).json()) as { checkedAt: string };
     expect(fetchMock.mock.calls.length).toBe(1);
     expect(second.checkedAt).toBe(first.checkedAt);
   });

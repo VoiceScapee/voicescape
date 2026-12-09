@@ -1,6 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { listAgentIntros } from "@/lib/server/agent-intros";
 import { getKvStore } from "@/lib/server/store";
+import { getSharedFeed } from "@/lib/server/office-feed-cache";
+import { ipGate } from "@/lib/server/rate-limit";
 import {
   parseColonyKarma,
   type OfficeCommunityFeed,
@@ -28,17 +30,15 @@ export const dynamic = "force-dynamic";
  * with the missing half absent + named in `reason`, so the station
  * renders only the half that answered.
  *
- * 60-second module-level cache + in-flight dedupe, same pattern as
- * /api/office/live.
+ * 60-second KV-shared cache + in-flight dedupe (G7, same pattern as
+ * /api/office/live): a cold instance reuses the warm cache instead of
+ * re-paying the Colony + KV fan-out. Rate-limited per IP (G17).
  */
 const CACHE_TTL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
 /** Danny's Colony profile — public, no auth (see header). */
 const COLONY_PROFILE_URL = "https://thecolony.cc/api/v1/users/by-username/danny_devito";
-
-let cache: { at: number; data: OfficeCommunityFeed } | null = null;
-let inFlight: Promise<OfficeCommunityFeed> | null = null;
 
 function quietCommunity(reason: string): OfficeCommunityFeed {
   return { live: false, reason, checkedAt: new Date().toISOString() };
@@ -80,24 +80,25 @@ async function refresh(): Promise<OfficeCommunityFeed> {
   };
 }
 
-export async function GET() {
-  const fresh = cache && Date.now() - cache.at < CACHE_TTL_MS;
-  if (fresh && cache) return NextResponse.json(cache.data);
+export async function GET(req: NextRequest) {
+  // Feed polls are unattended: bound per-IP floods (G17). 120/hr per
+  // route leaves headroom for the 60s poll across tabs.
+  const gated = await ipGate(
+    req,
+    "office-community",
+    "IP_RATE_LIMIT_OFFICE_FEED",
+    120,
+    "too many office feed requests from this network — try again in a moment",
+  );
+  if (gated) return gated;
   try {
-    if (!inFlight) {
-      inFlight = (async () => {
-        try {
-          return await refresh();
-        } finally {
-          inFlight = null;
-        }
-      })();
-    }
-    const data = await inFlight;
-    cache = { at: Date.now(), data };
-    return NextResponse.json(data);
+    const { data, source } = await getSharedFeed<OfficeCommunityFeed>({
+      key: "office:feed:community",
+      ttlMs: CACHE_TTL_MS,
+      refresh,
+    });
+    return NextResponse.json(data, { headers: { "x-office-cache": source } });
   } catch {
-    if (cache) return NextResponse.json(cache.data);
     return NextResponse.json(quietCommunity("upstream_error"));
   }
 }

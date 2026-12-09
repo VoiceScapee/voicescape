@@ -51,6 +51,12 @@ import { IconBolt, IconClose, IconSpark, IconWallet } from "@/components/icons";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import type { Lang } from "@/lib/i18n/dictionaries";
 import { useVoiceInput } from "./useVoiceInput";
+import {
+  CHAT_FAILED as FAILED,
+  CHAT_RATE_LIMITED as RATE_LIMITED,
+  CHAT_TIMED_OUT as TIMED_OUT,
+  chatFailureMessage,
+} from "@/lib/agent-chat-errors";
 import { extractFindAgentQuery, matchNavigateIntent, type DappIntentId } from "@/lib/voice-intent";
 import { SEASON_FACTS, formatSeasonEndDate, isSeasonActive } from "@/lib/season";
 import { isBlockpageRoute } from "@/lib/nav-destinations";
@@ -394,11 +400,6 @@ function celebrationMsg(username: string | null): Msg {
 const HEADER_TAGLINE = "Ask me anything — I check the chain";
 const INPUT_PLACEHOLDER = "Ask Buddy…";
 
-const UNAVAILABLE =
-  "Buddy's taking a nap right now — but you don't need him. The builder works fine on its own.";
-const RATE_LIMITED = "Slow down a little — try again in a bit.";
-const FAILED = "Something went wrong — tap to retry.";
-const TIMED_OUT = "That took too long — tap to retry.";
 /** Client-side cap: never leave "Buddy is thinking" hanging forever. */
 const CLIENT_TIMEOUT_MS = 60_000;
 
@@ -1456,15 +1457,26 @@ export default function AgentChat() {
       let reply: string;
       let failed = false;
       let fallback = false;
-      if (res.status === 503) {
-        reply = UNAVAILABLE;
-        fallback = true;
-      } else if (res.status === 429) {
+      if (res.status === 429) {
         reply = RATE_LIMITED;
         fallback = true;
       } else if (!res.ok) {
-        reply = FAILED;
-        failed = true;
+        // Named failure (G11): the server distinguishes quota, timeout,
+        // and retryable 5xx — show the named reason in plain words,
+        // not one generic string for every failure. 429 and the
+        // no-key 503 stay non-"failed": retrying them is futile, and
+        // the old behavior spoke the nap message aloud.
+        const errBody = (await res.json().catch(() => null)) as {
+          error?: unknown;
+          reply?: unknown;
+        } | null;
+        const code = typeof errBody?.error === "string" ? errBody.error : null;
+        reply = chatFailureMessage(
+          res.status,
+          code,
+          typeof errBody?.reply === "string" ? errBody.reply : null,
+        );
+        failed = !(res.status === 429 || code === "chat_unavailable");
         fallback = true;
       } else {
         const data = await res.json().catch(() => null);

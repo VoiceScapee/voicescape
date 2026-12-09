@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { NextRequest } from "next/server";
 import { ethers } from "ethers";
 import { REGISTRY_ABI } from "@/lib/tx";
 import { GET } from "./route";
@@ -9,6 +10,11 @@ import {
   buildTeam,
   type RegistrationRow,
 } from "@/lib/server/office-roster";
+
+/** Fake GET request: no client IP headers → the shared "unknown" bucket. */
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/office/roster");
+}
 
 const iface = new ethers.Interface(REGISTRY_ABI);
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -132,7 +138,7 @@ describe("GET /api/office/roster (stubbed mirror node)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const first = await GET();
+    const first = await GET(req());
     expect(first.status).toBe(200);
     expect(first.headers.get("Cache-Control")).toBe("public, max-age=300");
     const body = (await first.json()) as {
@@ -160,7 +166,7 @@ describe("GET /api/office/roster (stubbed mirror node)", () => {
     // Second call inside the 5-minute window serves the cache: no new fetches.
     const callsAfterFirst = fetchMock.mock.calls.length;
     expect(callsAfterFirst).toBeGreaterThan(0);
-    const second = await GET();
+    const second = await GET(req());
     expect(second.status).toBe(200);
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
     const secondBody = (await second.json()) as { updatedAt: string };
