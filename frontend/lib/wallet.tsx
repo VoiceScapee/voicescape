@@ -714,6 +714,77 @@ export function getHederaPairing(): { hc: DAppConnector; accountId: string } | n
 }
 
 /**
+ * Why a `wc:` deep-link URI could not be built. Exported for tests and
+ * for the sign-in path, which surfaces the failure plainly instead of
+ * falling back to a silent wait (Dec 10 2026 lost-response fix): the
+ * reason goes to the founder dashboard so "request never surfaced" can
+ * be told apart from "response lost". The user-facing copy stays the
+ * same for every reason — the distinction is diagnostic, not something
+ * the user can act on.
+ */
+export type WalletDeepLinkFailureReason =
+  | "no-client"
+  | "no-signer"
+  | "no-session"
+  | "no-pairing-topic"
+  | "no-sym-key"
+  | "unavailable";
+
+/**
+ * Resolve the live session's deep-link URI, or the reason it cannot be
+ * built. Shared by buildWalletDeepLinkUri (boolean/null shape) and by
+ * getWalletDeepLinkFailureReason (reason shape) so both agree on which
+ * step failed.
+ */
+function resolveWalletDeepLinkUri(
+  connector: DAppConnector,
+  accountId: string,
+): { uri: string } | { reason: WalletDeepLinkFailureReason } {
+  try {
+    const client = connector.walletConnectClient;
+    if (!client) return { reason: "no-client" };
+    const signer = connector.signers?.find((s) => {
+      try {
+        return s.getAccountId().toString() === accountId;
+      } catch {
+        return false;
+      }
+    });
+    const sessionTopic = signer?.topic;
+    if (!sessionTopic) return { reason: "no-signer" };
+    const session = client.session.get(sessionTopic);
+    if (!session) return { reason: "no-session" };
+    const pairingTopic = session?.pairingTopic;
+    if (typeof pairingTopic !== "string" || !pairingTopic) return { reason: "no-pairing-topic" };
+    let symKey: string | null = null;
+    try {
+      const raw = client.core.crypto.keychain.get(pairingTopic);
+      if (typeof raw === "string" && raw) symKey = raw;
+    } catch {
+      return { reason: "no-sym-key" };
+    }
+    if (!symKey) return { reason: "no-sym-key" };
+    return { uri: `wc:${pairingTopic}@2?symKey=${symKey}&relay-protocol=irn` };
+  } catch {
+    return { reason: "unavailable" };
+  }
+}
+
+/**
+ * The step that failed while building the deep-link URI, or null when
+ * the URI builds fine. Null here means "no failure" — it does not mean
+ * the wallet will show the request (a pairing URI re-opens the session;
+ * whether HashPack surfaces the pending approval is wallet behavior).
+ */
+export function getWalletDeepLinkFailureReason(
+  connector: DAppConnector,
+  accountId: string,
+): WalletDeepLinkFailureReason | null {
+  const resolved = resolveWalletDeepLinkUri(connector, accountId);
+  return "reason" in resolved ? resolved.reason : null;
+}
+
+/**
  * `wc:` deep-link URI for the LIVE Hedera session's pairing, or null when
  * the session can't be resolved. Exported for tests.
  *
@@ -724,33 +795,8 @@ export function getHederaPairing(): { hc: DAppConnector; accountId: string } | n
  * onto the existing session instead of a fresh pairing prompt.
  */
 export function buildWalletDeepLinkUri(connector: DAppConnector, accountId: string): string | null {
-  try {
-    const client = connector.walletConnectClient;
-    if (!client) return null;
-    const signer = connector.signers?.find((s) => {
-      try {
-        return s.getAccountId().toString() === accountId;
-      } catch {
-        return false;
-      }
-    });
-    const sessionTopic = signer?.topic;
-    if (!sessionTopic) return null;
-    const session = client.session.get(sessionTopic);
-    const pairingTopic = session?.pairingTopic;
-    if (typeof pairingTopic !== "string" || !pairingTopic) return null;
-    let symKey: string | null = null;
-    try {
-      const raw = client.core.crypto.keychain.get(pairingTopic);
-      if (typeof raw === "string" && raw) symKey = raw;
-    } catch {
-      return null;
-    }
-    if (!symKey) return null;
-    return `wc:${pairingTopic}@2?symKey=${symKey}&relay-protocol=irn`;
-  } catch {
-    return null;
-  }
+  const resolved = resolveWalletDeepLinkUri(connector, accountId);
+  return "uri" in resolved ? resolved.uri : null;
 }
 
 /**

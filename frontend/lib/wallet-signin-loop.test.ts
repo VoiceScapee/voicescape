@@ -300,8 +300,12 @@ describe("sign-in race fix — a late approval still signs in (Dec 7 2026)", () 
     expect(sessionSrc).toContain('document.addEventListener("visibilitychange"');
     expect(sessionSrc).toContain('window.addEventListener("focus"');
     expect(sessionSrc).toContain("signInWaitingRef.current");
-    // Only when waiting and the pending attempt has settled.
-    expect(sessionSrc).toContain('pending.settled === "pending"');
+    // A settled attempt completes via Check again — the Dec 7 behavior.
+    expect(sessionSrc).toContain("void checkSignInAgain().catch(");
+    // An unsettled attempt gets a relay rewake instead of an endless
+    // wait (Dec 10 2026 lost-response fix).
+    expect(sessionSrc).toContain("rewakeAndRecheck");
+    expect(sessionSrc).toContain("await rewakeHederaPairing()");
   });
 
   it("the wallet panel offers Check again while waiting", () => {

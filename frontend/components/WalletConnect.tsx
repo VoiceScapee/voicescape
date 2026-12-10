@@ -27,6 +27,7 @@ import {
   type WalletAdapterId,
 } from "@/lib/wallet";
 import { getStoredWalletSession, useSession } from "@/lib/session";
+import { DEEP_LINK_FAILED_COPY, SIGN_LOST_COPY } from "@/lib/wallet-sign-recovery";
 import { getActiveChain } from "@/lib/chains";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { recordConversionEvent } from "@/lib/metrics";
@@ -73,8 +74,16 @@ function hasEvmProvider(): boolean {
  * deep-links the wallet app onto the live session so the pending approval
  * is on screen. The sign flow also fires it automatically when the
  * request is sent; this is the on-demand fallback.
+ *
+ * `lost` (Dec 10 2026 lost-response fix): the response was declared lost
+ * after N still-waiting re-checks over a live socket. The panel says so
+ * and offers a fresh request instead of Check again — re-awaiting the
+ * dead promise is never offered. Cancel stays available throughout.
+ *
+ * `deepLinkFailed`: the automatic deep link into the wallet app failed,
+ * so the user is told to open HashPack themselves.
  */
-function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiting }: { startedAt: number; onCancel: () => void; onOpenWallet?: () => void; onCheckAgain?: () => void; waiting?: boolean }) {
+function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiting, lost, onFreshRequest, deepLinkFailed }: { startedAt: number; onCancel: () => void; onOpenWallet?: () => void; onCheckAgain?: () => void; waiting?: boolean; lost?: boolean; onFreshRequest?: () => void; deepLinkFailed?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -96,7 +105,23 @@ function SignInProgress({ startedAt, onCancel, onOpenWallet, onCheckAgain, waiti
       <div style={{ marginTop: 2 }}>
         Open your wallet and tap Approve — it&apos;s just a yes, no payment, no fee.
       </div>
-      {waiting && onCheckAgain ? (
+      {deepLinkFailed ? (
+        <div style={{ marginTop: 6, color: "#fbbf24" }}>{DEEP_LINK_FAILED_COPY}</div>
+      ) : null}
+      {lost ? (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ color: "#fbbf24" }}>{SIGN_LOST_COPY}</div>
+          {onFreshRequest ? (
+            <button
+              onClick={onFreshRequest}
+              className="vs-btn vs-btn-primary"
+              style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginTop: 8 }}
+            >
+              Send a fresh request
+            </button>
+          ) : null}
+        </div>
+      ) : waiting && onCheckAgain ? (
         <button
           onClick={onCheckAgain}
           className="vs-btn vs-btn-primary"
@@ -486,10 +511,14 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
     const myUsername = getVanityName(account) ?? deriveUsername(account);
     const signInStartedAt = session?.signInStartedAt ?? null;
     const showProgress = signing && signInStartedAt !== null;
-    // Never dismiss mid-sign: the progress + Cancel live in the panel,
-    // and collapsing would strand the user with no way to cancel the
-    // pending wallet approval.
-    const canDismiss = !signing;
+    // Dismissal stays available while signing (Dec 10 2026 lost-response
+    // fix): the Dec 7 exception trapped the user in the panel exactly
+    // when the sign-in hung — the "wallet box that never closes".
+    // Collapsing is safe now because the pill shows the signing state
+    // ("signing…") and tapping it re-expands the full panel with Cancel
+    // / Check again / fresh request. The wait keeps running in the
+    // background; only Cancel ends it.
+    const canDismiss = true;
     // Dismissed: just the account pill. Tapping it re-expands the panel.
     // The pill is the only thing rendered, so it can never cover content.
     if (panelDismissed) {
@@ -499,7 +528,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
           onClick={expandPanel}
           disabled={!canDismiss}
           aria-expanded={false}
-          aria-label={`Wallet connected as ${shortAccount(account)} — show sign-in options`}
+          aria-label={signing ? `Wallet signing in as ${shortAccount(account)} — show sign-in options` : `Wallet connected as ${shortAccount(account)} — show sign-in options`}
           title="Wallet connected — tap to show sign-in"
           className="vs-mono"
           style={{
@@ -514,6 +543,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
           }}
         >
           {shortAccount(account)}
+          {signing ? " · signing…" : ""}
         </button>
       );
     }
@@ -586,6 +616,32 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
         )}
         {session ? (
           <>
+            {session?.resumedPendingSign && !showProgress && !session?.signInWaiting ? (
+              <div style={{ fontSize: 12, color: "var(--vs-muted)", width: "100%" }}>
+                <div>
+                  Your sign-in from earlier didn&apos;t finish — the approval may still be waiting in your
+                  wallet.
+                </div>
+                <button
+                  onClick={() => {
+                    void session?.requestFreshSignIn().catch(() => {
+                      // Error surfaces via session.error.
+                    });
+                  }}
+                  className="vs-btn vs-btn-primary"
+                  style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginTop: 8 }}
+                >
+                  Send a fresh request
+                </button>
+                <button
+                  onClick={() => session?.dismissResumedPendingSign()}
+                  className="vs-btn vs-btn-ghost"
+                  style={{ padding: "10px 14px", minHeight: 44, fontSize: 12, marginLeft: 8 }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
             <button
               onClick={handleSignIn}
               disabled={signing}
@@ -600,6 +656,17 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
                 onCancel={() => session?.cancelSignIn()}
                 onOpenWallet={isMobileUserAgent() ? () => session?.openWalletApp() : undefined}
                 waiting={session?.signInWaiting ?? false}
+                lost={session?.signInLost ?? false}
+                onFreshRequest={
+                  session?.signInLost
+                    ? () => {
+                        void session?.requestFreshSignIn().catch(() => {
+                          // Error surfaces via session.error.
+                        });
+                      }
+                    : undefined
+                }
+                deepLinkFailed={session?.deepLinkFailed ?? false}
                 onCheckAgain={
                   session?.signInWaiting
                     ? () => {
@@ -649,7 +716,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
             onClick={dismissPanel}
             disabled={!canDismiss}
             aria-expanded={true}
-            aria-label={`Wallet connected as ${shortAccount(account)} — hide sign-in options`}
+            aria-label={signing ? `Wallet signing in as ${shortAccount(account)} — hide sign-in options` : `Wallet connected as ${shortAccount(account)} — hide sign-in options`}
             title="Wallet connected — tap to hide sign-in"
             className="vs-mono"
             style={{
@@ -664,6 +731,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
             }}
           >
             {shortAccount(account)}
+            {signing ? " · signing…" : ""}
           </button>
           <div
             style={{
