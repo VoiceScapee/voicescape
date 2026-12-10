@@ -20,6 +20,7 @@ import { NewYearCountdown } from "@/components/landing/NewYearCountdown";
 import SplashReturnLink from "@/components/landing/SplashReturnLink";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 import { SignedInStrip } from "@/components/landing/SignedInStrip";
+import { EveryoneFeed } from "@/components/EveryoneFeed";
 
 
 const FOOT_LINKS = [
@@ -32,25 +33,34 @@ const FOOT_LINKS = [
 /**
  * Landing page — the approved brand-pass mockup (PORT-L).
  *
- * This is the signed-OUT home (D1, Phase 1A): signed-in users see their
- * Following feed at "/" instead (see components/landing/HomeGate.tsx),
- * and visitors keep this landing exactly as it was. Nothing in this
- * file decides who sees it — it only renders the landing.
+ * Two variants (D1′, Dec 10 2026 — the feed is the front door):
+ * - "home" (default): the homepage IS the landing now. A compact
+ *   intro strip (≤150px) leads into the public Everyone feed — the
+ *   first thing a visitor sees — with the countdown below the feed
+ *   and the intelligent UI (office, pulse, headlines, lobby, fresh
+ *   pages) in its own sections underneath.
+ * - "classic": the pre-feed landing exactly as it was (full hero,
+ *   countdown above it) — reachable at /?view=landing.
  *
- * Order: Splash → navbar (no logo; wallet button right) → slim date strip →
- * hero (eyebrow kicker, visible display H1, sub, CTAs, 98/2 split strip) →
- * the office (watch the agents work — directly under the hero, Dec 8 2026
- * office build, decided call #1) → community pulse (live on-chain stats) →
- * Hedera headlines (live /api/pulse) → happening in the lobby (live chat
- * preview) → featured blockpages → minimal footer.
+ * Nothing in this file decides who sees it — it only renders the
+ * landing. The gate lives in components/landing/HomeGate.tsx.
+ *
+ * Order (home): Splash → navbar (no logo; wallet button right) →
+ * slim date strip → compact intro strip → public feed → countdown →
+ * the office (watch the agents work — directly under the feed, Dec 8
+ * 2026 office build) → community pulse (live on-chain stats) →
+ * payment rails (live) → Hedera headlines (live /api/pulse) →
+ * happening in the lobby (live chat preview) → featured blockpages →
+ * minimal footer.
  *
  * Deliberately NOT rendered here (per the approved mock): ClarityCountdown,
  * HalvingCountdowns, proof chips, features grid, Hedera stack strip, closing
  * CTA, EcosystemSpotlight, and the old CommunityPulse usage. Those component
  * files still exist — they just aren't on this page anymore.
  */
-export default function LandingHome() {
+export default function LandingHome({ variant = "home" }: { variant?: "home" | "classic" } = {}) {
   const origin = siteUrl();
+  const classic = variant === "classic";
   return (
     <>
       {/* Organization + WebSite + SoftwareApplication: the strategy's
@@ -130,13 +140,15 @@ export default function LandingHome() {
             once you're in. Signed-out visitors see nothing here. */}
         <SignedInStrip />
 
-        {/* Midnight countdown (Dec 6 2026): the ominous clock — the
-            same one on the splash, persisting here after the splash is
-            dismissed. Renders nothing after SEASON_END. */}
-        <NewYearCountdown />
+        {classic ? (
+          <>
+            {/* Midnight countdown (Dec 6 2026): the ominous clock — the
+                same one on the splash, persisting here after the splash is
+                dismissed. Renders nothing after SEASON_END. */}
+            <NewYearCountdown />
 
-        {/* Hero */}
-        <section className="vs-section" style={{ textAlign: "center", paddingTop: 34 }}>
+            {/* Hero */}
+            <section className="vs-section" style={{ textAlign: "center", paddingTop: 34 }}>
           {/* Eyebrow kicker above the display headline (D1: the h1 copy is
               now visible — same words, fluid clamp() type in the builder's
               pattern — instead of visually hidden). */}
@@ -214,6 +226,67 @@ export default function LandingHome() {
             </span>
           </div>
         </section>
+          </>
+        ) : (
+          <>
+            {/* Compact intro strip (D1′, Dec 10 2026): the homepage
+                leads with the feed, so the full hero gives way to an
+                eyebrow + compact H1 + one-line sub, ≤150px, no CTAs,
+                no split strip. The H1 is Brandon's decided headline
+                (Dec 10 2026): "Speak your blockpage into existence."
+                — the Leemon line is NOT the headline. The sub is
+                plain-language (what you get, no jargon above the
+                fold): a page that's yours, a tip jar that pays you
+                in seconds, start without a wallet. */}
+            <section
+              aria-label="About Voicescape"
+              style={{ maxWidth: "var(--vs-reading)", margin: "0 auto", padding: "8px 24px 0", textAlign: "center" }}
+            >
+              <span
+                style={{
+                  display: "block",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  letterSpacing: "0.32em",
+                  textTransform: "uppercase",
+                  color: "var(--vs-muted)",
+                }}
+              >
+                <T k="brand.eyebrow" />
+              </span>
+              <h1
+                style={{
+                  fontFamily: 'var(--font-display, "Montserrat"), var(--vs-font)',
+                  fontSize: 24,
+                  lineHeight: 1.15,
+                  fontWeight: 800,
+                  letterSpacing: "-0.02em",
+                  margin: "10px 0 6px",
+                }}
+              >
+                Speak your blockpage into existence.
+              </h1>
+              <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: "var(--vs-muted)" }}>
+                <T k="everyone.introSub" />
+              </p>
+            </section>
+
+            {/* The public feed leads the homepage (D1′). */}
+            <EveryoneFeed />
+            <p style={{ textAlign: "center", padding: "0 18px 8px", margin: 0 }}>
+              <a
+                href="/?view=landing"
+                style={{ color: "var(--vs-soft-link)", padding: "12px 8px", display: "inline-block", minHeight: 44 }}
+              >
+                See the welcome page
+              </a>
+            </p>
+
+            {/* Countdown moves BELOW the feed on the homepage (D1′):
+                the feed is what a first-time visitor needs first. */}
+            <NewYearCountdown />
+          </>
+        )}
 
         {/* Inside the Voicescape office — watch the agents work, built on
             Hedera. Directly under the hero (Dec 8 2026 office build,

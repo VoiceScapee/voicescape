@@ -107,6 +107,45 @@ export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
 }
 
 /* ------------------------------------------------------------------ */
+/* Everyone feed — the public cross-page read (M1, Dec 10 2026).       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One Everyone-feed row: the public post shape plus the owner-type
+ * label the row renders (same fail-closed labels as the digest) and
+ * the like count the read path attached. Still exactly the allowlist —
+ * no message, no signature, no signer account.
+ */
+export interface EveryoneFeedPost extends PublicFeedPost {
+  ownerType: "human" | "agent";
+  ownerTypeVerified?: boolean;
+}
+
+export interface EveryoneFeedResponse {
+  items: EveryoneFeedPost[];
+  /** Opaque digest cursor (timestamp + stable id) — handed back verbatim. */
+  nextCursor: string | null;
+}
+
+/** Read one Everyone page (load-on-mount + manual refresh + load-more). */
+export async function fetchEveryoneFeed(
+  cursor: string | null,
+  headers: Record<string, string> = {},
+): Promise<EveryoneFeedResponse> {
+  const params = new URLSearchParams({ limit: "20" });
+  if (cursor !== null) params.set("cursor", cursor);
+  const res = await fetch(`/api/feed/everyone?${params.toString()}`, {
+    headers: { accept: "application/json", ...headers },
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => null)) as EveryoneFeedResponse | null;
+  if (!res.ok || !data || !Array.isArray(data.items)) {
+    throw new Error("could not load the feed");
+  }
+  return { items: data.items.filter(isPublicFeedPost), nextCursor: data.nextCursor ?? null };
+}
+
+/* ------------------------------------------------------------------ */
 /* Signing (wallet path — mirrors lib/signed-page-updates.ts)          */
 /* ------------------------------------------------------------------ */
 

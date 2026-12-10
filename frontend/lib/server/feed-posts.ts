@@ -29,6 +29,9 @@
  *   — all reject, nothing is stored on any of those paths.
  * - No server spend anywhere in this path: no chain calls, no fees.
  *   One KV list per page (newest 50), one KV read per digest page.
+ *   Plus one global index of references (`feed-posts:index`, M1 Dec 10
+ *   2026) so the Everyone view can read across pages without a scan —
+ *   refs only, capped 500, maintained inside submitFeedPost.
  *
  * The public shape is the allowlist in lib/feed-posts.ts: id, username,
  * text, image CID, hashtags, mentions, nonce, timestamps, source, like
@@ -116,6 +119,85 @@ export function feedPostNonceClaimKey(username: string, nonce: number): string {
 /** KV key for the per-username daily post count (UTC day). */
 export function feedPostRateLimitKey(username: string, dayKey: string): string {
   return `feed-post:rl:${username.toLowerCase()}:${dayKey}`;
+}
+
+/**
+ * Global everyone-feed index (M1, Dec 10 2026) — references only.
+ *
+ * KvStore has no scan, and posts live one list per username, so the
+ * Everyone view reads a single maintained index instead of scanning
+ * every page. A ref is (username, postId, createdAtMs), newest first,
+ * capped at 500 — references, never denormalized posts, so index drift
+ * is impossible by construction: the reader re-reads each post from
+ * its own per-page list and skips refs whose record is gone (a deleted
+ * post's ref is removed at delete time; an expired list's refs are
+ * skipped by the reader's backfill walk).
+ *
+ * Maintained inside submitFeedPost's step-8 write, in the same try as
+ * the list write: a failed index write fails the post, never silently
+ * diverges. The index write goes FIRST — a ref pointing at a post whose
+ * list write then fails is a dangling ref the reader skips, while a
+ * stored post with no ref would be silently invisible to Everyone.
+ */
+export const FEED_POSTS_INDEX_KEY = "feed-posts:index";
+export const FEED_POSTS_INDEX_CAP = 500;
+
+export interface FeedPostIndexRef {
+  username: string;
+  postId: string;
+  createdAtMs: number;
+}
+
+function isFeedPostIndexRef(value: unknown): value is FeedPostIndexRef {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<FeedPostIndexRef>;
+  return (
+    typeof r.username === "string" &&
+    /^[a-z0-9_-]{3,32}$/.test(r.username) &&
+    typeof r.postId === "string" &&
+    FEED_POST_ID_RE.test(r.postId) &&
+    Number.isSafeInteger(r.createdAtMs)
+  );
+}
+
+/** Read the global index, newest first (corrupt rows never served). */
+export async function readFeedPostsIndex(store: KvStore): Promise<FeedPostIndexRef[]> {
+  let raw: string | null;
+  try {
+    raw = await store.get(FEED_POSTS_INDEX_KEY);
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return v.filter(isFeedPostIndexRef);
+  } catch {
+    return [];
+  }
+}
+
+async function writeFeedPostsIndex(store: KvStore, refs: FeedPostIndexRef[]): Promise<void> {
+  await store.set(FEED_POSTS_INDEX_KEY, JSON.stringify(refs), FEED_POSTS_TTL_MS);
+}
+
+/** Prepend a ref (create) — newest first, deduped by post id, capped. */
+export async function addFeedPostIndexRef(store: KvStore, ref: FeedPostIndexRef): Promise<void> {
+  const refs = await readFeedPostsIndex(store);
+  const next = [ref, ...refs.filter((r) => r.postId !== ref.postId)].slice(
+    0,
+    FEED_POSTS_INDEX_CAP,
+  );
+  await writeFeedPostsIndex(store, next);
+}
+
+/** Remove a ref (delete) — a no-op write is skipped. */
+export async function removeFeedPostIndexRef(store: KvStore, postId: string): Promise<void> {
+  const refs = await readFeedPostsIndex(store);
+  const next = refs.filter((r) => r.postId !== postId);
+  if (next.length === refs.length) return;
+  await writeFeedPostsIndex(store, next);
 }
 
 function sigFingerprint(signature: string): string {
@@ -274,6 +356,31 @@ export async function listFeedPosts(
 ): Promise<PublicFeedPost[]> {
   const records = await listFeedPostRecords(username, deps);
   return records.slice(0, Math.max(0, limit)).map((r) => toPublicFeedPost(r));
+}
+
+/**
+ * Read several pages' post lists in one batch (the Everyone read path:
+ * index get + mget of the pages that can contribute to the returned
+ * page). Uses the store's mget when it has one, one get per key
+ * otherwise. Corrupt rows never served — each list parses through the
+ * same validator as the single-page read.
+ */
+export async function listFeedPostRecordsMany(
+  usernames: string[],
+  store: KvStore,
+): Promise<Map<string, FeedPostRecord[]>> {
+  const out = new Map<string, FeedPostRecord[]>();
+  const keys = usernames.map((u) => feedPostsKey(u));
+  let raws: (string | null)[];
+  try {
+    raws = store.mget
+      ? await store.mget(keys)
+      : await Promise.all(keys.map((k) => store.get(k)));
+  } catch {
+    raws = keys.map(() => null);
+  }
+  usernames.forEach((u, i) => out.set(u.toLowerCase(), parsePostList(raws[i] ?? null)));
+  return out;
 }
 
 /** One post by id, or null. */
@@ -745,6 +852,15 @@ export async function submitFeedPost(
     records = [...records.slice(0, idx), ...records.slice(idx + 1)];
   }
   try {
+    // Index first: a ref pointing at a post whose list write then
+    // fails is a dangling ref the reader skips; a stored post with no
+    // ref would be silently invisible to Everyone. Edits leave the
+    // index alone — createdAtMs never changes, the ref already exists.
+    if (action === "create") {
+      await addFeedPostIndexRef(d.store, { username, postId, createdAtMs: nowMs });
+    } else if (action === "delete") {
+      await removeFeedPostIndexRef(d.store, postId);
+    }
     await writePostList(d.store, username, records);
     await d.store.set(feedPostNonceKey(username), String(input.nonce), NONCE_COUNTER_TTL_MS);
   } catch {

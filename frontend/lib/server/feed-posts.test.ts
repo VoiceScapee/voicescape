@@ -15,10 +15,16 @@ import {
   FEED_POST_WINDOW_MS,
 } from "../feed-post-message";
 import {
+  addFeedPostIndexRef,
   getNextFeedPostNonce,
   listFeedPosts,
+  readFeedPostsIndex,
+  removeFeedPostIndexRef,
   submitFeedPost,
   FEED_POSTS_DAILY_LIMIT,
+  FEED_POSTS_INDEX_CAP,
+  FEED_POSTS_INDEX_KEY,
+  FEED_POSTS_TTL_MS,
   type FeedPostDeps,
   type SubmitFeedPostInput,
 } from "./feed-posts";
@@ -466,5 +472,121 @@ describe("getNextFeedPostNonce", () => {
     expect(await getNextFeedPostNonce("danny", f.deps)).toBe(1);
     expect((await submitFeedPost(buildInput(f), f.deps)).ok).toBe(true);
     expect(await getNextFeedPostNonce("danny", f.deps)).toBe(2);
+  });
+});
+
+describe("feed-posts:index — the global Everyone index (M1)", () => {
+  it("create adds a ref, newest first", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    expect((await submitFeedPost(buildInput(f), f.deps)).ok).toBe(true);
+    expect(await readFeedPostsIndex(f.store)).toEqual([
+      { username: "danny", postId: "feed:danny:1", createdAtMs: NOW },
+    ]);
+  });
+
+  it("a second create prepends; the list stays newest-first", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    expect((await submitFeedPost(buildInput(f), f.deps)).ok).toBe(true);
+    expect((await submitFeedPost(buildInput(f, { nonce: 2, text: "second" }), f.deps)).ok).toBe(
+      true,
+    );
+    const index = await readFeedPostsIndex(f.store);
+    expect(index.map((r) => r.postId)).toEqual(["feed:danny:2", "feed:danny:1"]);
+    expect(index[0]?.createdAtMs).toBe(NOW);
+  });
+
+  it("edit leaves the index alone (created time never changes)", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    expect((await submitFeedPost(buildInput(f, { text: "v1" }), f.deps)).ok).toBe(true);
+    const res = await submitFeedPost(
+      buildInput(f, { action: "edit", nonce: 2, text: "v2 #edited" }),
+      f.deps,
+    );
+    expect(res.ok).toBe(true);
+    expect(await readFeedPostsIndex(f.store)).toEqual([
+      { username: "danny", postId: "feed:danny:1", createdAtMs: NOW },
+    ]);
+  });
+
+  it("delete removes the ref", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    expect((await submitFeedPost(buildInput(f), f.deps)).ok).toBe(true);
+    expect((await submitFeedPost(buildInput(f, { action: "delete", nonce: 2 }), f.deps)).ok).toBe(
+      true,
+    );
+    expect(await readFeedPostsIndex(f.store)).toEqual([]);
+  });
+
+  it("a replayed create does not duplicate the ref", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    const first = await submitFeedPost(buildInput(f), f.deps);
+    expect(first.ok).toBe(true);
+    const replay = await submitFeedPost(buildInput(f), f.deps);
+    expect(replay.ok).toBe(true);
+    if (!replay.ok) return;
+    expect(replay.replayed).toBe(true);
+    expect(await readFeedPostsIndex(f.store)).toEqual([
+      { username: "danny", postId: "feed:danny:1", createdAtMs: NOW },
+    ]);
+  });
+
+  it("caps at 500 refs, newest first — the oldest falls off", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    for (let i = 1; i <= FEED_POSTS_INDEX_CAP; i++) {
+      await addFeedPostIndexRef(f.store, {
+        username: "danny",
+        postId: `feed:danny:${i}`,
+        createdAtMs: NOW + i,
+      });
+    }
+    await addFeedPostIndexRef(f.store, {
+      username: "danny",
+      postId: `feed:danny:${FEED_POSTS_INDEX_CAP + 1}`,
+      createdAtMs: NOW + FEED_POSTS_INDEX_CAP + 1,
+    });
+    const index = await readFeedPostsIndex(f.store);
+    expect(index).toHaveLength(FEED_POSTS_INDEX_CAP);
+    expect(index[0]?.postId).toBe(`feed:danny:${FEED_POSTS_INDEX_CAP + 1}`);
+    expect(index[index.length - 1]?.postId).toBe("feed:danny:2");
+  });
+
+  it("corrupt index rows never served", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    await f.store.set(
+      FEED_POSTS_INDEX_KEY,
+      JSON.stringify([
+        { username: "danny", postId: "feed:danny:1", createdAtMs: NOW },
+        "junk",
+        { username: "x" },
+        { username: "danny", postId: "not-a-post-id", createdAtMs: NOW },
+      ]),
+      FEED_POSTS_TTL_MS,
+    );
+    expect(await readFeedPostsIndex(f.store)).toEqual([
+      { username: "danny", postId: "feed:danny:1", createdAtMs: NOW },
+    ]);
+  });
+
+  it("removing a missing ref is a no-op (no rewrite)", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    await removeFeedPostIndexRef(f.store, "feed:danny:1");
+    expect(await readFeedPostsIndex(f.store)).toEqual([]);
+    expect(await f.store.get(FEED_POSTS_INDEX_KEY)).toBeNull();
+  });
+
+  it("a failed index write fails the post — nothing stored, no silent divergence", async () => {
+    const f = makeFixture(makeWalletEd25519());
+    const origSet = f.store.set.bind(f.store);
+    f.store.set = async (key: string, value: string, ttlMs: number) => {
+      if (key === FEED_POSTS_INDEX_KEY) throw new Error("index down");
+      return origSet(key, value, ttlMs);
+    };
+    const res = await submitFeedPost(buildInput(f), f.deps);
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.code).toBe("store-unavailable");
+    expect(res.status).toBe(503);
+    expect(await listFeedPosts("danny", f.deps)).toEqual([]);
+    expect(await readFeedPostsIndex(f.store)).toEqual([]);
   });
 });

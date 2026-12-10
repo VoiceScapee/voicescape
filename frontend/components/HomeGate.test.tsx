@@ -1,8 +1,10 @@
 /**
- * HomeGate (Phase 1A / D1) — source assertions, repo convention. The
- * routing rule itself is covered by the pure lib/home-feed tests; this
- * file pins the wiring: the gate reads the session, renders the feed
- * for signed-in users, the landing otherwise, and always offers the
+ * HomeGate (D1′ — Dec 10 2026, the feed is the front door) — source
+ * assertions, repo convention. The routing rule itself is covered by
+ * the pure lib/home-feed tests; this file pins the wiring: the gate
+ * reads the session, renders the feed (Following digest + Everyone
+ * tab) for signed-in users, the feed-leading homepage for visitors,
+ * the classic landing behind ?view=landing, and always offers the
  * ?view=landing way back to the welcome page.
  */
 import { describe, expect, it } from "vitest";
@@ -21,15 +23,26 @@ describe("HomeGate", () => {
     expect(gateSrc).toContain("useSessionOptional");
   });
 
-  it("renders the Following feed for signed-in users", () => {
+  it("renders the Following feed for signed-in users, with an Everyone tab", () => {
     expect(gateSrc).toContain("FollowingDigest");
+    expect(gateSrc).toContain("EveryoneFeed");
     expect(gateSrc).toContain('view === "feed"');
+    expect(gateSrc).toContain('tab === "following"');
+    expect(gateSrc).toContain('tab === "everyone"');
+    expect(gateSrc).toContain("everyone.tabFollowing");
+    expect(gateSrc).toContain("everyone.tabEveryone");
   });
 
-  it("renders the landing for visitors and offers the way back", () => {
+  it("renders the feed-leading homepage for visitors", () => {
+    expect(gateSrc).toContain('view === "home"');
+    expect(gateSrc).toContain("LandingHome");
+  });
+
+  it("renders the classic landing behind ?view=landing and offers the way back", () => {
     expect(gateSrc).toContain("landing");
     expect(gateSrc).toContain("/?view=landing");
     expect(gateSrc).toContain("See the welcome page");
+    expect(pageSrc).toContain('variant="classic"');
   });
 
   it("never flashes a home while the session restores", () => {

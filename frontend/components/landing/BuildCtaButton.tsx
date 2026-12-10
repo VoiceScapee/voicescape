@@ -11,11 +11,12 @@
  */
 import { useRouter } from "next/navigation";
 import { T } from "@/components/T";
+import type { I18nKey } from "@/lib/i18n/dictionaries";
 import { isOnboarded } from "@/components/Onboarding";
 
 export const FORCE_ONBOARDING_EVENT = "vs:force-onboarding";
 
-export function BuildCtaButton() {
+export function BuildCtaButton({ labelKey = "landing.brandBuildCta" }: { labelKey?: I18nKey } = {}) {
   const router = useRouter();
 
   const start = () => {
@@ -33,7 +34,7 @@ export function BuildCtaButton() {
       className="vs-btn vs-btn-primary"
       style={{ padding: "13px 26px", fontSize: 16, cursor: "pointer" }}
     >
-      <T k="landing.brandBuildCta" />
+      <T k={labelKey} />
     </button>
   );
 }
