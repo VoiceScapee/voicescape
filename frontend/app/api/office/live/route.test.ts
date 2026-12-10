@@ -44,7 +44,15 @@ describe("GET /api/office/live — stale, never live (Dec 9 2026 honest-live fix
     expect(body.live).toBe(true);
     expect(body.stale).toBe(false);
     expect(typeof body.checkedAt).toBe("string");
-    expect((body.registry as Record<string, unknown>).balanceHbar).toBe(1);
+    // Hidden completely (Dec 9 2026, Brandon): the live feed carries
+    // no Registry/Tips/Treasury balance or expiry — the mirror node
+    // still answers them (seeded ACCOUNT_BODY), but the route must
+    // not serve them. The series wallet stays: it drives the office
+    // wait-cleared state, and its balance is never rendered.
+    expect("registry" in body).toBe(false);
+    expect("tips" in body).toBe(false);
+    expect("treasury" in body).toBe(false);
+    expect((body.seriesWallet as Record<string, unknown>).balanceHbar).toBe(1);
     expect((body.latestTip as Record<string, unknown>).amountHbar).toBe(0.01);
     expect((body.latestTip as Record<string, unknown>).txId).toBe("0.0.10854060@1796500000.000000000");
   });
@@ -57,7 +65,10 @@ describe("GET /api/office/live — stale, never live (Dec 9 2026 honest-live fix
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
     expect(body.stale).toBe(false);
-    expect((body.registry as Record<string, unknown>).balanceHbar).toBeNull();
+    expect("registry" in body).toBe(false);
+    expect("tips" in body).toBe(false);
+    expect("treasury" in body).toBe(false);
+    expect((body.seriesWallet as Record<string, unknown>).balanceHbar).toBeNull();
     expect(body.latestTip).toBeNull();
   });
 
@@ -80,7 +91,7 @@ describe("GET /api/office/live — stale, never live (Dec 9 2026 honest-live fix
     expect(body.live).toBe(false);
     expect(body.stale).toBe(true);
     expect(body.checkedAt).toBe(checkedAt);
-    expect((body.registry as Record<string, unknown>).balanceHbar).toBe(1);
+    expect((body.seriesWallet as Record<string, unknown>).balanceHbar).toBe(1);
     expect((body.latestTip as Record<string, unknown>).amountHbar).toBe(0.01);
   });
 
@@ -99,7 +110,7 @@ describe("GET /api/office/live — stale, never live (Dec 9 2026 honest-live fix
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.live).toBe(false);
     expect(body.stale).toBe(false);
-    expect((body.registry as Record<string, unknown>).balanceHbar).toBeNull();
+    expect((body.seriesWallet as Record<string, unknown>).balanceHbar).toBeNull();
     expect(body.latestTip).toBeNull();
   });
 

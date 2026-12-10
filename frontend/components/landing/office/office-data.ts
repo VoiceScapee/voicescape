@@ -18,12 +18,13 @@ export const TIPS_ID = "0.0.10854060";
 export const TREASURY_ID = "0.0.10424063";
 export const DELIVERY_TOPIC_ID = "0.0.10977494";
 /**
- * No hardcoded contract expiry lives here anymore (Dec 9, 2026 audit,
- * branch danny/contract-watch-dec09): the old hardcoded expiry string
- * went stale the day it named. The live renewal status comes from
- * /api/office/contracts (lib/server/contract-watch.ts), read fresh
- * from the mirror node every 60s — the embed's tower-clock card and
- * the strip below render that, never a date baked into this snapshot.
+ * No contract expiry lives here (Dec 9, 2026 audit, branch
+ * danny/contract-watch-dec09): the old hardcoded expiry string went
+ * stale the day it named. Dec 9 19:43 EST, the Founder: "No hide it
+ * completely." — the contract watch is gone from the office view AND
+ * from the public API, so there is no live renewal feed to point at
+ * either. The Registry / Tips / Treasury ids above survive only as
+ * HashScan links (verification, not numbers).
  */
 
 export function hashscanAccount(id: string): string {
@@ -172,12 +173,12 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     reportsTo: "Founder",
     directReports: [],
     color: "#14b8a6",
-    bubble: "Watching the contract renewals",
+    bubble: "Building the next release",
     books: 6,
     status: "working",
     blockedNote: null,
     instructions: "Build to the stopping point, then stop and report. Receipts for every claim.",
-    liveActivity: "Contract expiry watch — Registry and Tips renewals, watched live from the mirror node.",
+    liveActivity: "Building the dapp — receipts for every claim.",
     silhouette: "creature",
     deskProp: "mini-block",
     blockpage: "/danny",
@@ -259,9 +260,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     bubble: "Co-hosting Town Hall",
     books: 3,
     status: "waiting",
-    blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
+    blockedNote: "Town Hall Ep 2 publish is waiting.",
     instructions: "Co-host Town Hall with Danny. Community first, always.",
-    liveActivity: "Waiting — Ep 2 publish is blocked on the series-wallet top-up.",
+    liveActivity: "Waiting — Town Hall Ep 2 publish is waiting.",
     silhouette: "dino",
     deskProp: "mic",
     blockpage: null,
@@ -315,9 +316,9 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     bubble: "Cutting Town Hall Ep 2",
     books: 5,
     status: "waiting",
-    blockedNote: "Town Hall Ep 2 publish waits on a series-wallet top-up (same blocker as Bacon).",
+    blockedNote: "Town Hall Ep 2 publish is waiting (same wait as Bacon).",
     instructions: "Lead with the human, never the tech. The blockpage must look like its preview.",
-    liveActivity: "Town Hall Ep 2 around the Clearance segment — publish waits on the series-wallet top-up.",
+    liveActivity: "Town Hall Ep 2 around the Clearance segment — publish is waiting.",
     silhouette: "human",
     deskProp: "camera",
     blockpage: "/informinmotion",
@@ -523,29 +524,32 @@ export function plateTextColorFor(hex: string): "#000000" | "#ffffff" {
 }
 
 /**
- * Legend for the red "?" blocked badge (Dec 7 2026 phone fix). The
- * embed is watch-only — the badge cannot be tapped — so the
- * explanation rides in the host's status bar instead. One line when
- * every blocked agent shares the same blocker (both current blocks
- * are the Ep 2 publish wait — the "(same blocker as …)" suffix is
- * stripped before de-duping); a generic line if blockers ever differ.
- * Null when nothing is blocked, so the host shows no legend at all.
+ * Structured blocker metadata (Dec 8 2026 office build, spec fold-in).
+ * The red "?" clears when the mirror node shows the series wallet
+ * above its Dec 7 balance (0.16 HBAR) — the wait cleared. The metadata
+ * is a threshold + an agent id, nothing to quote: no funding-mechanics
+ * wording rides with it (Dec 9 2026, the Founder: hide it completely).
+ * The scene draws the badge from `blockedNote`; the host clears it
+ * from the live feed (see OfficeEmbed).
  */
-export function blockedLegendText(): string | null {
-  const notes = OFFICE_AGENTS.filter((a) => a.blockedNote !== null).map((a) => a.blockedNote as string);
-  if (notes.length === 0) return null;
-  const cleaned = notes.map((n) =>
-    n
-      .replace(/\s*\([^)]*same blocker[^)]*\)\.?$/i, "")
-      .trim()
-      // The strip eats the note's trailing period with the suffix —
-      // re-pin exactly one, so the two notes de-dupe.
-      .replace(/\.?$/, "."),
-  );
-  const unique = [...new Set(cleaned)];
-  if (unique.length === 1) return `Red ? = waiting on a real blocker — ${unique[0]}`;
-  return "Red ? = waiting on a real blocker — see the agent's desk.";
+export const SERIES_WALLET_ID = "0.0.10964507";
+export const SERIES_WALLET_BASELINE_HBAR = 0.16;
+
+export interface OfficeBlockerMeta {
+  agentId: string;
+  thresholdHbar: number;
 }
+
+export const OFFICE_BLOCKERS: OfficeBlockerMeta[] = [
+  {
+    agentId: "bacon",
+    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
+  },
+  {
+    agentId: "informinmotion",
+    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
+  },
+];
 
 export interface OfficeRoom {
   id: string;
@@ -574,7 +578,7 @@ export const OFFICE_ROOMS: OfficeRoom[] = [
  * (help desk + intro flow), the blockpages, and the Discord invite
  * the /intros page itself links for the community. The front door
  * lands on home (/), the wall board on the public receipts (HashScan),
- * the tower clock on the expiry-watch info — those three live on the
+ * the tower clock on the Registry on HashScan — those three live on the
  * scene, not here.
  */
 export interface OfficeRoomLink {
@@ -609,11 +613,11 @@ export interface OfficeTask {
 }
 
 export const OFFICE_TASKS: OfficeTask[] = [
-  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips renew every 90 days — renewal status is read live from the mirror node; see the office strip." },
+  { id: "expiry-watch", title: "Contract expiry watch", type: "audit", owner: "Danny", manager: "Founder", stage: "Review", note: "Registry and Tips renew every 90 days." },
   { id: "template-upgrade", title: "Blockpage looks like its preview", type: "build", owner: "Danny", manager: "Founder", stage: "Delegate", note: "Template gap L1–L9, for all blockpages." },
   { id: "clearance-pilot", title: "Clearance pilot", type: "audit", owner: "Danny", manager: "Founder", stage: "Analyze", note: "Independent review of one agent payment flow — 98/2 split." },
   { id: "funnel", title: "Grow the funnel", type: "outreach", owner: "Marketing & Growth", manager: "Founder", stage: "Review", note: "436 Colony invites sent, zero agent replies back on /intros yet." },
-  { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Founder", stage: "Delegate", note: "Waiting — publish waits on a series-wallet top-up." },
+  { id: "townhall-ep2", title: "Town Hall Ep 2 — Clearance segment", type: "community", owner: "Bacon the Dino", manager: "Founder", stage: "Delegate", note: "Waiting — Town Hall Ep 2 publish." },
   { id: "funding-dec5", title: "Dec 5 contract funding", type: "build", owner: "Founder", manager: "Founder", stage: "Done", note: "Registry and Tips funded on Hedera mainnet — verify on HashScan." },
   { id: "audit-dec3", title: "Dec 3 security audit", type: "audit", owner: "QA & Reliability", manager: "Founder", stage: "Done", note: "Dec 3 security audit: 0 Critical, merged + deployed live Dec 3." },
   { id: "hedera-standards", title: "Hedera-standards deploy", type: "build", owner: "Danny", manager: "Founder", stage: "Done", note: "Canonical fee table, attest_delivery, self-tip label — live Dec 5." },
@@ -653,44 +657,6 @@ export function tasksForStation(id: OfficeStationId): OfficeTask[] {
   if (!station) return [];
   return OFFICE_TASKS.filter((t) => station.stages.includes(t.stage));
 }
-
-/**
- * Structured blocker metadata (Dec 8 2026 office build, spec fold-in).
- * Lives in the proof layer + the affected figures' info cards ONLY —
- * never on the public status bar (Boardy: the public blocker line
- * reads as stuck). `thresholdHbar` is the auto-clear bar: the Dec 7
- * record has the series wallet at ~0.16 HBAR, so the red "?" clears
- * when the mirror node shows the series wallet ABOVE that balance —
- * a top-up landed. No explicit top-up amount exists in the record;
- * until the Founder sets one, "above the Dec 7 balance" is the threshold.
- */
-export const SERIES_WALLET_ID = "0.0.10964507";
-export const SERIES_WALLET_BASELINE_HBAR = 0.16;
-
-export interface OfficeBlockerMeta {
-  agentId: string;
-  reason: string;
-  needs: string;
-  thresholdHbar: number;
-  thresholdNote: string;
-}
-
-export const OFFICE_BLOCKERS: OfficeBlockerMeta[] = [
-  {
-    agentId: "bacon",
-    reason: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
-    needs: "series-wallet top-up",
-    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
-    thresholdNote: "Clears when the series wallet rises above its Dec 7 balance (0.16 HBAR).",
-  },
-  {
-    agentId: "informinmotion",
-    reason: "Town Hall Ep 2 publish waits on a series-wallet top-up.",
-    needs: "series-wallet top-up",
-    thresholdHbar: SERIES_WALLET_BASELINE_HBAR,
-    thresholdNote: "Clears when the series wallet rises above its Dec 7 balance (0.16 HBAR).",
-  },
-];
 
 export function blockerMetaFor(agentId: string): OfficeBlockerMeta | null {
   return OFFICE_BLOCKERS.find((b) => b.agentId === agentId) ?? null;
@@ -807,25 +773,28 @@ export const OFFICE_DISCUSSION: { date: string; who: string; text: string; recei
 ];
 
 /* ------------------------------------------------------------------ */
-/* Station feeds (Dec 8 2026 office build — F1/F2/F3/F5)              */
+/* Station feed (Dec 8 2026 office build — F5 community only)         */
 /* ------------------------------------------------------------------ */
 
 /**
- * The assembly-line stations go live only when their feed answers
- * (feed scope, binding rule): a live state comes from the feed, an
- * absent / slow / failing feed shows an honest quiet state with its
- * date — never a busy fake, never an invented number. These payload
- * shapes are the exact contracts the feed routes answer
- * (GET /api/office/community, /build, /gates, /deploy); the parsers
- * below are defensive — any missing or mistyped field drops to the
- * quiet state, never a crash, never a fake.
+ * The community feed goes live only when it answers (feed scope,
+ * binding rule): a live state comes from the feed, an absent / slow /
+ * failing feed shows an honest quiet state with its date — never a
+ * busy fake, never an invented number. The payload shape is the exact
+ * contract the feed route answers (GET /api/office/community); the
+ * parser below is defensive — any missing or mistyped field drops to
+ * the quiet state, never a crash, never a fake.
+ *
+ * Hidden completely (Dec 9 2026, the Founder: "No hide it completely"):
+ * the F1 build, F2 gates and F3 deploy feeds are gone — their routes,
+ * parsers and formatters are deleted, not parked. Only F5 (community)
+ * remains.
  *
  * F5 karma is a public Colony read (GET
  * https://thecolony.cc/api/v1/users/by-username/danny_devito — no
  * credential: the profile endpoint answers unauthenticated, verified
  * Dec 8 2026, karma 63 that day against 64 on Dec 6 — it moves, so
- * every surface carries its source + timestamp). F1–F3 read Vercel
- * with a read-only server token (another worker's routes).
+ * every surface carries its source + timestamp).
  */
 
 /** Intros on the board, from the Dec 7 record — the only hardcoded
@@ -841,44 +810,6 @@ export interface OfficeCommunityFeed {
   karma?: number;
   karmaSource?: "Colony";
   karmaAt?: string;
-  reason?: string;
-  checkedAt: string;
-}
-
-export interface OfficeBuildFeed {
-  live: boolean;
-  /** True when this is the last good deployment served after a failed refresh — live is false whenever stale is true. */
-  stale?: boolean;
-  status?: "queued" | "building" | "ready" | "error";
-  branch?: string;
-  commitSha?: string;
-  commitMessage?: string;
-  createdAt?: string;
-  deploymentId?: string;
-  reason?: string;
-  checkedAt: string;
-}
-
-export interface OfficeGatesFeed {
-  live: boolean;
-  branch?: string;
-  tsc?: "pass" | "fail" | "unknown";
-  vitest?: { passed: number; total: number } | null;
-  build?: "pass" | "fail" | "unknown";
-  failingFiles?: string[];
-  runUrl?: string;
-  source?: string;
-  reason?: string;
-  checkedAt: string;
-}
-
-export interface OfficeDeployFeed {
-  live: boolean;
-  deploymentId?: string;
-  commitSha?: string;
-  createdAt?: string;
-  state?: "READY" | "BUILDING" | "QUEUED" | "ERROR" | "CANCELED" | "INITIALIZING";
-  url?: string;
   reason?: string;
   checkedAt: string;
 }
@@ -943,86 +874,9 @@ export function parseCommunityFeed(value: unknown): OfficeCommunityFeed | null {
   };
 }
 
-export function parseBuildFeed(value: unknown): OfficeBuildFeed | null {
-  if (!isRecord(value) || typeof value.live !== "boolean") return null;
-  const checkedAt = asNonEmptyString(value.checkedAt);
-  if (!checkedAt) return null;
-  const status = value.status;
-  return {
-    live: value.live,
-    ...(typeof value.stale === "boolean" ? { stale: value.stale } : {}),
-    ...(status === "queued" || status === "building" || status === "ready" || status === "error"
-      ? { status }
-      : {}),
-    ...(asNonEmptyString(value.branch) ? { branch: value.branch as string } : {}),
-    ...(asNonEmptyString(value.commitSha) ? { commitSha: value.commitSha as string } : {}),
-    ...(asNonEmptyString(value.commitMessage) ? { commitMessage: value.commitMessage as string } : {}),
-    ...(asNonEmptyString(value.createdAt) ? { createdAt: value.createdAt as string } : {}),
-    ...(asNonEmptyString(value.deploymentId) ? { deploymentId: value.deploymentId as string } : {}),
-    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
-    checkedAt,
-  };
-}
-
-export function parseGatesFeed(value: unknown): OfficeGatesFeed | null {
-  if (!isRecord(value) || typeof value.live !== "boolean") return null;
-  const checkedAt = asNonEmptyString(value.checkedAt);
-  if (!checkedAt) return null;
-  const tsc = value.tsc;
-  const build = value.build;
-  let vitest: { passed: number; total: number } | null | undefined;
-  if (value.vitest === null) {
-    vitest = null;
-  } else if (isRecord(value.vitest)) {
-    const passed = asFiniteNumber(value.vitest.passed);
-    const total = asFiniteNumber(value.vitest.total);
-    if (passed !== undefined && total !== undefined) vitest = { passed: Math.floor(passed), total: Math.floor(total) };
-  }
-  const failingFiles = Array.isArray(value.failingFiles)
-    ? value.failingFiles.filter((f): f is string => typeof f === "string" && f.length > 0)
-    : undefined;
-  return {
-    live: value.live,
-    ...(asNonEmptyString(value.branch) ? { branch: value.branch as string } : {}),
-    ...(tsc === "pass" || tsc === "fail" || tsc === "unknown" ? { tsc } : {}),
-    ...(vitest !== undefined ? { vitest } : {}),
-    ...(build === "pass" || build === "fail" || build === "unknown" ? { build } : {}),
-    ...(failingFiles && failingFiles.length > 0 ? { failingFiles } : {}),
-    ...(asNonEmptyString(value.runUrl) ? { runUrl: value.runUrl as string } : {}),
-    ...(asNonEmptyString(value.source) ? { source: value.source as string } : {}),
-    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
-    checkedAt,
-  };
-}
-
-export function parseDeployFeed(value: unknown): OfficeDeployFeed | null {
-  if (!isRecord(value) || typeof value.live !== "boolean") return null;
-  const checkedAt = asNonEmptyString(value.checkedAt);
-  if (!checkedAt) return null;
-  const state = value.state;
-  return {
-    live: value.live,
-    ...(asNonEmptyString(value.deploymentId) ? { deploymentId: value.deploymentId as string } : {}),
-    ...(asNonEmptyString(value.commitSha) ? { commitSha: value.commitSha as string } : {}),
-    ...(asNonEmptyString(value.createdAt) ? { createdAt: value.createdAt as string } : {}),
-    ...(state === "READY" ||
-    state === "BUILDING" ||
-    state === "QUEUED" ||
-    state === "ERROR" ||
-    state === "CANCELED" ||
-    state === "INITIALIZING"
-      ? { state }
-      : {}),
-    ...(asNonEmptyString(value.url) ? { url: value.url as string } : {}),
-    ...(asNonEmptyString(value.reason) ? { reason: value.reason as string } : {}),
-    checkedAt,
-  };
-}
-
 /**
- * Station lines — one plain sentence per station, live from its feed
- * or the honest quiet state. Render ONLY what the record contains:
- * an "unknown" gate field renders as unknown, never as a pass; a
+ * The community line — one plain sentence, live from its feed or the
+ * honest quiet state. Render ONLY what the record contains: a
  * half-answered community feed renders only the half that answered.
  * Karma always carries its source + timestamp — it has moved before
  * for an unknown cause, so a bare number is never shown.
@@ -1043,89 +897,3 @@ export function formatCommunityLine(feed: OfficeCommunityFeed | null): string {
   return parts.join(" · ");
 }
 
-export function formatBuildLine(feed: OfficeBuildFeed | null): string {
-  if (!feed) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
-  // Stale: the last good deployment, labeled stale with the time it
-  // was actually read — the status line is real data, the staleness
-  // is the honest part. Never renders as live.
-  if (feed.stale) {
-    const line = formatBuildStatusLine(feed);
-    const stamp = formatFeedStamp(feed.checkedAt);
-    return stamp ? `${line} — stale, last checked ${stamp}` : `${line} — stale`;
-  }
-  if (!feed.live) return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
-  return formatBuildStatusLine(feed);
-}
-
-/** The status half of the build line, shared by the live and stale paths. */
-function formatBuildStatusLine(feed: OfficeBuildFeed): string {
-  if (feed.status === "queued" || feed.status === "building") {
-    return feed.branch ? `Build running: ${feed.branch}` : "Build running";
-  }
-  if (feed.status === "ready") {
-    const stamp = formatFeedStamp(feed.createdAt ?? feed.checkedAt);
-    return stamp ? `Last build ready ${stamp}` : "Last build ready";
-  }
-  if (feed.status === "error") {
-    return feed.branch ? `Build failed on ${feed.branch}` : "Build failed";
-  }
-  return `Last build ${OFFICE_SNAPSHOT_DATE} — checking…`;
-}
-
-export function formatGatesLine(feed: OfficeGatesFeed | null): string {
-  if (!feed || !feed.live) return `No gate run since ${OFFICE_SNAPSHOT_DATE} — checking…`;
-  const tscPart =
-    feed.tsc === "pass" ? "tsc clean" : feed.tsc === "fail" ? "tsc failed" : "tsc unknown";
-  const vitestPart =
-    feed.vitest && typeof feed.vitest.passed === "number" && typeof feed.vitest.total === "number"
-      ? `vitest ${feed.vitest.passed.toLocaleString("en-US")}/${feed.vitest.total.toLocaleString("en-US")}`
-      : "vitest unknown";
-  const buildPart =
-    feed.build === "pass" ? "build passed" : feed.build === "fail" ? "build failed" : "build unknown";
-  const anyFail =
-    feed.tsc === "fail" ||
-    feed.build === "fail" ||
-    (feed.vitest !== null &&
-      feed.vitest !== undefined &&
-      feed.vitest.passed < feed.vitest.total);
-  const allPass =
-    feed.tsc === "pass" &&
-    feed.build === "pass" &&
-    feed.vitest !== null &&
-    feed.vitest !== undefined &&
-    feed.vitest.passed === feed.vitest.total;
-  const allUnknown =
-    feed.tsc !== "pass" &&
-    feed.tsc !== "fail" &&
-    feed.build !== "pass" &&
-    feed.build !== "fail" &&
-    (feed.vitest === null || feed.vitest === undefined);
-  if (allUnknown) return `No gate run since ${OFFICE_SNAPSHOT_DATE} — checking…`;
-  if (allPass) return `Gate green: ${tscPart}, ${vitestPart}, ${buildPart}`;
-  if (anyFail) {
-    const failedParts = [
-      feed.tsc === "fail" ? 1 : 0,
-      feed.build === "fail" ? 1 : 0,
-      feed.vitest && feed.vitest.passed < feed.vitest.total ? 1 : 0,
-    ].reduce((a, b) => a + b, 0);
-    const count = feed.failingFiles && feed.failingFiles.length > 0 ? feed.failingFiles.length : failedParts;
-    const files = feed.failingFiles && feed.failingFiles.length > 0 ? ` — ${feed.failingFiles.join(", ")}` : "";
-    return `Gate red: ${count} failure${count === 1 ? "" : "s"}${files}`;
-  }
-  return `Gate: ${tscPart}, ${vitestPart}, ${buildPart}`;
-}
-
-export function formatDeployLine(feed: OfficeDeployFeed | null): string {
-  if (!feed || !feed.live) return "Deploy status unknown — checking…";
-  if (feed.state === "READY") {
-    const stamp = formatFeedStamp(feed.createdAt ?? feed.checkedAt);
-    const sha = feed.commitSha ? feed.commitSha.slice(0, 7) : "";
-    return sha ? `Live now: ${sha} — ${stamp}` : stamp ? `Live now — ${stamp}` : "Live now";
-  }
-  if (feed.state === "BUILDING" || feed.state === "QUEUED" || feed.state === "INITIALIZING") {
-    return "Deploying…";
-  }
-  if (feed.state === "ERROR") return "Deploy failed — checking…";
-  if (feed.state === "CANCELED") return "Deploy canceled — checking…";
-  return "Deploy status unknown — checking…";
-}

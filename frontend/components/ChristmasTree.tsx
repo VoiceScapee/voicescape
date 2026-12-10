@@ -26,7 +26,7 @@ import Link from "next/link";
  *
  * Presents link ONLY to verified live destinations (verified in-repo
  * this pass — route file exists + backing endpoint exists):
- *   /#office ......... GET /api/office/live (mirror-node Registry/Tips/Treasury)
+ *   /#office ......... GET /api/office/live (mirror-node latest tip + wait-cleared state)
  *   /danny/godseye ... live mirror data (constellation snapshot; the
  *                      label does NOT promise a live badge — the page's
  *                      LIVE badge goes stale after 10 min)

@@ -261,7 +261,7 @@ describe("office phone framing (Dec 7 2026 — tour camera clips labels)", () =>
     // and the mirror node clears the badge when the threshold is met.
     expect(embed).not.toContain("blockedLegend");
     expect(embed).not.toContain("blockedLegendText");
-    expect(embed).toContain("blockerMetaFor");
+    expect(embed).not.toContain("blockerMetaFor");
     expect(embed).toContain("clearBlocker");
     expect(embed).toContain("clearedAgents");
     expect(scene).toContain("clearBlocker(");
@@ -518,9 +518,10 @@ describe("office interactivity — zoom, pan, tap to somewhere real (Dec 7 2026)
   it("the host resolves every selection to a card with a real link", () => {
     expect(embed).toContain("OfficeCard");
     expect(embed).toContain("OFFICE_ROOM_LINKS");
-    // The tower-clock card reads the live renewal feed, never a
-    // hardcoded date (Dec 9 audit, branch danny/contract-watch-dec09).
-    expect(embed).toContain("/api/office/contracts");
+    // The tower-clock card no longer reads a renewal feed — the clock
+    // is a link to HashScan, nothing more (Dec 9 2026, Brandon: hide
+    // the contract watch completely).
+    expect(embed).not.toContain("/api/office/contracts");
     expect(embed).toContain("hashscanAccount(REGISTRY_ID)");
     expect(embed).toContain("Drag to explore");
   });
@@ -564,13 +565,13 @@ describe("office build — wall-board hit-area, unsourced figure, book landings 
     // /landBook\([\s\S]*?loop: true/ check was over-broad: the
     // pre-existing stand-up timer (addEvent loop) and a tween loop
     // both contain "loop: true" after a landBook call site without
-    // ever calling it. Pin the call sites instead: exactly four
+    // ever calling it. Pin the call sites instead: exactly three
     // `this.landBook(` calls — the one-shot load replay, the roster
-    // diff, announce(), and noteDeploy (a new live deployment) — and
-    // no repeating timer feeding one.
-    expect(scene.match(/this\.landBook\(/g)).toHaveLength(4);
-    expect(scene).toContain("public noteDeploy(");
-    expect(scene).toContain('this.landBook(`Deploy live — ${commitSha.slice(0, 7)}`, "Deploy")');
+    // diff, and announce() — and no repeating timer feeding one.
+    // (Dec 9 2026: noteDeploy is gone — no deploy book lands anymore.)
+    expect(scene.match(/this\.landBook\(/g)).toHaveLength(3);
+    expect(scene).not.toContain("public noteDeploy(");
+    expect(scene).not.toContain("Deploy live");
     expect(scene).not.toMatch(/setInterval\([\s\S]{0,300}?landBook/);
     expect(scene).not.toMatch(/addEvent\(\{[^}]*landBook/);
     expect(scene).toContain('"bookshelf"');
