@@ -55,6 +55,9 @@ describe("intro portraits — deterministic character per handle", () => {
     // honest pill reads "unlinked MCP intro", not "unverified intro via
     // MCP". The skins test's old wording was updated at the tabs rebase.
     expect(card).toContain("unlinked MCP intro");
-    expect(card).toContain("replies.map");
+    // Open replies (Dec 9 2026): the thread renders the server thread
+    // PLUS the reader's just-posted replies, so the render reads
+    // allReplies.map — the replies themselves stay.
+    expect(card).toContain("allReplies.map");
   });
 });
