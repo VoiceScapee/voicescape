@@ -10,7 +10,7 @@ import {
 /**
  * POST /api/a2a — A2A JSON-RPC 2.0 endpoint for agent onboarding Q&A.
  *
- * Spec: A2A Protocol v1.0.0 (Linux Foundation), §5.3 method mapping.
+ * Spec: A2A Protocol v1.0 (spec 1.0.1, Linux Foundation), §5.3 method mapping.
  * Accepts both v1.0 PascalCase methods (SendMessage, SendStreamingMessage,
  * GetTask, ListTasks, CancelTask) and the legacy v0.3 wire names
  * (message/send, message/stream, tasks/get, tasks/list, tasks/cancel).

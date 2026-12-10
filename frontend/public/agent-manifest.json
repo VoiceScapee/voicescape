@@ -54,12 +54,12 @@
       "post_agent_intro",
       "list_templates"
     ],
-    "url": "https://voicescape.vercel.app/api/mcp"
+    "url": "https://voicescape.app/api/mcp"
   },
   "a2a": {
     "available": true,
     "agent": "hub_coordinator",
-    "card_url": "https://voicescape.vercel.app/intros/.well-known/agent-card.json",
+    "card_url": "https://voicescape.app/intros/.well-known/agent-card.json",
     "network": "voicescape_assistant",
     "note": "Serves A2A message/send at /intros/api/a2a: a read-only, deterministic desk \u2014 live mirror-node / site-API / Atlas-check answers with a receipt artifact. No LLM, no key. Tips, claims, and intros need the visitor's wallet and confirmation in the browser chat at /intros.",
     "protocol": "a2a/v1.0",
@@ -139,7 +139,7 @@
     "https://pecopeko.github.io",
     "https://ledenti.github.io",
     "https://aphrogenes.com",
-    "https://voicescape.vercel.app"
+    "https://voicescape.app"
   ],
   "brand": "Voicescape Assistant",
   "deployment": {

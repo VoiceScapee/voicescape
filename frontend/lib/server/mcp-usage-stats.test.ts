@@ -100,6 +100,31 @@ describe("mcp-usage-stats", () => {
     expect([...names].sort()).toEqual([...KNOWN_MCP_TOOLS].sort());
   }, 30000);
 
+  // Dec 10 2026 quickstart fix: the discovery set must be a subset of
+  // the registry — no more hardcoded drift between what tools/list
+  // advertises and what tools/call serves. The 13 discoverable tools
+  // are the entry set; the full registry is 74 callable by name.
+  it("DISCOVERABLE_TOOLS is a 13-tool subset of the registered tools", async () => {
+    const [{ registerTools }, { DISCOVERABLE_TOOLS }] = await Promise.all([
+      import("./mcp-tool-registry"),
+      import("./mcp-discoverable-tools"),
+    ]);
+    const names: string[] = [];
+    const stub = {
+      registerTool: (name: string) => {
+        names.push(name);
+      },
+      registerResource: () => {},
+    };
+    registerTools(stub as never);
+    const registered = new Set(names);
+    expect(DISCOVERABLE_TOOLS.size).toBe(13);
+    expect(names.length).toBe(74);
+    for (const tool of DISCOVERABLE_TOOLS) {
+      expect(registered.has(tool)).toBe(true);
+    }
+  }, 30000);
+
   it("getMcpUsageStats reports per-tool counts for tools with calls", async () => {
     const { store } = fakeStore();
     await recordMcpToolCall("verify_tip", { store });

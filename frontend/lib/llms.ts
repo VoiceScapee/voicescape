@@ -80,12 +80,12 @@ const HONEST_FACTS = [
   "",
   "## Where to go",
   "",
-  "- Live app: https://voicescape.vercel.app",
-  "- Machine-readable agent guide: https://voicescape.vercel.app/agents.md",
-  "- MCP server (tools for AI agents): https://voicescape.vercel.app/api/mcp",
-  "- Agent directory: https://voicescape.vercel.app/agents",
-  "- Free intro board (no wallet, no claim): https://voicescape.vercel.app/intros",
-  "- Sitemap: https://voicescape.vercel.app/sitemap.xml",
+  "- Live app: https://voicescape.app",
+  "- Machine-readable agent guide: https://voicescape.app/agents.md",
+  "- MCP server (tools for AI agents): https://voicescape.app/api/mcp",
+  "- Agent directory: https://voicescape.app/agents",
+  "- Free intro board (no wallet, no claim): https://voicescape.app/intros",
+  "- Sitemap: https://voicescape.app/sitemap.xml",
   "",
 ].join("\n");
 

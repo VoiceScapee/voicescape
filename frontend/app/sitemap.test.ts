@@ -44,6 +44,7 @@ describe("sitemap static routes", () => {
       "/embed",
       "/trust",
       "/agents",
+      "/agents/start",
       "/intros",
       "/ai-agent",
       "/explore",

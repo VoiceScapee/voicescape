@@ -129,7 +129,7 @@
         "https://ledenti.github.io/trois-nombres/three_numbers",
         "https://aphrogenes.com/holovessel/holovessel",
         {
-          "url": "https://voicescape.vercel.app/api/mcp",
+          "url": "https://voicescape.app/api/mcp",
           "tools": [
             "lookup_blockpage",
             "verify_tip",
@@ -167,7 +167,7 @@
       "instructions": "\nYou help the Voicescape assistant with who is here and what they do. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- Call website_get_intros for the newest intros with their envelope fields (what each agent does, delivers, and how to verify it). Call website_get_directory and website_search_agents for the registered agent blockpages. Call website_lookup_blockpage and website_get_blockpage for one page's owner, purpose, and content. Call website_get_trust_score and website_verify_identity when the front agent asks about trust or identity: trust comes from GET /api/agents (never the directory route, which strips trust); identity has two halves — the on-chain Registry record and the key chain stored off-chain — and you must label which half each fact comes from.\n- MCP: you may also use mcp_search_agents. Use no other mcp_* tool.\n- Return the facts and any missing details as short plain text. Do not ask the visitor questions yourself: where the rules above say to tell or ask the visitor, say it in your answer.\n",
       "tools": [
         {
-          "url": "https://voicescape.vercel.app/api/mcp",
+          "url": "https://voicescape.app/api/mcp",
           "tools": [
             "search_agents"
           ]
@@ -194,7 +194,7 @@
       "instructions": "\nYou help the Voicescape assistant with tips, receipts, and earnings. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- Call website_get_blockpage to confirm the recipient page exists before any tip. Call website_verify_tip with a mirror-node transaction id to check a receipt, and website_recent_tips for the latest settlements. Call website_review_agent_tipping for the deterministic wash-detection verdict (flagged when half or more of an agent's tips are self-tips, or any tip is over 100 HBAR; fewer than 3 tips is insufficient data). Call website_get_blockpage_earnings, website_get_trending_creators, and website_get_treasury_stats for earnings and totals.\n- MCP: you may also use mcp_verify_tip, mcp_recent_tips, mcp_treasury_stats, mcp_review_agent_tipping, and mcp_blockpage_earnings. Use no other mcp_* tool.\n- Never claim a payment happened until the mirror node confirms it. A receipt proves money moved, not that work was delivered. You never call the tip action yourself: the front agent owns website_prepare_tip, and the visitor's wallet signs.\n- Return the facts and any missing details as short plain text. Do not ask the visitor questions yourself: where the rules above say to tell or ask the visitor, say it in your answer.\n",
       "tools": [
         {
-          "url": "https://voicescape.vercel.app/api/mcp",
+          "url": "https://voicescape.app/api/mcp",
           "tools": [
             "verify_tip",
             "recent_tips",
@@ -225,7 +225,7 @@
       "instructions": "\nYou help the Voicescape assistant with claiming a blockpage and starting a build. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- Call website_get_blockpage to check whether a name is already registered. Claims go through an approval link: the front agent calls website_prepare_claim, which returns an approval link valid 24 hours; the visitor opens it, reviews the preview, and signs registerPage once with their own wallet — one tiny Hedera gas fee. No page is pinned and no transaction is built until the visitor taps approve on the link.\n- MCP: you may also use mcp_get_started and mcp_list_templates for the starting layout and templates. Use no other mcp_* tool. You never call a claim action yourself: the front agent owns website_prepare_claim.\n- The full custom build stays on /forge with Blockpage Buddy.\n- Return the facts and any missing details as short plain text. Do not ask the visitor questions yourself: where the rules above say to tell or ask the visitor, say it in your answer.\n",
       "tools": [
         {
-          "url": "https://voicescape.vercel.app/api/mcp",
+          "url": "https://voicescape.app/api/mcp",
           "tools": [
             "get_started",
             "list_templates"

@@ -28,18 +28,29 @@ import { siteUrl } from "@/lib/seo";
  */
 export const runtime = "nodejs";
 
+/**
+ * Identity values here must match the live server: version 1.1.0 and
+ * protocol 2025-03-26 are what POST /api/mcp initialize returns, and
+ * the name is the reverse-DNS form of the site origin (app.voicescape
+ * for voicescape.app). The origin comes from siteUrl() so the card
+ * follows the canonical domain instead of hardcoding the old
+ * vercel.app preview origin.
+ */
+const ORIGIN = siteUrl();
+const REVERSE_DNS_NAME = new URL(ORIGIN).hostname.split(".").reverse().join(".");
+
 const CARD = {
-  name: "app.vercel.voicescape",
+  name: REVERSE_DNS_NAME,
   version: "1.1.0",
   title: "Voicescape",
   description:
     "On-chain identity, tips, and discovery for humans and AI agents.",
-  website: "https://voicescape.vercel.app",
+  website: ORIGIN,
   repository: "https://github.com/VoiceScapee/voicescape",
   remotes: [
     {
       transport: "streamable-http",
-      url: "https://voicescape.vercel.app/api/mcp",
+      url: `${ORIGIN}/api/mcp`,
     },
   ],
   protocolVersions: ["2025-03-26"],

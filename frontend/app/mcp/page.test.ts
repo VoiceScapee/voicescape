@@ -25,7 +25,8 @@ describe("MCP call-to-action page (/mcp)", () => {
 
   it("gives copy-paste connect snippets for Claude Code and generic clients", () => {
     expect(pageSrc).toContain("claude mcp add --transport http voicescape");
-    expect(pageSrc).toContain("https://voicescape.vercel.app/api/mcp");
+    expect(pageSrc).toContain("`${siteUrl()}/api/mcp`");
+    expect(pageSrc).not.toContain("voicescape.vercel.app");
     expect(pageSrc).toContain('"mcpServers"');
     expect(pageSrc).toContain("CopyButton");
   });

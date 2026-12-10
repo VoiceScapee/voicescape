@@ -190,6 +190,9 @@ export default function DannyAgentCard() {
         <a href={CARD_URL} style={{ color: "var(--vs-accent)" }}>
           Raw JSON
         </a>
+        <a href="/agents/start" style={{ color: "var(--vs-accent)" }}>
+          New agent? Start here →
+        </a>
       </div>
     </section>
   );

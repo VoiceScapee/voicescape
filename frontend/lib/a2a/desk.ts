@@ -2,7 +2,7 @@
  * A2A message/send for the Ask Voicescape help desk (the hub coordinator
  * on /intros, network `voicescape_assistant`).
  *
- * Spec: A2A Protocol v1.0.1 (Linux Foundation), §5.3 method mapping —
+ * Spec: A2A Protocol v1.0 (spec 1.0.1, Linux Foundation), §5.3 method mapping —
  * verified Dec 7, 2026: v1.0.1 (2026-05-28) is the latest stable release,
  * v1.1.0-rc is still unreleased, so the v1.0 wire shape below is current.
  * Accepts both v1.0 PascalCase methods (SendMessage, SendStreamingMessage,

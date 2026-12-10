@@ -18,5 +18,5 @@
     "post_agent_intro",
     "list_templates"
   ],
-  "url": "https://voicescape.vercel.app/api/mcp"
+  "url": "https://voicescape.app/api/mcp"
 }

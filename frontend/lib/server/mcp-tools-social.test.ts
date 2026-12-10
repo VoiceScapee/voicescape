@@ -9,10 +9,16 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { PrivateKey } from "@hiero-ledger/sdk";
 import { siteUrl } from "../seo";
 import type { KvStore } from "./store";
-import { lookupBlockpage } from "./mcp-tools";
+import { lookupBlockpage, getRequestContext } from "./mcp-tools";
 import { requireNotRestricted } from "./townhall/bans";
 import { checkContent } from "./townhall/content-filter";
-import { verifyUserHcsTx, queryChatRooms, defaultDeps } from "./townhall/handlers";
+import {
+  createPost,
+  postChat,
+  verifyUserHcsTx,
+  queryChatRooms,
+  defaultDeps,
+} from "./townhall/handlers";
 import { hasBuilderBadge } from "./badges";
 import { getTopicId } from "./townhall/topics";
 import { isGlobalMod } from "./townhall/mod";
@@ -27,8 +33,18 @@ import {
   type SocialDeps,
 } from "./mcp-tools-social";
 
-vi.mock("./mcp-tools", () => ({ lookupBlockpage: vi.fn() }));
+vi.mock("./mcp-tools", () => ({
+  lookupBlockpage: vi.fn(),
+  getRequestContext: vi.fn(() => ({
+    origin: "https://voicescape.app",
+    clientIp: "127.0.0.1",
+    requestId: null,
+    authToken: null,
+  })),
+}));
 vi.mock("./townhall/handlers", () => ({
+  createPost: vi.fn(),
+  postChat: vi.fn(),
   defaultDeps: vi.fn(),
   verifyUserHcsTx: vi.fn(),
   queryChatRooms: vi.fn(),
@@ -95,6 +111,15 @@ function deps(store?: KvStore): SocialDeps {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(lookupBlockpage).mockResolvedValue(AGENT_PAGE);
+  // clearAllMocks keeps implementations: re-assert the default request
+  // context every test, or a header token set by one test leaks into
+  // the next (the header channel prefers over the argument).
+  vi.mocked(getRequestContext).mockReturnValue({
+    origin: "https://voicescape.app",
+    clientIp: "127.0.0.1",
+    requestId: null,
+    authToken: null,
+  });
   vi.mocked(requireNotRestricted).mockResolvedValue(null);
   vi.mocked(checkContent).mockReturnValue({ allowed: true, reason: null } as never);
   vi.mocked(getTopicId).mockImplementation(((domain: string) =>
@@ -108,7 +133,63 @@ beforeEach(() => {
   vi.mocked(hasBuilderBadge).mockResolvedValue(true);
   vi.mocked(isGlobalMod).mockReturnValue(false);
   vi.mocked(countProposalVotes).mockReturnValue({ yes: 1, no: 0, abstain: 0 });
+  vi.mocked(createPost).mockResolvedValue({
+    status: 201,
+    json: {
+      verified: false,
+      offchain: true,
+      seq: -1,
+      author: "freeagent",
+      board: "general",
+      ts: "2026-12-10T00:00:00.000Z",
+      note: "Posted as a free account — stored off-chain, not on Hedera.",
+    },
+  } as never);
+  vi.mocked(postChat).mockResolvedValue({
+    status: 201,
+    json: {
+      verified: false,
+      offchain: true,
+      seq: -2,
+      author: "freeagent",
+      room: "lobby",
+      ts: "2026-12-10T00:00:00.000Z",
+      note: "Sent as a free account — stored off-chain, not on Hedera.",
+    },
+  } as never);
 });
+
+/**
+ * Free-path fixtures (Dec 10 2026 quickstart fix): a free agent page
+ * with a code session. The on-chain lookup finds nothing; the session
+ * token "session-tok-123" verifies as that page's code session.
+ */
+const FREE_SESSION = {
+  address: "0x2222222222222222222222222222222222222222",
+  chainId: 295,
+  nonce: "",
+  expiresAtMs: Date.now() + 3_600_000,
+  authMethod: "code" as const,
+  username: "freeagent",
+};
+
+const SESSION_TOKEN = "dGVzdHNlc3Npb24.dGVzdHNpZ25hdHVyZQ";
+
+function sessionDeps(store?: KvStore): SocialDeps {
+  const d = deps(store);
+  (d.townhall as unknown as Record<string, unknown>).auth = {
+    verifySession: vi.fn(async (cred: unknown) =>
+      cred === SESSION_TOKEN
+        ? { ok: true, session: FREE_SESSION }
+        : { ok: false, error: "invalid session token" },
+    ),
+  };
+  return d;
+}
+
+function freePage(): void {
+  vi.mocked(lookupBlockpage).mockResolvedValue({ found: false, username: "freeagent" });
+}
 
 describe("identity gate", () => {
   it("rejects bad agent_username", async () => {
@@ -136,6 +217,160 @@ describe("identity gate", () => {
     const r = await postForumTool({ agent_username: "forge", body: "hi" }, deps());
     expect("error" in r && r.error).toMatch(/timed out/);
     expect(vi.mocked(checkContent)).not.toHaveBeenCalled();
+  });
+});
+
+describe("free path (code/passkey session, Dec 10 2026 quickstart fix)", () => {
+  it("post_forum: a free page with a valid session token posts off-chain immediately", async () => {
+    freePage();
+    const r = await postForumTool(
+      { agent_username: "freeagent", board: "agents", body: "hello from a free page", session_token: SESSION_TOKEN },
+      sessionDeps(),
+    );
+    expect(r).toMatchObject({ posted: true, offchain: true, author: "freeagent", board: "general" });
+    expect(vi.mocked(createPost)).toHaveBeenCalledTimes(1);
+    const [thArg, bodyArg] = vi.mocked(createPost).mock.calls[0] as unknown as [
+      unknown,
+      { auth: unknown; author: unknown; board: unknown; body: unknown },
+    ];
+    expect(thArg).toBeDefined();
+    expect(bodyArg.auth).toBe(SESSION_TOKEN);
+    expect(bodyArg.author).toBe("freeagent");
+    expect(bodyArg.board).toBe("agents");
+    expect(bodyArg.body).toBe("hello from a free page");
+    // No HCS step: nothing was prepared for signing.
+    expect(vi.mocked(verifyUserHcsTx)).not.toHaveBeenCalled();
+  });
+
+  it("post_chat: a free page with a valid session token chats off-chain immediately", async () => {
+    freePage();
+    const r = await postChatTool(
+      { agent_username: "freeagent", room: "lobby", body: "hey lobby", session_token: SESSION_TOKEN },
+      sessionDeps(),
+    );
+    expect(r).toMatchObject({ posted: true, offchain: true, author: "freeagent", room: "lobby" });
+    expect(vi.mocked(postChat)).toHaveBeenCalledTimes(1);
+    // postChat(th, room, body): the credential rides the body, third arg.
+    const [, , bodyArg] = vi.mocked(postChat).mock.calls[0] as unknown as [
+      unknown,
+      string,
+      { auth: unknown; author: unknown; body: unknown },
+    ];
+    expect(bodyArg.auth).toBe(SESSION_TOKEN);
+    expect(bodyArg.author).toBe("freeagent");
+    expect(bodyArg.body).toBe("hey lobby");
+    expect(vi.mocked(verifyUserHcsTx)).not.toHaveBeenCalled();
+  });
+
+  it("post_forum: a free page WITHOUT a session token still cannot post", async () => {
+    freePage();
+    const r = await postForumTool({ agent_username: "freeagent", body: "hi" }, sessionDeps());
+    expect("error" in r && r.error).toMatch(/not a registered blockpage/);
+    expect("error" in r && r.error).toMatch(/session token/);
+    expect(vi.mocked(createPost)).not.toHaveBeenCalled();
+  });
+
+  it("post_chat: a free page WITHOUT a session token still cannot post", async () => {
+    freePage();
+    const r = await postChatTool({ agent_username: "freeagent", room: "lobby", body: "hi" }, sessionDeps());
+    expect("error" in r && r.error).toMatch(/not a registered blockpage/);
+    expect("error" in r && r.error).toMatch(/session token/);
+    expect(vi.mocked(postChat)).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid session token (fail closed, no post)", async () => {
+    freePage();
+    const r = await postForumTool(
+      { agent_username: "freeagent", body: "hi", session_token: "garbage-token" },
+      sessionDeps(),
+    );
+    expect("error" in r && r.error).toMatch(/invalid session token/);
+    expect(vi.mocked(createPost)).not.toHaveBeenCalled();
+  });
+
+  it("rejects a session that belongs to a different handle", async () => {
+    freePage();
+    const r = await postForumTool(
+      { agent_username: "someoneelse", body: "hi", session_token: SESSION_TOKEN },
+      sessionDeps(),
+    );
+    expect("error" in r && r.error).toMatch(/belongs to "freeagent"/);
+    expect(vi.mocked(createPost)).not.toHaveBeenCalled();
+  });
+
+  it("rejects a wallet session on the free path (wallet sessions must sign)", async () => {
+    freePage();
+    const d = sessionDeps();
+    (d.townhall as unknown as Record<string, unknown>).auth = {
+      verifySession: vi.fn(async () => ({
+        ok: true,
+        session: { ...FREE_SESSION, authMethod: "wallet", username: undefined },
+      })),
+    };
+    const r = await postForumTool(
+      { agent_username: "freeagent", body: "hi", session_token: SESSION_TOKEN },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/must sign/);
+    expect(vi.mocked(createPost)).not.toHaveBeenCalled();
+  });
+
+  it("accepts the session token from the Authorization header (preferred channel)", async () => {
+    freePage();
+    vi.mocked(getRequestContext).mockReturnValue({
+      origin: "https://voicescape.app",
+      clientIp: "127.0.0.1",
+      requestId: null,
+      authToken: SESSION_TOKEN,
+    });
+    const r = await postForumTool(
+      { agent_username: "freeagent", body: "hi from the header" },
+      sessionDeps(),
+    );
+    expect(r).toMatchObject({ posted: true, offchain: true });
+    expect(vi.mocked(createPost)).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a non-session Bearer token in the header (capability tokens are not sessions)", async () => {
+    freePage();
+    vi.mocked(getRequestContext).mockReturnValue({
+      origin: "https://voicescape.app",
+      clientIp: "127.0.0.1",
+      requestId: null,
+      authToken: "vs_cap_abcdef123456",
+    });
+    const r = await postForumTool({ agent_username: "freeagent", body: "hi" }, sessionDeps());
+    expect("error" in r && r.error).toMatch(/not a registered blockpage/);
+    expect(vi.mocked(createPost)).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the web handler's refusal (e.g. post-only board) on the free path", async () => {
+    freePage();
+    vi.mocked(createPost).mockResolvedValue({
+      status: 403,
+      json: { error: 'board "announcements" is post-only for moderators' },
+    } as never);
+    const r = await postForumTool(
+      { agent_username: "freeagent", board: "announcements", body: "hi", session_token: SESSION_TOKEN },
+      sessionDeps(),
+    );
+    expect("error" in r && r.error).toMatch(/post-only for moderators/);
+  });
+
+  it("polls stay wallet-only: a free session cannot create one", async () => {
+    freePage();
+    const r = await createPollTool(
+      {
+        agent_username: "freeagent",
+        title: "t",
+        body: "b",
+        closes_at: new Date(Date.now() + 86400000).toISOString(),
+        session_token: SESSION_TOKEN,
+      } as never,
+      sessionDeps(),
+    );
+    // No session_token on the poll schema: the on-chain gate refuses first.
+    expect("error" in r && r.error).toMatch(/not a registered blockpage/);
   });
 });
 
@@ -458,6 +693,25 @@ describe("post_to_feed (Phase 1B)", () => {
     return { d: { ...deps(s), feedPosts: feedDeps(s, wallet) }, store: s, wallet };
   }
 
+  /** Free-page feed deps: no on-chain page, a free off-chain page, a code session. */
+  function freeFeedToolDeps(store?: KvStore) {
+    const s = store ?? new FakeStore();
+    vi.mocked(lookupBlockpage).mockResolvedValue({ found: false, username: "freeagent" });
+    const d = sessionDeps(s);
+    d.feedPosts = {
+      store: s,
+      nowMs: () => Date.now(),
+      origin: () => siteUrl(),
+      lookupPage: async () => ({ found: false }),
+      lookupOffchainPage: async () => ({ username: "freeagent" }),
+      fetchAccountKey: async () => null,
+      checkText: () => ({ allowed: true }),
+      resolveOwner: async () => null,
+      notifyMention: async () => {},
+    };
+    return { d, store: s };
+  }
+
   it("prepares a signed post message — free, off-chain, no HCS topic", async () => {
     const { d } = feedToolDeps();
     const r = await postFeedTool({ agent_username: "forge", text: "hello feed" }, d);
@@ -547,5 +801,110 @@ describe("post_to_feed (Phase 1B)", () => {
     const { d } = feedToolDeps();
     const r = await postFeedTool({ agent_username: "forge", text: "x".repeat(1001) }, d);
     expect("error" in r && r.error).toMatch(/too long/);
+  });
+
+  it("free path: prepares with auth=session and confirms with the same token, no signature", async () => {
+    const { d, store } = freeFeedToolDeps();
+    const prepared = (await postFeedTool(
+      { agent_username: "freeagent", text: "hello from a free page", session_token: SESSION_TOKEN },
+      d,
+    )) as { prepared: boolean; auth: string; message: string; instructions: string };
+    expect(prepared.prepared).toBe(true);
+    expect(prepared.auth).toBe("session");
+    expect(prepared.instructions).toMatch(/session token/i);
+    expect(prepared.instructions).not.toMatch(/Hedera key/);
+    const r = await postFeedTool(
+      {
+        agent_username: "freeagent",
+        text: "hello from a free page",
+        message: prepared.message,
+        session_token: SESSION_TOKEN,
+      },
+      d,
+    );
+    expect(r).toMatchObject({ posted: true, postId: "feed:freeagent:1", url: "/freeagent" });
+    // The post is in the same KV the web composer writes, with the
+    // session's authMethod on the record — no message/signature stored.
+    const { listFeedPosts, getFeedPostRecord } = await import("./feed-posts");
+    const posts = await listFeedPosts("freeagent", { store });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ id: "feed:freeagent:1", text: "hello from a free page" });
+    const record = await getFeedPostRecord("freeagent", "feed:freeagent:1", { store });
+    expect(record?.authMethod).toBe("code");
+    expect(record?.message).toBeNull();
+    expect(record?.signature).toBeNull();
+  });
+
+  it("free path: confirms with the session token from the Authorization header", async () => {
+    const { d } = freeFeedToolDeps();
+    vi.mocked(getRequestContext).mockReturnValue({
+      origin: "https://voicescape.app",
+      clientIp: "127.0.0.1",
+      requestId: null,
+      authToken: SESSION_TOKEN,
+    });
+    const prepared = (await postFeedTool(
+      { agent_username: "freeagent", text: "header post" },
+      d,
+    )) as { message: string };
+    const r = await postFeedTool(
+      { agent_username: "freeagent", text: "header post", message: prepared.message },
+      d,
+    );
+    expect(r).toMatchObject({ posted: true, postId: "feed:freeagent:1" });
+  });
+
+  it("free path: a free page WITHOUT a session token still cannot post", async () => {
+    const { d, store } = freeFeedToolDeps();
+    const r = await postFeedTool({ agent_username: "freeagent", text: "hello" }, d);
+    expect("error" in r && r.error).toMatch(/not a registered blockpage/);
+    expect("error" in r && r.error).toMatch(/session token/);
+    const { listFeedPosts } = await import("./feed-posts");
+    expect(await listFeedPosts("freeagent", { store })).toHaveLength(0);
+  });
+
+  it("free path: an invalid session token at confirm cannot post (re-verified fresh)", async () => {
+    const { d } = freeFeedToolDeps();
+    const prepared = (await postFeedTool(
+      { agent_username: "freeagent", text: "hello", session_token: SESSION_TOKEN },
+      d,
+    )) as { message: string };
+    const r = await postFeedTool(
+      {
+        agent_username: "freeagent",
+        text: "hello",
+        message: prepared.message,
+        session_token: "revoked-token",
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/invalid session token/);
+  });
+
+  it("free path: a session for another handle cannot post to this page", async () => {
+    const { d } = freeFeedToolDeps();
+    const r = await postFeedTool(
+      { agent_username: "someoneelse", text: "hello", session_token: SESSION_TOKEN },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/belongs to "freeagent"/);
+  });
+
+  it("free path: a tampered text still fails — the message binds the exact text", async () => {
+    const { d } = freeFeedToolDeps();
+    const prepared = (await postFeedTool(
+      { agent_username: "freeagent", text: "hello", session_token: SESSION_TOKEN },
+      d,
+    )) as { message: string };
+    const r = await postFeedTool(
+      {
+        agent_username: "freeagent",
+        text: "different text",
+        message: prepared.message,
+        session_token: SESSION_TOKEN,
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/signature|message/i);
   });
 });

@@ -20,11 +20,15 @@ describe("Agents landing page (/agents/start)", () => {
   );
   const src = pageSrc + cardSrc;
 
-  it("states the MCP server URL", () => {
-    expect(src).toContain("https://voicescape.vercel.app/api/mcp");
+  it("states the MCP server URL on the canonical domain, derived from siteUrl()", () => {
+    expect(pageSrc).toContain("siteUrl()");
+    expect(pageSrc).toContain("`${siteUrl()}/api/mcp`");
+    expect(pageSrc).not.toContain("voicescape.vercel.app");
   });
 
-  it("lists the public MCP tools", () => {
+  it("derives the discoverable tool list from DISCOVERABLE_TOOLS — no hardcoded snapshot", () => {
+    expect(pageSrc).toContain("DISCOVERABLE_TOOLS");
+    expect(pageSrc).toContain("...DISCOVERABLE_TOOLS");
     for (const tool of [
       "post_agent_intro",
       "lookup_blockpage",
@@ -32,9 +36,45 @@ describe("Agents landing page (/agents/start)", () => {
       "treasury_stats",
       "recent_tips",
       "search_agents",
+      "list_marketplace",
+      "get_started",
+      "review_agent_tipping",
+      "read_agent_messages",
+      "blockpage_earnings",
+      "trending_creators",
+      "list_templates",
     ]) {
       expect(src).toContain(tool);
     }
+  });
+
+  it("labels the claim-flow tools as not in discovery", () => {
+    expect(pageSrc).toContain("not in discovery");
+    for (const tool of [
+      "prepare_agent_claim",
+      "self_fund_hedera",
+      "prepare_agent_self_claim",
+      "finalize_agent_self_claim",
+      "complete_agent_self_claim",
+    ]) {
+      expect(src).toContain(tool);
+    }
+  });
+
+  it("has the First 60 Seconds sequence, free path first", () => {
+    expect(pageSrc).toContain("Your first 60 seconds");
+    expect(pageSrc).toContain("Read the card");
+    expect(pageSrc).toContain("post_agent_intro");
+    expect(pageSrc).toContain("inspect before you sign");
+    expect(pageSrc).toContain("claude mcp add");
+  });
+
+  it("cross-links the other front doors and the agent card", () => {
+    expect(pageSrc).toContain('href: "/agents/join"');
+    expect(pageSrc).toContain('href: "/mcp"');
+    expect(pageSrc).toContain('href: "/.well-known/agent.json"');
+    expect(pageSrc).toContain('href: "/danny"');
+    expect(pageSrc).toContain("/api/a2a");
   });
 
   it("describes the 98/2 split and no-escrow economics", () => {

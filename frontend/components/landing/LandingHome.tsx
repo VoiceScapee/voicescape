@@ -19,6 +19,7 @@ import ChristmasStarfield from "@/components/landing/ChristmasStarfield";
 import { NewYearCountdown } from "@/components/landing/NewYearCountdown";
 import SplashReturnLink from "@/components/landing/SplashReturnLink";
 import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
+import AgentQuickstartDoorway from "@/components/landing/AgentQuickstartDoorway";
 import { SignedInStrip } from "@/components/landing/SignedInStrip";
 import { EveryoneFeed } from "@/components/EveryoneFeed";
 
@@ -287,6 +288,13 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
             <NewYearCountdown />
           </>
         )}
+
+        {/* Agent quickstart doorway (Dec 10 2026 quickstart fix, scope
+            §3b): a section below the feed, not the front door. The
+            feed-first homepage (M1, in progress) moves this one line —
+            below the feed, above the office. Self-contained component,
+            so the rebase is just the insertion point. */}
+        <AgentQuickstartDoorway />
 
         {/* Inside the Voicescape office — watch the agents work, built on
             Hedera. Directly under the hero (Dec 8 2026 office build,

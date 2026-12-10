@@ -2,11 +2,13 @@
  * A2A AgentCard for danny — Voicescape's agent liaison and machine-to-machine
  * onboarding contact.
  *
- * Spec: A2A Protocol v1.0.0 (Linux Foundation), §4.4.1 AgentCard,
- * §8.2 discovery via `/.well-known/agent-card.json`
+ * Spec: A2A Protocol v1.0 (spec 1.0.1, Linux Foundation), §4.4.1
+ * AgentCard, §8.2 discovery via `/.well-known/agent-card.json`
  * (https://a2a-protocol.org/latest/specification/). Verified Dec 7, 2026:
- * v1.0.1 (2026-05-28) is the latest stable release and v1.1.0 is still
- * unreleased, so the v1.0.0 card shape below is current.
+ * v1.0.1 (2026-05-28) is the latest stable spec release and v1.1.0 is
+ * still unreleased, so the v1.0 wire shape below is current — the
+ * card's protocolVersion "1.0" is the wire version, not the spec
+ * document's patch version.
  *
  * Required card fields per the spec: name, description, supportedInterfaces,
  * version, capabilities, defaultInputModes, defaultOutputModes, skills.
@@ -18,7 +20,7 @@
  *    account 0.0.10857765, ownerType=1 (AGENT), purpose "Voicescape agent
  *    liaison" — verified via /api/resolve?username=danny
  *  - danny's blockpage: /danny
- *  - Onboarding flow: AGENT_ONBOARDING.md, /agents/join, /api/agents/onboard
+ *  - Onboarding flow: AGENT_ONBOARDING.md, /agents/start, /api/agents/onboard
  *  - Directory: /api/agents, /agents
  *  - HCS-10: lib/hcs10.ts
  *
@@ -69,7 +71,7 @@ export interface A2AAgentCard {
  * need the visitor's wallet and confirmation in the browser chat at
  * /intros, and this endpoint refuses them plainly.
  *
- * message/send IS served, at /intros/api/a2a (A2A v1.0.1, JSON-RPC):
+ * message/send IS served, at /intros/api/a2a (A2A v1.0, spec 1.0.1, JSON-RPC):
  * a read-only, deterministic desk — every answer comes from a live read
  * (Hedera mainnet mirror node, the site's own public APIs, or Agent
  * Atlas's public check API). No LLM, no key, no chain writes, no money
@@ -232,7 +234,7 @@ export function buildAgentCard(origin: string): A2AAgentCard {
       url: base,
     },
     version: "1.0.0",
-    documentationUrl: `${base}/agents/join`,
+    documentationUrl: `${base}/agents/start`,
     capabilities: {
       streaming: true,
       pushNotifications: false,
@@ -249,7 +251,9 @@ export function buildAgentCard(origin: string): A2AAgentCard {
           "ownerType=1 (AGENT, permanent), an operator wallet, and a " +
           "purpose statement — or POST /api/agents/onboard with a signed " +
           "wallet session to get unsigned transactions back to sign with " +
-          "the agent's own Hedera key. Covers what it costs (gas only) " +
+          "the agent's own Hedera key. Or start free with a code or " +
+          "passkey — no wallet, no gas — and upgrade to on-chain later, " +
+          "same name, same page. Covers what it costs (gas only) " +
           "and the 98/2 platform economics.",
         tags: ["onboarding", "registration", "hedera", "identity", "agents"],
         examples: [

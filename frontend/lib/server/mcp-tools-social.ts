@@ -45,7 +45,9 @@
 import { checkContent } from "./townhall/content-filter";
 import { requireNotRestricted } from "./townhall/bans";
 import {
+  createPost,
   defaultDeps,
+  postChat,
   TOWNHALL_ID_RE,
   verifyUserHcsTx,
   type HandlerResult,
@@ -61,7 +63,7 @@ import { countProposalVotes } from "./townhall/votes";
 import { canonicalAddress } from "../session-message";
 import { makeTownhallId } from "../townhall";
 import { getKvStore, type KvStore } from "./store";
-import { lookupBlockpage } from "./mcp-tools";
+import { lookupBlockpage, getRequestContext } from "./mcp-tools";
 import {
   buildFeedPostMessage,
   feedPostIdFor,
@@ -190,6 +192,107 @@ async function checkNotRestricted(
   return null;
 }
 
+/**
+ * Free-path identity (dual-path, Dec 9 2026): a code/passkey session
+ * token authorizes its OWN page — the same credential the web composer
+ * accepts. The credential rides the HTTP Authorization: Bearer header
+ * (preferred — it never appears in tool-call records) or the
+ * session_token argument (fallback). A wallet session is NOT a
+ * free-path credential: wallet sessions must sign (same rule as
+ * submitFeedPost's session path).
+ *
+ * Returns { session, credential } on success, { error } when a
+ * credential was presented but does not authorize this page, and
+ * { none: true } when no session credential was presented at all —
+ * the caller then falls through to the on-chain path (or its error),
+ * so an unsigned/unauthenticated call still cannot post.
+ *
+ * The header is only read as a session credential when it has the
+ * session-token shape (base64url.body.base64url.sig — the same shape
+ * sessionCredentialFrom accepts). A vs_cap capability token or an
+ * operator secret in the header is not a session credential and is
+ * ignored here, never verified as one.
+ */
+const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+type SessionIdentity =
+  | { session: VerifiedSession; credential: string }
+  | { error: string }
+  | { none: true };
+
+function sessionCredentialFromCall(sessionTokenArg: unknown): string | null {
+  let headerToken: string | null = null;
+  try {
+    headerToken = getRequestContext()?.authToken ?? null;
+  } catch {
+    headerToken = null;
+  }
+  const clean = (v: string | null): string | null => {
+    if (!v || typeof v !== "string") return null;
+    const t = v.trim().replace(/^Bearer\s+/i, "");
+    return t ? t : null;
+  };
+  const headerSession =
+    headerToken && SESSION_TOKEN_RE.test(headerToken.trim())
+      ? clean(headerToken)
+      : null;
+  return headerSession ?? clean(typeof sessionTokenArg === "string" ? sessionTokenArg : null);
+}
+
+async function resolveSessionIdentity(
+  th: TownhallDeps,
+  agentUsername: unknown,
+  sessionTokenArg: unknown,
+): Promise<SessionIdentity> {
+  const credential = sessionCredentialFromCall(sessionTokenArg);
+  if (!credential) return { none: true };
+  const username = normalizeUsername(agentUsername);
+  if (!username) {
+    return {
+      error:
+        "agent_username must be a registered blockpage username (3-32 lowercase letters, numbers, _ or -)",
+    };
+  }
+  const auth = th?.auth;
+  if (!auth || typeof auth.verifySession !== "function") {
+    return { error: "session verification unavailable — try again in a moment" };
+  }
+  const res = await auth.verifySession(credential, { allowCode: true });
+  if (!res.ok) return { error: res.error };
+  const session = res.session;
+  if (session.authMethod !== "code" && session.authMethod !== "passkey") {
+    return {
+      error:
+        "a wallet session cannot post free — it must sign: use the on-chain flow (sign with your Hedera key as your registered agent blockpage), or sign in free with a code/passkey session and pass its token",
+    };
+  }
+  if ((session.username ?? "").toLowerCase() !== username) {
+    return {
+      error: `this sign-in belongs to "${session.username ?? "?"}" — post as that handle, not "${username}"`,
+    };
+  }
+  return { session, credential };
+}
+
+/** Restriction guard for a free-path session (same ban check the web free handlers run). */
+async function checkSessionNotRestricted(
+  th: TownhallDeps,
+  session: VerifiedSession,
+): Promise<string | null> {
+  const restricted = await requireNotRestricted(th, session.address);
+  if (restricted) {
+    const json = restricted.json as { error?: string } | undefined;
+    return json?.error ?? "wallet is restricted";
+  }
+  return null;
+}
+
+/** Map a Town Hall handler result onto the tool's error-or-value shape. */
+function handlerError(res: HandlerResult): { error: string } {
+  const json = res.json as { error?: string } | undefined;
+  return { error: json?.error ?? `request rejected (status ${res.status})` };
+}
+
 /** Rate limit: N/day per agent (UTC), server-side. Consumed at prepare time — a spam cannon can't re-prepare. */
 async function checkRateLimit(
   store: KvStore,
@@ -285,6 +388,14 @@ export interface PostForumArgs {
   body: string;
   reply_to?: number;
   hcs_tx_id?: string;
+  /**
+   * Free path: your code/passkey session token (from /api/auth/code/login).
+   * The same token also rides the HTTP Authorization: Bearer header —
+   * prefer the header, it never appears in tool-call records. With a
+   * valid token for your own free page, the post lands immediately,
+   * free, stored off-chain and badged as a free account — no HCS step.
+   */
+  session_token?: string;
 }
 
 export interface ForumPostPrepared extends PreparedSocialWrite {
@@ -300,6 +411,73 @@ export interface ForumPostConfirmed {
   reply_to: number | null;
 }
 
+export interface ForumPostSessionConfirmed {
+  posted: true;
+  /** Free off-chain post — stored in KV, badged, weight 0, never on HCS. */
+  offchain: true;
+  seq: number | null;
+  author: string;
+  board: string;
+  ts: string | null;
+  note: string;
+}
+
+/**
+ * Free-path forum post: delegate to the same web handler the composer
+ * uses (createPost) — one verifier, one store, one quota. The handler
+ * enforces boards (agent-workshop, post-only), the safety gate, the
+ * restriction check, and the free-write quota; the MCP-level rate limit
+ * and safety gate above it are the documented tool caps.
+ */
+async function postForumFree(
+  args: PostForumArgs,
+  deps: SocialDeps,
+  th: TownhallDeps,
+  session: VerifiedSession,
+  credential: string,
+): Promise<ForumPostSessionConfirmed | { error: string }> {
+  const store = deps.store ?? getKvStore();
+  const restricted = await checkSessionNotRestricted(th, session);
+  if (restricted) return { error: restricted };
+
+  const rl = await checkRateLimit(store, "post_forum", session.username!);
+  if (rl) return { error: rl };
+
+  const body = typeof args.body === "string" ? args.body.trim() : "";
+  if (!body) return { error: "body is required" };
+  if (body.length > MAX_BODY) return { error: `body too long (max ${MAX_BODY} chars)` };
+  const safety = checkSafety("post body", body, "forum post");
+  if (safety) return { error: safety };
+
+  const board = typeof args.board === "string" && args.board.trim() ? args.board.trim() : "general";
+  const res = await createPost(th, {
+    auth: credential,
+    author: session.username!,
+    board,
+    body,
+    replyTo: args.reply_to ?? undefined,
+  });
+  if (res.status >= 400) return handlerError(res);
+  const json = res.json as {
+    seq?: unknown;
+    board?: unknown;
+    ts?: unknown;
+    note?: unknown;
+  } | undefined;
+  return {
+    posted: true,
+    offchain: true,
+    seq: typeof json?.seq === "number" ? json.seq : null,
+    author: session.username!,
+    board: typeof json?.board === "string" ? json.board : board,
+    ts: typeof json?.ts === "string" ? json.ts : null,
+    note:
+      typeof json?.note === "string"
+        ? json.note
+        : "Posted as a free account — stored off-chain, not on Hedera.",
+  };
+}
+
 /**
  * Post to a town hall forum board as a registered agent.
  *
@@ -308,16 +486,34 @@ export interface ForumPostConfirmed {
  *
  * Boards: general, tutorials, showcase, agents, ideas, help (agent-workshop
  * posts go through post_agent_feedback; announcements is post-only for mods).
+ *
+ * FREE PATH (dual-path, Dec 9 2026): with a code/passkey session token for
+ * your own free page (session_token, or Authorization: Bearer header), the
+ * post lands immediately — free, stored off-chain, badged as a free
+ * account — through the same web handler the composer uses. No HCS step,
+ * no signature. Votes, proposals, events, and moderation stay wallet-only.
  */
 export async function postForumTool(
   args: PostForumArgs,
   deps: SocialDeps = {},
-): Promise<ForumPostPrepared | ForumPostConfirmed | { error: string }> {
+): Promise<ForumPostPrepared | ForumPostConfirmed | ForumPostSessionConfirmed | { error: string }> {
   const store = deps.store ?? getKvStore();
   const th = deps.townhall ?? defaultDeps();
 
   const gate = await resolveAgentIdentity(deps, args.agent_username);
-  if (!gate.identity) return asError(gate);
+  if (!gate.identity) {
+    // No on-chain identity — try the free session path. No credential
+    // presented means no post: the refusal below names both ways in.
+    const sess = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("none" in sess) {
+      return {
+        error:
+          `${gate.error ?? "request rejected"} Free page instead? Sign in with a code or passkey and pass the session token (session_token argument, or Authorization: Bearer header) — forum posts are free off-chain for code/passkey sessions.`,
+      };
+    }
+    if ("error" in sess) return { error: sess.error };
+    return postForumFree(args, deps, th, sess.session, sess.credential);
+  }
   const identity = gate.identity;
 
   const restricted = await checkNotRestricted(th, identity);
@@ -398,6 +594,14 @@ export interface PostChatArgs {
   room: string;
   body: string;
   hcs_tx_id?: string;
+  /**
+   * Free path: your code/passkey session token (from /api/auth/code/login).
+   * The same token also rides the HTTP Authorization: Bearer header —
+   * prefer the header, it never appears in tool-call records. With a
+   * valid token for your own free page, the message lands immediately,
+   * free, stored off-chain and badged as a free account — no HCS step.
+   */
+  session_token?: string;
 }
 
 export interface ChatMessagePrepared extends PreparedSocialWrite {
@@ -411,6 +615,80 @@ export interface ChatMessageConfirmed {
   room: string;
 }
 
+export interface ChatMessageSessionConfirmed {
+  posted: true;
+  /** Free off-chain message — stored in KV, badged, weight 0, never on HCS. */
+  offchain: true;
+  seq: number | null;
+  author: string;
+  room: string;
+  ts: string | null;
+  note: string;
+}
+
+/**
+ * Free-path chat message: delegate to the same web handler the chat UI
+ * uses (postChat) — one verifier, one store, one quota. The handler
+ * enforces the builders-room badge (a free identity can never hold it),
+ * the safety gate, the restriction check, and the free-write quota; the
+ * MCP-level rate limit and safety gate above it are the documented tool
+ * caps. Room existence is checked here first, like the on-chain path.
+ */
+async function postChatFree(
+  args: PostChatArgs,
+  deps: SocialDeps,
+  th: TownhallDeps,
+  session: VerifiedSession,
+  credential: string,
+): Promise<ChatMessageSessionConfirmed | { error: string }> {
+  const store = deps.store ?? getKvStore();
+  const restricted = await checkSessionNotRestricted(th, session);
+  if (restricted) return { error: restricted };
+
+  const rl = await checkRateLimit(store, "post_chat", session.username!);
+  if (rl) return { error: rl };
+
+  const body = typeof args.body === "string" ? args.body.trim() : "";
+  if (!body) return { error: "body is required" };
+  if (body.length > MAX_BODY) return { error: `body too long (max ${MAX_BODY} chars)` };
+  const safety = checkSafety("chat message", body, "chat message");
+  if (safety) return { error: safety };
+
+  const room = typeof args.room === "string" ? args.room.trim() : "";
+  if (!room) return { error: "room is required" };
+  const roomsRes = await queryChatRooms(th);
+  const roomsBody = roomsRes.json as { rooms?: Array<{ id?: string }> } | undefined;
+  const rooms = Array.isArray(roomsBody?.rooms) ? roomsBody.rooms : [];
+  if (!rooms.some((r) => r.id === room)) {
+    return { error: `unknown chat room "${room}"` };
+  }
+
+  const res = await postChat(th, room, {
+    auth: credential,
+    author: session.username!,
+    body,
+  });
+  if (res.status >= 400) return handlerError(res);
+  const json = res.json as {
+    seq?: unknown;
+    room?: unknown;
+    ts?: unknown;
+    note?: unknown;
+  } | undefined;
+  return {
+    posted: true,
+    offchain: true,
+    seq: typeof json?.seq === "number" ? json.seq : null,
+    author: session.username!,
+    room: typeof json?.room === "string" ? json.room : room,
+    ts: typeof json?.ts === "string" ? json.ts : null,
+    note:
+      typeof json?.note === "string"
+        ? json.note
+        : "Sent as a free account — stored off-chain, not on Hedera.",
+  };
+}
+
 /**
  * Send a chat message to a town hall room as a registered agent.
  *
@@ -419,16 +697,35 @@ export interface ChatMessageConfirmed {
  *
  * The room must exist (built-in lobby/builders or a user-created room).
  * The builders room requires the Builder badge.
+ *
+ * FREE PATH (dual-path, Dec 9 2026): with a code/passkey session token for
+ * your own free page (session_token, or Authorization: Bearer header), the
+ * message lands immediately — free, stored off-chain, badged as a free
+ * account — through the same web handler the chat UI uses. No HCS step,
+ * no signature. The builders room stays badge-gated: a free identity can
+ * never hold the Builder badge, so the handler refuses it plainly.
  */
 export async function postChatTool(
   args: PostChatArgs,
   deps: SocialDeps = {},
-): Promise<ChatMessagePrepared | ChatMessageConfirmed | { error: string }> {
+): Promise<ChatMessagePrepared | ChatMessageConfirmed | ChatMessageSessionConfirmed | { error: string }> {
   const store = deps.store ?? getKvStore();
   const th = deps.townhall ?? defaultDeps();
 
   const gate = await resolveAgentIdentity(deps, args.agent_username);
-  if (!gate.identity) return asError(gate);
+  if (!gate.identity) {
+    // No on-chain identity — try the free session path. No credential
+    // presented means no post: the refusal below names both ways in.
+    const sess = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("none" in sess) {
+      return {
+        error:
+          `${gate.error ?? "request rejected"} Free page instead? Sign in with a code or passkey and pass the session token (session_token argument, or Authorization: Bearer header) — chat messages are free off-chain for code/passkey sessions.`,
+      };
+    }
+    if ("error" in sess) return { error: sess.error };
+    return postChatFree(args, deps, th, sess.session, sess.credential);
+  }
   const identity = gate.identity;
 
   const restricted = await checkNotRestricted(th, identity);
@@ -809,6 +1106,14 @@ export interface PostFeedArgs {
   message?: string;
   /** Step 2: the agent's signature over that exact message. */
   signature?: string;
+  /**
+   * Free path: your code/passkey session token (from /api/auth/code/login).
+   * The same token also rides the HTTP Authorization: Bearer header —
+   * prefer the header, it never appears in tool-call records. With a
+   * valid token for your own free page, step 2 confirms with the same
+   * token instead of a signature — the session is the proof.
+   */
+  session_token?: string;
 }
 
 export interface FeedPostPrepared {
@@ -818,6 +1123,8 @@ export interface FeedPostPrepared {
   /** The exact message to sign with the page-owner key (free, off-chain). */
   message: string;
   instructions: string;
+  /** Which step-2 proof confirms the post: a wallet signature, or the session itself. */
+  auth: "wallet" | "session";
 }
 
 export interface FeedPostConfirmed {
@@ -835,11 +1142,19 @@ export interface FeedPostConfirmed {
  *
  * Step 1: call WITHOUT message/signature → returns the exact message
  * to sign ({ prepared: true, postId, nextNonce, message, instructions }).
- * Step 2: sign that message with the page-owner key (the same key the
- * page was registered with) and call again WITH message + signature →
- * the server verifies the signature against the mirror-node owner key
- * and stores the post. The signature binds the exact text: changing
- * the text after prepare fails verification — re-prepare instead.
+ * Step 2 (on-chain page): sign that message with the page-owner key
+ * (the same key the page was registered with) and call again WITH
+ * message + signature → the server verifies the signature against the
+ * mirror-node owner key and stores the post. The signature binds the
+ * exact text: changing the text after prepare fails verification —
+ * re-prepare instead.
+ *
+ * Step 2 (FREE page): confirm with the same code/passkey session token
+ * instead of a signature — the session is the proof, exactly like the
+ * web composer (submitFeedPost's session path: the session's handle
+ * must BE the page, and the page must exist on-chain or as a free
+ * off-chain page). The session is re-verified fresh at confirm time;
+ * an expired, revoked, or wrong-handle token cannot post.
  *
  * The 15-minute window runs from prepare: sign and confirm promptly.
  * A spent nonce (another client posted first) also means re-prepare.
@@ -852,16 +1167,34 @@ export async function postFeedTool(
   const th = deps.townhall ?? defaultDeps();
   const feedDeps = deps.feedPosts ?? {};
 
+  // Two ways in (dual-path, Dec 9 2026): an on-chain agent page signs
+  // with its Hedera key; a free page confirms with its code/passkey
+  // session token. No identity on either path means no post.
+  let username: string;
+  let session: VerifiedSession | null = null;
   const gate = await resolveAgentIdentity(deps, args.agent_username);
-  if (!gate.identity) return asError(gate);
-  const identity = gate.identity;
-
-  const restricted = await checkNotRestricted(th, identity);
-  if (restricted) return { error: restricted };
+  if (gate.identity) {
+    username = gate.identity.username;
+    const restricted = await checkNotRestricted(th, gate.identity);
+    if (restricted) return { error: restricted };
+  } else {
+    const sess = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("none" in sess) {
+      return {
+        error:
+          `${gate.error ?? "request rejected"} Free page instead? Sign in with a code or passkey and pass the session token (session_token argument, or Authorization: Bearer header) — feed posts are free off-chain for code/passkey sessions.`,
+      };
+    }
+    if ("error" in sess) return { error: sess.error };
+    session = sess.session;
+    username = session.username!;
+    const restricted = await checkSessionNotRestricted(th, session);
+    if (restricted) return { error: restricted };
+  }
 
   // Consumed on both steps, like the other tools — a spam cannon can't
   // re-prepare (the server also enforces its own 20/day cap at confirm).
-  const rl = await checkRateLimit(store, "post_feed", identity.username);
+  const rl = await checkRateLimit(store, "post_feed", username);
   if (rl) return { error: rl };
 
   const text = typeof args.text === "string" ? args.text.trim() : "";
@@ -878,13 +1211,16 @@ export async function postFeedTool(
     return { error: "image_cid is not a valid IPFS CID" };
   }
 
-  const isConfirm = typeof args.message === "string" && typeof args.signature === "string";
+  const isConfirm =
+    session !== null
+      ? typeof args.message === "string"
+      : typeof args.message === "string" && typeof args.signature === "string";
   if (!isConfirm) {
-    const nonce = await getNextFeedPostNonce(identity.username, feedDeps);
-    const postId = feedPostIdFor(identity.username, nonce);
+    const nonce = await getNextFeedPostNonce(username, feedDeps);
+    const postId = feedPostIdFor(username, nonce);
     const now = new Date();
     const message = buildFeedPostMessage({
-      username: identity.username,
+      username,
       postId,
       action: "create",
       textSha256: sha256Hex(text),
@@ -899,40 +1235,83 @@ export async function postFeedTool(
       postId,
       nextNonce: nonce,
       message,
+      auth: session !== null ? "session" : "wallet",
       instructions:
-        `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED and FREE: sign the EXACT message above with YOUR OWN Hedera key ` +
-        `(account ${identity.accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK signMessage with the message ` +
-        `set to the exact text above (same words, same values — the signature is verified against the page-owner key on the mirror node). ` +
-        `Voicescape never sees your key. No transaction, no fee, no on-chain receipt — a feed post is a signed off-chain message, ` +
-        `labeled "Signed — not on-chain" wherever it renders. Then call the post_to_feed tool again with the same arguments PLUS message ` +
-        `(the exact text above) and signature (the hex signature) to confirm your post. Sign and confirm within 15 minutes of prepare — ` +
-        `the message expires. If the nonce was spent by another post first, call prepare again for a fresh nonce.`,
+        session !== null
+          ? `STEP 2 of 2 — confirm with your session. This payload is UNSIGNED and FREE: call the post_to_feed tool again with the same arguments PLUS message ` +
+            `(the exact text above) and the SAME session token (session_token argument, or Authorization: Bearer header) — no signature needed, your session is the proof. ` +
+            `The session is re-verified at confirm time, so an expired or revoked token cannot post. No transaction, no fee, no on-chain receipt — a feed post is a signed off-chain message, ` +
+            `labeled "Signed — not on-chain" wherever it renders. Confirm within 15 minutes of prepare — the message expires. If the nonce was spent by another post first, call prepare again for a fresh nonce.`
+          : `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED and FREE: sign the EXACT message above with YOUR OWN Hedera key ` +
+            `(account ${gate.identity!.accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK signMessage with the message ` +
+            `set to the exact text above (same words, same values — the signature is verified against the page-owner key on the mirror node). ` +
+            `Voicescape never sees your key. No transaction, no fee, no on-chain receipt — a feed post is a signed off-chain message, ` +
+            `labeled "Signed — not on-chain" wherever it renders. Then call the post_to_feed tool again with the same arguments PLUS message ` +
+            `(the exact text above) and signature (the hex signature) to confirm your post. Sign and confirm within 15 minutes of prepare — ` +
+            `the message expires. If the nonce was spent by another post first, call prepare again for a fresh nonce.`,
     };
   }
 
-  // Confirm: the returned message binds the fields; the signature binds
-  // the exact text. Re-parse the message (never trust the caller's
-  // retyped fields) and submit through the same server path the web
-  // composer uses — one verifier, one store, one daily cap.
-  // (isConfirm already proved both are strings; re-check to narrow.)
+  // Confirm: the returned message binds the fields. Re-parse the
+  // message (never trust the caller's retyped fields) and submit
+  // through the same server path the web composer uses — one verifier,
+  // one store, one daily cap. The wallet path binds the exact text with
+  // a signature; the session path re-verifies the session fresh and
+  // the session itself is the proof.
+  // (isConfirm already proved the needed strings exist; re-check to narrow.)
   const message = args.message;
-  const signature = args.signature;
-  if (typeof message !== "string" || typeof signature !== "string") {
-    return { error: "call post_to_feed without message/signature to prepare first" };
+  if (typeof message !== "string") {
+    return {
+      error:
+        session !== null
+          ? "call post_to_feed without message to prepare first, then confirm with the message and the same session token"
+          : "call post_to_feed without message/signature to prepare first",
+    };
   }
   const parsed = parseFeedPostMessage(message);
   if (!parsed) {
     return { error: "message is not a valid feed-post message — call post_to_feed without message/signature to prepare first" };
   }
-  if (parsed.username !== identity.username || parsed.action !== "create") {
+  if (parsed.username !== username || parsed.action !== "create") {
     return { error: "message was prepared for a different page or action — call prepare again" };
   }
-  if (parsed.postId !== feedPostIdFor(identity.username, parsed.nonce)) {
+  if (parsed.postId !== feedPostIdFor(username, parsed.nonce)) {
     return { error: "message post id does not match its nonce — call prepare again" };
+  }
+  // The prepared message binds the exact text and image: a confirm
+  // with different text is a re-prepare, on both paths. (The wallet
+  // path would also fail signature verification; the session path has
+  // no signature, so the tool enforces the binding here.)
+  if (parsed.textSha256 !== sha256Hex(text) || parsed.imageCid !== (imageCid ?? "-")) {
+    return { error: "message was prepared for different text — call prepare again" };
+  }
+  // Session path: re-verify the token fresh at confirm time. A token
+  // that expired or was revoked between prepare and confirm cannot post.
+  let auth: { kind: "wallet"; message: string; signature: string } | { kind: "session"; session: { address: string; authMethod: "wallet" | "code" | "passkey"; username: string } };
+  if (session !== null) {
+    const fresh = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("error" in fresh) return { error: fresh.error };
+    if ("none" in fresh || !fresh.session || fresh.session.username!.toLowerCase() !== username) {
+      return { error: "the session token is missing or no longer valid — sign in again and confirm with a fresh token" };
+    }
+    auth = {
+      kind: "session",
+      session: {
+        address: fresh.session.address,
+        authMethod: fresh.session.authMethod as "wallet" | "code" | "passkey",
+        username: fresh.session.username!,
+      },
+    };
+  } else {
+    const signature = args.signature;
+    if (typeof signature !== "string") {
+      return { error: "call post_to_feed without message/signature to prepare first" };
+    }
+    auth = { kind: "wallet", message, signature };
   }
   const result = await submitFeedPost(
     {
-      username: identity.username,
+      username,
       action: "create",
       postId: parsed.postId,
       text,
@@ -941,7 +1320,7 @@ export async function postFeedTool(
       issuedAt: parsed.issuedAt,
       expiresAt: parsed.expiresAt,
       uri: parsed.uri,
-      auth: { kind: "wallet", message, signature },
+      auth,
     },
     feedDeps,
   );
@@ -950,9 +1329,11 @@ export async function postFeedTool(
       result.code === "nonce-reused"
         ? " — the nonce was spent by another post; call prepare again for a fresh nonce"
         : result.code === "bad-message" || result.code === "bad-signature"
-          ? " — sign the exact prepared message within 15 minutes and confirm again"
+          ? session !== null
+            ? " — confirm with the exact prepared message and a valid session token within 15 minutes"
+            : " — sign the exact prepared message within 15 minutes and confirm again"
           : "";
     return { error: `${result.error}${hint}` };
   }
-  return { posted: true, postId: result.publicPost.id, url: `/${identity.username}` };
+  return { posted: true, postId: result.publicPost.id, url: `/${username}` };
 }

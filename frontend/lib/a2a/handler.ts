@@ -1,7 +1,7 @@
 /**
  * A2A JSON-RPC request handling for Voicescape's agent onboarding endpoint.
  *
- * Spec: A2A Protocol v1.0.0 (Linux Foundation), §5.3 method mapping
+ * Spec: A2A Protocol v1.0 (spec 1.0.1, Linux Foundation), §5.3 method mapping
  * (https://a2a-protocol.org/latest/specification/). v1.0 JSON-RPC methods
  * are PascalCase (SendMessage, SendStreamingMessage, GetTask, ListTasks,
  * CancelTask); the v0.3 wire names (message/send, message/stream,

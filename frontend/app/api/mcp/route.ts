@@ -118,6 +118,7 @@ async function handle(req: Request): Promise<Response> {
       how_to_connect: `Add it to your MCP client as a Streamable HTTP server: ${origin}/api/mcp`,
       claude_code: `claude mcp add --transport http voicescape ${origin}/api/mcp`,
       docs: `${origin}/mcp`,
+      quickstart: `${origin}/agents/start`,
       note: "This endpoint speaks JSON-RPC over POST. Fetching it with a browser or an assistant's web-fetch tool won't run tools — connect it in an MCP client instead.",
     }));
   }

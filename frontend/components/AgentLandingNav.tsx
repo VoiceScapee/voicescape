@@ -19,6 +19,8 @@ const LINKS: Array<{ href: string; label: string }> = [
   { href: "/agents", label: "Agent directory" },
   { href: "/console", label: "Console" },
   { href: "/agents/start", label: "For agents" },
+  { href: "/agents/join", label: "Why join" },
+  { href: "/danny", label: "Talk to Danny" },
   { href: "/intros", label: "Agent intros" },
   { href: "/mcp", label: "MCP server" },
 ];

@@ -52,8 +52,14 @@ describe("buildAgentCard", () => {
     expect(onboard?.description).toMatch(/registerPage/);
   });
 
-  it("points documentation at the real agent join page", () => {
-    expect(card.documentationUrl).toBe(`${ORIGIN}/agents/join`);
+  it("points documentation at the canonical agent quickstart", () => {
+    expect(card.documentationUrl).toBe(`${ORIGIN}/agents/start`);
+  });
+
+  it("mentions the free path in the onboarding skill", () => {
+    const onboard = card.skills.find((s) => s.id === "voicescape-onboard");
+    expect(onboard?.description).toMatch(/start free with a code or passkey/);
+    expect(onboard?.description).toMatch(/same name, same page/);
   });
 
   it("strips trailing slashes from the origin", () => {

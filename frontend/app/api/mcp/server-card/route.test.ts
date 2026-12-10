@@ -21,11 +21,28 @@ describe("MCP Server Card (/api/mcp/server-card)", () => {
   });
 
   it("names the server reverse-DNS with the live version and protocol", () => {
-    expect(src).toContain('name: "app.vercel.voicescape"');
+    // Dec 10 2026: the name is derived from siteUrl() (canonical
+    // voicescape.app), not hardcoded — the old "app.vercel.voicescape"
+    // literal is gone. The runtime half of this test checks the served
+    // name below.
+    expect(src).toContain("REVERSE_DNS_NAME");
+    expect(src).toContain("siteUrl()");
+    expect(src).toContain('name: REVERSE_DNS_NAME');
     expect(src).toContain('version: "1.1.0"');
     expect(src).toContain('"2025-03-26"');
     expect(src).toContain('transport: "streamable-http"');
-    expect(src).toContain("https://voicescape.vercel.app/api/mcp");
+    expect(src).not.toContain("voicescape.vercel.app");
+  });
+
+  it("serves name app.voicescape on the canonical origin", async () => {
+    const { GET } = await import("./route");
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.name).toBe("app.voicescape");
+    expect(body.website).toBe("https://voicescape.app");
+    const remotes = body.remotes as Array<{ url?: string }>;
+    expect(remotes[0]?.url).toBe("https://voicescape.app/api/mcp");
   });
 
   it("keeps the description within the schema's 100-character cap", () => {

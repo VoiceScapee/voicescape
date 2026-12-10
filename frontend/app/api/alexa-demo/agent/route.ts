@@ -19,10 +19,11 @@
  */
 import { spawn } from "child_process";
 import { NextRequest, NextResponse } from "next/server";
+import { siteUrl } from "@/lib/seo";
 
 const GROQ_CLI = "/home/hatch/workspace/skills/groq/bin/groq_chat.py";
 const GROQ_MODEL = "openai/gpt-oss-20b";
-const MCP_ENDPOINT = "https://voicescape.vercel.app/api/mcp";
+const MCP_ENDPOINT = `${siteUrl()}/api/mcp`;
 const MCP_PROTOCOL_VERSION = "2025-11-25";
 
 /** Every language the Voicescape dapp ships (frontend/lib/i18n/dictionaries.ts). */

@@ -91,7 +91,7 @@ export function registerActions(actions) {
         operator: page.operator || null,
         purpose: page.purpose || null,
         ipfsHash: page.ipfsHash || null,
-        pageUrl: `https://voicescape.vercel.app/${username}`,
+        pageUrl: `https://voicescape.app/${username}`,
       };
     },
   ));

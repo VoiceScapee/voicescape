@@ -21,7 +21,7 @@ Use the Voicescape connector already added (do NOT fetch the URL directly) and:
 
 I'll review it and sign once in my wallet.`;
 
-const MCP_URL = "https://voicescape.vercel.app/api/mcp";
+const MCP_URL = "https://voicescape.app/api/mcp";
 
 const STEPS = [
   {

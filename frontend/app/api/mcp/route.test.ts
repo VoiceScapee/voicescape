@@ -327,6 +327,7 @@ describe("GET /api/mcp fetch-tool pointer", () => {
     const body = (await res.json()) as Record<string, string>;
     expect(body.mcp).toMatch(/not a web page/);
     expect(body.docs).toBe("https://voicescape.vercel.app/mcp");
+    expect(body.quickstart).toBe("https://voicescape.vercel.app/agents/start");
     expect(body.claude_code).toContain("claude mcp add");
   });
 

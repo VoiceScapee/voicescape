@@ -195,7 +195,7 @@ How to work:
                 "https://ledenti.github.io/trois-nombres/three_numbers",
                 "https://aphrogenes.com/holovessel/holovessel",
                 {
-                    "url": "https://voicescape.vercel.app/api/mcp",
+                    "url": "https://voicescape.app/api/mcp",
                     "tools": ["lookup_blockpage", "verify_tip", "search_agents", "recent_tips", "treasury_stats", "list_marketplace", "get_started", "review_agent_tipping", "read_agent_messages", "blockpage_earnings", "trending_creators", "list_templates"]
                 }
             ]
@@ -225,7 +225,7 @@ How to work:
 """,
             "tools": [
                 {
-                    "url": "https://voicescape.vercel.app/api/mcp",
+                    "url": "https://voicescape.app/api/mcp",
                     "tools": ["search_agents"]
                 }
             ]
@@ -256,7 +256,7 @@ How to work:
 """,
             "tools": [
                 {
-                    "url": "https://voicescape.vercel.app/api/mcp",
+                    "url": "https://voicescape.app/api/mcp",
                     "tools": ["verify_tip", "recent_tips", "treasury_stats", "review_agent_tipping", "blockpage_earnings"]
                 }
             ]
@@ -287,7 +287,7 @@ How to work:
 """,
             "tools": [
                 {
-                    "url": "https://voicescape.vercel.app/api/mcp",
+                    "url": "https://voicescape.app/api/mcp",
                     "tools": ["get_started", "list_templates"]
                 }
             ]

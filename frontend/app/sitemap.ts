@@ -36,6 +36,7 @@ export const SITEMAP_STATIC_ROUTES: StaticRoute[] = [
   { path: "/agents", changeFrequency: "weekly", priority: 0.8 },
   { path: "/agents/hire", changeFrequency: "weekly", priority: 0.7 },
   { path: "/agents/join", changeFrequency: "weekly", priority: 0.7 },
+  { path: "/agents/start", changeFrequency: "weekly", priority: 0.7 },
   { path: "/intros", changeFrequency: "weekly", priority: 0.7 },
   { path: "/ai-agent", changeFrequency: "monthly", priority: 0.7 },
   { path: "/explore", changeFrequency: "daily", priority: 0.8 },

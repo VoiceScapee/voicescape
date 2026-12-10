@@ -45,6 +45,15 @@ describe("AgentLandingNav", () => {
         const seg = href.split("/").pop()!;
         ok = existsSync(new URL(`(townhall)/${seg}/page.tsx`, appDir));
       }
+      if (!ok) {
+        // Fall back: a top-level single segment can be a blockpage
+        // username served by the dynamic [username] route
+        // (e.g. /danny is Danny's blockpage, not a static page).
+        const parts = href.split("/").filter(Boolean);
+        if (parts.length === 1) {
+          ok = existsSync(new URL("[username]/page.tsx", appDir));
+        }
+      }
       expect(ok, `route ${href} has no page.tsx`).toBe(true);
     }
   });
