@@ -219,10 +219,12 @@ describe("refreshX402ForwardStatus", () => {
     expect(refreshed[0].forwardStatus).toBe("missing");
     const flags = await getX402ForwardFlags(SELLER, { store });
     expect(flags).toHaveLength(1);
-    expect(flags[0].saleTx).toBe(TX_DASH);
+    // X402ForwardFlag documents saleTx as canonical @-form (the form
+    // HashScan shows); the stored txId stays dash-form internally.
+    expect(flags[0].saleTx).toBe(TX);
     expect(flags[0].paidAmountDisplay).toBe("10 HBAR");
     expect(flags[0].expectedForwardDisplay).toBe("0.2 HBAR");
-    expect(flags[0].saleHashscan).toBe(`https://hashscan.io/mainnet/transaction/${TX_DASH}`);
+    expect(flags[0].saleHashscan).toBe(`https://hashscan.io/mainnet/transaction/${TX}`);
     expect(flags[0].verifyUrl).toBe(`/api/x402/verify-forward?paymentTx=${encodeURIComponent(TX_DASH)}`);
   });
 

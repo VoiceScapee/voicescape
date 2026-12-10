@@ -51,6 +51,7 @@ import {
   verifyTip,
 } from "@/lib/server/mcp-tools";
 import { getPageWantNextTimed, type PageWantNext } from "@/lib/server/trade-offers";
+import { sha256Hex } from "@/lib/server/aer1-canonical";
 import {
   buildStreamEvents,
   extractText,
@@ -694,7 +695,21 @@ export interface DeskAnswer {
    * failed read as a live answer, and the receipt carries this verbatim.
    */
   failure?: string;
+  /**
+   * One hash per URL actually read while answering (Brennan's map,
+   * Dec 10 2026): {url, sha256} with sha256 the hex SHA-256 of the
+   * response body as received (live API reads), or — for a page read —
+   * the canonical-JSON hash of the WantNext field as read (see
+   * fieldSha256). Attached by answerDesk from the recording fetch
+   * wrapper plus branch-provided entries; the receipt carries these
+   * as source_hashes next to the sources list.
+   */
+  sourceHashes?: { url: string; sha256: string }[];
 }
+
+/** Layout of the source hashes, published in the receipt (Brennan's map). */
+export const DESK_SOURCE_HASH_LAYOUT =
+  "Each source_hashes entry is a URL actually read while answering, with the SHA-256 hex of what was received: for live API responses, the exact response body bytes as received; for a page's WantNext field, the canonical JSON of the four field members as read (sorted keys, no whitespace, §7.1 escaping) — the field is what the answer states, not the whole page JSON. An entry's URL may be more specific than the sources list's origin URL. When nothing was read (a greeting or fallback answer), source_hashes is empty.";
 
 /**
  * Answer a recent-tips question, username-scoped when a page is named
@@ -742,8 +757,40 @@ async function answerRecentTips(
  * live read that errors gets the mirror-down text with outcome
  * live_data_failed. Only a caller bug (no deps object at all is fine —
  * defaults apply) is out of scope.
+ *
+ * The wrapper records every fetch the answer makes (URL → SHA-256 of
+ * the response body as received) and attaches the list to the answer
+ * as sourceHashes — Brennan's map (Dec 10 2026): each source carries
+ * its own hash next to the link. Branch-provided entries (the WantNext
+ * page-field hash) come first; recorded fetches fill in the rest.
  */
 export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<DeskAnswer> {
+  const recorded = new Map<string, string>();
+  const baseFetch = deps.fetchFn ?? fetch;
+  const recordingFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const res = await baseFetch(input as never, init as never);
+    const url = typeof input === "string" ? input : (input as { url?: string })?.url ?? String(input);
+    try {
+      const text = await res.clone().text();
+      if (!recorded.has(url)) recorded.set(url, sha256Hex(text));
+    } catch {
+      /* body unreadable — no hash for this URL */
+    }
+    return res;
+  }) as typeof fetch;
+  const answer = await answerDeskInner(rawText, { ...deps, fetchFn: recordingFetch });
+  const merged: { url: string; sha256: string }[] = [...(answer.sourceHashes ?? [])];
+  const seen = new Set(merged.map((e) => e.url));
+  for (const [url, sha256] of recorded) {
+    if (!seen.has(url)) {
+      seen.add(url);
+      merged.push({ url, sha256 });
+    }
+  }
+  return { ...answer, sourceHashes: merged };
+}
+
+async function answerDeskInner(rawText: string, deps: DeskDeps = {}): Promise<DeskAnswer> {
   // A fresh read forces cache:no-store on every fetch this answer
   // makes (mirror node, peers, Atlas, self-fetched site APIs) — see
   // withNoStore. A plain read uses the fetch as given.
@@ -895,10 +942,16 @@ export async function answerDesk(rawText: string, deps: DeskDeps = {}): Promise<
         sources: ["https://mainnet.mirrornode.hedera.com"],
       };
     }
+    // The field hash binds what the answer states: the canonical JSON
+    // of the WantNext field as read (see fieldSha256) — the page URL is
+    // the source link, the field hash is its hash.
+    const fieldHash =
+      read.status === "current" || read.status === "stale" ? read.fieldSha256 : undefined;
     return {
       text: wantNextText(wantUsername, read),
       outcome: "answered_live",
       sources: [pageUrl],
+      ...(fieldHash ? { sourceHashes: [{ url: pageUrl, sha256: fieldHash }] } : {}),
     };
   }
 
@@ -1091,6 +1144,14 @@ export async function answerDeskMessage(
       task_id: taskId,
       context_id: contextId,
       asked: text,
+      // Brennan's map (Dec 10 2026) — three commitments in the same
+      // shape: the asked text hashed as the input, the answer payload
+      // hashed as the output, each source with its own hash next to
+      // the link (source_hashes, layout documented alongside).
+      asked_sha256: sha256Hex(text),
+      answer_sha256: sha256Hex(answer.text),
+      source_hashes: answer.sourceHashes ?? [],
+      source_hash_layout: DESK_SOURCE_HASH_LAYOUT,
       answered_at: timestamp,
       outcome: answer.outcome,
       sources: answer.sources,

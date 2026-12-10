@@ -19,8 +19,10 @@
 
 import { ethers } from "ethers";
 import { canonicalAddress, longZeroToAccountId } from "../../session-message";
+import { canonicalTxId } from "../../tx-proof";
 import { isFounderWallet } from "../client-errors";
 import { getKvStore } from "../store";
+import { listX402Sales, verifyX402ListingPayment, type ListingPaymentVerification, type X402Sale } from "../x402-sales";
 import { defaultHcsPort, type HcsPort } from "./hcs";
 import { isAttestedVote, isAuthorVerified } from "./attestations";
 import type { StoredMessage } from "./types";
@@ -686,6 +688,96 @@ export function hasBaconBadge(logs: TipsLog[], wallet: string, buyerTopics?: Set
   return false;
 }
 
+/** Cap on x402 sales re-verified per enrichment call (newest first). */
+export const X402_AWARD_CHECK_MAX = 10;
+
+/** Bacon's page username — the seller index key for his x402 sales. */
+export const BACON_PAGE_USERNAME = "bacon-the-dino";
+
+export interface X402PurchaseCheck {
+  /** Verified x402 listing purchases by this buyer (listing ids, badge excluded). */
+  refs: string[];
+  /** True when a verified x402 purchase of the bacon-badge exists. */
+  baconBadge: boolean;
+  /** Number of verified x402 purchase events for this buyer (feeds the collector count). */
+  count: number;
+}
+
+/**
+ * Second award source for badges (AER-1 test sale, Dec 10 2026):
+ * x402 listing purchases. The Tips-contract log scan (hasBaconBadge /
+ * purchasedListingRefs) cannot see x402 sales — they emit no
+ * PurchaseCompleted event — so the enrichment consults the recorded
+ * x402 sales for Bacon's page alongside the log scan.
+ *
+ * The KV sale record is only a pointer: every sale is re-verified
+ * against the mirror node at award time (verifyX402ListingPayment) —
+ * the payment must exist, be SUCCESS, credit the exact amount to
+ * Bacon, and its payer must be the wallet being checked (matched by
+ * padded topic form, so long-zero and alias forms both match). A sale
+ * the mirror has not seen yet awards nothing (mirror lag = retry
+ * later, never trust the record alone).
+ *
+ * Scope: sales are indexed by SELLER username, so this consults
+ * Bacon's sales. A buyer's x402 purchases from other sellers surface
+ * through the delivery gate (which knows the seller) and the AER-1
+ * receipt; a buyer index is the follow-up if x402 listings grow
+ * beyond Bacon. The sellerAccount check is the binding — the username
+ * is only the index key.
+ */
+export async function x402PurchasesForBuyer(
+  buyerTopics: Set<string>,
+  deps: {
+    listSales?: (username: string) => Promise<X402Sale[]>;
+    verifyPayment?: (input: {
+      saleTx: string;
+      expectedSeller: string;
+      expectedAmountTinybars: bigint;
+    }) => Promise<ListingPaymentVerification>;
+    sellerUsername?: string;
+  } = {},
+): Promise<X402PurchaseCheck> {
+  const sellerUsername = deps.sellerUsername ?? BACON_PAGE_USERNAME;
+  const listSales = deps.listSales ?? ((u: string) => listX402Sales(u));
+  const verifyPayment = deps.verifyPayment ?? verifyX402ListingPayment;
+  const out: X402PurchaseCheck = { refs: [], baconBadge: false, count: 0 };
+  let sales: X402Sale[];
+  try {
+    sales = await listSales(sellerUsername);
+  } catch {
+    return out; // Seller index unreadable: no conclusion, no award.
+  }
+  // Bound the mirror work per enrichment call (newest first — the
+  // badge sale is the newest x402 sale for this seller in practice).
+  const capped = sales.slice(0, X402_AWARD_CHECK_MAX);
+  for (const sale of capped) {
+    if (!sale.listingId || sale.sellerAccount !== BACON_WALLET_ID) continue;
+    let amount: bigint;
+    try {
+      amount = BigInt(sale.amountTinybars);
+    } catch {
+      continue;
+    }
+    if (amount <= 0n) continue;
+    const verified = await verifyPayment({
+      saleTx: sale.txId,
+      expectedSeller: BACON_WALLET_ID,
+      expectedAmountTinybars: amount,
+    }).catch(() => null);
+    if (!verified?.ok) continue;
+    // Payer match by padded topic form: the long-zero form is a pure
+    // function of the account id, so it matches the buyer's topic set
+    // regardless of which address form the buyer presented.
+    const payerCanon = canonicalAddress(verified.payer);
+    if (!payerCanon) continue;
+    if (!buyerTopics.has(paddedTopic(payerCanon).toLowerCase())) continue;
+    out.count += 1;
+    if (sale.listingId === BACON_BADGE_LISTING_REF) out.baconBadge = true;
+    else if (!out.refs.includes(sale.listingId)) out.refs.push(sale.listingId);
+  }
+  return out;
+}
+
 /**
  * Every distinct listingRef the wallet bought on-chain (PurchaseCompleted
  * with the wallet as buyer). The generalized form of hasBaconBadge: instead
@@ -843,12 +935,29 @@ function unverifiedPurchase(
  * the event's seller must match it (both long-zero and alias forms) or
  * the purchase is NOT verified. One shared on-chain truth for the
  * delivery endpoint, the purchases API, and the MCP verify_purchase tool.
- * Fail-closed → verified:false with a reason.
+ *
+ * Second source (AER-1, Dec 10 2026): x402 listing purchases emit no
+ * PurchaseCompleted event, so when the log scan does not verify and a
+ * sellerUsername is supplied, the recorded x402 sales for that seller
+ * are consulted — each re-verified against the mirror node at check
+ * time (never trusted from the KV record alone), with the same seller
+ * binding (the sale must credit the listing's seller). A verified x402
+ * purchase opens the gate; the reason says so plainly and never claims
+ * the atomic 98/2 split (x402 pays the seller 100%, 2% forwards
+ * after). Fail-closed → verified:false with a reason.
  */
 export async function verifyPurchaseDetailed(
   wallet: string,
   listingRef: string,
   expectedSeller?: string | null,
+  opts: {
+    sellerUsername?: string | null;
+    verifyPayment?: (input: {
+      saleTx: string;
+      expectedSeller: string;
+      expectedAmountTinybars: bigint;
+    }) => Promise<ListingPaymentVerification>;
+  } = {},
 ): Promise<PurchaseVerificationDetail> {
   try {
     const topics = await walletTopicForms(wallet);
@@ -859,54 +968,148 @@ export async function verifyPurchaseDetailed(
     }
     const logs = await fetchTipsContractLogs();
     const hit = findPurchaseEvent(logs, wallet, listingRef, topics);
+    if (hit) {
+      if (!expectedSeller) {
+        return {
+          verified: true,
+          reason:
+            "PurchaseCompleted event found for this wallet and listing — seller not checked (no expected seller supplied)",
+          sellerOnChain: hit.seller,
+          sellerExpected: null,
+          sellerMatches: null,
+          tx: hit.tx || null,
+          timestamp: hit.timestamp || null,
+        };
+      }
+      const expectedTopics = await walletTopicForms(expectedSeller);
+      const sellerTopic = hit.seller ? paddedTopic(hit.seller).toLowerCase() : null;
+      const matches = sellerTopic !== null && expectedTopics.has(sellerTopic);
+      if (matches) {
+        return {
+          verified: true,
+          reason:
+            "verified on-chain purchase — the payment went to the listing's seller and split 98/2 atomically",
+          sellerOnChain: hit.seller,
+          sellerExpected: expectedSeller,
+          sellerMatches: true,
+          tx: hit.tx || null,
+          timestamp: hit.timestamp || null,
+        };
+      }
+      // Log hit exists but the seller mismatches — fall through to the
+      // x402 check: a valid x402 purchase is independent of this event.
+    }
+    // Second source: x402 listing purchases (no PurchaseCompleted log).
+    if (opts.sellerUsername) {
+      const x402 = await verifyX402PurchaseForDelivery({
+        sellerUsername: opts.sellerUsername,
+        listingRef,
+        buyerTopics: topics,
+        expectedSeller: expectedSeller ?? null,
+        verifyPayment: opts.verifyPayment,
+      });
+      if (x402) {
+        return {
+          verified: true,
+          reason:
+            "verified x402 purchase — the payment settled via x402 to the listing's seller (seller 100%, 2% forward after — not the atomic 98/2 split)",
+          sellerOnChain: expectedSeller ?? null,
+          sellerExpected: expectedSeller ?? null,
+          sellerMatches: true,
+          tx: x402.tx,
+          timestamp: x402.timestamp,
+        };
+      }
+    }
     if (!hit) {
       return unverifiedPurchase(
-        "no PurchaseCompleted event found for this wallet and listing on the Tips contract (0.0.10854060)",
+        "no PurchaseCompleted event found for this wallet and listing on the Tips contract (0.0.10854060)" +
+          (opts.sellerUsername ? " and no verified x402 purchase of the listing" : ""),
         { sellerExpected: expectedSeller ?? null },
       );
     }
-    if (!expectedSeller) {
-      return {
-        verified: true,
-        reason:
-          "PurchaseCompleted event found for this wallet and listing — seller not checked (no expected seller supplied)",
+    return unverifiedPurchase(
+      `seller mismatch — the on-chain purchase paid ${hit.seller ?? "an unknown seller"}, not the listing's seller ${expectedSeller}; do not treat this as a purchase of the listing`,
+      {
         sellerOnChain: hit.seller,
-        sellerExpected: null,
-        sellerMatches: null,
+        sellerExpected: expectedSeller,
+        sellerMatches: false,
         tx: hit.tx || null,
         timestamp: hit.timestamp || null,
-      };
-    }
-    const expectedTopics = await walletTopicForms(expectedSeller);
-    const sellerTopic = hit.seller ? paddedTopic(hit.seller).toLowerCase() : null;
-    const matches = sellerTopic !== null && expectedTopics.has(sellerTopic);
-    if (!matches) {
-      return unverifiedPurchase(
-        `seller mismatch — the on-chain purchase paid ${hit.seller ?? "an unknown seller"}, not the listing's seller ${expectedSeller}; do not treat this as a purchase of the listing`,
-        {
-          sellerOnChain: hit.seller,
-          sellerExpected: expectedSeller,
-          sellerMatches: false,
-          tx: hit.tx || null,
-          timestamp: hit.timestamp || null,
-        },
-      );
-    }
-    return {
-      verified: true,
-      reason:
-        "verified on-chain purchase — the payment went to the listing's seller and split 98/2 atomically",
-      sellerOnChain: hit.seller,
-      sellerExpected: expectedSeller,
-      sellerMatches: true,
-      tx: hit.tx || null,
-      timestamp: hit.timestamp || null,
-    };
+      },
+    );
   } catch {
     return unverifiedPurchase("purchase verification unavailable — try again in a moment", {
       sellerExpected: expectedSeller ?? null,
     });
   }
+}
+
+/**
+ * The x402 half of verifyPurchaseDetailed: recorded x402 sales for the
+ * listing's seller, each re-verified against the mirror node at check
+ * time. The sale's seller must match the listing's expected seller
+ * (topic-form comparison, so long-zero and alias forms both match) and
+ * the verified payer must be the buyer. Returns the first verified
+ * purchase, or null. Fail-open → null (the caller reports unverified).
+ */
+async function verifyX402PurchaseForDelivery(input: {
+  sellerUsername: string;
+  listingRef: string;
+  buyerTopics: Set<string>;
+  expectedSeller: string | null;
+  verifyPayment?: (input: {
+    saleTx: string;
+    expectedSeller: string;
+    expectedAmountTinybars: bigint;
+  }) => Promise<ListingPaymentVerification>;
+}): Promise<{ tx: string; timestamp: string } | null> {
+  const verifyPayment = input.verifyPayment ?? verifyX402ListingPayment;
+  let sales: X402Sale[];
+  try {
+    sales = await listX402Sales(input.sellerUsername);
+  } catch {
+    return null;
+  }
+  const expectedTopics = input.expectedSeller
+    ? await walletTopicForms(input.expectedSeller).catch(() => new Set<string>())
+    : null;
+  for (const sale of sales.slice(0, X402_AWARD_CHECK_MAX)) {
+    if (sale.listingId !== input.listingRef) continue;
+    let amount: bigint;
+    try {
+      amount = BigInt(sale.amountTinybars);
+    } catch {
+      continue;
+    }
+    if (amount <= 0n) continue;
+    // Seller binding: the sale must credit the listing's seller.
+    // Compare topic forms both ways — the sale records a 0.0.x
+    // account, the listing may name the alias — so the seller's forms
+    // (long-zero + alias) must intersect the expected seller's forms.
+    if (expectedTopics) {
+      const sellerTopics = await walletTopicForms(sale.sellerAccount).catch(() => new Set<string>());
+      let sellerMatches = false;
+      for (const t of sellerTopics) {
+        if (expectedTopics.has(t)) {
+          sellerMatches = true;
+          break;
+        }
+      }
+      if (!sellerMatches) continue;
+    }
+    const verified = await verifyPayment({
+      saleTx: sale.txId,
+      expectedSeller: sale.sellerAccount,
+      expectedAmountTinybars: amount,
+    }).catch(() => null);
+    if (!verified?.ok) continue;
+    const payerCanon = canonicalAddress(verified.payer);
+    if (!payerCanon) continue;
+    if (!input.buyerTopics.has(paddedTopic(payerCanon).toLowerCase())) continue;
+    return { tx: canonicalTxId(sale.txId), timestamp: verified.consensusTimestamp };
+  }
+  return null;
 }
 
 /**
@@ -919,8 +1122,16 @@ export async function verifyPurchase(
   wallet: string,
   listingRef: string,
   expectedSeller?: string | null,
+  opts: {
+    sellerUsername?: string | null;
+    verifyPayment?: (input: {
+      saleTx: string;
+      expectedSeller: string;
+      expectedAmountTinybars: bigint;
+    }) => Promise<ListingPaymentVerification>;
+  } = {},
 ): Promise<boolean> {
-  return (await verifyPurchaseDetailed(wallet, listingRef, expectedSeller)).verified;
+  return (await verifyPurchaseDetailed(wallet, listingRef, expectedSeller, opts)).verified;
 }
 
 /**
@@ -1270,6 +1481,23 @@ export async function computeBadges(hcs: HcsPort, input: ComputeBadgesInput): Pr
     );
     const titles = await resolveListingTitles(hcs, refs);
     enrichment.purchases = refs.map((r) => ({ ref: r, title: titles.get(r) ?? r }));
+    // Second award source: x402 listing purchases (no PurchaseCompleted
+    // log exists for them — the log scan above cannot see them). The
+    // badge is the AER-1 test sale's award; other verified x402 refs
+    // join the same purchased loop, and the verified events count
+    // toward the collector threshold.
+    const x402 = await x402PurchasesForBuyer(topics);
+    if (x402.baconBadge) enrichment.baconBadge = true;
+    enrichment.purchasesBought += x402.count;
+    if (x402.refs.length > 0) {
+      const x402Titles = await resolveListingTitles(hcs, x402.refs);
+      for (const r of x402.refs) {
+        if (r === BACON_BADGE_LISTING_REF) continue;
+        if (!enrichment.purchases.some((p) => p.ref === r)) {
+          enrichment.purchases.push({ ref: r, title: x402Titles.get(r) ?? r });
+        }
+      }
+    }
     if (agent) enrichment.agentRank = await agentPioneerRank(username);
     // Founder bypass: the founder wallet always qualifies for the Builder badge.
     applyFounderEnrichment(wallet, enrichment);

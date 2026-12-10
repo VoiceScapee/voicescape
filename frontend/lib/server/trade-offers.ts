@@ -11,6 +11,7 @@
  */
 import { loadBlockpage } from "./blockpage-load";
 import { readWantNext, type WantNextRead } from "../trade";
+import { canonicalJson, sha256Hex, type CanonicalValue } from "./aer1-canonical";
 
 /** The MCP/directory wire shape for a current offer. */
 export interface WantNextWire {
@@ -22,8 +23,24 @@ export interface WantNextWire {
 
 /** What an outside agent gets back for a page: the field, or why it is unknown. */
 export type PageWantNext =
-  | { status: "current"; field: WantNextWire }
-  | { status: "stale"; expired_on: string; field: WantNextWire }
+  | {
+      status: "current";
+      field: WantNextWire;
+      /**
+       * Commitment to the field as read: SHA-256 hex of the canonical
+       * JSON of the four wire members (sorted keys, no whitespace,
+       * §7.1 escaping). A verifier re-reads the page, extracts the
+       * field, canonicalizes it the same way, and compares — the hash
+       * binds what the desk actually said, not the whole page JSON.
+       */
+      fieldSha256: string;
+    }
+  | {
+      status: "stale";
+      expired_on: string;
+      field: WantNextWire;
+      fieldSha256: string;
+    }
   | {
       status: "unknown";
       reason:
@@ -46,26 +63,30 @@ const WANT_NEXT_LOAD_BUDGET_MS = 10_000;
 
 function wireOf(read: WantNextRead): PageWantNext {
   if (read.status === "current") {
+    const field: WantNextWire = {
+      want: read.field.want,
+      offer: read.field.offer,
+      valid_until: read.field.validUntil,
+      not_want: read.field.notWant,
+    };
     return {
       status: "current",
-      field: {
-        want: read.field.want,
-        offer: read.field.offer,
-        valid_until: read.field.validUntil,
-        not_want: read.field.notWant,
-      },
+      field,
+      fieldSha256: sha256Hex(canonicalJson(field as unknown as CanonicalValue)),
     };
   }
   if (read.status === "stale") {
+    const field: WantNextWire = {
+      want: read.field.want,
+      offer: read.field.offer,
+      valid_until: read.field.validUntil,
+      not_want: read.field.notWant,
+    };
     return {
       status: "stale",
       expired_on: read.expiredOn,
-      field: {
-        want: read.field.want,
-        offer: read.field.offer,
-        valid_until: read.field.validUntil,
-        not_want: read.field.notWant,
-      },
+      field,
+      fieldSha256: sha256Hex(canonicalJson(field as unknown as CanonicalValue)),
     };
   }
   return { status: "unknown", reason: read.reason };

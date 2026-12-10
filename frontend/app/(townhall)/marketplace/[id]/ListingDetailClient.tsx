@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ReviewNote, SellerLine, formatUsd } from "@/components/townhall/ListingCard";
-import { friendlyWalletError, isStaleConnectionError, repairStaleConnection, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
+import { friendlyWalletError, getHederaPairing, isStaleConnectionError, repairStaleConnection, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useSession } from "@/lib/session";
 import { useWriteGate } from "@/components/townhall/useTownhall";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
@@ -18,6 +18,8 @@ import { getActiveChain } from "@/lib/chains";
 import { checkPayoutBelongsToOwner, isBuyBlocked, mirrorBaseFor } from "@/lib/marketplace-verify";
 import { longZeroToAccountId } from "@/lib/session-message";
 import { getHbarUsdPrice } from "@/lib/x402";
+import { createWalletHederaSigner } from "@/lib/x402";
+import { payX402, probeX402 } from "@/lib/x402-core";
 import { usdToWei } from "@/lib/tokens";
 import TaxNotice from "@/components/TaxNotice";
 import {
@@ -99,6 +101,16 @@ export default function ListingDetailClient({ id }: { id: string }) {
   const [hbarPrice, setHbarPrice] = useState<number | null>(null);
   const [priceFailed, setPriceFailed] = useState(false);
   const [buy, setBuy] = useState<BuyPhase>({ kind: "idle" });
+  /**
+   * Payment method picker (dual-payment, Dec 10 2026): the contract path
+   * stays the default; x402 is a separate selectable method (Brandon's
+   * Dec 8 rule — each pay method its own selectable method, never fused).
+   * Contract: 98/2 atomic in one transaction. x402: seller 100% now,
+   * 2% forwards after (checkable at verify-forward).
+   */
+  const [payMethod, setPayMethod] = useState<"contract" | "x402">("contract");
+  /** x402 settlement extras for the success receipt: receipt-mint + forward-check links. */
+  const [x402Receipt, setX402Receipt] = useState<{ mintUrl: string; verifyForward: string } | null>(null);
   /** Success-receipt snapshots, captured at wallet approval like the tip flow. */
   const [buyApprovedAt, setBuyApprovedAt] = useState<number | null>(null);
   const [buyFinalizedAt, setBuyFinalizedAt] = useState<Date | null>(null);
@@ -357,6 +369,126 @@ export default function ListingDetailClient({ id }: { id: string }) {
     }
   };
 
+  /**
+   * x402 listing purchase (the second selectable method). Same browser
+   * pay pattern as the service pay modal (probe → rail → signer →
+   * payX402): the probe reads the 402 terms (exact amount in tinybars,
+   * seller payTo, Blocky402 fee-payer), the wallet signs the settlement,
+   * and the facilitator settles it. The route's 200 IS the confirmation
+   * — the facilitator settled the payment; there is no Tips-contract
+   * PurchaseCompleted log to verify (x402 emits none), so the contract
+   * path's verifyPurchaseOnChain does not apply here. The receipt shows
+   * the settlement tx + HashScan link, the forward-check link, and the
+   * AER-1 receipt-mint link.
+   */
+  const startBuyX402 = async () => {
+    setBuy({ kind: "buying" });
+    setBuyApprovedAt(null);
+    setBuyFinalizedAt(null);
+    setBuyReceiptLines([]);
+    setX402Receipt(null);
+    recordConversionEvent("purchase_attempt");
+    try {
+      if (!account) throw new Error("Connect a wallet to buy.");
+      if (!listing) throw new Error("Listing not loaded.");
+      if (!sellerAddress) throw new Error("This listing has no seller payout address.");
+      if (sellerCheck === "mismatch") {
+        throw new Error(
+          "Blocked: this listing's payout address does not belong to the seller's registered page.",
+        );
+      }
+      if (!hbarPrice)
+        throw new Error(
+          priceFailed
+            ? "HBAR price is unavailable right now — the USD price can't be converted. Try again in a moment."
+            : "HBAR price is still loading — try again in a moment.",
+        );
+      const url = `/api/x402/listings/${encodeURIComponent(listing.id)}`;
+      const probe = await probeX402(url);
+      const rail = probe.rails[0];
+      if (!rail) throw new Error("This listing has no x402 payment terms right now — try the contract payment instead.");
+      const pairing = getHederaPairing();
+      if (!pairing) throw new Error("Connect a Hedera wallet (HashPack / Blade / WalletConnect) to pay.");
+      const network = "mainnet"; // mainnet only — no testnet
+      const signer = createWalletHederaSigner(pairing.accountId, async (tx) => {
+        const txBytes = tx.toBytes();
+        let binary = "";
+        txBytes.forEach((b) => { binary += String.fromCharCode(b); });
+        const txB64 = btoa(binary);
+        const result = await (pairing.hc.signTransaction as unknown as (params: object) => Promise<unknown>)({
+          signerAccountId: `hedera:${network}:${pairing.accountId}`,
+          transactionBody: txB64,
+        });
+        const { Transaction } = await import("@hiero-ledger/sdk");
+        if (result instanceof Transaction) {
+          return result;
+        }
+        throw new Error("Wallet did not return a signed transaction.");
+      });
+      const { response, settleTxId } = await payX402(
+        url,
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+        rail,
+        signer,
+      );
+      const text = await response.text();
+      if (!response.ok) {
+        throw new Error(`Payment failed (${response.status}): ${text.slice(0, 300)}`);
+      }
+      let settled: {
+        amountTinybars?: string;
+        settlementTx?: string;
+        verifyForward?: string;
+        mintReceipt?: string;
+      } = {};
+      try {
+        settled = JSON.parse(text) as typeof settled;
+      } catch {
+        // keep the settlement tx id from the facilitator as the receipt
+      }
+      const tx = settled.settlementTx ?? settleTxId;
+      if (!tx) {
+        // The facilitator settled the payment but returned no tx id to
+        // anchor the receipt on — refuse to show a "done" state with
+        // nothing verifiable behind it.
+        throw new Error("Payment settled but no settlement transaction id was returned.");
+      }
+      const amountTiny = settled.amountTinybars ? BigInt(settled.amountTinybars) : null;
+      const hbarAmt = amountTiny !== null ? Number(amountTiny) / 1e8 : null;
+      const forwardTiny = amountTiny !== null ? (amountTiny * 2n) / 100n : null;
+      setBuyApprovedAt(Date.now());
+      setBuyFinalizedAt(new Date());
+      setBuyReceiptLines(
+        hbarAmt !== null
+          ? [
+              { label: "You paid", value: `≈ ${hbarAmt.toFixed(4)} HBAR` },
+              { label: "Seller gets (100%)", value: `≈ ${hbarAmt.toFixed(4)} HBAR` },
+              {
+                label: "Treasury 2% forwards after",
+                value: forwardTiny !== null ? `≈ ${(Number(forwardTiny) / 1e8).toFixed(4)} HBAR` : "—",
+              },
+            ]
+          : [],
+      );
+      if (settled.verifyForward && settled.mintReceipt) {
+        setX402Receipt({ verifyForward: settled.verifyForward, mintUrl: settled.mintReceipt });
+      }
+      recordPurchase({
+        listingId: listing.id,
+        note: listing.title,
+        tx,
+        amountHbar: hbarAmt !== null ? hbarAmt.toFixed(4) : usdToHbarDisplay(usd, hbarPrice),
+        seller: sellerAddress,
+      });
+      recordConversionEvent("purchase_confirmed");
+      setBuy({ kind: "done", tx });
+    } catch (e) {
+      reportError(e, "marketplace-buy-x402", { action: "buy-x402", walletState: account ? "connected" : "disconnected" });
+      recordConversionEvent("purchase_failed");
+      setBuy({ kind: "error", message: friendlyWalletError(e) });
+    }
+  };
+
   // Own-listing check as canonical account IDs: the wallet account ("0.0.x",
   // sometimes an alias 0x…) and the listing payout (long-zero 0x, alias 0x,
   // or 0.0.x) can all name the same account, so raw string comparison would
@@ -429,10 +561,38 @@ export default function ListingDetailClient({ id }: { id: string }) {
             </div>
           )}
           {!sold && !isOwnListing && buy.kind === "idle" && (
+            <div role="group" aria-label="Choose how to pay" style={{ margin: "18px 0 12px" }}>
+              <p className="th-muted" style={{ marginBottom: 8 }}>How do you want to pay?</p>
+              <div className="th-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className={`vs-btn th-btn-sm ${payMethod === "contract" ? "vs-btn-primary" : "vs-btn-ghost"}`}
+                  onClick={() => setPayMethod("contract")}
+                  aria-pressed={payMethod === "contract"}
+                >
+                  Pay via contract — 98/2 atomic
+                </button>
+                <button
+                  type="button"
+                  className={`vs-btn th-btn-sm ${payMethod === "x402" ? "vs-btn-primary" : "vs-btn-ghost"}`}
+                  onClick={() => setPayMethod("x402")}
+                  aria-pressed={payMethod === "x402"}
+                >
+                  Pay via x402 — seller 100%
+                </button>
+              </div>
+              <p className="th-muted" style={{ marginTop: 6 }}>
+                {payMethod === "contract"
+                  ? "One transaction: 98% to the seller, 2% to the treasury, settled atomically."
+                  : "Seller receives 100% of the price now; the 2% platform share forwards after the sale (checkable on-chain)."}
+              </p>
+            </div>
+          )}
+          {!sold && !isOwnListing && buy.kind === "idle" && (
             <button
               type="button"
               className="vs-btn vs-btn-primary th-btn-block"
-              onClick={startBuy}
+              onClick={payMethod === "x402" ? startBuyX402 : startBuy}
               disabled={isBuyBlocked(sellerCheck) || hbarPrice === null}
               title={
                 priceFailed
@@ -448,7 +608,7 @@ export default function ListingDetailClient({ id }: { id: string }) {
             >
               {hbarPrice === null && !priceFailed
                 ? "Loading price…"
-                : `Buy now — ${formatUsd(listing.priceUsdCents)}`}
+                : `Buy now — ${formatUsd(listing.priceUsdCents)}${payMethod === "x402" ? " (x402)" : ""}`}
             </button>
           )}
           {!sold && !isOwnListing && buy.kind === "idle" && <TaxNotice compact />}
@@ -544,6 +704,13 @@ export default function ListingDetailClient({ id }: { id: string }) {
                 <Link href="/marketplace/purchases" className="vs-btn vs-btn-primary th-btn-sm">
                   View my purchases →
                 </Link>
+              )}
+              {x402Receipt && (
+                <p className="th-note" style={{ marginTop: 12 }}>
+                  Paid via x402 — the seller got 100% and the 2% forwards after.{" "}
+                  <a href={x402Receipt.verifyForward}>Check the 2% forward</a> ·{" "}
+                  <a href={x402Receipt.mintUrl}>Mint the AER-1 receipt</a>
+                </p>
               )}
             </>
           )}

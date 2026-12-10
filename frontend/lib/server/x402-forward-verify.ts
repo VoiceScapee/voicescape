@@ -62,7 +62,7 @@ const SCAN_MAX_PAGES = 25;
  * fee = 100,000 tinybars (0.001 HBAR). Conservative on purpose, and
  * documented here rather than hidden.
  */
-const DUST_THRESHOLD_TINYBARS = 100_000n;
+export const DUST_THRESHOLD_TINYBARS = 100_000n;
 /**
  * Dust threshold, USDC leg (6 decimals). Same $0.0001-fee math: 100 base
  * units of fee, 2x = 200 base units (0.0002 USDC). Other tokens have no

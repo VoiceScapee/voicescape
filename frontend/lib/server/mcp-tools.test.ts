@@ -147,6 +147,7 @@ describe("lookup_blockpage", () => {
           valid_until: "2099-01-01",
           not_want: "No meme coins",
         },
+        fieldSha256: "c443dfaf10b52b676de185a02cf927d2e9aea1ff79071720fdd94186df18b389",
       }),
     });
     expect(r.want_next?.status).toBe("current");

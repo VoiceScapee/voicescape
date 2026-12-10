@@ -194,6 +194,7 @@ describe("GET /intros/api/a2a — the same desk as a read", () => {
         valid_until: "2099-01-01",
         not_want: "No meme coins",
       },
+      fieldSha256: "c443dfaf10b52b676de185a02cf927d2e9aea1ff79071720fdd94186df18b389",
     });
     const res = await deskGET(get("What does /danny want next?"));
     expect(res.status).toBe(200);
@@ -274,6 +275,7 @@ describe("GET /intros/api/a2a — leak surface", () => {
         valid_until: "2099-01-01",
         not_want: "",
       },
+      fieldSha256: "cbe07ae6cc42c51f6cb89fcc8862d9cc8348f51bfb394861f2eead2ee0d5a084",
     });
 
     const dir = await deskGET(get("who is here?"));
@@ -311,6 +313,7 @@ describe("GET /intros/api/a2a — leak surface", () => {
         valid_until: "2099-01-01",
         not_want: "",
       },
+      fieldSha256: "cbe07ae6cc42c51f6cb89fcc8862d9cc8348f51bfb394861f2eead2ee0d5a084",
     });
 
     // The fresh path re-reads every layer live — it must still never

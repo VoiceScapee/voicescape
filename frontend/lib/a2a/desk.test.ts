@@ -607,6 +607,7 @@ describe("answerDesk — want next", () => {
       valid_until: "2099-01-01",
       not_want: "No meme coins",
     },
+    fieldSha256: "c443dfaf10b52b676de185a02cf927d2e9aea1ff79071720fdd94186df18b389",
   };
   const STALE: PageWantNext = {
     status: "stale",
@@ -617,6 +618,7 @@ describe("answerDesk — want next", () => {
       valid_until: "2020-01-01",
       not_want: "",
     },
+    fieldSha256: "e18cd3ed4fcac86e4a4b6a8174079ae90bb296de3e45c5d6013c18a573e2439f",
   };
 
   it("reads the four fields verbatim when the page has a current WantNext", async () => {
@@ -961,6 +963,7 @@ describe("answerDesk — ?fresh=1", () => {
       valid_until: "2099-01-01",
       not_want: "No meme coins",
     },
+    fieldSha256: "c443dfaf10b52b676de185a02cf927d2e9aea1ff79071720fdd94186df18b389",
   };
 
   it("passes fresh through to the WantNext read", async () => {

@@ -52,7 +52,12 @@ export async function GET(req: NextRequest) {
   // the right buyer + listing is not enough on its own — buyListing takes
   // the seller from the caller, so the payment must be shown to have gone
   // to this listing's seller (Clearance first pass, 2026-11-27, F3).
-  const ok = await verifyPurchase(wallet, listingId, listing.seller);
+  // The same binding applies to the x402 second source: the seller
+  // username lets the gate consult the seller's recorded x402 sales
+  // (each re-verified against the mirror node at check time).
+  const ok = await verifyPurchase(wallet, listingId, listing.seller, {
+    sellerUsername: listing.sellerUsername,
+  });
   if (!ok) {
     return NextResponse.json(
       { error: "no verified on-chain purchase of this listing for that wallet" },

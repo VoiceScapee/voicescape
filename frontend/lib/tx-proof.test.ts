@@ -7,6 +7,7 @@ import {
   buildTipProofUrl,
   buildTipShareIntentUrl,
   computeSplitFromGross,
+  canonicalTxId,
   fetchTipProof,
   fillTipShareText,
   normalizeTxId,
@@ -118,6 +119,17 @@ describe("normalizeTxId", () => {
     const r = normalizeTxId("0.0.10424063%25401789255464.614991104");
     expect(r).toEqual({ ok: true, txId: "0.0.10424063-1789255464-614991104", kind: "sdk" });
   });
+
+describe("canonicalTxId", () => {
+  it("renders dash-form SDK ids in canonical @-form for public display", () => {
+    expect(canonicalTxId("0.0.10424063-1789255464-614991104")).toBe("0.0.10424063@1789255464.614991104");
+  });
+
+  it("leaves @-form ids and EVM hashes untouched", () => {
+    expect(canonicalTxId("0.0.10424063@1789255464.614991104")).toBe("0.0.10424063@1789255464.614991104");
+    expect(canonicalTxId(EVM_HASH)).toBe(EVM_HASH);
+  });
+});
 
   it.each([
     "garbage",

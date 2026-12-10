@@ -55,8 +55,12 @@
  */
 
 import { getKvStore, type KvStore } from "./store";
-import { verifyX402Forward, type ForwardVerifyResult } from "./x402-forward-verify";
-import { normalizeTxId, tinybarToHbar, HASHSCAN_TX_BASE } from "../tx-proof";
+import {
+  verifyX402Forward,
+  DUST_THRESHOLD_TINYBARS,
+  type ForwardVerifyResult,
+} from "./x402-forward-verify";
+import { normalizeTxId, tinybarToHbar, canonicalTxId, HASHSCAN_TX_BASE } from "../tx-proof";
 
 /** Sale records are the permanent record — 10-year TTL (the store requires a TTL). */
 export const X402_SALE_TTL_MS = 10 * 365 * 24 * 3600_000;
@@ -85,6 +89,12 @@ export interface X402Sale {
   sellerAccount: string;
   /** Service slug, when the sale came through the gateway. */
   serviceSlug: string | null;
+  /**
+   * Listing id, when the sale came through the x402 listing rail.
+   * Exactly one of serviceSlug / listingId is set per sale — never
+   * both, and never a listing id smuggled into serviceSlug.
+   */
+  listingId: string | null;
   /** Paid amount in tinybars (HBAR only on this rail), exact integer string. */
   amountTinybars: string;
   /** Always "HBAR" on this rail. */
@@ -134,6 +144,7 @@ function parseSale(raw: string | null): X402Sale | null {
       sellerUsername: v.sellerUsername,
       sellerAccount: v.sellerAccount,
       serviceSlug: typeof v.serviceSlug === "string" ? v.serviceSlug : null,
+      listingId: typeof v.listingId === "string" ? v.listingId : null,
       amountTinybars: v.amountTinybars,
       asset: "HBAR",
       buyerAccount: typeof v.buyerAccount === "string" ? v.buyerAccount : null,
@@ -162,6 +173,8 @@ export interface RecordX402SaleInput {
   sellerUsername: string;
   sellerAccount: string;
   serviceSlug?: string | null;
+  /** Listing id, when the sale came through the x402 listing rail. */
+  listingId?: string | null;
   /** Paid amount in tinybars. */
   amountTinybars: string | bigint;
 }
@@ -207,6 +220,8 @@ export async function recordX402Sale(
     sellerAccount: input.sellerAccount,
     serviceSlug:
       typeof input.serviceSlug === "string" && input.serviceSlug ? input.serviceSlug : null,
+    listingId:
+      typeof input.listingId === "string" && input.listingId ? input.listingId : null,
     amountTinybars: amount.toString(),
     asset: "HBAR",
     buyerAccount: null,
@@ -406,8 +421,8 @@ export async function getX402ForwardFlags(
     }
     const expected = (paid * 2n) / 100n;
     flags.push({
-      saleTx: sale.txId,
-      saleHashscan: `${HASHSCAN_TX_BASE}/${sale.txId}`,
+      saleTx: canonicalTxId(sale.txId),
+      saleHashscan: `${HASHSCAN_TX_BASE}/${canonicalTxId(sale.txId)}`,
       paidAmountDisplay: `${tinybarToHbar(paid)} HBAR`,
       expectedForwardDisplay: `${tinybarToHbar(expected)} HBAR`,
       saleAtMs: sale.recordedAtMs,
@@ -415,4 +430,189 @@ export async function getX402ForwardFlags(
     });
   }
   return flags;
+}
+
+/* ------------------------------------------------------------------ */
+/* Listing-payment verification + forward preparation (AER-1)          */
+/* ------------------------------------------------------------------ */
+
+const X402_SALES_MIRROR_BASE = "https://mainnet.mirrornode.hedera.com/api/v1";
+const X402_SALES_FETCH_TIMEOUT_MS = 10_000;
+
+type ListingPaymentFetchFn = typeof fetch;
+
+async function listingMirrorGetJson(url: string, fetchImpl: ListingPaymentFetchFn): Promise<unknown | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), X402_SALES_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function listingToBigInt(v: unknown): bigint | null {
+  try {
+    if (typeof v === "bigint") return v;
+    if (typeof v === "number" && Number.isFinite(v)) return BigInt(Math.trunc(v));
+    if (typeof v === "string" && /^-?\d+$/.test(v.trim())) return BigInt(v.trim());
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export type ListingPaymentVerification =
+  | {
+      ok: true;
+      /** Payer account, read from the mirror tx (never caller-asserted). */
+      payer: string;
+      amountTinybars: string;
+      /** Consensus timestamp (seconds.nanos) of the settlement. */
+      consensusTimestamp: string;
+    }
+  | { ok: false; reason: string; retryable: boolean };
+
+/**
+ * Verify an x402 listing payment against the mirror node — the check
+ * the badge award and the AER-1 receipt mint both run at award time.
+ * The tx must exist, be SUCCESS, credit the exact amount to the
+ * expected seller, and its payer becomes the verified payer. The KV
+ * sale record is never trusted alone: it is only a pointer to this tx.
+ * A payment the mirror has not seen yet is retryable (mirror lag), not
+ * a refusal — the mint endpoint is safe to retry.
+ */
+export async function verifyX402ListingPayment(
+  input: { saleTx: string; expectedSeller: string; expectedAmountTinybars: bigint },
+  deps: { fetchImpl?: ListingPaymentFetchFn } = {},
+): Promise<ListingPaymentVerification> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const tx = normalizeTxId(input.saleTx);
+  if (!tx.ok) return { ok: false, reason: "bad settlement transaction id", retryable: false };
+  if (!ACCOUNT_ID_RE.test(input.expectedSeller)) {
+    return { ok: false, reason: "bad expected seller account", retryable: false };
+  }
+  if (input.expectedAmountTinybars <= 0n) {
+    return { ok: false, reason: "expected amount must be positive", retryable: false };
+  }
+  const raw = await listingMirrorGetJson(
+    `${X402_SALES_MIRROR_BASE}/transactions/${encodeURIComponent(tx.txId)}`,
+    fetchImpl,
+  );
+  if (raw === null) {
+    return { ok: false, reason: "mirror node did not answer — try again in a moment", retryable: true };
+  }
+  if (!raw || typeof raw !== "object") {
+    return { ok: false, reason: "payment transaction not found on the mirror node", retryable: true };
+  }
+  const o = raw as Record<string, unknown>;
+  if (o.result !== "success") {
+    return { ok: false, reason: `payment transaction result is ${String(o.result ?? "unknown")}`, retryable: false };
+  }
+  const consensusTimestamp = typeof o.consensus_timestamp === "string" ? o.consensus_timestamp : null;
+  if (!consensusTimestamp) return { ok: false, reason: "payment transaction has no consensus timestamp", retryable: false };
+  const transfers = Array.isArray(o.transfers) ? o.transfers : [];
+  const parsed = transfers
+    .map((t) => {
+      if (!t || typeof t !== "object") return null;
+      const rec = t as Record<string, unknown>;
+      const account = typeof rec.account === "string" ? rec.account : null;
+      const amount = listingToBigInt(rec.amount);
+      return account && amount !== null ? { account, amount } : null;
+    })
+    .filter((t): t is { account: string; amount: bigint } => t !== null);
+  const credit = parsed.find(
+    (t) => t.account === input.expectedSeller && t.amount === input.expectedAmountTinybars,
+  );
+  if (!credit) {
+    return {
+      ok: false,
+      reason: "no transfer of the exact amount to the seller in this transaction",
+      retryable: false,
+    };
+  }
+  const debit = parsed.find(
+    (t) => t.account !== input.expectedSeller && t.amount === -input.expectedAmountTinybars,
+  );
+  if (!debit) {
+    return { ok: false, reason: "no matching payer transfer in this transaction", retryable: false };
+  }
+  return {
+    ok: true,
+    payer: debit.account,
+    amountTinybars: input.expectedAmountTinybars.toString(),
+    consensusTimestamp,
+  };
+}
+
+/** Treasury — every 2% fee split goes here. No exceptions. */
+export const X402_TREASURY_ID = "0.0.10424063";
+
+export interface X402ListingForward {
+  /** Seller's wallet — the forward's from account. */
+  from: string;
+  /** Treasury — the forward's to account. */
+  to: typeof X402_TREASURY_ID;
+  /** 2% of the sale, integer tinybars (floor). */
+  amountTinybars: string;
+  asset: "HBAR";
+  /** False when 2% is below the dust threshold — no forward required. */
+  required: boolean;
+  /** Dust threshold in tinybars (same rule as the forward verifier). */
+  dustThresholdTinybars: string;
+  /** The sale this forward belongs to. */
+  saleTx: string;
+  /** The listing this forward belongs to. */
+  listingId: string;
+}
+
+/**
+ * The production forward mechanism's server half: given a recorded
+ * x402 listing sale, compute the EXACT 2% transfer the seller must
+ * sign (from seller, to treasury, HBAR, integer tinybars). This
+ * function submits nothing and signs nothing — it returns the transfer
+ * details for the seller's own job (or the operator job for the test)
+ * to sign and submit with the seller's key. The forward is verified
+ * afterwards by the existing verifyX402Forward (mirror node), exactly
+ * like a service sale's forward.
+ *
+ * The test shortcut — Danny-as-operator submitting the forward with
+ * Bacon's key — is NOT baked in here: the route that serves this
+ * preparation takes no key and holds no key.
+ */
+export function prepareX402ListingForward(sale: X402Sale): X402ListingForward | null {
+  if (!sale.listingId) return null;
+  let paid: bigint;
+  try {
+    paid = BigInt(sale.amountTinybars);
+  } catch {
+    return null;
+  }
+  if (paid <= 0n) return null;
+  const amount = (paid * 2n) / 100n;
+  return {
+    from: sale.sellerAccount,
+    to: X402_TREASURY_ID,
+    amountTinybars: amount.toString(),
+    asset: "HBAR",
+    required: amount >= DUST_THRESHOLD_TINYBARS,
+    dustThresholdTinybars: DUST_THRESHOLD_TINYBARS.toString(),
+    saleTx: canonicalTxId(sale.txId),
+    listingId: sale.listingId,
+  };
+}
+
+/** Read one recorded sale by tx id (the forward-prepare route's lookup). */
+export async function getX402Sale(
+  txId: string,
+  deps: { store?: KvStore } = {},
+): Promise<X402Sale | null> {
+  const norm = normalizeTxId(txId);
+  if (!norm.ok) return null;
+  const store = deps.store ?? getKvStore();
+  return parseSale(await store.get(x402SaleKey(norm.txId)).catch(() => null));
 }

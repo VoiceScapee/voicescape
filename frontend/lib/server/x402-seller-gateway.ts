@@ -176,7 +176,7 @@ export async function resolveSellerService(
  * never a guessed amount.
  */
 export function priceSellerService(
-  service: DirectoryServiceRecord,
+  service: { priceUsdCents: number },
   hbarUsdPrice: number | null,
 ): { ok: true; amountTinybars: bigint } | { ok: false; code: X402SellerGatewayCode; reason: string } {
   if (service.priceUsdCents <= 0) {

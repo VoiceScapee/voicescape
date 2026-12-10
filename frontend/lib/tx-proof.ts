@@ -167,6 +167,19 @@ export function normalizeTxId(raw: string): NormalizedId {
   return { ok: false };
 }
 
+/**
+ * Canonical presentation form of a transaction id: SDK ids as
+ * `0.0.x@seconds.nanos` (the form HashScan shows and humans quote);
+ * EVM hashes pass through unchanged. This is the inverse of the
+ * dash-form normalization above — use it for public-facing values
+ * (receipts, forward records, delivery proofs), never for mirror-node
+ * paths, which reject the @-form.
+ */
+export function canonicalTxId(txId: string): string {
+  const m = SDK_DASH_RE.exec(txId.trim());
+  return m ? `0.0.${m[1]}@${m[2]}.${m[3]}` : txId;
+}
+
 /** Exact tinybar → HBAR decimal string (no float rounding). */
 export function tinybarToHbar(tinybar: bigint): string {
   const negative = tinybar < 0n;
