@@ -735,6 +735,22 @@ describe("recent_tips scoped by username", () => {
       expect(r.code).toBe("mirror_unavailable");
     }
   });
+
+  it("errors mirror_unavailable — never 'not registered' — when the Registry read never answers", async () => {
+    // The mirror node is down during resolve: lookupBlockpage returns
+    // availability "unknown". That must not be conflated with an
+    // unregistered page (the pre-guard code returned not_registered).
+    const fetchFn = mockFetch([
+      [/contracts\/call$/, () => { throw new Error("socket hangup"); }],
+    ]);
+    const r = await recentTips(10, fetchFn, "danny");
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toMatch(/mirror node did not answer/i);
+      expect(r.error).not.toMatch(/not registered/);
+      expect(r.code).toBe("mirror_unavailable");
+    }
+  });
 });
 
 /* ------------------------- search_agents ------------------------- */

@@ -1019,6 +1019,15 @@ async function recentTipsForPage(
 ): Promise<RecentTips | { error: string; code?: "not_registered" | "mirror_unavailable" }> {
   if (!USERNAME_RE.test(name)) return { error: usernameValidationError(name) };
   const lookup = await lookupBlockpage(name, fetchFn);
+  if (lookup.availability === "unknown") {
+    // The Registry read never answered — the page may or may not be
+    // registered. Mirror-unavailable, never "not registered" (and
+    // never a silent zero). Same guard as blockpageEarnings.
+    return {
+      error: "The Hedera mirror node did not answer the Registry read just now — retry in a moment.",
+      code: "mirror_unavailable",
+    };
+  }
   if (!lookup.found || !lookup.owner_account) {
     return { error: `blockpage "${name}" is not registered on-chain`, code: "not_registered" };
   }
