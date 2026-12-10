@@ -10,6 +10,7 @@ import {
   canonicalTxId,
   fetchTipProof,
   fillTipShareText,
+  hashscanTxUrl,
   normalizeTxId,
   shortAddress,
   tinybarToHbar,
@@ -399,6 +400,15 @@ describe("fetchTipProof retries", () => {
 /* ------------------------------------------------------------------ */
 
 describe("share builders", () => {
+  it("builds the HashScan tx URL with a slash between base and tx id", () => {
+    // Regression (2026-12-10): the x402 listing/services routes built
+    // `${HASHSCAN_TX_BASE}${txId}` — no slash — so the sale 200 body's
+    // hashscan read …/transaction0.0.10571514@… instead of …/transaction/0.0.10571514@…
+    expect(hashscanTxUrl("0.0.10571514@1796919123.275607132")).toBe(
+      "https://hashscan.io/mainnet/transaction/0.0.10571514@1796919123.275607132",
+    );
+  });
+
   it("builds the proof URL", () => {
     expect(buildTipProofUrl("https://voicescape.vercel.app/", SDK_ID)).toBe(
       `https://voicescape.vercel.app/tx/${encodeURIComponent(SDK_ID)}`,

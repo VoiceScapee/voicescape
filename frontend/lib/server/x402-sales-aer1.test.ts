@@ -17,18 +17,33 @@ const SELLER = "0.0.10860063";
 const BUYER = "0.0.10857765";
 const AMOUNT = 20_704_761n;
 
+/**
+ * Mirror-node shape for one tx, exactly as /transactions/{id} answers:
+ * { transactions: [tx] }, with result in UPPERCASE on the tx record
+ * inside the list. Overrides apply to the tx record, not the wrapper.
+ * (2026-12-10: the old stub returned a bare object with a lowercase
+ * top-level result — a shape the mirror node never returns — which is
+ * why the verifier's tests passed while it could never verify a real
+ * payment. This stub is the real shape, verified against the live
+ * mirror response for a real sale tx.)
+ */
 function mirrorTx(overrides: Record<string, unknown> = {}) {
   return {
-    transaction_id: SALE_TX,
-    result: "success",
-    consensus_timestamp: "1765365600.000000000",
-    transfers: [
-      { account: BUYER, amount: -20704761 },
-      { account: SELLER, amount: 20704761 },
-      { account: "0.0.800", amount: -1000 },
-      { account: "0.0.800", amount: 1000 },
+    transactions: [
+      {
+        transaction_id: SALE_TX,
+        result: "SUCCESS",
+        consensus_timestamp: "1765365600.000000000",
+        transfers: [
+          { account: BUYER, amount: -20704761 },
+          { account: SELLER, amount: 20704761 },
+          { account: "0.0.800", amount: -1000 },
+          { account: "0.0.800", amount: 1000 },
+        ],
+        staking_reward_transfers: [],
+        ...overrides,
+      },
     ],
-    ...overrides,
   };
 }
 
@@ -87,6 +102,46 @@ describe("verifyX402ListingPayment", () => {
     expect(v.ok).toBe(false);
     if (v.ok) throw new Error("verify should have failed");
     expect(v.retryable).toBe(true);
+  });
+
+  it("is retryable when the mirror returns an empty transactions list", async () => {
+    // A tx the mirror has not indexed yet answers { transactions: [] }.
+    // That is "not seen yet", not a refusal.
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: fetchStub({ transactions: [] }) },
+    );
+    expect(v.ok).toBe(false);
+    if (v.ok) throw new Error("verify should have failed");
+    expect(v.retryable).toBe(true);
+  });
+
+  it("verifies when result is lowercase success (comparison is case-insensitive)", async () => {
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: fetchStub(mirrorTx({ result: "success" })) },
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  it("does NOT verify a top-level-only result field (the old stub shape)", async () => {
+    // Regression: the pre-fix verifier read result/consensus/transfers
+    // at the top level, so this shape — which the mirror never returns —
+    // verified. The real mirror nests everything under transactions[0].
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      {
+        fetchImpl: fetchStub({
+          result: "SUCCESS",
+          consensus_timestamp: "1765365600.000000000",
+          transfers: [
+            { account: BUYER, amount: -20704761 },
+            { account: SELLER, amount: 20704761 },
+          ],
+        }),
+      },
+    );
+    expect(v.ok).toBe(false);
   });
 });
 

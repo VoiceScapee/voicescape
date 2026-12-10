@@ -13,7 +13,7 @@ import { buildSellerPaymentRequirements } from "@/lib/server/x402-seller-terms";
 import { priceSellerService } from "@/lib/server/x402-seller-gateway";
 import { recordX402Sale } from "@/lib/server/x402-sales";
 import { defaultDeps, getListingById, verifyBuySeller } from "@/lib/server/townhall/handlers";
-import { HASHSCAN_TX_BASE } from "@/lib/tx-proof";
+import { hashscanTxUrl } from "@/lib/tx-proof";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,10 +76,6 @@ function nextAdapter(req: NextRequest): HTTPAdapter {
     getAcceptHeader: () => req.headers.get("accept") ?? "*/*",
     getUserAgent: () => req.headers.get("user-agent") ?? "",
   };
-}
-
-function hashscanTxUrl(txId: string): string {
-  return `${HASHSCAN_TX_BASE}${txId}`;
 }
 
 function errorJson(

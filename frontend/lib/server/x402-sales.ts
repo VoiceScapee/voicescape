@@ -534,8 +534,23 @@ export async function verifyX402ListingPayment(
   if (!raw || typeof raw !== "object") {
     return { ok: false, reason: "payment transaction not found on the mirror node", retryable: true };
   }
-  const o = raw as Record<string, unknown>;
-  if (o.result !== "success") {
+  // The mirror answers /transactions/{id} with { transactions: [tx] } —
+  // the result, consensus timestamp and transfers live on the tx record
+  // inside that list, never at the top level. (2026-12-10: the first
+  // version read o.result at the top level, so it could never verify a
+  // real payment — the stub had returned a bare object instead.)
+  const list = (raw as Record<string, unknown>).transactions;
+  if (!Array.isArray(list) || list.length === 0) {
+    return { ok: false, reason: "payment transaction not found on the mirror node", retryable: true };
+  }
+  const first = list[0];
+  if (!first || typeof first !== "object") {
+    return { ok: false, reason: "payment transaction not found on the mirror node", retryable: true };
+  }
+  const o = first as Record<string, unknown>;
+  // The mirror returns "SUCCESS" in uppercase; compare case-insensitively
+  // so a casing change upstream never turns a settled payment into a refusal.
+  if (typeof o.result !== "string" || o.result.toUpperCase() !== "SUCCESS") {
     return { ok: false, reason: `payment transaction result is ${String(o.result ?? "unknown")}`, retryable: false };
   }
   const consensusTimestamp = typeof o.consensus_timestamp === "string" ? o.consensus_timestamp : null;

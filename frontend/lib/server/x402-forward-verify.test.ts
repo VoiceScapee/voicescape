@@ -85,6 +85,88 @@ describe("verifyX402Forward", () => {
     expect(res.payerAccount).toBe(BUYER);
   });
 
+  it("verifies a forward whose record also carries a staking reward to the treasury", async () => {
+    // Real shape, Dec 10 test sale: the forward tx credited the treasury
+    // 721,188 tinybars — 418,593 forward + 302,595 staking reward in
+    // the same record. The raw 3.45% is outside tolerance; the net 2%
+    // is exactly the forward, so only the subtraction verifies it.
+    const payment = {
+      transactions: [
+        {
+          transaction_id: PAY_AT,
+          result: "SUCCESS",
+          consensus_timestamp: "1727777777.123456789",
+          transfers: [
+            { account: BUYER, amount: -20929697, is_approval: false },
+            { account: AGENT, amount: 20929697, is_approval: false },
+          ],
+          token_transfers: [],
+        },
+      ],
+    };
+    const forwardTx = {
+      transaction_id: "0.0.2002@1727780000.000000001",
+      result: "SUCCESS",
+      consensus_timestamp: "1727780000.000000001",
+      transfers: [
+        { account: AGENT, amount: -625577, is_approval: false },
+        { account: TREASURY, amount: 721188, is_approval: false },
+      ],
+      token_transfers: [],
+      staking_reward_transfers: [{ account: TREASURY, amount: 302595, is_approval: false }],
+    };
+    const fetchImpl = mockFetch([
+      [`${MIRROR}/transactions/${PAY_DASH}`, payment],
+      [`${MIRROR}/transactions?account.id=${AGENT}`, { transactions: [forwardTx] }],
+    ]);
+    const res = await verifyX402Forward(PAY_AT, { fetchImpl, resolvePage });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.verified).toBe(true);
+    expect(res.reason).toBe("forward-found");
+    expect(res.forwardedAmount).toBe("418593");
+  });
+
+  it("does NOT verify the same raw credit without the staking record", async () => {
+    // Same 721,188 credit, no staking_reward_transfers: the net is the
+    // raw 721,188, 3.45% of the payment — outside 1.5–2.5%. This proves
+    // the test above only passes because the staking reward is subtracted.
+    const payment = {
+      transactions: [
+        {
+          transaction_id: PAY_AT,
+          result: "SUCCESS",
+          consensus_timestamp: "1727777777.123456789",
+          transfers: [
+            { account: BUYER, amount: -20929697, is_approval: false },
+            { account: AGENT, amount: 20929697, is_approval: false },
+          ],
+          token_transfers: [],
+        },
+      ],
+    };
+    const forwardTx = {
+      transaction_id: "0.0.2002@1727780000.000000001",
+      result: "SUCCESS",
+      consensus_timestamp: "1727780000.000000001",
+      transfers: [
+        { account: AGENT, amount: -625577, is_approval: false },
+        { account: TREASURY, amount: 721188, is_approval: false },
+      ],
+      token_transfers: [],
+      staking_reward_transfers: [],
+    };
+    const fetchImpl = mockFetch([
+      [`${MIRROR}/transactions/${PAY_DASH}`, payment],
+      [`${MIRROR}/transactions?account.id=${AGENT}`, { transactions: [forwardTx] }],
+    ]);
+    const res = await verifyX402Forward(PAY_AT, { fetchImpl, resolvePage });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.verified).toBe(false);
+    expect(res.reason).toBe("no-forward-in-window");
+  });
+
   it("verifies a token payment forward in the same token", async () => {
     const token = "0.0.9999";
     const payment = {

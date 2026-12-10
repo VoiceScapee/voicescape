@@ -48,6 +48,11 @@ export function isTipPageCall(functionParameters: unknown): boolean {
 /** HashScan mainnet transaction deep-link base. */
 export const HASHSCAN_TX_BASE = "https://hashscan.io/mainnet/transaction";
 
+/** HashScan deep link for one tx id (canonical @ form). */
+export function hashscanTxUrl(txId: string): string {
+  return `${HASHSCAN_TX_BASE}/${txId}`;
+}
+
 const MIRROR_BASE = "https://mainnet.mirrornode.hedera.com/api/v1";
 
 /**

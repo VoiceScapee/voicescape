@@ -91,6 +91,8 @@ interface MirrorTx {
   consensus_timestamp: string;
   transfers: MirrorTransfer[];
   token_transfers: MirrorTokenTransfer[];
+  /** Staking-reward payouts recorded in this tx (HBAR only). */
+  staking_reward_transfers: MirrorTransfer[];
 }
 
 function toBigInt(v: unknown): bigint | null {
@@ -137,7 +139,10 @@ function parseTx(j: unknown): MirrorTx | null {
   const token_transfers = Array.isArray(o.token_transfers)
     ? o.token_transfers.map(parseTokenTransfer).filter((t): t is MirrorTokenTransfer => t !== null)
     : [];
-  return { transaction_id, result, consensus_timestamp, transfers, token_transfers };
+  const staking_reward_transfers = Array.isArray(o.staking_reward_transfers)
+    ? o.staking_reward_transfers.map(parseTransfer).filter((t): t is MirrorTransfer => t !== null)
+    : [];
+  return { transaction_id, result, consensus_timestamp, transfers, token_transfers, staking_reward_transfers };
 }
 
 type FetchFn = typeof fetch;
@@ -288,6 +293,27 @@ function inForwardTolerance(forward: bigint, paid: bigint): boolean {
 }
 
 /**
+ * The treasury's credit in this tx, net of any staking-reward payout
+ * recorded against the treasury in the same record. A staking reward
+ * is not a forward — it inflates the raw transfer, so the forward is
+ * matched against the net amount. Returns the net amount when it is
+ * within forward tolerance of the payment, else null. (2026-12-10:
+ * the real forward tx credited the treasury 721,188 tinybars — 418,593
+ * forward + 302,595 staking reward in the same record — and the raw
+ * 3.45% fell outside tolerance, so a correct forward read as missing.)
+ */
+function treasuryForwardNet(tx: MirrorTx, paidAmount: bigint): bigint | null {
+  const raw = tx.transfers
+    .filter((t) => t.account === TREASURY_ID)
+    .reduce((sum, t) => sum + t.amount, 0n);
+  const staking = tx.staking_reward_transfers
+    .filter((t) => t.account === TREASURY_ID)
+    .reduce((sum, t) => sum + t.amount, 0n);
+  const net = raw - staking;
+  return inForwardTolerance(net, paidAmount) ? net : null;
+}
+
+/**
  * Dust rule: when 2% of the payment is below the threshold where the
  * forward would cost more in network fees than it sends, no forward is
  * required. Only HBAR and USDC are priced (no oracle for other tokens —
@@ -393,19 +419,19 @@ export async function verifyX402Forward(
 
   // 3. Atomic case: the payment tx itself already carries the 2% split
   //    (tipPage / buyListing). Then the forward IS the payment tx.
-  const inTxForward = paidAsset === "HBAR"
-    ? tx.transfers.find(
-        (t) => t.account === TREASURY_ID && inForwardTolerance(t.amount, paidAmount),
-      )
-    : (tx.token_transfers ?? []).find(
-        (t) =>
-          t.token_id === paidAsset &&
-          t.account === TREASURY_ID &&
-          inForwardTolerance(t.amount, paidAmount),
-      );
+  //    The HBAR path nets out any staking reward in the same record.
+  const inTxForwardAmount: bigint | null =
+    paidAsset === "HBAR"
+      ? treasuryForwardNet(tx, paidAmount)
+      : ((tx.token_transfers ?? []).find(
+          (t) =>
+            t.token_id === paidAsset &&
+            t.account === TREASURY_ID &&
+            inForwardTolerance(t.amount, paidAmount),
+        )?.amount ?? null);
   const agentPage = await resolvePage(agentWallet).catch(() => null);
-  if (inTxForward) {
-    const fwdDisplay = formatPaidAmount(inTxForward.amount, paidAsset);
+  if (inTxForwardAmount !== null) {
+    const fwdDisplay = formatPaidAmount(inTxForwardAmount, paidAsset);
     return {
       ok: true,
       verified: true,
@@ -417,7 +443,7 @@ export async function verifyX402Forward(
       paidAsset,
       paidAmountDisplay: paidDisplay,
       forwardTx: norm.txId,
-      forwardedAmount: inTxForward.amount.toString(),
+      forwardedAmount: inTxForwardAmount.toString(),
       reason: "forward-in-payment-tx",
       detail: `The 2% treasury split (${fwdDisplay}) is already inside the payment transaction itself — split atomically on-chain. Nothing further to forward.`,
       hashscan,
@@ -482,19 +508,19 @@ export async function verifyX402Forward(
 
     for (const cand of txs) {
       if (dashForm(cand.transaction_id) === paymentDash) continue; // never match the payment tx itself
-      const match =
+      // The HBAR path nets out any staking reward in the same record —
+      // the forward is matched against the treasury's net credit.
+      const matchAmount: bigint | null =
         paidAsset === "HBAR"
-          ? cand.transfers.find(
-              (t) => t.account === TREASURY_ID && inForwardTolerance(t.amount, paidAmount),
-            )
-          : (cand.token_transfers ?? []).find(
+          ? treasuryForwardNet(cand, paidAmount)
+          : ((cand.token_transfers ?? []).find(
               (t) =>
                 t.token_id === paidAsset &&
                 t.account === TREASURY_ID &&
                 inForwardTolerance(t.amount, paidAmount),
-            );
-      if (match) {
-        const fwdDisplay = formatPaidAmount(match.amount, paidAsset);
+            )?.amount ?? null);
+      if (matchAmount !== null) {
+        const fwdDisplay = formatPaidAmount(matchAmount, paidAsset);
         return {
           ok: true,
           verified: true,
@@ -506,7 +532,7 @@ export async function verifyX402Forward(
           paidAsset,
           paidAmountDisplay: paidDisplay,
           forwardTx: dashForm(cand.transaction_id),
-          forwardedAmount: match.amount.toString(),
+          forwardedAmount: matchAmount.toString(),
           reason: "forward-found",
           detail: `Found it: ${fwdDisplay} reached the treasury in ${dashForm(cand.transaction_id)} — about 2% of the ${paidDisplay} payment.`,
           hashscan,
