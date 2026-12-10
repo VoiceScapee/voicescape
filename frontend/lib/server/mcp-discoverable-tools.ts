@@ -34,7 +34,7 @@
  * mcp-deploy-watch.py, job voicescape-deploy-watch, 30 min); the tool
  * remains callable by name like every other non-discoverable tool.
  *
- * tools/call is NOT filtered — all 73 tools remain callable by name, so
+ * tools/call is NOT filtered — all 74 tools remain callable by name, so
  * the funnel's by-name calls and existing clients keep working. Only
  * discovery shrinks.
  */

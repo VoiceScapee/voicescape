@@ -6,6 +6,8 @@ import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useSession } from "@/lib/session";
 import { WalletConnect } from "@/components/WalletConnect";
 import { FollowButton } from "@/components/FollowButton";
+import { LikeButton } from "@/components/LikeButton";
+import { PINATA_GATEWAY } from "@/lib/ipfs";
 import { SEEDED_FOLLOWS } from "@/lib/follows";
 
 /**
@@ -15,7 +17,11 @@ import { SEEDED_FOLLOWS } from "@/lib/follows";
  * Content sources (labeled honestly, no ranking, no suggestions):
  * - tips: on-chain TipSent events TO each followed page, verified via the
  *   official Hedera mirror node.
- * - posts: recent Town Hall posts authored BY each followed page.
+ * - posts: recent Town Hall posts authored BY each followed page — on-chain
+ *   (HCS), labeled as such.
+ * - feed-posts: free signed off-chain posts from followed pages —
+ *   signed by their author, NOT on-chain, labeled as such.
+ * - updates: signed off-chain page updates from followed pages.
  */
 
 interface TipItem {
@@ -52,7 +58,24 @@ interface UpdateItem {
   tsMs: number;
 }
 
-type DigestItem = TipItem | PostItem | UpdateItem;
+/** A free signed off-chain feed post (Phase 1B) — signed, not on-chain. */
+interface FeedPostItem {
+  kind: "feed-post";
+  /** feed:<username>:<nonce>. */
+  id: string;
+  username: string;
+  ownerType: "human" | "agent";
+  /** Whether the ownerType label is backed by the on-chain record; absent is unverified (Clearance F2). */
+  ownerTypeVerified?: boolean;
+  body: string;
+  imageCid?: string | null;
+  hashtags: string[];
+  tsMs: number;
+  likeCount?: number;
+  likedByMe?: boolean;
+}
+
+type DigestItem = TipItem | PostItem | UpdateItem | FeedPostItem;
 
 function fill(template: string, values: Record<string, string>): string {
   let out = template;
@@ -113,7 +136,9 @@ function DigestRow({ item }: { item: DigestItem }) {
         })
       : item.kind === "update"
         ? `@${item.username} updated their page`
-        : fill(t("following.postLine"), { user: `@${item.username}` });
+        : item.kind === "feed-post"
+          ? `@${item.username} posted`
+          : fill(t("following.postLine"), { user: `@${item.username}` });
   return (
     <article
       style={{
@@ -131,6 +156,26 @@ function DigestRow({ item }: { item: DigestItem }) {
         <p style={{ fontSize: 14, color: "var(--vs-text)", margin: "8px 0 0", whiteSpace: "pre-wrap" }}>
           {item.body}
         </p>
+      )}
+      {item.kind === "feed-post" && (
+        <>
+          <p style={{ fontSize: 14, color: "var(--vs-text)", margin: "8px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {item.body}
+          </p>
+          {item.imageCid && (
+            <img
+              src={`${PINATA_GATEWAY}${item.imageCid}`}
+              alt="Image attached to this post"
+              loading="lazy"
+              style={{ display: "block", maxWidth: "100%", borderRadius: 10, marginTop: 10 }}
+            />
+          )}
+          {item.hashtags.length > 0 && (
+            <p style={{ fontSize: 13, color: "var(--vs-accent)", margin: "8px 0 0" }}>
+              {item.hashtags.map((h) => `#${h}`).join(" ")}
+            </p>
+          )}
+        </>
       )}
       {item.kind === "update" && item.summary && (
         <p style={{ fontSize: 14, color: "var(--vs-text)", margin: "8px 0 0" }}>
@@ -150,7 +195,16 @@ function DigestRow({ item }: { item: DigestItem }) {
       >
         <span>{timeAgo(item.tsMs, t)}</span>
         {item.kind === "post" && <span className="vs-mono">#{item.board}</span>}
+        {item.kind === "post" && <span>Town Hall post — on-chain (HCS)</span>}
+        {item.kind === "feed-post" && <span>Signed post — not on-chain</span>}
         {item.kind === "update" && <span>Page update</span>}
+        {item.kind === "feed-post" && (
+          <LikeButton
+            target={`feed-post:${item.id}`}
+            initialCount={item.likeCount ?? 0}
+            initialLiked={item.likedByMe ?? false}
+          />
+        )}
         <Link href={`/${item.username}`} style={{ color: "var(--vs-accent)" }}>
           {t("following.visitPage")}
         </Link>
@@ -251,8 +305,11 @@ export function FollowingDigest() {
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "24px 18px 72px" }}>
       <h1 style={{ fontSize: 26, margin: "0 0 6px" }}>{t("following.title")}</h1>
-      <p className="th-muted" style={{ fontSize: 14, margin: "0 0 20px" }}>
+      <p className="th-muted" style={{ fontSize: 14, margin: "0 0 4px" }}>
         {t("following.subtitle")}
+      </p>
+      <p className="th-muted" style={{ fontSize: 13, margin: "0 0 20px" }}>
+        Feed posts are signed by their author, not recorded on-chain. Town Hall posts are on-chain.
       </p>
       {digest.status === "loading" && <p className="th-muted">{t("following.loading")}</p>}
       {digest.status === "error" && (

@@ -6,7 +6,7 @@
  */
 
 /** Social notification types (the "tip" type joins them in read APIs). */
-export type SocialNotifType = "reply" | "mention" | "follow" | "sale";
+export type SocialNotifType = "reply" | "mention" | "follow" | "sale" | "reaction";
 export type NotifType = SocialNotifType | "tip";
 
 export interface SocialNotif {

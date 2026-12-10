@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 // Server-only: the Pinata JWT must never reach the browser.
-import { publishAudioFile, publishPageJson } from "../../../lib/server/publish.js";
+import { publishAudioFile, publishImageFile, publishPageJson } from "../../../lib/server/publish.js";
 import { defaultAuthPort } from "@/lib/server/townhall/auth";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
 import { agentQuotaKey, requireAgentScopeForUsername } from "@/lib/server/townhall/agent-scope";
 import { globalQuotaStore, quotaExceededBody, quotaLimitFromEnv } from "@/lib/server/quota";
 import { ipGate } from "@/lib/server/rate-limit";
-import { validateAudioUpload } from "@/lib/server/media-safety";
+import {
+  AUDIO_KINDS,
+  IMAGE_KINDS,
+  MAX_AUDIO_BYTES_SAFETY,
+  sniffMediaKind,
+  validateAudioUpload,
+  validateImageUpload,
+} from "@/lib/server/media-safety";
 import { checkPageJson } from "@/lib/server/townhall/content-filter";
 import { isValidPage } from "@/lib/schema";
 import { getKvStore } from "@/lib/server/store";
@@ -46,13 +53,20 @@ function safeAudioFilename(raw: unknown): string {
   return `audio-${Date.now()}.${ext}`;
 }
 
+/** Same privacy rule for images: neutral name, real extension only. */
+const IMAGE_EXT: Record<string, string> = { jpeg: "jpg", png: "png", gif: "gif", webp: "webp" };
+function safeImageFilename(kind: string): string {
+  return `image-${Date.now()}.${IMAGE_EXT[kind] ?? "bin"}`;
+}
+
 /**
  * POST /api/pin — pin to IPFS via Pinata. Two modes:
  *
  * 1. JSON body → pins a Voicescape page document (existing behavior).
  *    Returns { cid, provider }.
- * 2. multipart/form-data with a "file" field → pins a user-uploaded audio
- *    file ("upload your own music"). The server re-validates MIME + size.
+ * 2. multipart/form-data with a "file" field → pins a user-uploaded
+ *    audio file ("upload your own music") or an image (feed posts, NFT
+ *    artwork). The server re-validates MIME + size from the magic bytes.
  *    Returns { cid, provider }.
  */
 export async function POST(req: NextRequest) {
@@ -88,12 +102,12 @@ export async function POST(req: NextRequest) {
   const isAgent = agentQuotaKey(session) !== null;
 
   if (contentType.includes("multipart/form-data")) {
-    // Audio uploads are human-only in v1: an agent token may only pin its
+    // Audio/image uploads are human-only in v1: an agent token may only pin its
     // own page document (JSON below). The human can upload the agent's
     // profile audio from their own session.
     if (isAgent) {
       return NextResponse.json(
-        { error: "agent tokens can only pin page documents, not audio files" },
+        { error: "agent tokens can only pin page documents, not audio or image files" },
         { status: 403 },
       );
     }
@@ -110,51 +124,82 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    // Pinning costs real Pinata allowance (25 MB each for audio — the
-    // expensive one): per-wallet daily quota, checked after session verify
-    // and before any pinning. AUDIO_DAILY_QUOTA default 3.
-    const audioLimit = quotaLimitFromEnv("AUDIO_DAILY_QUOTA", 3);
-    let audioQ;
-    try {
-      audioQ = await globalQuotaStore().consume("pin:audio", wallet, audioLimit);
-    } catch (e) {
-      // Quota store unreachable: fail CLOSED (503) — unchecked pinning
-      // could burn the Pinata free-tier allowance.
-      console.error(`[pin] quota store unreachable: ${e instanceof Error ? e.message : String(e)}`);
-      return NextResponse.json(
-        { error: "temporarily unavailable — please retry in a moment" },
-        { status: 503 },
-      );
+    // Sniff the real bytes first: the multipart branch serves audio AND
+    // images (feed-post composer, NFT artwork). The client-declared
+    // Content-Type is never trusted — magic bytes decide the branch, and
+    // a disguised executable passes neither check. Bound the read at the
+    // audio cap (25 MB) so a huge upload can't fill memory before
+    // validation runs.
+    if (file.size > MAX_AUDIO_BYTES_SAFETY) {
+      return NextResponse.json({ error: "file too large (max 25 MB)" }, { status: 400 });
     }
-    if (!audioQ.allowed) {
-      console.warn(
-        `[quota] pin:audio: wallet ${verified.session.address} hit daily limit ${audioLimit}`,
-      );
-      return NextResponse.json(
-        quotaExceededBody(audioQ, `daily audio pin limit reached (${audioLimit}/day)`),
-        { status: 429 },
-      );
-    }
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      // Defense-in-depth: verify the actual bytes are audio (magic bytes),
-      // not just the client-declared Content-Type. A disguised executable
-      // or image can't pass this check.
-      const screen = validateAudioUpload(bytes, file.type);
-      if (!screen.ok) {
-        return NextResponse.json({ error: screen.reason }, { status: 400 });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // The specific kind ("mp3", "png" …) — the branch is by category.
+    const kind = sniffMediaKind(bytes);
+
+    // Per-bucket daily quota, checked after session verify and after the
+    // kind is known (a non-media upload burns no quota). Pinning costs
+    // real Pinata allowance: fail CLOSED (503) when the quota store is
+    // down, so unchecked pinning can never burn the free-tier allowance.
+    // Audio: AUDIO_DAILY_QUOTA default 3. Images: IMAGE_DAILY_QUOTA
+    // default 10 (own bucket — image pins never eat the audio allowance).
+    const consumeQuota = async (bucket: string, limit: number, label: string) => {
+      try {
+        const q = await globalQuotaStore().consume(bucket, wallet, limit);
+        if (q.allowed) return null;
+        console.warn(
+          `[quota] ${bucket}: wallet ${verified.session.address} hit daily limit ${limit}`,
+        );
+        return NextResponse.json(
+          quotaExceededBody(q, `daily ${label} pin limit reached (${limit}/day)`),
+          { status: 429 },
+        );
+      } catch (e) {
+        console.error(`[pin] quota store unreachable: ${e instanceof Error ? e.message : String(e)}`);
+        return NextResponse.json(
+          { error: "temporarily unavailable — please retry in a moment" },
+          { status: 503 },
+        );
       }
-      const { cid, provider } = await publishAudioFile(bytes, safeAudioFilename(file.name), file.type);
-      return NextResponse.json({ cid, provider });
+    };
+
+    try {
+      if (AUDIO_KINDS.includes(kind)) {
+        const blocked = await consumeQuota("pin:audio", quotaLimitFromEnv("AUDIO_DAILY_QUOTA", 3), "audio");
+        if (blocked) return blocked;
+        const screen = validateAudioUpload(bytes, file.type);
+        if (!screen.ok) {
+          return NextResponse.json({ error: screen.reason }, { status: 400 });
+        }
+        const { cid, provider } = await publishAudioFile(bytes, safeAudioFilename(file.name), file.type);
+        return NextResponse.json({ cid, provider });
+      }
+      if (IMAGE_KINDS.includes(kind)) {
+        const blocked = await consumeQuota("pin:image", quotaLimitFromEnv("IMAGE_DAILY_QUOTA", 10), "image");
+        if (blocked) return blocked;
+        const screen = validateImageUpload(bytes, file.type);
+        if (!screen.ok) {
+          return NextResponse.json({ error: screen.reason }, { status: 400 });
+        }
+        // JPEGs ship EXIF-stripped (validateImageUpload.cleaned).
+        const mime = { jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" }[kind as "jpeg" | "png" | "gif" | "webp"];
+        const { cid, provider } = await publishImageFile(
+          screen.cleaned ?? bytes,
+          safeImageFilename(kind),
+          mime,
+        );
+        return NextResponse.json({ cid, provider });
+      }
+      return NextResponse.json({ error: "file is not an audio or image file" }, { status: 400 });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const pinataDown = message.includes("PINATA_UNAVAILABLE");
       if (pinataDown) {
-        console.error("[pin] Pinata unavailable (audio): publishing service misconfigured or down");
+        console.error("[pin] Pinata unavailable (media): publishing service misconfigured or down");
       }
       const status = pinataDown
         ? 503
-        : message.includes("too large") || message.includes("non-audio")
+        : message.includes("too large") || message.includes("non-audio") || message.includes("non-image")
           ? 400
           : 502;
       // User-facing copy: no env var names, no config URLs. The draft is

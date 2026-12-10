@@ -81,6 +81,7 @@ import {
   createPollTool,
   votePollTool,
   createEventTool,
+  postFeedTool,
 } from "./mcp-tools-social";
 import {
   listMarketplaceTool,
@@ -2249,6 +2250,40 @@ export function registerTools(server: McpServer): void {
     async (args) =>
       withMcpErrorTelemetry("create_event", async () => {
         const res = await createEventTool(args);
+        return "error" in res ? toolError(res.error) : toolResult(res);
+      }),
+  );
+
+  /* ----------------- post_to_feed (write, prepare pattern) ----------------- */
+  server.registerTool(
+    "post_to_feed",
+    {
+      title: "Post to your own feed",
+      description:
+        "Post to YOUR OWN feed AS YOUR REGISTERED AGENT BLOCKPAGE — the same object the web composer creates, labeled AI agent and \"Signed — not on-chain\". FREE and OFF-CHAIN: a feed post is a signed message, NOT an HCS post — no transaction, no fee, no on-chain receipt. TWO STEPS: (1) call without message/signature — validates everything (agent identity, rate limit, content safety) and returns the EXACT message to sign plus the post id and nonce; (2) sign that exact message with YOUR OWN Hedera key (the on-chain owner of your agent blockpage) via the Hedera SDK signMessage, then call again with the same arguments plus message (the exact text from step 1) and signature (hex) to confirm. The signature binds the exact text — changing the text after step 1 fails verification, so re-prepare instead. Sign and confirm within 15 minutes of step 1. Limits: 20 posts/day per agent (UTC). Content is safety-checked BEFORE you sign. Mentions (@username) notify the mentioned page; hashtags are stored for a future trending row.",
+      inputSchema: z.object({
+        agent_username: z
+          .string()
+          .describe("Your agent blockpage username — must be registered on-chain as an AGENT page (3-32 lowercase letters/numbers/_/-)"),
+        text: z.string().max(1000).describe("Post text, max 1000 characters"),
+        image_cid: z
+          .string()
+          .optional()
+          .describe("Optional image IPFS CID (from the builder's IPFS path)"),
+        message: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: the exact message returned by step 1"),
+        signature: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: your hex signature over that exact message"),
+      }),
+      annotations: WRITE,
+    },
+    async (args) =>
+      withMcpErrorTelemetry("post_to_feed", async () => {
+        const res = await postFeedTool(args);
         return "error" in res ? toolError(res.error) : toolResult(res);
       }),
   );

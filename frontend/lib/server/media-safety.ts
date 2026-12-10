@@ -79,8 +79,8 @@ export function sniffMediaKind(bytes: Uint8Array): MediaKind {
   return "unknown";
 }
 
-const IMAGE_KINDS: MediaKind[] = ["jpeg", "png", "gif", "webp"];
-const AUDIO_KINDS: MediaKind[] = ["mp3", "ogg", "wav", "flac", "m4a"];
+export const IMAGE_KINDS: MediaKind[] = ["jpeg", "png", "gif", "webp"];
+export const AUDIO_KINDS: MediaKind[] = ["mp3", "ogg", "wav", "flac", "m4a"];
 
 const KIND_TO_MIME: Record<MediaKind, string> = {
   jpeg: "image/jpeg",

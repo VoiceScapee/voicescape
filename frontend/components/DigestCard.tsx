@@ -21,9 +21,10 @@ const TYPE_META: Record<NotifType, { icon: string; label: string }> = {
   mention: { icon: "@", label: "mentions" },
   follow: { icon: "➕", label: "new followers" },
   sale: { icon: "🛒", label: "sales" },
+  reaction: { icon: "♥", label: "likes" },
 };
 
-const ORDER: NotifType[] = ["reply", "mention", "follow", "sale", "tip"];
+const ORDER: NotifType[] = ["reply", "mention", "follow", "sale", "reaction", "tip"];
 
 function timeAgo(tsMs: number): string {
   const mins = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
@@ -62,7 +63,7 @@ export function DigestCard({ address }: { address: string }) {
       };
       setState({
         status: "ready",
-        counts: json.counts ?? { tip: 0, reply: 0, mention: 0, follow: 0, sale: 0 },
+        counts: json.counts ?? { tip: 0, reply: 0, mention: 0, follow: 0, sale: 0, reaction: 0 },
         items: Array.isArray(json.items) ? json.items : [],
         seen: false,
       });

@@ -94,6 +94,7 @@ export const KNOWN_MCP_TOOLS = [
   "create_poll",
   "vote_poll",
   "create_event",
+  "post_to_feed",
   "list_marketplace",
   "prepare_purchase",
   "prepare_tip",

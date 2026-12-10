@@ -16,6 +16,7 @@ import { useWriteGate } from "./useTownhall";
 import { useHcsSubmit } from "./useHcsSubmit";
 import { pollTransactionStatus } from "@/lib/tx-confirm";
 import { getJson, postJson, type TownhallPost } from "@/lib/townhall";
+import { LikeButton } from "@/components/LikeButton";
 
 /**
  * A client-side optimistic entry: shown immediately with a "confirming…"
@@ -227,6 +228,11 @@ export default function CommentWall({
         {posts.map((p) => (
           <div key={p.seq} className="th-wall-item">
             <PostCard post={p} onHidden={load} />
+            {/* One like (G3) on this guestbook entry — free, signed,
+                never feeds the trust score. */}
+            <div style={{ marginTop: 6 }}>
+              <LikeButton target={`guestbook:${username}:${p.seq}`} />
+            </div>
           </div>
         ))}
       </div>

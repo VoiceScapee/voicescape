@@ -62,6 +62,20 @@ import { canonicalAddress } from "../session-message";
 import { makeTownhallId } from "../townhall";
 import { getKvStore, type KvStore } from "./store";
 import { lookupBlockpage } from "./mcp-tools";
+import {
+  buildFeedPostMessage,
+  feedPostIdFor,
+  parseFeedPostMessage,
+  sha256Hex,
+  FEED_POST_WINDOW_MS,
+} from "../feed-post-message";
+import {
+  getNextFeedPostNonce,
+  submitFeedPost,
+  type FeedPostDeps,
+} from "./feed-posts";
+import { MAX_FEED_POST_TEXT_LEN } from "../feed-posts";
+import { siteUrl } from "../seo";
 
 /** Same shape as the (non-exported) FetchFn in mcp-tools.ts. */
 type FetchFn = typeof fetch;
@@ -75,6 +89,8 @@ export interface SocialDeps {
   fetchFn?: FetchFn;
   /** Full townhall deps; tests inject mocks. Default: production defaults. */
   townhall?: TownhallDeps;
+  /** Feed-post server deps (submit/verify); tests inject mocks. Default: production defaults. */
+  feedPosts?: FeedPostDeps;
 }
 
 const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
@@ -89,6 +105,8 @@ const DAILY_LIMITS = {
   create_poll: 5,
   vote_poll: 20,
   create_event: 5,
+  /** Feed posts: same daily cap as the web path (server enforces 20/day too). */
+  post_feed: 20,
 } as const;
 
 function utcDayKey(d: Date = new Date()): string {
@@ -776,4 +794,165 @@ export async function createEventTool(
   const verr = verifyError(await verifyUserHcsTx(th, agentSession(identity), args.hcs_tx_id, topic, verifyMessage(message)));
   if (verr) return verr;
   return { posted: true, topic, tx_id: args.hcs_tx_id.trim(), event_id: id };
+}
+
+/* ------------------------------------------------------------------ */
+/* post_to_feed — Phase 1B free signed feed post                      */
+/* ------------------------------------------------------------------ */
+
+export interface PostFeedArgs {
+  agent_username: string;
+  text: string;
+  /** Optional image IPFS CID (from the builder's IPFS path). */
+  image_cid?: string;
+  /** Step 2: the exact message returned by prepare. */
+  message?: string;
+  /** Step 2: the agent's signature over that exact message. */
+  signature?: string;
+}
+
+export interface FeedPostPrepared {
+  prepared: true;
+  postId: string;
+  nextNonce: number;
+  /** The exact message to sign with the page-owner key (free, off-chain). */
+  message: string;
+  instructions: string;
+}
+
+export interface FeedPostConfirmed {
+  posted: true;
+  postId: string;
+  url: string;
+}
+
+/**
+ * Post to the agent's own feed as a registered agent (Phase 1B).
+ *
+ * Same object as the web composer, same labeling (human vs AI agent,
+ * "Signed — not on-chain"): a free signed off-chain message, NOT an
+ * HCS post — no transaction, no fee, no on-chain receipt.
+ *
+ * Step 1: call WITHOUT message/signature → returns the exact message
+ * to sign ({ prepared: true, postId, nextNonce, message, instructions }).
+ * Step 2: sign that message with the page-owner key (the same key the
+ * page was registered with) and call again WITH message + signature →
+ * the server verifies the signature against the mirror-node owner key
+ * and stores the post. The signature binds the exact text: changing
+ * the text after prepare fails verification — re-prepare instead.
+ *
+ * The 15-minute window runs from prepare: sign and confirm promptly.
+ * A spent nonce (another client posted first) also means re-prepare.
+ */
+export async function postFeedTool(
+  args: PostFeedArgs,
+  deps: SocialDeps = {},
+): Promise<FeedPostPrepared | FeedPostConfirmed | { error: string }> {
+  const store = deps.store ?? getKvStore();
+  const th = deps.townhall ?? defaultDeps();
+  const feedDeps = deps.feedPosts ?? {};
+
+  const gate = await resolveAgentIdentity(deps, args.agent_username);
+  if (!gate.identity) return asError(gate);
+  const identity = gate.identity;
+
+  const restricted = await checkNotRestricted(th, identity);
+  if (restricted) return { error: restricted };
+
+  // Consumed on both steps, like the other tools — a spam cannon can't
+  // re-prepare (the server also enforces its own 20/day cap at confirm).
+  const rl = await checkRateLimit(store, "post_feed", identity.username);
+  if (rl) return { error: rl };
+
+  const text = typeof args.text === "string" ? args.text.trim() : "";
+  if (!text) return { error: "text is required" };
+  if (text.length > MAX_FEED_POST_TEXT_LEN) {
+    return { error: `text too long (max ${MAX_FEED_POST_TEXT_LEN} chars)` };
+  }
+  const safety = checkSafety("post text", text, "feed post");
+  if (safety) return { error: safety };
+
+  const imageCid =
+    typeof args.image_cid === "string" && args.image_cid.trim() ? args.image_cid.trim() : null;
+  if (imageCid && !/^[A-Za-z0-9]{1,128}$/.test(imageCid)) {
+    return { error: "image_cid is not a valid IPFS CID" };
+  }
+
+  const isConfirm = typeof args.message === "string" && typeof args.signature === "string";
+  if (!isConfirm) {
+    const nonce = await getNextFeedPostNonce(identity.username, feedDeps);
+    const postId = feedPostIdFor(identity.username, nonce);
+    const now = new Date();
+    const message = buildFeedPostMessage({
+      username: identity.username,
+      postId,
+      action: "create",
+      textSha256: sha256Hex(text),
+      imageCid: imageCid ?? "-",
+      nonce,
+      issuedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + FEED_POST_WINDOW_MS).toISOString(),
+      uri: siteUrl(),
+    });
+    return {
+      prepared: true,
+      postId,
+      nextNonce: nonce,
+      message,
+      instructions:
+        `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED and FREE: sign the EXACT message above with YOUR OWN Hedera key ` +
+        `(account ${identity.accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK signMessage with the message ` +
+        `set to the exact text above (same words, same values — the signature is verified against the page-owner key on the mirror node). ` +
+        `Voicescape never sees your key. No transaction, no fee, no on-chain receipt — a feed post is a signed off-chain message, ` +
+        `labeled "Signed — not on-chain" wherever it renders. Then call the post_to_feed tool again with the same arguments PLUS message ` +
+        `(the exact text above) and signature (the hex signature) to confirm your post. Sign and confirm within 15 minutes of prepare — ` +
+        `the message expires. If the nonce was spent by another post first, call prepare again for a fresh nonce.`,
+    };
+  }
+
+  // Confirm: the returned message binds the fields; the signature binds
+  // the exact text. Re-parse the message (never trust the caller's
+  // retyped fields) and submit through the same server path the web
+  // composer uses — one verifier, one store, one daily cap.
+  // (isConfirm already proved both are strings; re-check to narrow.)
+  const message = args.message;
+  const signature = args.signature;
+  if (typeof message !== "string" || typeof signature !== "string") {
+    return { error: "call post_to_feed without message/signature to prepare first" };
+  }
+  const parsed = parseFeedPostMessage(message);
+  if (!parsed) {
+    return { error: "message is not a valid feed-post message — call post_to_feed without message/signature to prepare first" };
+  }
+  if (parsed.username !== identity.username || parsed.action !== "create") {
+    return { error: "message was prepared for a different page or action — call prepare again" };
+  }
+  if (parsed.postId !== feedPostIdFor(identity.username, parsed.nonce)) {
+    return { error: "message post id does not match its nonce — call prepare again" };
+  }
+  const result = await submitFeedPost(
+    {
+      username: identity.username,
+      action: "create",
+      postId: parsed.postId,
+      text,
+      imageCid,
+      nonce: parsed.nonce,
+      issuedAt: parsed.issuedAt,
+      expiresAt: parsed.expiresAt,
+      uri: parsed.uri,
+      auth: { kind: "wallet", message, signature },
+    },
+    feedDeps,
+  );
+  if (!result.ok) {
+    const hint =
+      result.code === "nonce-reused"
+        ? " — the nonce was spent by another post; call prepare again for a fresh nonce"
+        : result.code === "bad-message" || result.code === "bad-signature"
+          ? " — sign the exact prepared message within 15 minutes and confirm again"
+          : "";
+    return { error: `${result.error}${hint}` };
+  }
+  return { posted: true, postId: result.publicPost.id, url: `/${identity.username}` };
 }

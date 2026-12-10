@@ -17,6 +17,9 @@ import {
 } from "@/lib/follows";
 import { defaultDeps, getPosts } from "@/lib/server/townhall/handlers";
 import { getPageHistory } from "@/lib/server/page-history-service";
+import { listFeedPosts } from "@/lib/server/feed-posts";
+import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
+import { FEED_POSTS_PER_PAGE } from "@/lib/feed-posts";
 
 export const runtime = "nodejs";
 
@@ -35,12 +38,17 @@ export const runtime = "nodejs";
  *   off-chain) — the one-line summary only, never the page content, the
  *   signed message, or the signature. A page with no signed update simply
  *   contributes no row.
+ * - feed-posts: each followed page's newest free signed feed posts
+ *   (D2) — the full post text + image CID + hashtags, never the signed
+ *   message or the signature. The UI labels them "Signed — not
+ *   on-chain", unlike the HCS forum rows.
  *
  * No ranking, no algorithmic ordering, no suggested content — one
  * chronological merge. Cursor pagination: ?limit= (1–20, default 20) and
  * ?cursor= (opaque, from the previous page's nextCursor). The merge window
- * is the newest 60 rows, so a cursor only walks that window — deeper
- * history waits for the post object (part 2). Response:
+ * is the newest 60 rows, so a cursor only walks that window. Like counts
+ * are attached to the feed-post rows on the returned page only (one KV
+ * read per visible post). Response:
  * { items: DigestItem[], nextCursor: string | null }.
  */
 
@@ -257,8 +265,66 @@ export async function GET(req: NextRequest) {
       // Updates are a nicety — tips + posts alone still make a valid digest.
     }
 
-    const merged = mergeDigestItems([...tips, ...posts, ...updates]).slice(0, MAX_ITEMS);
+    // Feed posts: each followed page's newest free signed posts (D2).
+    // One KV read per page, no mirror call. The full text is the row —
+    // never the signed message or the signature (the public shape is
+    // the allowlist; the leak test seeds markers to prove it).
+    let feedPosts: DigestItem[] = [];
+    try {
+      const postLists = await Promise.all(
+        pages.map((p) => listFeedPosts(p.username, {}, FEED_POSTS_PER_PAGE).catch(() => [])),
+      );
+      for (let i = 0; i < pages.length; i++) {
+        const page = pages[i];
+        for (const post of postLists[i]) {
+          feedPosts.push({
+            kind: "feed-post",
+            id: post.id,
+            username: page.username,
+            ownerType: page.ownerType,
+            ownerTypeVerified: page.ownerTypeVerified,
+            body: post.text,
+            imageCid: post.imageCid,
+            hashtags: post.hashtags,
+            tsMs: post.createdAtMs,
+            likeCount: 0,
+            likedByMe: false,
+          });
+        }
+      }
+    } catch {
+      // Feed posts are a nicety — tips + posts + updates alone still
+      // make a valid digest.
+    }
+
+    const merged = mergeDigestItems([...tips, ...posts, ...updates, ...feedPosts]).slice(0, MAX_ITEMS);
     const { page, nextCursor } = paginateDigestItems(merged, limit, cursor);
+    // Like counts attach to the returned page only — one KV read per
+    // visible feed post, never per window row. A failure here degrades
+    // to zero counts, never to a failed digest.
+    try {
+      const feedRows = page.filter((item) => item.kind === "feed-post");
+      if (feedRows.length > 0) {
+        const counts = await getLikeCounts(
+          feedRows.map((item) => `feed-post:${item.id ?? ""}`),
+          likerKeyFor({
+            address: wallet,
+            authMethod: verified.session.authMethod,
+            username: verified.session.username,
+          }),
+          { store: getKvStore() },
+        );
+        for (const item of feedRows) {
+          const c = counts.get(`feed-post:${item.id ?? ""}`);
+          if (c) {
+            item.likeCount = c.count;
+            item.likedByMe = c.likedByMe;
+          }
+        }
+      }
+    } catch {
+      // Zero counts stand — the digest itself already succeeded.
+    }
     return NextResponse.json({ items: page, nextCursor });
   } catch (err) {
     console.error("[follows/digest] failed:", err instanceof Error ? err.message : String(err));

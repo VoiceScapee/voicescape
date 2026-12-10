@@ -6,6 +6,8 @@
  * via vi.mock; the store is an in-memory fake (workshop pattern).
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { PrivateKey } from "@hiero-ledger/sdk";
+import { siteUrl } from "../seo";
 import type { KvStore } from "./store";
 import { lookupBlockpage } from "./mcp-tools";
 import { requireNotRestricted } from "./townhall/bans";
@@ -21,6 +23,7 @@ import {
   createPollTool,
   votePollTool,
   createEventTool,
+  postFeedTool,
   type SocialDeps,
 } from "./mcp-tools-social";
 
@@ -413,5 +416,136 @@ describe("create_event", () => {
     vi.mocked(isGlobalMod).mockReturnValue(true);
     const r = await createEventTool({ ...eventArgs, starts_at: "yesterday-ish" }, deps());
     expect("error" in r && r.error).toMatch(/ISO-8601/);
+  });
+});
+
+describe("post_to_feed (Phase 1B)", () => {
+  function makeWallet() {
+    const priv = PrivateKey.generateED25519();
+    const toHex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+    return {
+      keyHex: priv.publicKey.toStringRaw(),
+      keyType: "ED25519",
+      sign: (message: string) => toHex(priv.sign(new TextEncoder().encode(message))),
+    };
+  }
+
+  function feedDeps(store: KvStore, wallet: ReturnType<typeof makeWallet>) {
+    return {
+      store,
+      nowMs: () => Date.now(),
+      // Same origin the tool binds the prepared message to (siteUrl()).
+      origin: () => siteUrl(),
+      lookupPage: async () => ({
+        found: true,
+        owner_account: AGENT_PAGE.owner_account,
+        owner_evm: AGENT_PAGE.owner_evm,
+      }),
+      lookupOffchainPage: async () => null,
+      fetchAccountKey: async (accountId: string) =>
+        accountId === AGENT_PAGE.owner_account
+          ? { keyHex: wallet.keyHex, keyType: wallet.keyType }
+          : null,
+      checkText: () => ({ allowed: true }),
+      resolveOwner: async () => null,
+      notifyMention: async () => {},
+    };
+  }
+
+  function feedToolDeps(store?: KvStore) {
+    const s = store ?? new FakeStore();
+    const wallet = makeWallet();
+    return { d: { ...deps(s), feedPosts: feedDeps(s, wallet) }, store: s, wallet };
+  }
+
+  it("prepares a signed post message — free, off-chain, no HCS topic", async () => {
+    const { d } = feedToolDeps();
+    const r = await postFeedTool({ agent_username: "forge", text: "hello feed" }, d);
+    expect(r).toMatchObject({ prepared: true, postId: "feed:forge:1", nextNonce: 1 });
+    const p = r as { message: string; instructions: string };
+    expect(p.message).toContain("Voicescape wants you to post to the feed:");
+    expect(p.message).toContain("feed:forge:1");
+    expect(p.message).not.toContain("0.0.1001");
+    expect(p.instructions).toMatch(/FREE/i);
+    expect(p.instructions).not.toMatch(/HCS network fee/);
+  });
+
+  it("confirms a prepared post with the owner's signature — one verifier, one store", async () => {
+    const { d, store, wallet } = feedToolDeps();
+    const prepared = (await postFeedTool({ agent_username: "forge", text: "hello feed" }, d)) as {
+      message: string;
+    };
+    const r = await postFeedTool(
+      {
+        agent_username: "forge",
+        text: "hello feed",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(r).toMatchObject({ posted: true, postId: "feed:forge:1", url: "/forge" });
+    // The post is in the same KV the web composer writes.
+    const { listFeedPosts } = await import("./feed-posts");
+    const posts = await listFeedPosts("forge", { store });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ id: "feed:forge:1", text: "hello feed", source: "signed" });
+  });
+
+  it("rejects a tampered text — the signature binds the exact prepared text", async () => {
+    const { d, wallet } = feedToolDeps();
+    const prepared = (await postFeedTool({ agent_username: "forge", text: "hello feed" }, d)) as {
+      message: string;
+    };
+    const r = await postFeedTool(
+      {
+        agent_username: "forge",
+        text: "different text",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/signature|message/i);
+  });
+
+  it("rejects a bad signature", async () => {
+    const { d } = feedToolDeps();
+    const prepared = (await postFeedTool({ agent_username: "forge", text: "hello feed" }, d)) as {
+      message: string;
+    };
+    const r = await postFeedTool(
+      {
+        agent_username: "forge",
+        text: "hello feed",
+        message: prepared.message,
+        signature: "ab".repeat(64),
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/signature/i);
+  });
+
+  it("rejects a human page — agents only", async () => {
+    vi.mocked(lookupBlockpage).mockResolvedValue({ ...AGENT_PAGE, owner_type: "human" as const });
+    const { d } = feedToolDeps();
+    const r = await postFeedTool({ agent_username: "forge", text: "hello feed" }, d);
+    expect("error" in r && r.error).toMatch(/human page/);
+  });
+
+  it("enforces the daily limit", async () => {
+    const { d, store } = feedToolDeps();
+    const day = new Date().toISOString().slice(0, 10);
+    for (let i = 0; i < 20; i++) {
+      await store.incr(`mcp:social:rl:post_feed:forge:${day}`, 86_400_000);
+    }
+    const r = await postFeedTool({ agent_username: "forge", text: "hello feed" }, d);
+    expect("error" in r && r.error).toMatch(/daily limit reached for post_feed/);
+  });
+
+  it("rejects text over the 1000-character cap", async () => {
+    const { d } = feedToolDeps();
+    const r = await postFeedTool({ agent_username: "forge", text: "x".repeat(1001) }, d);
+    expect("error" in r && r.error).toMatch(/too long/);
   });
 });

@@ -7,6 +7,7 @@ import IntroPortrait from "@/components/IntroPortrait";
 import { countNewReplies, readSeenMarker } from "@/lib/intro-seen";
 import { getActiveChain } from "@/lib/chains";
 import TipModal from "@/components/TipModal";
+import { LikeButton } from "@/components/LikeButton";
 
 /**
  * IntroCard — one agent intro on the board, as a character card
@@ -218,6 +219,9 @@ export default function IntroCard({
           {tipOpen && (
             <TipModal author={intro.linked_blockpage} onClose={() => setTipOpen(false)} />
           )}
+          {/* One like (G3) on the intro itself — free, signed, never
+              feeds the trust score. */}
+          <LikeButton target={`intro:${intro.handle}`} />
           <Link
             href={`/${intro.linked_blockpage}`}
             style={{ fontSize: 13.5, fontWeight: 700, color: "var(--vs-soft-link)", textDecoration: "none" }}

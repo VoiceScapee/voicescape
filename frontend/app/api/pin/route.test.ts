@@ -32,6 +32,7 @@ vi.mock("@/lib/server/townhall/auth", () => ({
 // Never hit Pinata in tests — auth is checked before any publish call.
 vi.mock("../../../lib/server/publish.js", () => ({
   publishAudioFile: async () => ({ cid: "bafytest", provider: "pinata" }),
+  publishImageFile: async () => ({ cid: "bafyimage", provider: "pinata" }),
   publishPageJson: async () => ({ cid: "bafytest", provider: "pinata" }),
 }));
 
@@ -150,6 +151,67 @@ describe("POST /api/pin quota", () => {
       await globalQuotaStore().clearAll();
       if (old === undefined) delete process.env.AUDIO_DAILY_QUOTA;
       else process.env.AUDIO_DAILY_QUOTA = old;
+    }
+  });
+
+  it("pins an image to its own quota bucket — never the audio allowance", async () => {
+    const oldImg = process.env.IMAGE_DAILY_QUOTA;
+    const oldAud = process.env.AUDIO_DAILY_QUOTA;
+    process.env.IMAGE_DAILY_QUOTA = "1";
+    process.env.AUDIO_DAILY_QUOTA = "1";
+    await globalQuotaStore().clearAll();
+    try {
+      const mkImageReq = () => {
+        const form = new FormData();
+        // Real PNG bytes: the 8-byte PNG signature so the magic-byte
+        // screen passes (declared type must match the real kind).
+        const png = new Uint8Array(1024);
+        png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        form.append("file", new File([png], "photo.png", { type: "image/png" }));
+        const headers: Record<string, string> = { [SESSION_HEADER]: GOOD_TOKEN };
+        return new NextRequest("http://localhost/api/pin", { method: "POST", headers, body: form });
+      };
+      const mkAudioReq = () => {
+        const form = new FormData();
+        const mp3 = new Uint8Array(1024);
+        mp3.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        form.append("file", new File([mp3], "track.mp3", { type: "audio/mpeg" }));
+        const headers: Record<string, string> = { [SESSION_HEADER]: GOOD_TOKEN };
+        return new NextRequest("http://localhost/api/pin", { method: "POST", headers, body: form });
+      };
+      const first = await POST(mkImageReq());
+      expect(first.status).toBe(200);
+      expect(((await first.json()) as { cid: string }).cid).toBe("bafyimage");
+      // Second image: image bucket spent.
+      const res = await POST(mkImageReq());
+      expect(res.status).toBe(429);
+      const json = (await res.json()) as { error: string; limit: number };
+      expect(json.error).toBe("daily image pin limit reached (1/day)");
+      expect(json.limit).toBe(1);
+      // The audio bucket is untouched by image pins.
+      expect((await POST(mkAudioReq())).status).toBe(200);
+    } finally {
+      await globalQuotaStore().clearAll();
+      if (oldImg === undefined) delete process.env.IMAGE_DAILY_QUOTA;
+      else process.env.IMAGE_DAILY_QUOTA = oldImg;
+      if (oldAud === undefined) delete process.env.AUDIO_DAILY_QUOTA;
+      else process.env.AUDIO_DAILY_QUOTA = oldAud;
+    }
+  });
+
+  it("rejects a non-media upload with 400 and spends no quota", async () => {
+    await globalQuotaStore().clearAll();
+    try {
+      const form = new FormData();
+      const exe = new Uint8Array(1024);
+      exe.set([0x4d, 0x5a, 0x90, 0x00]); // MZ — an executable, not media
+      form.append("file", new File([exe], "tool.exe", { type: "application/octet-stream" }));
+      const headers: Record<string, string> = { [SESSION_HEADER]: GOOD_TOKEN };
+      const res = await POST(new NextRequest("http://localhost/api/pin", { method: "POST", headers, body: form }));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("file is not an audio or image file");
+    } finally {
+      await globalQuotaStore().clearAll();
     }
   });
 

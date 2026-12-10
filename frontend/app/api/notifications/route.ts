@@ -11,9 +11,10 @@ import { maybeBackfillSocial, readInbox } from "@/lib/server/notify";
  * Returns recent notifications for a wallet address:
  *   - type "tip": TipSent events from the official Hedera mirror node
  *     (existing behavior — { txId, from, amountHbar, timestamp }).
- *   - type "reply" | "mention" | "follow" | "sale": social events from the
- *     wallet's KV inbox, written by the social sweep (POST /api/notify/check
- *     or the read-path backfill below).
+ *   - type "reply" | "mention" | "follow" | "sale" | "reaction": social
+ *     events from the wallet's KV inbox, written by the social sweep
+ *     (POST /api/notify/check or the read-path backfill below) — or, for
+ *     "reaction", written at like time by the feed-like server.
  *
  * Response: { notifications: [...] } newest first, capped at 30.
  */

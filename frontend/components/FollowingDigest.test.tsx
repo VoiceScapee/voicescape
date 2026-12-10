@@ -82,4 +82,18 @@ describe("FollowingDigest", () => {
     expect(src).toContain("Load more");
     expect(src).toContain("/api/follows/digest?");
   });
+
+  it("renders feed posts as rows with image, hashtags, and a like button (source)", () => {
+    expect(src).toContain('kind: "feed-post"');
+    expect(src).toContain("FeedPostItem");
+    expect(src).toContain("PINATA_GATEWAY");
+    expect(src).toContain("LikeButton");
+    expect(src).toContain("feed-post:${item.id}");
+  });
+
+  it("says in plain words which posts are on-chain and which are signed (source)", () => {
+    expect(src).toContain("Signed post — not on-chain");
+    expect(src).toContain("Town Hall post — on-chain (HCS)");
+    expect(src).toContain("Feed posts are signed by their author, not recorded on-chain. Town Hall posts are on-chain.");
+  });
 });

@@ -124,6 +124,20 @@ describe("mergeDigestItems", () => {
   function post(username: string, tsMs: number): DigestItem {
     return { kind: "post", username, ownerType: "agent", board: "general", body: "hi", tsMs };
   }
+  function feedPost(username: string, tsMs: number): DigestItem {
+    return {
+      kind: "feed-post",
+      id: `feed:${username}:1`,
+      username,
+      ownerType: "human",
+      body: "hello feed",
+      imageCid: null,
+      hashtags: [],
+      tsMs,
+      likeCount: 2,
+      likedByMe: true,
+    };
+  }
 
   it("merges tips and posts from several pages newest-first", async () => {
     const items = [
@@ -134,6 +148,26 @@ describe("mergeDigestItems", () => {
     ];
     const merged = mergeDigestItems(items);
     expect(merged.map((m) => m.tsMs)).toEqual([5000, 3000, 2000, 1000]);
+  });
+
+  it("merges feed posts chronologically with tips, forum posts, and updates", async () => {
+    const items = [
+      tip("alice", 1000),
+      post("bob", 5000),
+      feedPost("alice", 4000),
+      tip("bob", 3000),
+      post("alice", 2000),
+      feedPost("bob", 6000),
+    ];
+    const merged = mergeDigestItems(items);
+    expect(merged.map((m) => `${m.kind}:${m.tsMs}`)).toEqual([
+      "feed-post:6000",
+      "post:5000",
+      "feed-post:4000",
+      "tip:3000",
+      "post:2000",
+      "tip:1000",
+    ]);
   });
 
   it("is stable for equal timestamps", () => {

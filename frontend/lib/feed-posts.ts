@@ -1,0 +1,326 @@
+/**
+ * Feed posts — client-safe helpers (pure + browser sign/submit).
+ *
+ * The server module (lib/server/feed-posts.ts) owns verification and
+ * storage. This module owns what the browser needs: hashtag parsing,
+ * the public post shape (the allowlist — what a reader may ever see),
+ * and the sign + submit calls. The signed message + signature are
+ * NEVER served back to readers; the public shape below is the whole
+ * leak surface, and the tests assert it carries no message, signature,
+ * or signer account.
+ */
+
+import type { DAppConnector } from "@hashgraph/hedera-wallet-connect";
+import {
+  buildFeedPostMessage,
+  feedPostIdFor,
+  sha256Hex,
+  FEED_POST_WINDOW_MS,
+  type FeedPostAction,
+  type FeedPostMessageFields,
+} from "./feed-post-message";
+import {
+  bytesToHex,
+  decodeSignatureMap,
+  SIGN_MESSAGE_TIMEOUT_MS,
+  SignedUpdateSignTimeoutError,
+  SignedUpdateSignUnavailableError,
+} from "./signed-page-updates";
+
+export { FEED_POST_WINDOW_MS };
+
+/** Longest post text the server accepts (same order as a forum post is not the bar — 1000 keeps posts short). */
+export const MAX_FEED_POST_TEXT_LEN = 1000;
+/** Posts kept per page (newest first); older posts fall out of the list. */
+export const FEED_POSTS_CAP = 50;
+/** Posts the digest takes per followed page. */
+export const FEED_POSTS_PER_PAGE = 5;
+
+const HASHTAG_RE = /(^|[\s>"'(@#])#([a-z0-9_]{2,32})/gi;
+
+/**
+ * Hashtags in a post body. Lowercase, deduped, in order of appearance.
+ * Parsed at compose time; hashtags feed a future trending row (not
+ * built now — the parse is stored so the row never needs a rescan).
+ */
+export function extractHashtags(body: string): string[] {
+  const out: string[] = [];
+  if (typeof body !== "string") return out;
+  HASHTAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = HASHTAG_RE.exec(body)) !== null) {
+    const tag = m[2].toLowerCase();
+    if (!out.includes(tag)) out.push(tag);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Public shape — the allowlist.                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One feed post as a reader sees it. Exactly these fields — no
+ * message, no signature, no signer account, no claim code, no IP
+ * hash, no session material. The like count is attached by the read
+ * path (it is a count, not a liker list — liker identities are never
+ * served).
+ */
+export interface PublicFeedPost {
+  id: string;
+  username: string;
+  text: string;
+  /** Image IPFS CID, or null for text-only. */
+  imageCid: string | null;
+  hashtags: string[];
+  mentions: string[];
+  /** The nonce this version was signed under (edit/delete sign from it). */
+  nonce: number;
+  createdAtMs: number;
+  /** Set when the post was edited (null = never edited). */
+  editedAtMs: number | null;
+  /** "signed" — always; the label the UI renders beside it. */
+  source: "signed";
+  /** Like count on this post (0 when the read path did not attach it). */
+  likeCount: number;
+  /** Whether the calling reader liked this post (false when unknown). */
+  likedByMe: boolean;
+}
+
+export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Partial<PublicFeedPost>;
+  return (
+    typeof p.id === "string" &&
+    typeof p.username === "string" &&
+    typeof p.text === "string" &&
+    (p.imageCid === null || typeof p.imageCid === "string") &&
+    Array.isArray(p.hashtags) &&
+    Array.isArray(p.mentions) &&
+    Number.isSafeInteger(p.nonce) &&
+    Number.isSafeInteger(p.createdAtMs) &&
+    (p.editedAtMs === null || Number.isSafeInteger(p.editedAtMs)) &&
+    p.source === "signed" &&
+    typeof p.likeCount === "number" &&
+    typeof p.likedByMe === "boolean"
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Signing (wallet path — mirrors lib/signed-page-updates.ts)          */
+/* ------------------------------------------------------------------ */
+
+export interface SignFeedPostArgs {
+  connector: DAppConnector;
+  /** Owner account id, e.g. "0.0.12345". */
+  signerAccountId: string;
+  fields: FeedPostMessageFields;
+  timeoutMs?: number;
+}
+
+/**
+ * Build the post message and ask the wallet to sign it. Returns the
+ * exact message text + the hex signature. Throws
+ * SignedUpdateSignUnavailableError when the wallet has no signMessage
+ * support, SignedUpdateSignTimeoutError when the prompt never answers
+ * (HashPack dapp browser), and the wallet's own error when the user
+ * rejects. Same 30s bound as page updates.
+ */
+export async function signFeedPostMessage(args: SignFeedPostArgs): Promise<{
+  message: string;
+  signatureHex: string;
+}> {
+  const { connector, signerAccountId } = args;
+  const message = buildFeedPostMessage(args.fields);
+  const timeoutMs = args.timeoutMs ?? SIGN_MESSAGE_TIMEOUT_MS;
+  if (typeof connector.signMessage !== "function") {
+    throw new SignedUpdateSignUnavailableError("this wallet cannot sign messages");
+  }
+  const signer = `hedera:mainnet:${signerAccountId}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      connector.signMessage({ signerAccountId: signer, message }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SignedUpdateSignTimeoutError()), timeoutMs);
+      }),
+    ]);
+    const raw = result as unknown as {
+      result?: { signatureMap?: unknown };
+      signatureMap?: unknown;
+    } | null;
+    const map = raw?.result?.signatureMap ?? raw?.signatureMap;
+    if (typeof map !== "string" || !map) {
+      throw new SignedUpdateSignUnavailableError("the wallet returned no signature");
+    }
+    return { message, signatureHex: bytesToHex(decodeSignatureMap(map)) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* API calls                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface FeedPostSubmitBody {
+  username: string;
+  action: "create" | "edit" | "delete";
+  /** Existing post id for edit/delete; omitted for create. */
+  postId?: string;
+  /** Post text (create/edit). Omitted for delete. */
+  text?: string;
+  /** Image IPFS CID, or null for text-only (create/edit). */
+  imageCid?: string | null;
+  nonce: number;
+  issuedAt: string;
+  expiresAt: string;
+  uri: string;
+  /** Exact message text the wallet signed (wallet path only). */
+  message?: string;
+  /** Hex signature (wallet path only). */
+  signature?: string;
+}
+
+export interface FeedPostSubmitResponse {
+  ok: boolean;
+  post?: PublicFeedPost;
+  nextNonce?: number;
+  error?: string;
+  code?: string;
+}
+
+async function postJson(
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+): Promise<FeedPostSubmitResponse> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => null)) as FeedPostSubmitResponse | null;
+  if (!res.ok) {
+    return { ok: false, error: data?.error ?? `post failed (${res.status})`, code: data?.code };
+  }
+  return { ok: true, ...(data ?? {}) };
+}
+
+/** Create / edit / delete a feed post (the session header carries the caller). */
+export async function submitFeedPost(
+  body: FeedPostSubmitBody,
+  headers: Record<string, string> = {},
+): Promise<FeedPostSubmitResponse> {
+  const url =
+    body.action === "create"
+      ? "/api/feed/posts"
+      : `/api/feed/posts/${encodeURIComponent(body.postId ?? "")}`;
+  const method = body.action === "create" ? "POST" : body.action === "edit" ? "PATCH" : "DELETE";
+  if (method === "POST") return postJson(url, body, headers);
+  const res = await fetch(url, {
+    method,
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => null)) as FeedPostSubmitResponse | null;
+  if (!res.ok) {
+    return { ok: false, error: data?.error ?? `post failed (${res.status})`, code: data?.code };
+  }
+  return { ok: true, ...(data ?? {}) };
+}
+
+export interface FeedPostListResponse {
+  posts: PublicFeedPost[];
+  nextNonce: number;
+}
+
+/** Public posts for a page, newest first — no session needed to read. */
+export async function fetchFeedPosts(
+  username: string,
+  headers: Record<string, string> = {},
+): Promise<FeedPostListResponse> {
+  const res = await fetch(`/api/feed/posts?username=${encodeURIComponent(username.toLowerCase())}`, {
+    headers: { accept: "application/json", ...headers },
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => null)) as FeedPostListResponse | null;
+  if (!res.ok || !data || !Array.isArray(data.posts)) return { posts: [], nextNonce: 1 };
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared sign + submit (composer + list delete share it)              */
+/* ------------------------------------------------------------------ */
+
+export interface SignAndSubmitFeedPostArgs {
+  username: string;
+  action: FeedPostAction;
+  /** Existing post id for edit/delete. */
+  postId?: string;
+  /** Post text (create/edit). */
+  text?: string;
+  /** Image IPFS CID, or null for text-only (create/edit). */
+  imageCid?: string | null;
+  nonce: number;
+  /** The wallet session when the caller signed in with a wallet — null for code/passkey sessions. */
+  walletSession: { address: string } | null;
+  /** Live wallet pairing (wallet path only) — null when no wallet is connected. */
+  pairing: { hc: DAppConnector; accountId: string } | null;
+  headers: Record<string, string>;
+}
+
+/**
+ * Sign (wallet path) + submit a feed post, edit, or delete.
+ *
+ * Wallet sessions sign the exact message with their own key (free,
+ * off-chain — the same primitive page updates use). Code/passkey
+ * sessions submit without signing: the session authorizes the write.
+ * Throws when the wallet cannot sign; returns the server's answer
+ * otherwise (check `ok`).
+ */
+export async function signAndSubmitFeedPost(
+  args: SignAndSubmitFeedPostArgs,
+): Promise<FeedPostSubmitResponse> {
+  const { username, action } = args;
+  const text = action === "delete" ? "" : (args.text ?? "");
+  const imageCid = action === "delete" ? null : (args.imageCid ?? null);
+  const postId =
+    action === "create" ? feedPostIdFor(username, args.nonce) : (args.postId ?? "");
+  const now = new Date();
+  const fields: FeedPostMessageFields = {
+    username,
+    postId,
+    action,
+    textSha256: sha256Hex(text),
+    imageCid: imageCid ?? "-",
+    nonce: args.nonce,
+    issuedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + FEED_POST_WINDOW_MS).toISOString(),
+    uri: window.location.origin,
+  };
+  const body: FeedPostSubmitBody = {
+    username,
+    action,
+    postId,
+    text,
+    imageCid,
+    nonce: args.nonce,
+    issuedAt: fields.issuedAt,
+    expiresAt: fields.expiresAt,
+    uri: fields.uri,
+  };
+  if (args.walletSession) {
+    if (!args.pairing) {
+      throw new SignedUpdateSignUnavailableError("no wallet connected to sign with");
+    }
+    const { message, signatureHex } = await signFeedPostMessage({
+      connector: args.pairing.hc,
+      signerAccountId: args.pairing.accountId,
+      fields,
+    });
+    body.message = message;
+    body.signature = signatureHex;
+  }
+  return submitFeedPost(body, args.headers);
+}

@@ -47,6 +47,7 @@ import { WalletConnect } from "@/components/WalletConnect";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import BringCryptoChecklist from "@/components/BringCryptoChecklist";
 import CommentWall from "@/components/townhall/CommentWall";
+import { FeedPostList } from "@/components/FeedPostList";
 import DannyAgentCard from "@/components/DannyAgentCard";
 import DannyLiaisonPanel from "@/components/DannyLiaisonPanel";
 import PageBadges from "@/components/townhall/PageBadges";
@@ -2159,6 +2160,14 @@ function PublicPageInner({
             </a>
           </div>
         )}
+        {/* Feed posts (Phase 1B): the page's free signed off-chain posts —
+            composer for the owner, newest-first list for everyone. */}
+        <FeedPostList
+          username={username}
+          isOwner={isOwner}
+          ownerType={state.meta.ownerType}
+          ownerTypeVerified={state.meta.ownerTypeVerified}
+        />
         <CommentWall username={username} owner={state.meta.owner} readOnly={Boolean(state.oldVersion)} />
       </div>
     </>

@@ -92,6 +92,28 @@ vi.mock("@/lib/server/page-history-service", () => ({
   },
 }));
 
+// Feed-post fixtures: mutable per test — the mock reads this at call
+// time. Default empty, so the existing order pins hold.
+const mockFeedPostsByUser: Record<string, {
+  id: string;
+  username: string;
+  text: string;
+  imageCid: string | null;
+  hashtags: string[];
+  mentions: string[];
+  nonce: number;
+  createdAtMs: number;
+  editedAtMs: number | null;
+  source: "signed";
+  likeCount: number;
+  likedByMe: boolean;
+}[]> = {};
+
+vi.mock("@/lib/server/feed-posts", () => ({
+  listFeedPosts: async (username: string) =>
+    mockFeedPostsByUser[username.toLowerCase()] ?? [],
+}));
+
 const registry: FollowRegistry = {
   resolvePage: async (u: string) =>
     u === "alice"
@@ -177,6 +199,7 @@ beforeEach(async () => {
   await getKvStore().clearPrefix("follows:");
   await getKvStore().clearPrefix("followers:");
   for (const k of Object.keys(mockHistoryByUser)) delete mockHistoryByUser[k];
+  for (const k of Object.keys(mockFeedPostsByUser)) delete mockFeedPostsByUser[k];
   stubFetch();
   const store = getKvStore();
   await followPage({ store, wallet: ME, username: "alice", registry });
@@ -287,6 +310,58 @@ describe("GET /api/follows/digest", () => {
     const raw = JSON.stringify(json);
     expect(raw).not.toContain("SEED-MARKER-SIGNED-MESSAGE-9f2c");
     expect(raw).not.toContain("SEED-MARKER-SIGNATURE-9f2c");
+    expect(raw).not.toContain("claim_code");
+    expect(raw).not.toContain("ip_hash");
+  });
+
+  it("carries a followed page's feed posts chronologically — full text, never the signature", async () => {
+    mockFeedPostsByUser.alice = [
+      {
+        id: "feed:alice:1",
+        username: "alice",
+        text: "morning from alice #voicescape",
+        imageCid: null,
+        hashtags: ["voicescape"],
+        mentions: [],
+        nonce: 1,
+        createdAtMs: Date.parse("2026-09-13T06:40:00.000Z"),
+        editedAtMs: null,
+        source: "signed",
+        likeCount: 0,
+        likedByMe: false,
+      },
+    ];
+    const res = await GET(digestReq(GOOD_TOKEN));
+    const json = (await res.json()) as {
+      items: {
+        kind: string;
+        username: string;
+        body?: string;
+        hashtags?: string[];
+        tsMs: number;
+        likeCount?: number;
+        likedByMe?: boolean;
+      }[];
+    };
+    // 06:40 sits between the bob post (07:00) and the alice tip (06:30).
+    expect(json.items.map((i) => `${i.kind}:${i.username}`)).toEqual([
+      "post:bob",
+      "feed-post:alice",
+      "tip:alice",
+      "tip:bob",
+      "post:alice",
+    ]);
+    const feedPost = json.items.find((i) => i.kind === "feed-post");
+    expect(feedPost?.body).toBe("morning from alice #voicescape");
+    expect(feedPost?.hashtags).toEqual(["voicescape"]);
+    expect(feedPost?.likeCount).toBe(0);
+    expect(feedPost?.likedByMe).toBe(false);
+    // Leak surface: the row carries the text, never the signed message
+    // or the signature — neither key may exist on the row.
+    expect("message" in (feedPost ?? {})).toBe(false);
+    expect("signature" in (feedPost ?? {})).toBe(false);
+    expect("signerAccountId" in (feedPost ?? {})).toBe(false);
+    const raw = JSON.stringify(json);
     expect(raw).not.toContain("claim_code");
     expect(raw).not.toContain("ip_hash");
   });

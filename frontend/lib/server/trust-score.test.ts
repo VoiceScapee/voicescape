@@ -1020,3 +1020,20 @@ describe("computeTrustScore trade merge", () => {
     expect(t.score).not.toBeNull();
   });
 });
+
+describe("likes never feed the trust score (G3 hard rule)", () => {
+  it("the weight table has exactly four signals — no like/reaction signal", () => {
+    expect(Object.keys(TRUST_WEIGHTS).sort()).toEqual(["payments", "reviews", "tenure", "votes"]);
+    expect(Object.values(TRUST_WEIGHTS).reduce((a, b) => a + b, 0)).toBeCloseTo(1);
+  });
+
+  it("like counts cannot move a score even when passed in", () => {
+    const base = { paymentScore: 0.5, reviewScore: 0.5, voteScore: 0.5, tenureScore: 0.5 };
+    const plain = combineTrustScore(base);
+    // A caller that smuggles like/reaction fields into the parts object
+    // must not change the result — the formula reads only its four parts.
+    const smuggled = combineTrustScore({ ...base, likeCount: 10_000, reactions: 999 } as typeof base);
+    expect(smuggled).toBe(plain);
+    expect(plain).toBeCloseTo(50); // 0–100 scale: four 0.5 parts average to 50.
+  });
+});

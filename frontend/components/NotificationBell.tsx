@@ -32,6 +32,7 @@ const TYPE_META: Record<Exclude<NotifType, "tip">, { icon: string }> = {
   mention: { icon: "@" },
   follow: { icon: "➕" },
   sale: { icon: "🛒" },
+  reaction: { icon: "♥" },
 };
 
 /**

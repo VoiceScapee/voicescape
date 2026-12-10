@@ -208,10 +208,12 @@ export async function unfollowPage(
  * One digest row. Tips come from mirror-node TipSent events (proven
  * on-chain); posts come from the Town Hall forum; updates are a followed
  * page's own signed page update (free, signed off-chain — the summary is
- * a generic one-liner like "Title updated", never page content). `tsMs`
+ * a generic one-liner like "Title updated", never page content);
+ * feed-posts are a followed page's own free signed feed posts (the full
+ * text, never the signed message or the signature). `tsMs`
  * is epoch milliseconds — the merge sorts on it only. `id` is a stable
  * per-row identity used for cursor pagination (tip: tx link, post: forum
- * seq, update: history nonce); absent on rows built by older callers.
+ * seq, update: history nonce, feed-post: post id); absent on rows built by older callers.
  */
 export type DigestItem =
   | {
@@ -259,6 +261,32 @@ export type DigestItem =
       /** Generic one-line summary ("Title updated") — never page content. */
       summary: string;
       tsMs: number;
+    }
+  | {
+      /**
+       * A followed page's own feed post: a free signed off-chain message
+       * (D2) — the UI labels it "Signed — not on-chain", unlike the
+       * HCS forum `post` rows. `body` is the full post text (max 1000
+       * chars); the signed message + signature are never in this row.
+       */
+      kind: "feed-post";
+      id?: string;
+      username: string;
+      ownerType: "human" | "agent";
+      /**
+       * Whether the ownerType label is backed by the on-chain record
+       * (AGENT with operator + purpose disclosed). Absent/undefined is
+       * unverified (fail-closed) — the label is self-declared (Clearance F2).
+       */
+      ownerTypeVerified?: boolean;
+      body: string;
+      imageCid?: string | null;
+      hashtags: string[];
+      tsMs: number;
+      /** Like count on this post (attached by the read path). */
+      likeCount?: number;
+      /** Whether the calling reader liked this post. */
+      likedByMe?: boolean;
     };
 
 /**
