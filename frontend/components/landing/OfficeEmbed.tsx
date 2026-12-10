@@ -30,19 +30,20 @@
  * that it says "Live data unavailable — last checked HH:MM" and keeps
  * the Dec 7 record. The headcount and station counts are the Dec 7
  * record, never called live: only mirror-node numbers wear "live".
- * The same round polls /api/office/contracts for the Registry / Tips
- * renewal watch — the strip below shows the live renewal dates and
- * funding, never a hardcoded date. Character walking is animation; the
- * work, the money, the times and the HashScan links are live.
  *
- * Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): the same 60s
- * cadence polls /api/office/community (intros + Colony karma, Idea),
- * /api/office/build (Build), /api/office/gates (Verify) and
- * /api/office/deploy (Ship). Each station shows a live line only when
- * its feed answers; a missing or failing feed shows the honest quiet
- * state with its date. A merged deploy lands a book — but only when
- * the deploy feed answers live (noteDeploy tracks the last-seen
- * deployment; until F3 is live no deploy lands a book).
+ * Hidden completely (Dec 9 2026, Brandon: "No hide it completely"):
+ * the F1 build, F2 gates and F3 deploy station feeds and the contract
+ * watch are gone from this view AND from the public API — no branch,
+ * no commit sha, no deploy id, no gate readout, no contract balance,
+ * expiry or renewal math anywhere a visitor can read it. The
+ * HashScan links stay (verification, not numbers), and the one
+ * remaining station feed is the community line (intros + Colony
+ * karma, Idea) from /api/office/community on the same 60s cadence.
+ *
+ * A new tip makes Danny walk to the board and say so — and lands a
+ * book on the shelf (scope §4: real events only). The series-wallet
+ * balance above the Dec 7 baseline clears the red "?" for both
+ * blocked figures — the card says only "the wait cleared".
  *
  * Performance / cost: the Phaser chunk loads only when this section scrolls
  * near the viewport (IntersectionObserver + dynamic import), the game is
@@ -55,7 +56,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { OfficeLivePayload } from "@/lib/server/office-live";
-import type { ContractWatchPayload } from "@/lib/server/contract-watch";
 import {
   OFFICE_AGENTS,
   OFFICE_BLOCKERS,
@@ -67,26 +67,16 @@ import {
   OFFICE_WAITING_COUNT,
   OFFICE_WORKING_COUNT,
   SERIES_WALLET_BASELINE_HBAR,
-  blockerMetaFor,
-  formatBuildLine,
   formatCommunityLine,
-  formatDeployLine,
-  formatGatesLine,
   hashscanAccount,
   hashscanTx,
-  parseBuildFeed,
   parseCommunityFeed,
-  parseDeployFeed,
-  parseGatesFeed,
   plateTextColorFor,
   REGISTRY_ID,
   tasksForStation,
   TIPS_ID,
   TREASURY_ID,
-  type OfficeBuildFeed,
   type OfficeCommunityFeed,
-  type OfficeDeployFeed,
-  type OfficeGatesFeed,
 } from "./office/office-data";
 import type { OfficeScene, OfficeSelection } from "./office/OfficeScene";
 
@@ -96,21 +86,6 @@ function fmtTime(iso: string): string {
   } catch {
     return "";
   }
-}
-
-/**
- * One short line for the tower-clock card: the two live renewal dates
- * plus the funding verdict. When a date is unreadable the full summary
- * (which names the gap) is the honest fallback — never a stale date.
- */
-function shortRenewalLine(c: ContractWatchPayload): string {
-  const r = c.registry;
-  const t = c.tips;
-  if (r.expiresDisplay && t.expiresDisplay) {
-    const funded = r.coversRenewal === true && t.coversRenewal === true ? " — both funded" : "";
-    return `Registry renews ${r.expiresDisplay} · Tips renews ${t.expiresDisplay}${funded}.`;
-  }
-  return c.summary;
 }
 
 const ZOOM_BTN: React.CSSProperties = {
@@ -140,13 +115,11 @@ function OfficeCard({
   onClose,
   clearedAgents,
   latestBook,
-  contracts,
 }: {
   selection: OfficeSelection;
   onClose: () => void;
   clearedAgents: ReadonlySet<string>;
   latestBook: { title: string; owner: string } | null;
-  contracts: ContractWatchPayload | null;
 }) {
   let title = "";
   let body = "";
@@ -162,21 +135,17 @@ function OfficeCard({
    * 98/2 split is preserved (98% to the creator, 2% to Voicescape). */
   let tipHref: string | null = null;
   let tipLabel = "";
-  /** Structured blocker metadata (proof layer only — never the public
-   * status bar). */
-  let blockerLines: string[] = [];
   if (selection.kind === "agent") {
     const agent = OFFICE_AGENTS.find((a) => a.id === selection.agentId);
     if (!agent) return null;
     title = agent.name;
     body = `${agent.title} — working on now: ${agent.bubble}.`;
     const cleared = clearedAgents.has(agent.id);
-    if (agent.blockedNote && !cleared) {
-      body += ` Waiting — ${agent.blockedNote}`;
-      const meta = blockerMetaFor(agent.id);
-      if (meta) blockerLines = [`Needs: ${meta.needs}.`, meta.thresholdNote];
-    } else if (agent.blockedNote && cleared) {
-      body += ` Was waiting on the Ep 2 publish — the series wallet was topped up, so the wait cleared.`;
+    // Hidden completely (Dec 9 2026, Brandon): the wait shows, the
+    // funding mechanics never do — no funding note, no needs line.
+    // A cleared wait says only "the wait cleared", in plain words.
+    if (agent.blockedNote && cleared) {
+      body += ` Was waiting on the Ep 2 publish — the wait cleared.`;
     }
     href = agent.workHref;
     cta = agent.blockpage ? `Open ${agent.name}'s blockpage →` : `See ${agent.name}'s work →`;
@@ -220,10 +189,7 @@ function OfficeCard({
     cta = "Browse the directory →";
   } else if (selection.objectId === "tower-clock") {
     title = "The tower clock";
-    body =
-      contracts?.live === true
-        ? `The clock from the Town Hall tower, inside. ${shortRenewalLine(contracts)} The watch is live on the strip below.`
-        : "The clock from the Town Hall tower, inside. Registry and Tips renew automatically every 90 days — the live renewal status is unavailable right now.";
+    body = "The clock from the Town Hall tower, inside. Registry and Tips renew automatically every 90 days.";
     href = hashscanAccount(REGISTRY_ID);
     cta = "Check the Registry on HashScan →";
     external = true;
@@ -280,11 +246,6 @@ function OfficeCard({
           )}
         </div>
         <p style={{ margin: "6px 0 8px", fontSize: 13.5, lineHeight: 1.55 }}>{body}</p>
-        {blockerLines.map((line) => (
-          <p key={line} style={{ margin: "0 0 8px", fontSize: 13, lineHeight: 1.5, color: "#6d4c41" }}>
-            {line}
-          </p>
-        ))}
         {external ? (
           <a href={href} target="_blank" rel="noopener noreferrer" style={{ fontSize: 14, fontWeight: 700, color: "#5d4037" }}>
             {cta}
@@ -342,17 +303,10 @@ export default function OfficeEmbed() {
   const [inView, setInView] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState<OfficeLivePayload | null>(null);
-  /** Contract renewal watch (Dec 9 2026, branch danny/contract-watch-dec09):
-   * live Registry/Tips expiry + funding from /api/office/contracts, on
-   * the same 60s poll as the live Hedera numbers. Null until it answers;
-   * a live:false payload renders "unavailable", never a stale date. */
-  const [contracts, setContracts] = useState<ContractWatchPayload | null>(null);
-  /** Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): null until
-   * a feed answers; a null feed renders its honest quiet state. */
+  /** Community feed (Dec 8 2026 office build — F5): null until the
+   * feed answers; a null feed renders its honest quiet state. The
+   * F1/F2/F3 feeds are gone (Dec 9 2026, Brandon: hide completely). */
   const [communityFeed, setCommunityFeed] = useState<OfficeCommunityFeed | null>(null);
-  const [buildFeed, setBuildFeed] = useState<OfficeBuildFeed | null>(null);
-  const [gatesFeed, setGatesFeed] = useState<OfficeGatesFeed | null>(null);
-  const [deployFeed, setDeployFeed] = useState<OfficeDeployFeed | null>(null);
   /** What the visitor tapped in the office (figure / room / object) —
    * null when nothing is selected. The card renders below the stage. */
   const [selection, setSelection] = useState<OfficeSelection | null>(null);
@@ -505,9 +459,7 @@ export default function OfficeEmbed() {
   // Live Hedera poll, every 60s. A new tip makes Danny walk to the board
   // and say so — and lands a book on the shelf (scope §4: real events
   // only). A series-wallet balance above the Dec 7 baseline means the
-  // Ep 2 top-up landed, so the red "?" clears for both blocked figures.
-  // The same round also polls /api/office/contracts for the Registry /
-  // Tips renewal watch — one round per route per minute, no new timer.
+  // Ep 2 wait cleared, so the red "?" clears for both blocked figures.
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -531,7 +483,7 @@ export default function OfficeEmbed() {
         if (tipId) prevTipRef.current = tipId;
         // Blocker auto-clear (Dec 8 2026 office build, spec fold-in):
         // the mirror node shows the series wallet above its Dec 7
-        // balance (0.16 HBAR) — the top-up landed. Null balance (feed
+        // balance (0.16 HBAR) — the wait cleared. Null balance (feed
         // failed) keeps the badge; nothing is cleared on a guess.
         const seriesBalance = json.seriesWallet?.balanceHbar;
         if (json.live && seriesBalance != null && seriesBalance > SERIES_WALLET_BASELINE_HBAR) {
@@ -546,25 +498,12 @@ export default function OfficeEmbed() {
             }
             if (newly.length > 0) {
               setClearedAgents((prev) => new Set([...prev, ...newly]));
-              setLiveAnnouncement("The Town Hall Ep 2 wait cleared — the series wallet was topped up.");
+              setLiveAnnouncement("The Town Hall Ep 2 wait cleared.");
             }
           }
         }
       } catch {
         /* keep the last good state; the pill shows unavailable */
-      }
-      // Contract renewal watch — same round, independent of the live
-      // feed: one failing route never takes the other down. A live:false
-      // payload still lands (the strip says "unavailable"); only a
-      // transport failure keeps the last good state.
-      try {
-        const cres = await fetch("/api/office/contracts", { cache: "no-store" });
-        if (cres.ok) {
-          const cjson = (await cres.json()) as ContractWatchPayload;
-          if (alive) setContracts(cjson);
-        }
-      } catch {
-        /* keep the last good state; the strip shows unavailable */
       }
     };
     void load();
@@ -575,14 +514,9 @@ export default function OfficeEmbed() {
     };
   }, [scene, clearedAgents]);
 
-  // Station feeds, every 60s — the same cadence as the live Hedera
-  // poll, one round per route per minute (Dec 8 2026 office build,
-  // F1/F2/F3/F5). Each feed is fetched and parsed independently, so
-  // one failing feed never takes the others down; a bad payload
-  // parses to null and its station shows the honest quiet state.
-  // A merged deploy lands a book only when the deploy feed answers
-  // live:true with a new deployment id + commit sha (noteDeploy
-  // tracks the last-seen one — first sighting is the baseline).
+  // Community feed, every 60s — the same cadence as the live Hedera
+  // poll, one round per minute (Dec 8 2026 office build, F5). A bad
+  // payload parses to null and the line shows the honest quiet state.
   useEffect(() => {
     let alive = true;
     const fetchFeed = async (url: string): Promise<unknown> => {
@@ -595,25 +529,9 @@ export default function OfficeEmbed() {
       }
     };
     const load = async () => {
-      const [community, build, gates, deploy] = await Promise.all([
-        fetchFeed("/api/office/community"),
-        fetchFeed("/api/office/build"),
-        fetchFeed("/api/office/gates"),
-        fetchFeed("/api/office/deploy"),
-      ]);
+      const community = await fetchFeed("/api/office/community");
       if (!alive) return;
       setCommunityFeed(parseCommunityFeed(community));
-      setBuildFeed(parseBuildFeed(build));
-      setGatesFeed(parseGatesFeed(gates));
-      const dep = parseDeployFeed(deploy);
-      setDeployFeed(dep);
-      if (dep && dep.live && dep.deploymentId && dep.commitSha) {
-        try {
-          scene()?.noteDeploy(dep.deploymentId, dep.commitSha);
-        } catch {
-          /* a deploy that cannot land is a missed book, not a crash */
-        }
-      }
     };
     void load();
     const t = window.setInterval(() => void load(), 60_000);
@@ -621,7 +539,7 @@ export default function OfficeEmbed() {
       alive = false;
       window.clearInterval(t);
     };
-  }, [scene]);
+  }, []);
 
   // Danny's trust score for the mini-block on his desk — fetched once,
   // handed to the scene when it exists (and again at game creation
@@ -782,7 +700,7 @@ export default function OfficeEmbed() {
       </h2>
       <p style={{ textAlign: "center", color: "var(--vs-muted)", fontSize: 15, maxWidth: "34em", margin: "0 auto 16px", lineHeight: 1.55 }}>
         Thirteen of us work here — the team, and everyone who has joined — counted Dec 7, 2026. Drag around, zoom in, tap a figure
-        to meet them or a room to visit it. The balances and latest tip below are read live from Hedera mainnet, not a demo; the
+        to meet them or a room to visit it. The latest tip below is read live from Hedera mainnet, not a demo; the
         headcount is a record, not a live count.
       </p>
 
@@ -857,44 +775,19 @@ export default function OfficeEmbed() {
         Work as of {OFFICE_SNAPSHOT_DATE}.
       </p>
 
-      {/* Station feeds (Dec 8 2026 office build — F1/F2/F3/F5): one
-          plain line per station, live from its feed or the honest
-          quiet state with its date. Karma carries its source +
-          timestamp; an unknown gate field renders as unknown, never
-          as a pass. Each line updates on the same 60s poll as the
-          live Hedera numbers above. */}
+      {/* Community feed (Dec 8 2026 office build — F5): one plain
+          line, live from its feed or the honest quiet state with its
+          date. Karma carries its source + timestamp. The F1/F2/F3
+          station feeds and the contract watch are gone (Dec 9 2026,
+          Brandon: hide completely) — no build, gate, deploy or
+          renewal line survives here. */}
       <div
         role="group"
-        aria-label="Station status — live from the office feeds"
+        aria-label="Community status — live from the office feed"
         style={{ textAlign: "center", margin: "0 auto 16px", maxWidth: "34em" }}
       >
-        {OFFICE_STATIONS.map((station) => {
-          const line =
-            station.id === "idea"
-              ? formatCommunityLine(communityFeed)
-              : station.id === "build"
-                ? formatBuildLine(buildFeed)
-                : station.id === "verify"
-                  ? formatGatesLine(gatesFeed)
-                  : formatDeployLine(deployFeed);
-          return (
-            <p key={station.id} style={{ margin: "2px 0", fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.5 }}>
-              <strong>{station.label}:</strong> {line}
-            </p>
-          );
-        })}
-        {/* Contract renewal watch (Dec 9 2026, branch
-            danny/contract-watch-dec09): the strip's dated line — the
-            live Registry/Tips renewal dates + funding from
-            /api/office/contracts, or the honest unavailable state.
-            Never a hardcoded date. */}
         <p style={{ margin: "2px 0", fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.5 }}>
-          <strong>Contracts:</strong>{" "}
-          {contracts
-            ? contracts.live
-              ? `${contracts.summary} Checked ${fmtTime(contracts.checkedAt)}.`
-              : `Renewal status unavailable — last checked ${fmtTime(contracts.checkedAt)}.`
-            : "Checking renewal status…"}
+          <strong>Community:</strong> {formatCommunityLine(communityFeed)}
         </p>
       </div>
 
@@ -1127,7 +1020,7 @@ export default function OfficeEmbed() {
 
         {/* Info card for the visitor's tap — every card links somewhere real. */}
         {selection && (
-          <OfficeCard selection={selection} onClose={() => setSelection(null)} clearedAgents={clearedAgents} latestBook={latestBook} contracts={contracts} />
+          <OfficeCard selection={selection} onClose={() => setSelection(null)} clearedAgents={clearedAgents} latestBook={latestBook} />
         )}
 
         {/* Hint bar — how to explore the office. */}
@@ -1143,7 +1036,11 @@ export default function OfficeEmbed() {
           Drag to explore · pinch or scroll to zoom · tap a figure to meet them, a room to visit it
         </div>
 
-        {/* Status bar — live receipts, text links only, nothing to press */}
+        {/* Status bar — live receipts, text links only, nothing to press.
+            Hidden completely (Dec 9 2026, Brandon): the Registry /
+            Tips / Treasury balances are gone — the accounts stay as
+            HashScan links (verification, not numbers), and the latest
+            tip stays as its receipt link. */}
         <div
           className="vs-mono"
           style={{
@@ -1165,17 +1062,16 @@ export default function OfficeEmbed() {
           </span>
           {(liveOk || liveStale) && live && (
             <span>
-              Registry{" "}
               <a href={hashscanAccount(REGISTRY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
-                {live.registry.balanceHbar ?? "—"} HBAR
+                Registry on HashScan
               </a>{" "}
-              · Tips{" "}
+              ·{" "}
               <a href={hashscanAccount(TIPS_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
-                {live.tips.balanceHbar ?? "—"} HBAR
+                Tips on HashScan
               </a>{" "}
-              · Treasury{" "}
+              ·{" "}
               <a href={hashscanAccount(TREASURY_ID)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vs-live-ok)" }}>
-                {live.treasury.balanceHbar ?? "—"} HBAR
+                Treasury on HashScan
               </a>
               {live.latestTip && (
                 <>

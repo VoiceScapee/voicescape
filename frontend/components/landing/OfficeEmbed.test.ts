@@ -44,10 +44,11 @@ describe("homepage office embed — Dec 7 record", () => {
     }
   });
 
-  it("no hardcoded contract expiry date survives — the UI reads the live renewal feed", () => {
-    // Dec 9 audit, branch danny/contract-watch-dec09: the old
-    // CONTRACT_EXPIRY ("Wed Dec 9, 2026 19:09 UTC") went stale the day
-    // it named. The embed polls /api/office/contracts instead.
+  it("no contract-watch feed survives — balances, expiry and renewal math are hidden completely (Dec 9 2026, Brandon)", () => {
+    // Dec 9 19:43 EST, Brandon: "No hide it completely." The contract
+    // watch is gone from the office view AND from the public API — no
+    // expiry date, no balance, no renewal math, no "expired" summary
+    // anywhere a visitor can read it.
     const data = readFileSync(join(here, "office", "office-data.ts"), "utf8");
     const scene = readFileSync(join(here, "office", "OfficeScene.ts"), "utf8");
     expect(data).not.toContain("CONTRACT_EXPIRY");
@@ -56,8 +57,13 @@ describe("homepage office embed — Dec 7 record", () => {
     expect(data).not.toContain("Dec 9 deadline");
     expect(scene).not.toContain("Dec 9 watch");
     expect(embed).not.toContain("CONTRACT_EXPIRY");
-    expect(embed).toContain("/api/office/contracts");
-    expect(embed).toContain("contracts.summary");
+    expect(embed).not.toContain("/api/office/contracts");
+    expect(embed).not.toContain("contracts.summary");
+    expect(embed).not.toContain("shortRenewalLine");
+    expect(embed).not.toContain("Contracts:");
+    // The tower clock still links to HashScan — it just says nothing
+    // about renewals anymore.
+    expect(embed).toContain("Registry and Tips renew automatically every 90 days");
   });
 });
 
@@ -178,37 +184,50 @@ describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Bran
   });
 });
 
-describe("office station feeds — wired to F1/F2/F3/F5, quiet when a feed is absent (Dec 8 2026)", () => {
-  it("polls all four feeds on the same 60s cadence as the live Hedera poll", () => {
+describe("office station feeds — F1/F2/F3 hidden completely, F5 community stays (Dec 9 2026, Brandon)", () => {
+  it("polls only the community feed on the 60s cadence — no build/gates/deploy poll", () => {
     expect(embed).toContain('fetchFeed("/api/office/community")');
-    expect(embed).toContain('fetchFeed("/api/office/build")');
-    expect(embed).toContain('fetchFeed("/api/office/gates")');
-    expect(embed).toContain('fetchFeed("/api/office/deploy")');
+    expect(embed).not.toContain('fetchFeed("/api/office/build")');
+    expect(embed).not.toContain('fetchFeed("/api/office/gates")');
+    expect(embed).not.toContain('fetchFeed("/api/office/deploy")');
     expect(embed).toContain("window.setInterval(() => void load(), 60_000)");
   });
 
-  it("parses each feed defensively — a bad payload is a quiet state, never a crash", () => {
-    expect(embed).toContain("parseCommunityFeed(community)");
-    expect(embed).toContain("parseBuildFeed(build)");
-    expect(embed).toContain("parseGatesFeed(gates)");
-    expect(embed).toContain("parseDeployFeed(deploy)");
-  });
-
-  it("renders one live line per station, with the quiet state when its feed is absent", () => {
+  it("renders only the community line — no build/gates/deploy formatter survives", () => {
     expect(embed).toContain("formatCommunityLine(communityFeed)");
-    expect(embed).toContain("formatBuildLine(buildFeed)");
-    expect(embed).toContain("formatGatesLine(gatesFeed)");
-    expect(embed).toContain("formatDeployLine(deployFeed)");
-    expect(embed).toContain('aria-label="Station status — live from the office feeds"');
+    expect(embed).not.toContain("formatBuildLine");
+    expect(embed).not.toContain("formatGatesLine");
+    expect(embed).not.toContain("formatDeployLine");
+    expect(embed).not.toContain("parseBuildFeed");
+    expect(embed).not.toContain("parseGatesFeed");
+    expect(embed).not.toContain("parseDeployFeed");
+    expect(embed).toContain('aria-label="Community status — live from the office feed"');
   });
 
-  it("lands a deploy book only from a live deploy feed with a new id + sha", () => {
-    expect(embed).toContain("dep.live && dep.deploymentId && dep.commitSha");
-    expect(embed).toContain("scene()?.noteDeploy(dep.deploymentId, dep.commitSha)");
-    // No deploy book on load, no timer landing one: the only
-    // noteDeploy call lives in the 60s feed poll.
-    expect(embed.match(/noteDeploy\(/g)).toHaveLength(1);
-    expect(embed).not.toMatch(/setInterval\([\s\S]{0,300}?noteDeploy/);
+  it("no deploy book lands — noteDeploy and the Deploy live line are gone", () => {
+    expect(embed).not.toContain("noteDeploy");
+    expect(embed).not.toContain("Deploy live");
+  });
+
+  it("no balance renders in the office view — Registry/Tips/Treasury are links only", () => {
+    expect(embed).not.toContain("live.registry.balanceHbar");
+    expect(embed).not.toContain("live.tips.balanceHbar");
+    expect(embed).not.toContain("live.treasury.balanceHbar");
+    // The HashScan links stay public — verification, not numbers.
+    expect(embed).toContain("hashscanAccount(REGISTRY_ID)");
+    expect(embed).toContain("hashscanAccount(TIPS_ID)");
+    expect(embed).toContain("hashscanAccount(TREASURY_ID)");
+    // The latest-tip receipt link stays — a settled public payment.
+    expect(embed).toContain("hashscanTx(live.latestTip.txId)");
+  });
+
+  it("no top-up mechanics wording survives in the figure cards", () => {
+    expect(embed).not.toContain("top-up");
+    expect(embed).not.toContain("topped up");
+    expect(embed).not.toContain("blockerMetaFor");
+    expect(embed).not.toContain("Needs:");
+    // The wait-cleared state stays, in plain words only.
+    expect(embed).toContain("the wait cleared");
   });
 
   it("renders a stale live feed honestly — labeled stale, never as live (Dec 9 2026 honest-live fix)", () => {

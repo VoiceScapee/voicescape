@@ -3,13 +3,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
-  blockedLegendText,
   blockerMetaFor,
-  formatBuildLine,
   formatCommunityLine,
-  formatDeployLine,
   formatFeedStamp,
-  formatGatesLine,
   OFFICE_AGENTS,
   OFFICE_BLOCKERS,
   OFFICE_BOOKS,
@@ -23,11 +19,8 @@ import {
   OFFICE_STATIONS,
   OFFICE_TASKS,
   OFFICE_WAITING_COUNT,
-  parseBuildFeed,
   parseColonyKarma,
   parseCommunityFeed,
-  parseDeployFeed,
-  parseGatesFeed,
   plateTextColorFor,
   SERIES_WALLET_BASELINE_HBAR,
   tasksForStation,
@@ -193,12 +186,8 @@ describe("office roster expansion — 13 figures, team + joiners (Dec 7 2026)", 
     expect(iim?.color).toBe("#f97316");
     expect(iim?.atlasKey).toBe("studio");
     expect(iim?.status).toBe("waiting");
-    expect(iim?.blockedNote).toBe(
-      "Town Hall Ep 2 publish waits on a series-wallet top-up (same blocker as Bacon).",
-    );
-    expect(iim?.liveActivity).toBe(
-      "Town Hall Ep 2 around the Clearance segment — publish waits on the series-wallet top-up.",
-    );
+    expect(iim?.blockedNote).toBe("Town Hall Ep 2 publish is waiting (same wait as Bacon).");
+    expect(iim?.liveActivity).toBe("Town Hall Ep 2 around the Clearance segment — publish is waiting.");
     // No Studio row survives under the old name.
     expect(OFFICE_AGENTS.find((a) => a.id === "studio")).toBeUndefined();
     expect(OFFICE_AGENTS.find((a) => a.name === "Design & Community Studio")).toBeUndefined();
@@ -284,20 +273,24 @@ describe("office intro lists — static fallback for the roster wall (Dec 7 2026
   });
 });
 
-describe("office blocked-badge legend — red ? explained (Dec 7 2026 phone fix)", () => {
-  it("names the shared Ep 2 blocker once, not once per blocked agent", () => {
-    // Both blocked agents share the one blocker (IIM's note carries
-    // the "(same blocker as Bacon)" suffix); the legend says it once.
-    expect(blockedLegendText()).toBe(
-      "Red ? = waiting on a real blocker — Town Hall Ep 2 publish waits on a series-wallet top-up.",
-    );
+describe("office blocked badges — the wait shows, the funding mechanics never do (Dec 9 2026, Brandon)", () => {
+  it("no top-up wording survives anywhere in the office record", () => {
+    // Dec 9 19:43 EST, Brandon: "No hide it completely." The record
+    // ships in the client bundle, so the wording has to be gone here,
+    // not just unrendered.
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "office-data.ts"), "utf8");
+    expect(src).not.toContain("top-up");
+    expect(src).not.toContain("topped up");
+    expect(src).not.toContain("series-wallet top-up");
+    expect(src).not.toContain("blockedLegendText");
   });
 
   it("exactly two agents are blocked, both on the Ep 2 publish wait", () => {
     const blocked = OFFICE_AGENTS.filter((a) => a.blockedNote !== null);
     expect(blocked.map((a) => a.id).sort()).toEqual(["bacon", "informinmotion"]);
     for (const a of blocked) {
-      expect(a.blockedNote).toContain("Town Hall Ep 2 publish waits on a series-wallet top-up");
+      expect(a.blockedNote).toContain("Town Hall Ep 2 publish is waiting");
+      expect(a.blockedNote).not.toContain("top-up");
     }
     expect(OFFICE_WAITING_COUNT).toBe(2);
   });
@@ -473,7 +466,11 @@ describe("office blocker metadata — proof layer only, threshold is the Dec 7 b
     expect(SERIES_WALLET_BASELINE_HBAR).toBe(0.16);
     for (const b of OFFICE_BLOCKERS) {
       expect(b.thresholdHbar).toBe(SERIES_WALLET_BASELINE_HBAR);
-      expect(b.reason).toContain("series-wallet top-up");
+      // No funding-mechanics wording rides with the metadata: the
+      // blocker is a threshold + an agent id, nothing to quote.
+      expect("reason" in b).toBe(false);
+      expect("needs" in b).toBe(false);
+      expect("thresholdNote" in b).toBe(false);
       expect(blockerMetaFor(b.agentId)).toBe(b);
     }
     expect(blockerMetaFor("danny")).toBeNull();
@@ -489,7 +486,31 @@ describe("office unsourced gate counts — stripped, never reintroduced (Dec 8 2
   });
 });
 
-describe("office station feeds — live lines + honest quiet states (Dec 8 2026, F1/F2/F3/F5)", () => {
+describe("office station feed — live line + honest quiet state (Dec 8 2026, F5)", () => {
+  it("no F1/F2/F3 formatter, parser or feed reference survives in the record (Dec 9 2026, Brandon)", () => {
+    // Hidden completely: the Build/Verify/Ship feeds are gone from the
+    // office AND from the public API, so their formatters, parsers and
+    // route references must not survive in the shared record either.
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "office-data.ts"), "utf8");
+    expect(src).not.toContain("formatBuildLine");
+    expect(src).not.toContain("formatGatesLine");
+    expect(src).not.toContain("formatDeployLine");
+    expect(src).not.toContain("parseBuildFeed");
+    expect(src).not.toContain("parseGatesFeed");
+    expect(src).not.toContain("parseDeployFeed");
+    expect(src).not.toContain("OfficeBuildFeed");
+    expect(src).not.toContain("OfficeGatesFeed");
+    expect(src).not.toContain("OfficeDeployFeed");
+    expect(src).not.toContain("/api/office/build");
+    expect(src).not.toContain("/api/office/deploy");
+    expect(src).not.toContain("/api/office/gates");
+    expect(src).not.toContain("/api/office/contracts");
+    expect(src).not.toContain("Deploy live");
+    // The community feed (F5) stays — it is the only station feed left.
+    expect(src).toContain("formatCommunityLine");
+    expect(src).toContain("parseCommunityFeed");
+  });
+
   it("the Dec 7 intro count is derived from the record's own lists, never typed in", () => {
     expect(OFFICE_INTROS_DEC7).toBe(33);
     expect(OFFICE_INTROS_DEC7).toBe(OFFICE_INTRO_HANDLES.length + OFFICE_INTRO_LINKED.length);
@@ -529,105 +550,12 @@ describe("office station feeds — live lines + honest quiet states (Dec 8 2026,
     expect(formatCommunityLine(null)).not.toContain("Karma");
   });
 
-  it("build line: running / ready / quiet — never a fake", () => {
-    expect(
-      formatBuildLine(parseBuildFeed({ live: true, status: "building", branch: "danny/office-feeds-dec08", checkedAt: "2026-12-08T14:14:00.000Z" })),
-    ).toBe("Build running: danny/office-feeds-dec08");
-    expect(
-      formatBuildLine(parseBuildFeed({ live: true, status: "ready", createdAt: new Date(2026, 11, 8, 9, 12).toISOString(), checkedAt: "2026-12-08T14:14:00.000Z" })),
-    ).toBe("Last build ready Dec 8 09:12");
-    expect(formatBuildLine(null)).toBe("Last build Dec 7, 2026 — checking…");
-    expect(formatBuildLine(parseBuildFeed({ live: false, checkedAt: "2026-12-08T14:14:00.000Z" }))).toBe("Last build Dec 7, 2026 — checking…");
-    // A mistyped status drops to the quiet state, never a crash.
-    expect(formatBuildLine(parseBuildFeed({ live: true, status: "flying", checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("checking…");
-  });
-
-  it("build line: stale — the last good deployment, labeled stale, never live", () => {
-    const stale = parseBuildFeed({
-      live: false,
-      stale: true,
-      status: "ready",
-      createdAt: new Date(2026, 11, 8, 9, 12).toISOString(),
-      checkedAt: new Date(2026, 11, 8, 14, 14).toISOString(),
-    });
-    expect(stale?.stale).toBe(true);
-    expect(formatBuildLine(stale)).toBe("Last build ready Dec 8 09:12 — stale, last checked Dec 8 14:14");
-    // A stale building state keeps its status line + the stale label.
-    const staleRunning = parseBuildFeed({
-      live: false,
-      stale: true,
-      status: "building",
-      branch: "danny/office-feeds-dec08",
-      checkedAt: new Date(2026, 11, 8, 14, 14).toISOString(),
-    });
-    expect(formatBuildLine(staleRunning)).toBe("Build running: danny/office-feeds-dec08 — stale, last checked Dec 8 14:14");
-    // A non-boolean stale is dropped, never coerced.
-    expect(parseBuildFeed({ live: true, stale: "yes", checkedAt: "2026-12-08T14:14:00.000Z" })?.stale).toBeUndefined();
-  });
-
-  it("gates line: green only when everything passes, unknown renders as unknown, never as a pass", () => {
-    const green = parseGatesFeed({
-      live: true,
-      tsc: "pass",
-      vitest: { passed: 5015, total: 5015 },
-      build: "pass",
-      checkedAt: "2026-12-08T14:14:00.000Z",
-    });
-    expect(formatGatesLine(green)).toBe("Gate green: tsc clean, vitest 5,015/5,015, build passed");
-    const red = parseGatesFeed({
-      live: true,
-      tsc: "fail",
-      vitest: { passed: 5013, total: 5015 },
-      build: "pass",
-      failingFiles: ["a.ts", "b.ts"],
-      checkedAt: "2026-12-08T14:14:00.000Z",
-    });
-    expect(formatGatesLine(red)).toBe("Gate red: 2 failures — a.ts, b.ts");
-    // Unknown tsc + null vitest: renders as unknown, never green, never a count.
-    const unknown = parseGatesFeed({
-      live: true,
-      tsc: "unknown",
-      vitest: null,
-      build: "unknown",
-      checkedAt: "2026-12-08T14:14:00.000Z",
-    });
-    expect(formatGatesLine(unknown)).toBe("No gate run since Dec 7, 2026 — checking…");
-    const partial = parseGatesFeed({
-      live: true,
-      tsc: "pass",
-      vitest: null,
-      build: "pass",
-      checkedAt: "2026-12-08T14:14:00.000Z",
-    });
-    expect(formatGatesLine(partial)).toBe("Gate: tsc clean, vitest unknown, build passed");
-    expect(formatGatesLine(null)).toBe("No gate run since Dec 7, 2026 — checking…");
-  });
-
-  it("deploy line: live sha + time, deploying, quiet — never a fake", () => {
-    const ready = parseDeployFeed({
-      live: true,
-      deploymentId: "dpl_abc",
-      commitSha: "ca67fa4deadbeef",
-      createdAt: new Date(2026, 11, 8, 9, 14).toISOString(),
-      state: "READY",
-      checkedAt: "2026-12-08T14:14:00.000Z",
-    });
-    expect(formatDeployLine(ready)).toBe("Live now: ca67fa4 — Dec 8 09:14");
-    expect(
-      formatDeployLine(parseDeployFeed({ live: true, state: "BUILDING", checkedAt: "2026-12-08T14:14:00.000Z" })),
-    ).toBe("Deploying…");
-    expect(formatDeployLine(null)).toBe("Deploy status unknown — checking…");
-  });
-
-  it("parsers reject non-feeds and drop mistyped fields instead of crashing", () => {
+  it("the community parser rejects non-feeds and drops mistyped fields instead of crashing", () => {
     expect(parseCommunityFeed(null)).toBeNull();
     expect(parseCommunityFeed({ live: "yes", checkedAt: "2026-12-08T14:14:00.000Z" })).toBeNull();
     expect(parseCommunityFeed({ live: true })).toBeNull();
     const dropped = parseCommunityFeed({ live: true, intros: "33", karma: 64, checkedAt: "2026-12-08T14:14:00.000Z" });
     expect(dropped?.intros).toBeUndefined();
     expect(dropped?.karma).toBe(64);
-    expect(parseBuildFeed({ live: true, status: 42, checkedAt: "2026-12-08T14:14:00.000Z" })?.status).toBeUndefined();
-    expect(parseGatesFeed({ live: true, vitest: { passed: "many", total: 5015 }, checkedAt: "2026-12-08T14:14:00.000Z" })?.vitest).toBeUndefined();
-    expect(parseDeployFeed({ live: true, state: "FLYING", checkedAt: "2026-12-08T14:14:00.000Z" })?.state).toBeUndefined();
   });
 });

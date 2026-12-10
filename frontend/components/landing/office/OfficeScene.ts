@@ -292,11 +292,6 @@ export class OfficeScene extends Phaser.Scene {
    * when a handle appears that was not in the last-seen set — the
    * first feed answer is the baseline, never a landing. */
   private lastRosterHandles: Set<string> | null = null;
-  /** Last live deployment seen by the F3 feed (noteDeploy): a book
-   * lands only when the feed reports a DIFFERENT live deployment
-   * than the last-seen one — the first sighting is the baseline,
-   * never a landing, and a deploy already seen never lands twice. */
-  private lastDeployKey: string | null = null;
   /** Blockers whose red "?" already cleared (clearBlocker): the tour's
    * setStopFocus must not re-show a cleared badge on the next stop. */
   private clearedBlockers = new Set<string>();
@@ -476,7 +471,7 @@ export class OfficeScene extends Phaser.Scene {
     // Replay the most recent REAL landing once on load, then settle
     // (scope §4): the shelf opened one book short, and the latest
     // real book lands 1.5s in. No loop — later landings need a real
-    // event (announce / setRoster / noteDeploy).
+    // event (announce / setRoster).
     const latestBook = OFFICE_BOOKS[OFFICE_BOOKS.length - 1];
     if (latestBook) {
       this.time.delayedCall(1500, () => this.landBook(latestBook.title, latestBook.owner));
@@ -652,7 +647,7 @@ export class OfficeScene extends Phaser.Scene {
   /**
    * A book lands on the shelf — ONLY on a real event (Dec 8 2026
    * office build, scope §4): a new settled tip, a new intro, a new
-   * blockpage, a new live deploy (F3, Dec 8 2026 feed build). No timer loop, ever. The shelf redraws with one more
+   * blockpage. No timer loop, ever. The shelf redraws with one more
    * book (gold spine) and the caption count follows; the landing is
    * recorded for the bookshelf card (title + owner — the book's
    * receipt link appears only where a txId exists, and no book
@@ -798,7 +793,7 @@ export class OfficeScene extends Phaser.Scene {
     // The tower clock (real time) above the Meeting Room board, and
     // its small repeat in the CEO Cabin above the Founder's desk —
     // the one object that ties the interior to the Ep 1 exterior.
-    // Tappable: the clock opens the expiry-watch card.
+    // Tappable: the clock opens the tower-clock card.
     this.drawClock(280, 548, 22);
     this.drawClock(660, 62, 15);
     // Meeting table.
@@ -857,10 +852,9 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * A clock face with real hands (the office's time is real — the
-   * Dec 9 expiry watch lives here). Hands are set once from the
-   * visitor's clock at draw time. Tappable — both clocks open the
-   * expiry-watch card.
+   * A clock face with real hands (the office's time is real).
+   * Hands are set once from the visitor's clock at draw time.
+   * Tappable — both clocks open the tower-clock card.
    */
   private drawClock(cx: number, cy: number, r: number): void {
     const face = this.add.circle(cx, cy, r, 0xfff8e1);
@@ -1499,28 +1493,6 @@ export class OfficeScene extends Phaser.Scene {
     }
     this.lastRosterHandles = handles;
     this.drawRosterWall(intros);
-  }
-
-  /**
-   * A merged deploy went live (F3 feed, React host — only ever called
-   * when the feed answers live: true). The first sighting is the
-   * baseline, never a landing; a different live deployment than the
-   * last-seen one lands a book (feed scope §6.9: deploy-as-book-
-   * landing, decided Dec 8 2026). No timer loop — the host calls this
-   * from its 60s feed poll only, and a deploy already seen never
-   * lands twice. Until F3 is live the host never calls this, so a
-   * deploy does NOT land a book — that is the decided rule.
-   */
-  public noteDeploy(deploymentId: string, commitSha: string): void {
-    if (!deploymentId || !commitSha) return;
-    const key = `${deploymentId}:${commitSha}`;
-    if (!this.lastDeployKey) {
-      this.lastDeployKey = key;
-      return;
-    }
-    if (key === this.lastDeployKey) return;
-    this.lastDeployKey = key;
-    this.landBook(`Deploy live — ${commitSha.slice(0, 7)}`, "Deploy");
   }
 
   /**
