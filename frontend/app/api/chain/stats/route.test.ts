@@ -1,7 +1,9 @@
 /**
  * GET /api/chain/stats tests: selector derivation, paginated counting with
- * per-page success/selector filtering, 15-minute module cache, and the
- * fail-soft contract (any error → 200 { pages: null, tips: null }, never 500).
+ * per-page success/selector filtering, the buyListing purchases lane, the
+ * x402 lane from the recorded-sales store, 15-minute module cache, and the
+ * fail-soft contract (any mirror error → 200 with all lanes null, never
+ * 500; a directory-cache miss nulls ONLY the x402 lane).
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -96,21 +98,96 @@ describe("GET /api/chain/stats", () => {
     expect(TIPS_TIP_PAGE_SELECTOR).toBe("0x8b0de5cb");
   });
 
+  it("derives the buyListing selector (sanity: 0x8e893f02)", async () => {
+    const { BUY_LISTING_SELECTOR } = await import("@/lib/server/chain-stats");
+    expect(BUY_LISTING_SELECTOR).toBe("0x8e893f02");
+  });
+
+  /**
+   * Seed the in-memory KV store (fresh module registry per test) with a
+   * cached agent directory plus one recorded x402 sale per seller, the
+   * way the live store holds them. The route reads the directory cache
+   * through the shared getKvStore singleton.
+   */
+  async function seedX402Sales() {
+    const { getKvStore } = await import("@/lib/server/store");
+    const { DIRECTORY_CACHE_KEY } = await import("@/lib/server/directory-cache");
+    const { recordX402Sale } = await import("@/lib/server/x402-sales");
+    const store = getKvStore();
+    await store.set(
+      DIRECTORY_CACHE_KEY,
+      JSON.stringify({
+        v: 2,
+        storedAt: Date.now(),
+        dir: { agents: [{ username: "bacon-the-dino" }, { username: "danny" }] },
+      }),
+      24 * 60 * 60_000,
+    );
+    await recordX402Sale(
+      {
+        txId: "0.0.10571514@1796919123.275607132",
+        sellerUsername: "bacon-the-dino",
+        sellerAccount: "0.0.10860063",
+        listingId: "bacon-badge",
+        amountTinybars: "20929697",
+      },
+      { store },
+    );
+    await recordX402Sale(
+      {
+        txId: "0.0.10571514@1796919300.000000000",
+        sellerUsername: "danny",
+        sellerAccount: "0.0.10857765",
+        amountTinybars: "100000000",
+      },
+      { store },
+    );
+  }
+
   it("counts paginated successful results, filtering registerPage on the Registry and tipPage on Tips", async () => {
     const fetchMock = mirrorStub();
     vi.stubGlobal("fetch", fetchMock);
+    await seedX402Sales();
     const { GET } = await import("./route");
     const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
-    const json = (await res.json()) as { pages: number | null; tips: number | null };
+    const json = (await res.json()) as {
+      pages: number | null;
+      tips: number | null;
+      purchases: number | null;
+      x402: number | null;
+    };
     expect(res.status).toBe(200);
     // Registry: 2 successful registerPage calls across 2 pages (noise excluded).
     expect(json.pages).toBe(2);
     // Tips: 2 successful tipPage calls (buyListing, deployment row, and a
     // reverted tipPage excluded).
     expect(json.tips).toBe(2);
+    // Purchases: the stub's single buyListing row counts here, not in tips.
+    expect(json.purchases).toBe(1);
+    // x402: the two seeded recorded sales, one per directory seller.
+    expect(json.x402).toBe(2);
     // Both lanes paginate via contract results on the official mirror node.
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("0.0.10854058"))).toBe(true);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("0.0.10854060"))).toBe(true);
+  });
+
+  it("nulls ONLY the x402 lane when the directory cache is unreadable", async () => {
+    const fetchMock = mirrorStub();
+    vi.stubGlobal("fetch", fetchMock);
+    // No directory seed: the mirror lanes still count, x402 is unknown.
+    const { GET } = await import("./route");
+    const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
+    const json = (await res.json()) as {
+      pages: number | null;
+      tips: number | null;
+      purchases: number | null;
+      x402: number | null;
+    };
+    expect(res.status).toBe(200);
+    expect(json.pages).toBe(2);
+    expect(json.tips).toBe(2);
+    expect(json.purchases).toBe(1);
+    expect(json.x402).toBeNull();
   });
 
   it("caches for 15 minutes: a second GET inside the TTL makes no new mirror calls", async () => {
@@ -124,12 +201,12 @@ describe("GET /api/chain/stats", () => {
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
   });
 
-  it("fails soft on a transport error: 200 { pages: null, tips: null }, never 500", async () => {
+  it("fails soft on a transport error: 200 with all lanes null, never 500", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("network down"))));
     const { GET } = await import("./route");
     const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ pages: null, tips: null });
+    expect(await res.json()).toEqual({ pages: null, tips: null, purchases: null, x402: null });
   });
 
   it("fails soft on mirror HTTP errors (non-2xx)", async () => {
@@ -137,7 +214,7 @@ describe("GET /api/chain/stats", () => {
     const { GET } = await import("./route");
     const res = await GET(new NextRequest("http://localhost/api/chain/stats"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ pages: null, tips: null });
+    expect(await res.json()).toEqual({ pages: null, tips: null, purchases: null, x402: null });
   });
 
   it("serves the stale cache when a refresh fails after the TTL lapses", async () => {
@@ -192,6 +269,6 @@ describe("GET /api/chain/stats — ?fresh=1", () => {
       new NextRequest("http://localhost/api/chain/stats?fresh=1"),
     );
     expect(fresh.status).toBe(200);
-    expect(await fresh.json()).toEqual({ pages: null, tips: null });
+    expect(await fresh.json()).toEqual({ pages: null, tips: null, purchases: null, x402: null });
   });
 });

@@ -32,6 +32,28 @@ export const REGISTER_PAGE_SELECTOR = "0xc02fdb27";
  */
 export const TIPS_TIP_PAGE_SELECTOR = "0x8b0de5cb";
 
+/**
+ * keccak selector of buyListing(address,string) — the contract-path
+ * marketplace purchase (badges, listings) on the Tips contract.
+ * Hard-coded (verified: the selector the repo's own tx-proof layer names
+ * for buyListing, frontend/lib/tx-proof.ts) — no hashing library needed
+ * at runtime. The test asserts the constant equals 0x8e893f02.
+ *
+ * A buyListing call is a settled purchase, not a tip: it must never
+ * enter the `tips` count (same exclusion the tipping-review layer
+ * enforces), but it IS a settled payment on the direct rail, so the
+ * payment-rails card counts it under "direct" alongside tipPage.
+ */
+export const BUY_LISTING_SELECTOR = "0x8e893f02";
+
+/**
+ * Treasury account — the 2% platform-fee recipient on every settled
+ * payment (contract path splits it atomically; the x402 rail forwards
+ * it after settlement). Public: the same id the x402 forward code
+ * names (X402_TREASURY_ID in lib/server/x402-sales.ts).
+ */
+export const TREASURY_ID = "0.0.10424063";
+
 interface MirrorResultRow {
   // The contract-results endpoint signals failure via a non-empty
   // error_message (revert data); successful calls carry "" or omit it.

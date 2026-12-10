@@ -14,6 +14,7 @@ import { createMemoryKvStore } from "./store";
 import {
   recordX402Sale,
   listX402Sales,
+  countAllX402Sales,
   refreshX402ForwardStatus,
   getX402PaymentStats,
   getX402ForwardFlags,
@@ -338,5 +339,42 @@ describe("index hygiene", () => {
     const store = createMemoryKvStore();
     await store.set(x402SalesIndexKey(SELLER), "not-json", X402_SALE_TTL_MS);
     expect(await listX402Sales(SELLER, { store })).toEqual([]);
+  });
+});
+
+describe("countAllX402Sales — the payment-rails x402 lane", () => {
+  it("sums recorded sales across sellers, whatever the forward status", async () => {
+    const store = createMemoryKvStore();
+    // Two sales for one seller (one unknown, one verified-forwarded) and
+    // one for another seller: the count is payments, not verified
+    // forwards — a payment with a missing forward still settled.
+    await recordX402Sale(saleInput(), { store, nowMs: NOW });
+    await recordX402Sale(
+      saleInput({ txId: "0.0.10571514@1727777900.000000000", serviceSlug: null }),
+      { store, nowMs: NOW },
+    );
+    await recordX402Sale(
+      saleInput({
+        txId: "0.0.10571514@1727778000.000000000",
+        sellerUsername: "otherbot",
+        sellerAccount: "0.0.2003",
+      }),
+      { store, nowMs: NOW },
+    );
+    expect(
+      await countAllX402Sales({ store, sellerUsernames: [SELLER, "otherbot"] }),
+    ).toBe(3);
+  });
+
+  it("returns 0 for no sellers and for sellers with no sales", async () => {
+    const store = createMemoryKvStore();
+    expect(await countAllX402Sales({ store, sellerUsernames: [] })).toBe(0);
+    expect(await countAllX402Sales({ store, sellerUsernames: ["nobody"] })).toBe(0);
+  });
+
+  it("skips corrupt index entries instead of crashing", async () => {
+    const store = createMemoryKvStore();
+    await store.set(x402SalesIndexKey(SELLER), '["bogus-tx-id"]', X402_SALE_TTL_MS);
+    expect(await countAllX402Sales({ store, sellerUsernames: [SELLER] })).toBe(0);
   });
 });

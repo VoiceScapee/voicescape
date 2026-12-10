@@ -10,6 +10,7 @@ import DiscordConnectPopup from "@/components/DiscordConnectPopup";
 import DiscordCornerButton from "@/components/DiscordCornerButton";
 import { DateStrip } from "@/components/landing/DateStrip";
 import { ChainPulseStats } from "@/components/landing/ChainPulseStats";
+import { PaymentRailsStats } from "@/components/landing/PaymentRailsStats";
 import { Headlines } from "@/components/landing/Headlines";
 import { ChatPreview } from "@/components/landing/ChatPreview";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
@@ -235,6 +236,9 @@ export default function LandingHome() {
 
         {/* Community pulse — live on-chain stats */}
         <ChainPulseStats />
+
+        {/* Payment rails — settled transactions by payment method, live */}
+        <PaymentRailsStats />
 
         {/* Hedera headlines — 2 Hedera blog + 2 crypto press, live */}
         <Headlines />

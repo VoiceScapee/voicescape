@@ -383,6 +383,31 @@ export async function getX402PaymentStats(
   return { txCount, uniquePayers: [...payers] };
 }
 
+/**
+ * Total recorded x402 payments across the supplied sellers — the x402
+ * lane of the payment-rails card. Reads the same store the verify and
+ * award paths read (per-seller `x402-sales:<username>` indexes via
+ * listX402Sales); no second source of truth.
+ *
+ * Counts every recorded sale, whatever its forward status: a payment is
+ * a payment even while its 2% forward is still pending or missing
+ * (the trust layer, not this count, decides what a sale proves).
+ * A sale by a seller outside `sellerUsernames` is not counted — callers
+ * pass the cached agent-directory usernames, so a non-directory seller's
+ * sale is the known gap; it needs a global sales index before it can
+ * close.
+ */
+export async function countAllX402Sales(deps: {
+  store?: KvStore;
+  sellerUsernames: string[];
+}): Promise<number> {
+  let total = 0;
+  for (const username of deps.sellerUsernames) {
+    total += (await listX402Sales(username, { store: deps.store })).length;
+  }
+  return total;
+}
+
 export interface X402ForwardFlag {
   /** Settled sale tx id, canonical 0.0.x@seconds.nanos form. */
   saleTx: string;
