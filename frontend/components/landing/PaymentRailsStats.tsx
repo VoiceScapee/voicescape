@@ -7,12 +7,14 @@
  *
  * Lanes come from /api/chain/stats (official Hedera mainnet mirror
  * node for the contract lanes, same KV store the x402 verify/award
- * paths read for the x402 lane — 15-min server cache):
- *   - direct = tips (tipPage calls) + purchases (buyListing calls);
- *     both settle straight through the Tips contract, 98% creator /
- *     2% platform in one transaction.
+ * paths read for the x402 lane — 15-min server cache). Every rail
+ * gets its own row — nothing is folded into a combined bucket:
+ *   - tips = tipPage calls straight through the Tips contract,
+ *     98% creator / 2% platform in one transaction.
+ *   - purchases = buyListing calls (badges & listings) through the
+ *     same Tips contract, same 98/2 split in one transaction.
  *   - x402 = recorded x402 payments (seller 100%, 2% forwarded after).
- *   - total = direct + x402.
+ *   - total = tips + purchases + x402.
  *
  * Honesty contract (same as ChainPulseStats): while loading, show an
  * honest shimmer skeleton with "—" (never invented numbers); on error
@@ -88,11 +90,10 @@ export function PaymentRailsStats() {
     }
   };
   // stats only set when all three lanes are non-null (nulls → failed).
-  const direct =
-    stats && stats.tips != null && stats.purchases != null
-      ? stats.tips + stats.purchases
+  const total =
+    stats && stats.tips != null && stats.purchases != null && stats.x402 != null
+      ? stats.tips + stats.purchases + stats.x402
       : null;
-  const total = direct != null && stats?.x402 != null ? direct + stats.x402 : null;
   const value = (n: number | null): string => (n == null ? "—" : fmt(n));
 
   return (
@@ -154,6 +155,28 @@ export function PaymentRailsStats() {
         <dl style={{ margin: "0 0 12px", display: "grid", gap: 6, fontSize: "0.92rem" }}>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
             <dt style={{ margin: 0, opacity: 0.88 }}>
+              <T k="landing.railsTips" />
+            </dt>
+            <dd
+              className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
+              style={{ margin: 0, fontWeight: 600 }}
+            >
+              {value(stats?.tips ?? null)}
+            </dd>
+          </div>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+            <dt style={{ margin: 0, opacity: 0.88 }}>
+              <T k="landing.railsPurchases" />
+            </dt>
+            <dd
+              className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
+              style={{ margin: 0, fontWeight: 600 }}
+            >
+              {value(stats?.purchases ?? null)}
+            </dd>
+          </div>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+            <dt style={{ margin: 0, opacity: 0.88 }}>
               <T k="landing.railsX402" />
             </dt>
             <dd
@@ -161,17 +184,6 @@ export function PaymentRailsStats() {
               style={{ margin: 0, fontWeight: 600 }}
             >
               {value(stats?.x402 ?? null)}
-            </dd>
-          </div>
-          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
-            <dt style={{ margin: 0, opacity: 0.88 }}>
-              <T k="landing.railsDirect" />
-            </dt>
-            <dd
-              className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
-              style={{ margin: 0, fontWeight: 600 }}
-            >
-              {value(direct)}
             </dd>
           </div>
         </dl>

@@ -1,12 +1,15 @@
 /**
  * PaymentRailsStats tests (source assertions, repo convention).
  *
- * The card shows settled transactions by payment method, all live:
- *   direct = tips (tipPage) + purchases (buyListing), both straight
- *   through the Tips contract; x402 = recorded x402 payments; total =
- *   direct + x402. No count is ever hardcoded — the component renders
- *   only what /api/chain/stats returns, shows "—" while loading, and
- *   hides entirely when any lane is null or the fetch fails.
+ * The card shows settled transactions by payment method, all live,
+ * every rail in its own row — nothing folded into a combined bucket:
+ *   tips = tipPage calls straight through the Tips contract;
+ *   purchases = buyListing calls (badges & listings) through the
+ *   same contract; x402 = recorded x402 payments; total = tips +
+ *   purchases + x402. No count is ever hardcoded — the component
+ *   renders only what /api/chain/stats returns, shows "—" while
+ *   loading, and hides entirely when any lane is null or the fetch
+ *   fails.
  *
  * The HashScan links must use the house format (contract/<id> for the
  * Tips contract, account/<id> for the treasury) — never the placeholder
@@ -25,9 +28,26 @@ describe("PaymentRailsStats — live counts, never hardcoded", () => {
     expect(src).toContain('fetch("/api/chain/stats"');
   });
 
-  it("derives direct = tips + purchases and total = direct + x402 from the fetched lanes", () => {
-    expect(src).toContain("stats.tips + stats.purchases");
-    expect(src).toContain("direct + stats.x402");
+  it("derives total = tips + purchases + x402 from the fetched lanes, with no combined bucket", () => {
+    expect(src).toContain("stats.tips + stats.purchases + stats.x402");
+    // No combined "direct" bucket anywhere (word-boundary: the
+    // "directory cache" comment in the fetch handler is not a bucket).
+    expect(src).not.toMatch(/\bdirect\b/);
+  });
+
+  it("renders every rail in its own row, each bound to its own fetched lane", () => {
+    // Mocked payload shape the rows render from: tips 42, purchases 4,
+    // x402 1 → total 47. Each row shows exactly its own lane — never a
+    // sum, never a hardcoded count.
+    expect(src).toContain('landing.railsTips');
+    expect(src).toContain("value(stats?.tips ?? null)");
+    expect(src).toContain('landing.railsPurchases');
+    expect(src).toContain("value(stats?.purchases ?? null)");
+    expect(src).toContain('landing.railsX402');
+    expect(src).toContain("value(stats?.x402 ?? null)");
+    // The old combined "Direct" row is gone.
+    expect(src).not.toContain("railsDirect");
+    expect(src).not.toContain("Direct");
   });
 
   it("hides the whole card on error or when any lane is null, never fabricating numbers", () => {
@@ -58,8 +78,9 @@ describe("PaymentRailsStats — live counts, never hardcoded", () => {
       "landing.railsLabel",
       "landing.railsLive",
       "landing.railsTotal",
+      "landing.railsTips",
+      "landing.railsPurchases",
       "landing.railsX402",
-      "landing.railsDirect",
       "landing.railsSplit",
       "landing.railsTipsLink",
       "landing.railsTreasuryLink",
