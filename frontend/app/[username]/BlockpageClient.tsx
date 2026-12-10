@@ -99,6 +99,7 @@ import TaxNotice from "@/components/TaxNotice";
 import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
+import { FollowCounts } from "@/components/FollowCounts";
 import DeliveryReceipts from "@/components/DeliveryReceipts";
 import X402ForwardFlags from "@/components/X402ForwardFlags";
 import PageHistory from "@/components/PageHistory";
@@ -2129,6 +2130,9 @@ function PublicPageInner({
         )}
         <ShareButtons username={username} />
         {!isOwner && <FollowButton username={username} />}
+        {/* Owners get no follow button — but the counts belong on every
+            blockpage (P0.1 / G6), so the owner sees them on their own line. */}
+        {isOwner && <FollowCounts username={username} />}
         <PageBadges username={username} wallet={state.meta.owner} />
         <ProfileLinks username={username} />
         {/* Referral dashboard shows the page owner's own link and stats —

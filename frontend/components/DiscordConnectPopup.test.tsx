@@ -40,7 +40,9 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const popupSrc = readFileSync(join(here, "DiscordConnectPopup.tsx"), "utf8");
 const splashSrc = readFileSync(join(here, "Splash.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "app", "page.tsx"), "utf8");
+// Phase 1A (Dec 9 2026): the landing moved to LandingHome.tsx,
+// unchanged — the root page is just the home gate now.
+const pageSrc = readFileSync(join(here, "landing", "LandingHome.tsx"), "utf8");
 
 const noop = () => {};
 

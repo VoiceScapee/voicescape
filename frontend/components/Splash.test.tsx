@@ -134,7 +134,9 @@ describe("splash way back (Dec 6 2026 — Brandon: no way to get back)", () => {
   });
 
   it("the footer carries the way back — same row as the other footer links", () => {
-    const page = readFileSync(join(here, "..", "app", "page.tsx"), "utf8");
+    // Phase 1A (Dec 9 2026): the landing moved to LandingHome.tsx,
+    // unchanged — the root page is just the home gate now.
+    const page = readFileSync(join(here, "landing", "LandingHome.tsx"), "utf8");
     expect(page).toContain("SplashReturnLink");
     // No new nav destination: the control lives in the landing footer,
     // not in the nav shell.

@@ -15,7 +15,9 @@ import { BRANDON_STAR, MAX_DIRECTORY_STARS, projectStars } from "./ChristmasStar
 
 const here = dirname(fileURLToPath(import.meta.url));
 const starfieldSrc = readFileSync(join(here, "ChristmasStarfield.tsx"), "utf8");
-const homeSrc = readFileSync(join(here, "..", "..", "app", "page.tsx"), "utf8");
+// Phase 1A (Dec 9 2026): the landing moved here, unchanged — the root
+// page is just the home gate now.
+const homeSrc = readFileSync(join(here, "LandingHome.tsx"), "utf8");
 
 describe("projectStars", () => {
   it("maps directory rows to stars and appends Brandon last", () => {

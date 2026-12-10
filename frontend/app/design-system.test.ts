@@ -195,7 +195,9 @@ describe("design-system behavior surface", () => {
 describe("landing branding conformance", () => {
   const root = join(here, "..");
   const splash = readFileSync(join(here, "../components/Splash.tsx"), "utf8");
-  const landing = readFileSync(join(here, "page.tsx"), "utf8");
+  // Phase 1A (Dec 9 2026): the landing moved to LandingHome.tsx,
+  // unchanged — the root page is just the home gate now.
+  const landing = readFileSync(join(here, "../components/landing/LandingHome.tsx"), "utf8");
   const seo = readFileSync(join(here, "../lib/seo.ts"), "utf8");
   const footer = readFileSync(join(here, "../components/BuiltOnHedera.tsx"), "utf8");
 

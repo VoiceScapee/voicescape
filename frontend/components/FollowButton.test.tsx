@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const buttonSrc = readFileSync(join(here, "FollowButton.tsx"), "utf8");
+const countsSrc = readFileSync(join(here, "FollowCounts.tsx"), "utf8");
 const pageSrc = readFileSync(join(here, "..", "app", "[username]", "BlockpageClient.tsx"), "utf8");
 // Nav simplification (Dec 5 2026): the nav lives in NavShell now;
 // Navbar.tsx is only a re-export.
@@ -22,9 +23,17 @@ describe("FollowButton", () => {
     expect(buttonSrc).toContain('method: following ? "DELETE" : "POST"');
   });
 
-  it("shows the public follower count", () => {
-    expect(buttonSrc).toContain("/api/follows/count");
-    expect(buttonSrc).toContain('t("follow.followers")');
+  it("shows the public follower + following counts (via FollowCounts)", () => {
+    expect(buttonSrc).toContain("FollowCounts");
+    expect(countsSrc).toContain("/api/follows/count");
+    expect(countsSrc).toContain("/following");
+    expect(countsSrc).toContain("/followers");
+  });
+
+  it("shows the mutual-follow signal in plain words", () => {
+    expect(buttonSrc).toContain("/api/follows/mutual");
+    expect(buttonSrc).toContain("You follow each other");
+    expect(buttonSrc).toContain("Follows you");
   });
 
   it("prompts signed-out visitors to connect instead of failing silently", () => {
@@ -42,6 +51,11 @@ describe("FollowButton", () => {
 describe("blockpage wiring", () => {
   it("shows the follow button only on the public (non-owner) view", () => {
     expect(pageSrc).toContain("{!isOwner && <FollowButton username={username} />}");
+  });
+
+  it("shows the follow counts on the owner's own view too", () => {
+    expect(pageSrc).toContain("FollowCounts");
+    expect(pageSrc).toContain("{isOwner && <FollowCounts username={username} />}");
   });
 });
 
@@ -61,7 +75,10 @@ describe("navbar", () => {
     // a live route + sitemap entry (URL-only). Neither route moved.
     expect(navSrc).not.toContain('href: "/new-to-web3"');
     expect(navSrc).not.toContain('href: "/mining-depin"');
-    const homeSrc = readFileSync(join(here, "..", "app", "page.tsx"), "utf8");
+    // Phase 1A (Dec 9 2026): the landing moved from app/page.tsx to
+    // components/landing/LandingHome.tsx, unchanged — the footer link
+    // lives there now; the root page is just the home gate.
+    const homeSrc = readFileSync(join(here, "landing", "LandingHome.tsx"), "utf8");
     expect(homeSrc).toContain('href: "/new-to-web3"');
     const sitemapSrc = readFileSync(join(here, "..", "app", "sitemap.ts"), "utf8");
     expect(sitemapSrc).toContain("mining-depin");

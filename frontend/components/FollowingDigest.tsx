@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useSession } from "@/lib/session";
 import { WalletConnect } from "@/components/WalletConnect";
+import { FollowButton } from "@/components/FollowButton";
+import { SEEDED_FOLLOWS } from "@/lib/follows";
 
 /**
  * The /following digest: a strictly chronological feed of the latest
@@ -39,7 +41,18 @@ interface PostItem {
   tsMs: number;
 }
 
-type DigestItem = TipItem | PostItem;
+interface UpdateItem {
+  kind: "update";
+  username: string;
+  ownerType: "human" | "agent";
+  /** Whether the ownerType label is backed by the on-chain record; absent is unverified (Clearance F2). */
+  ownerTypeVerified?: boolean;
+  /** Generic one-line summary ("Title updated") — never page content. */
+  summary: string;
+  tsMs: number;
+}
+
+type DigestItem = TipItem | PostItem | UpdateItem;
 
 function fill(template: string, values: Record<string, string>): string {
   let out = template;
@@ -98,7 +111,9 @@ function DigestRow({ item }: { item: DigestItem }) {
           hbar: String(item.amountHbar),
           from: shortAddress(item.from),
         })
-      : fill(t("following.postLine"), { user: `@${item.username}` });
+      : item.kind === "update"
+        ? `@${item.username} updated their page`
+        : fill(t("following.postLine"), { user: `@${item.username}` });
   return (
     <article
       style={{
@@ -117,6 +132,11 @@ function DigestRow({ item }: { item: DigestItem }) {
           {item.body}
         </p>
       )}
+      {item.kind === "update" && item.summary && (
+        <p style={{ fontSize: 14, color: "var(--vs-text)", margin: "8px 0 0" }}>
+          {item.summary}
+        </p>
+      )}
       <div
         style={{
           display: "flex",
@@ -130,6 +150,7 @@ function DigestRow({ item }: { item: DigestItem }) {
       >
         <span>{timeAgo(item.tsMs, t)}</span>
         {item.kind === "post" && <span className="vs-mono">#{item.board}</span>}
+        {item.kind === "update" && <span>Page update</span>}
         <Link href={`/${item.username}`} style={{ color: "var(--vs-accent)" }}>
           {t("following.visitPage")}
         </Link>
@@ -151,27 +172,49 @@ function DigestRow({ item }: { item: DigestItem }) {
 type DigestState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; items: DigestItem[] };
+  | { status: "ready"; items: DigestItem[]; nextCursor: string | null };
+
+const PAGE_SIZE = 20;
 
 export function FollowingDigest() {
   const { t } = useLanguage();
   const { status, isAuthenticated, authHeader } = useSession();
   const [digest, setDigest] = useState<DigestState>({ status: "loading" });
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const load = useCallback(async () => {
-    setDigest({ status: "loading" });
-    try {
-      const res = await fetch("/api/follows/digest", {
-        headers: { ...authHeader() },
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`digest responded ${res.status}`);
-      const json = (await res.json()) as { items?: DigestItem[] };
-      setDigest({ status: "ready", items: Array.isArray(json.items) ? json.items : [] });
-    } catch {
-      setDigest({ status: "error" });
-    }
-  }, [authHeader]);
+  const loadPage = useCallback(
+    async (cursor: string | null, append: boolean) => {
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setDigest({ status: "loading" });
+      }
+      try {
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+        if (cursor) params.set("cursor", cursor);
+        const res = await fetch(`/api/follows/digest?${params.toString()}`, {
+          headers: { ...authHeader() },
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`digest responded ${res.status}`);
+        const json = (await res.json()) as { items?: DigestItem[]; nextCursor?: string | null };
+        const items = Array.isArray(json.items) ? json.items : [];
+        const nextCursor = typeof json.nextCursor === "string" ? json.nextCursor : null;
+        setDigest((prev) =>
+          append && prev.status === "ready"
+            ? { status: "ready", items: [...prev.items, ...items], nextCursor }
+            : { status: "ready", items, nextCursor },
+        );
+      } catch {
+        if (!append) setDigest({ status: "error" });
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [authHeader],
+  );
+
+  const load = useCallback(() => void loadPage(null, false), [loadPage]);
 
   useEffect(() => {
     if (isAuthenticated) void load();
@@ -232,18 +275,65 @@ export function FollowingDigest() {
             }}
           >
             <p style={{ fontSize: 16, margin: "0 0 8px" }}>{t("following.empty")}</p>
-            <p className="th-muted" style={{ fontSize: 14, margin: 0 }}>
+            <p className="th-muted" style={{ fontSize: 14, margin: "0 0 20px" }}>
               {t("following.emptyHint")}
             </p>
+            {/* The four starter pages (D18): one tap follows each — no
+                other names are ever offered here. */}
+            <ul style={{ listStyle: "none", margin: "0 0 16px", padding: 0, display: "grid", gap: 12, textAlign: "left" }}>
+              {SEEDED_FOLLOWS.map((seed) => (
+                <li
+                  key={seed.username}
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    border: "1px solid var(--vs-border)",
+                    background: "var(--vs-surface)",
+                  }}
+                >
+                  <div style={{ fontSize: 15, fontWeight: 600 }}>{seed.label}</div>
+                  <div className="th-muted" style={{ fontSize: 13, margin: "2px 0 6px" }}>
+                    @{seed.username}
+                  </div>
+                  <FollowButton username={seed.username} />
+                </li>
+              ))}
+            </ul>
+            <p style={{ fontSize: 14, margin: "0 0 12px" }}>
+              <Link href="/explore" style={{ color: "var(--vs-accent)" }}>
+                Explore all blockpages →
+              </Link>
+            </p>
+            <button
+              onClick={() => void load()}
+              className="vs-btn vs-btn-ghost"
+              style={{ padding: "12px 22px", fontSize: 14, minHeight: 44 }}
+            >
+              Refresh your feed
+            </button>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 12 }}>
-            {digest.items.map((item, i) => (
-              <DigestRow
-                key={item.kind === "tip" ? `tip-${item.txLink ?? i}-${item.tsMs}` : `post-${item.username}-${item.tsMs}-${i}`}
-                item={item}
-              />
-            ))}
+          <div>
+            <div style={{ display: "grid", gap: 12 }}>
+              {digest.items.map((item, i) => (
+                <DigestRow
+                  key={item.kind === "tip" ? `tip-${item.txLink ?? i}-${item.tsMs}` : `${item.kind}-${item.username}-${item.tsMs}-${i}`}
+                  item={item}
+                />
+              ))}
+            </div>
+            {digest.nextCursor && (
+              <div style={{ textAlign: "center", marginTop: 20 }}>
+                <button
+                  onClick={() => void loadPage(digest.nextCursor, true)}
+                  disabled={loadingMore}
+                  className="vs-btn vs-btn-ghost"
+                  style={{ padding: "12px 26px", fontSize: 15, minHeight: 44 }}
+                >
+                  {loadingMore ? "Loading…" : "Load more"}
+                </button>
+              </div>
+            )}
           </div>
         ))}
     </div>

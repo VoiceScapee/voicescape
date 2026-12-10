@@ -67,6 +67,70 @@ export async function followerCount(store: FollowStore, username: string): Promi
   return parseStringArray(await store.get(followersKey(username))).length;
 }
 
+/** The wallets following a page (raw follower list, insertion-ordered). */
+export async function readFollowerWallets(store: FollowStore, username: string): Promise<string[]> {
+  return parseStringArray(await store.get(followersKey(username)));
+}
+
+/** How many pages a wallet follows (public count of its following list). */
+export async function followingCount(store: FollowStore, wallet: string): Promise<number> {
+  return (await readFollowList(store, wallet)).length;
+}
+
+/**
+ * The four starter pages a new feed offers with one tap (D18, Brandon
+ * Dec 9 2026 — exactly these four, no others): Brandon, the Voicescape
+ * Web Series page, Information in Motion's own page, and Danny's page.
+ * All four confirmed live Dec 9. Labels are plain words, not claims.
+ */
+export interface SeededFollow {
+  username: string;
+  label: string;
+}
+
+export const SEEDED_FOLLOWS: SeededFollow[] = [
+  { username: "user-10424063", label: "Brandon — founder" },
+  { username: "voicescape-webseries", label: "Voicescape Web Series" },
+  { username: "informinmotion", label: "Information in Motion" },
+  { username: "danny", label: "Danny" },
+];
+
+/** Shortened wallet address for display when no page name resolves. */
+export function shortWalletAddress(addr: string): string {
+  return addr.length > 14 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
+}
+
+/**
+ * One public follow-list entry. The full wallet address is never served:
+ * a follower is shown by their page name when one resolves, otherwise by
+ * a shortened address. No claim codes, hashes, or session material ever
+ * live in these rows — the allowlist is exactly these three fields.
+ */
+export interface PublicFollowEntry {
+  username: string | null;
+  ownerType: "human" | "agent" | null;
+  label: string;
+}
+
+export function toPublicFollowEntry(
+  wallet: string,
+  resolved: { username: string; ownerType: "human" | "agent" } | null,
+): PublicFollowEntry {
+  if (resolved) {
+    return { username: resolved.username, ownerType: resolved.ownerType, label: `@${resolved.username}` };
+  }
+  return { username: null, ownerType: null, label: shortWalletAddress(wallet) };
+}
+
+/** Mutual-follow signal from the two one-way facts. */
+export function computeMutual(youFollowThem: boolean, theyFollowYou: boolean): {
+  youFollowThem: boolean;
+  theyFollowYou: boolean;
+  mutual: boolean;
+} {
+  return { youFollowThem, theyFollowYou, mutual: youFollowThem && theyFollowYou };
+}
+
 async function writeFollowList(store: FollowStore, wallet: string, list: string[]): Promise<void> {
   await store.set(followsKey(wallet), JSON.stringify(list), FOLLOWS_TTL_MS);
 }
@@ -142,12 +206,17 @@ export async function unfollowPage(
 
 /**
  * One digest row. Tips come from mirror-node TipSent events (proven
- * on-chain); posts come from the Town Hall forum. `tsMs` is epoch
- * milliseconds — the merge sorts on it only.
+ * on-chain); posts come from the Town Hall forum; updates are a followed
+ * page's own signed page update (free, signed off-chain — the summary is
+ * a generic one-liner like "Title updated", never page content). `tsMs`
+ * is epoch milliseconds — the merge sorts on it only. `id` is a stable
+ * per-row identity used for cursor pagination (tip: tx link, post: forum
+ * seq, update: history nonce); absent on rows built by older callers.
  */
 export type DigestItem =
   | {
       kind: "tip";
+      id?: string;
       username: string;
       ownerType: "human" | "agent";
       /**
@@ -163,6 +232,7 @@ export type DigestItem =
     }
   | {
       kind: "post";
+      id?: string;
       username: string;
       ownerType: "human" | "agent";
       /**
@@ -173,6 +243,21 @@ export type DigestItem =
       ownerTypeVerified?: boolean;
       board: string;
       body: string;
+      tsMs: number;
+    }
+  | {
+      kind: "update";
+      id?: string;
+      username: string;
+      ownerType: "human" | "agent";
+      /**
+       * Whether the ownerType label is backed by the on-chain record
+       * (AGENT with operator + purpose disclosed). Absent/undefined is
+       * unverified (fail-closed) — the label is self-declared (Clearance F2).
+       */
+      ownerTypeVerified?: boolean;
+      /** Generic one-line summary ("Title updated") — never page content. */
+      summary: string;
       tsMs: number;
     };
 
@@ -192,4 +277,81 @@ export function padTopicAddress(evmAddress: string): string {
   const hex = evmAddress.trim().toLowerCase().replace(/^0x/, "");
   if (!/^[0-9a-f]{40}$/.test(hex)) throw new Error("padTopicAddress: not an EVM address");
   return `0x${"0".repeat(24)}${hex}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Cursor pagination over a merged digest window.                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Opaque cursor for one digest row: its timestamp plus its stable id.
+ * The client never builds or reads it — it just hands it back. A cursor
+ * from a changed feed (new rows landed) still works: rows at the same
+ * timestamp are matched by id, and an unknown id falls back to "older
+ * than this timestamp", so pagination never repeats or skips a whole
+ * page — at worst it drops rows sharing the cursor's exact millisecond.
+ */
+export interface DigestCursor {
+  tsMs: number;
+  id: string;
+}
+
+function digestItemKey(item: DigestItem): string {
+  if (item.id) return item.id;
+  return `${item.kind}:${item.username}:${item.tsMs}`;
+}
+
+export function encodeDigestCursor(item: DigestItem): string {
+  const payload: DigestCursor = { tsMs: item.tsMs, id: digestItemKey(item) };
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+export function decodeDigestCursor(cursor: string | null | undefined): DigestCursor | null {
+  if (!cursor) return null;
+  try {
+    const parsed: unknown = JSON.parse(
+      Buffer.from(cursor, "base64url").toString("utf8"),
+    );
+    if (!parsed || typeof parsed !== "object") return null;
+    const { tsMs, id } = parsed as { tsMs?: unknown; id?: unknown };
+    if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return null;
+    if (typeof id !== "string" || !id) return null;
+    return { tsMs, id };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Slice one page out of an already-merged (newest-first) digest window.
+ * `limit` is clamped to 1–20. Returns the page plus the cursor for the
+ * next page, or null when the window is exhausted. An invalid cursor
+ * behaves like no cursor (first page) — a bad cursor is never an error.
+ */
+export function paginateDigestItems(
+  items: DigestItem[],
+  limit: number,
+  cursor: string | null | undefined,
+): { page: DigestItem[]; nextCursor: string | null } {
+  const pageSize = Math.min(20, Math.max(1, Math.floor(limit) || 20));
+  let start = 0;
+  const decoded = decodeDigestCursor(cursor);
+  if (decoded) {
+    const at = items.findIndex(
+      (item) => item.tsMs === decoded.tsMs && digestItemKey(item) === decoded.id,
+    );
+    if (at >= 0) {
+      start = at + 1;
+    } else {
+      // Cursor row is gone (feed moved on): resume before its timestamp.
+      start = items.findIndex((item) => item.tsMs < decoded.tsMs);
+      if (start < 0) start = items.length;
+    }
+  }
+  const page = items.slice(start, start + pageSize);
+  const nextCursor =
+    start + page.length < items.length && page.length > 0
+      ? encodeDigestCursor(page[page.length - 1])
+      : null;
+  return { page, nextCursor };
 }

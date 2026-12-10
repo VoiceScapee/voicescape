@@ -14,7 +14,9 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "FreshBlockpages.tsx"), "utf8");
-const pageSrc = readFileSync(join(here, "..", "..", "app", "page.tsx"), "utf8");
+// Phase 1A (Dec 9 2026): the landing moved here, unchanged — the root
+// page is just the home gate now.
+const pageSrc = readFileSync(join(here, "LandingHome.tsx"), "utf8");
 
 describe("FreshBlockpages (landing section)", () => {
   it("uses the landing.fresh* i18n keys — no hard-coded English copy", () => {

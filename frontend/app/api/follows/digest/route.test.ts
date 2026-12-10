@@ -55,6 +55,43 @@ vi.mock("@/lib/server/townhall/registry-check", () => ({
   }),
 }));
 
+// Signed-update fixtures: mutable per test — the mock reads this at call
+// time, so the update test can seed a signed version without changing the
+// other tests' expectations.
+const mockHistoryByUser: Record<string, { summary: string; issuedAt: string; nonce: number } | null> = {};
+
+vi.mock("@/lib/server/page-history-service", () => ({
+  getPageHistory: async (username: string) => {
+    const seeded = mockHistoryByUser[username.toLowerCase()];
+    if (!seeded) {
+      return { kind: "list", list: { username, total: 0, versions: [], nextCursor: null } };
+    }
+    return {
+      kind: "list",
+      list: {
+        username,
+        total: 1,
+        versions: [
+          {
+            kind: "signed",
+            nonce: seeded.nonce,
+            cid: "bafy-test-cid",
+            baseCid: "bafy-base-cid",
+            signerAccountId: "0.0.111",
+            receivedAtMs: Date.parse(seeded.issuedAt),
+            issuedAt: seeded.issuedAt,
+            // The digest must NEVER serve these — the test asserts it.
+            message: "SEED-MARKER-SIGNED-MESSAGE-9f2c",
+            signature: "SEED-MARKER-SIGNATURE-9f2c",
+            summary: seeded.summary,
+          },
+        ],
+        nextCursor: null,
+      },
+    };
+  },
+}));
+
 const registry: FollowRegistry = {
   resolvePage: async (u: string) =>
     u === "alice"
@@ -130,15 +167,16 @@ const GOOD_TOKEN = "slice5digest.testsig";
 
 import { GET } from "./route";
 
-function digestReq(token?: string): NextRequest {
+function digestReq(token?: string, query = ""): NextRequest {
   const headers: Record<string, string> = {};
   if (token) headers[SESSION_HEADER] = token;
-  return new NextRequest("http://localhost/api/follows/digest", { method: "GET", headers });
+  return new NextRequest(`http://localhost/api/follows/digest${query}`, { method: "GET", headers });
 }
 
 beforeEach(async () => {
   await getKvStore().clearPrefix("follows:");
   await getKvStore().clearPrefix("followers:");
+  for (const k of Object.keys(mockHistoryByUser)) delete mockHistoryByUser[k];
   stubFetch();
   const store = getKvStore();
   await followPage({ store, wallet: ME, username: "alice", registry });
@@ -210,6 +248,46 @@ describe("GET /api/follows/digest", () => {
     await getKvStore().clearPrefix("follows:");
     const res = await GET(digestReq(GOOD_TOKEN));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ items: [] });
+    expect(await res.json()).toEqual({ items: [], nextCursor: null });
+  });
+
+  it("paginates newest-first with a cursor and no repeats", async () => {
+    const first = await GET(digestReq(GOOD_TOKEN, "?limit=2"));
+    expect(first.status).toBe(200);
+    const firstJson = (await first.json()) as { items: { kind: string; username: string }[]; nextCursor: string | null };
+    expect(firstJson.items.map((i) => `${i.kind}:${i.username}`)).toEqual(["post:bob", "tip:alice"]);
+    expect(typeof firstJson.nextCursor).toBe("string");
+    const second = await GET(digestReq(GOOD_TOKEN, `?limit=2&cursor=${encodeURIComponent(firstJson.nextCursor as string)}`));
+    const secondJson = (await second.json()) as { items: { kind: string; username: string }[]; nextCursor: string | null };
+    expect(secondJson.items.map((i) => `${i.kind}:${i.username}`)).toEqual(["tip:bob", "post:alice"]);
+    expect(secondJson.nextCursor).toBeNull();
+    // No row appears on both pages.
+    const seen = [...firstJson.items, ...secondJson.items].map((i) => `${i.kind}:${i.username}`);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it("carries a followed page's signed update as a row — summary only, never the signature", async () => {
+    mockHistoryByUser.alice = { summary: "Title updated", issuedAt: "2026-09-13T06:45:00.000Z", nonce: 3 };
+    const res = await GET(digestReq(GOOD_TOKEN));
+    const json = (await res.json()) as {
+      items: { kind: string; username: string; summary?: string; tsMs: number }[];
+    };
+    // 06:45 sits between the bob post (07:00) and the alice tip (06:30).
+    expect(json.items.map((i) => `${i.kind}:${i.username}`)).toEqual([
+      "post:bob",
+      "update:alice",
+      "tip:alice",
+      "tip:bob",
+      "post:alice",
+    ]);
+    const update = json.items.find((i) => i.kind === "update");
+    expect(update?.summary).toBe("Title updated");
+    // Leak surface: the signed message + signature are seeded markers —
+    // neither may appear anywhere in the served JSON.
+    const raw = JSON.stringify(json);
+    expect(raw).not.toContain("SEED-MARKER-SIGNED-MESSAGE-9f2c");
+    expect(raw).not.toContain("SEED-MARKER-SIGNATURE-9f2c");
+    expect(raw).not.toContain("claim_code");
+    expect(raw).not.toContain("ip_hash");
   });
 });

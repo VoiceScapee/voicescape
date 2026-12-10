@@ -4,11 +4,18 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryKvStore } from "@/lib/server/store";
 import {
+  computeMutual,
+  encodeDigestCursor,
   followPage,
   followerCount,
+  followingCount,
   mergeDigestItems,
   padTopicAddress,
+  paginateDigestItems,
   readFollowList,
+  readFollowerWallets,
+  SEEDED_FOLLOWS,
+  toPublicFollowEntry,
   unfollowPage,
   type DigestItem,
   type FollowRegistry,
@@ -148,5 +155,103 @@ describe("padTopicAddress", () => {
   });
   it("rejects non-addresses", () => {
     expect(() => padTopicAddress("0.0.123")).toThrow();
+  });
+});
+
+describe("SEEDED_FOLLOWS (D18)", () => {
+  it("is exactly the four Brandon-named starter pages, no others", () => {
+    expect(SEEDED_FOLLOWS.map((s) => s.username)).toEqual([
+      "user-10424063",
+      "voicescape-webseries",
+      "informinmotion",
+      "danny",
+    ]);
+  });
+});
+
+describe("readFollowerWallets / followingCount", () => {
+  it("reads the stored follower wallets and the following count", async () => {
+    const store = createMemoryKvStore();
+    const registry = fakeRegistry();
+    await followPage({ store, wallet: ME, username: "alice", registry });
+    await followPage({ store, wallet: BOB_OWNER, username: "alice", registry });
+    expect(await readFollowerWallets(store, "alice")).toEqual([ME.toLowerCase(), BOB_OWNER.toLowerCase()]);
+    expect(await followingCount(store, ME)).toBe(1);
+    expect(await followingCount(store, BOB_OWNER)).toBe(1);
+    expect(await readFollowerWallets(store, "bob")).toEqual([]);
+  });
+});
+
+describe("toPublicFollowEntry (leak allowlist)", () => {
+  it("shows the page name when one resolves", () => {
+    expect(toPublicFollowEntry(ME, { username: "alice", ownerType: "agent" })).toEqual({
+      username: "alice",
+      ownerType: "agent",
+      label: "@alice",
+    });
+  });
+
+  it("never serves the full wallet address when no page resolves", () => {
+    const entry = toPublicFollowEntry("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null);
+    expect(entry.username).toBeNull();
+    expect(entry.ownerType).toBeNull();
+    expect(JSON.stringify(entry)).not.toContain("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    expect(entry.label).toBe("0xaaaa…aaaa");
+  });
+});
+
+describe("computeMutual", () => {
+  it("is mutual only when both directions hold", () => {
+    expect(computeMutual(true, true).mutual).toBe(true);
+    expect(computeMutual(true, false).mutual).toBe(false);
+    expect(computeMutual(false, true).mutual).toBe(false);
+    expect(computeMutual(false, false).mutual).toBe(false);
+  });
+});
+
+describe("paginateDigestItems", () => {
+  function tip(username: string, tsMs: number, id: string): DigestItem {
+    return {
+      kind: "tip",
+      id,
+      username,
+      ownerType: "human",
+      from: "0x9999999999999999999999999999999999999999",
+      amountHbar: 1,
+      tsMs,
+      txLink: null,
+    };
+  }
+
+  it("pages newest-first with no repeats and a null cursor at the end", () => {
+    const items = [
+      tip("alice", 5000, "tip:5"),
+      tip("bob", 4000, "tip:4"),
+      tip("alice", 3000, "tip:3"),
+      tip("bob", 2000, "tip:2"),
+      tip("alice", 1000, "tip:1"),
+    ];
+    const first = paginateDigestItems(items, 2, null);
+    expect(first.page.map((i) => i.tsMs)).toEqual([5000, 4000]);
+    expect(first.nextCursor).not.toBeNull();
+    const second = paginateDigestItems(items, 2, first.nextCursor);
+    expect(second.page.map((i) => i.tsMs)).toEqual([3000, 2000]);
+    expect(second.nextCursor).not.toBeNull();
+    const third = paginateDigestItems(items, 2, second.nextCursor);
+    expect(third.page.map((i) => i.tsMs)).toEqual([1000]);
+    expect(third.nextCursor).toBeNull();
+  });
+
+  it("treats a bad cursor as the first page and clamps the limit", () => {
+    const items = [tip("alice", 5000, "tip:5"), tip("bob", 4000, "tip:4")];
+    expect(paginateDigestItems(items, 1, "not-a-cursor").page.map((i) => i.tsMs)).toEqual([5000]);
+    expect(paginateDigestItems(items, 99, null).page).toHaveLength(2);
+    expect(paginateDigestItems(items, 0, null).page).toHaveLength(2);
+  });
+
+  it("resumes before a vanished cursor timestamp instead of repeating", () => {
+    const items = [tip("alice", 5000, "tip:5"), tip("bob", 4000, "tip:4")];
+    const stale = encodeDigestCursor(tip("ghost", 4500, "tip:ghost"));
+    expect(paginateDigestItems(items, 20, stale).page.map((i) => i.tsMs)).toEqual([4000]);
   });
 });

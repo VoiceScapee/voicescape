@@ -11,10 +11,12 @@ import {
 import {
   mergeDigestItems,
   padTopicAddress,
+  paginateDigestItems,
   readFollowList,
   type DigestItem,
 } from "@/lib/follows";
 import { defaultDeps, getPosts } from "@/lib/server/townhall/handlers";
+import { getPageHistory } from "@/lib/server/page-history-service";
 
 export const runtime = "nodejs";
 
@@ -29,9 +31,17 @@ export const runtime = "nodejs";
  * - posts: recent Town Hall posts authored BY each followed page's username
  *   (author field), from the forum topic — the only page-authored post
  *   surface that exists.
+ * - updates: each followed page's newest signed page update (free, signed
+ *   off-chain) — the one-line summary only, never the page content, the
+ *   signed message, or the signature. A page with no signed update simply
+ *   contributes no row.
  *
  * No ranking, no algorithmic ordering, no suggested content — one
- * chronological merge. Response: { items: DigestItem[] }.
+ * chronological merge. Cursor pagination: ?limit= (1–20, default 20) and
+ * ?cursor= (opaque, from the previous page's nextCursor). The merge window
+ * is the newest 60 rows, so a cursor only walks that window — deeper
+ * history waits for the post object (part 2). Response:
+ * { items: DigestItem[], nextCursor: string | null }.
  */
 
 const MIRROR = "https://mainnet.mirrornode.hedera.com/api/v1";
@@ -114,15 +124,17 @@ async function tipsForPage(page: PageInfo): Promise<DigestItem[]> {
     // Sanity: the topic filter already pins topic3, but never trust it blindly.
     if (tip.to !== page.owner.toLowerCase()) continue;
     const txId = await txIdForLog(log);
+    const txLink = txId ? `https://hashscan.io/mainnet/transaction/${txId}` : null;
     items.push({
       kind: "tip",
+      id: txLink ?? `tip:${tip.from}:${tsMs}`,
       username: page.username,
       ownerType: page.ownerType,
       ownerTypeVerified: page.ownerTypeVerified,
       from: tip.from,
       amountHbar: tip.amountHbar,
       tsMs,
-      txLink: txId ? `https://hashscan.io/mainnet/transaction/${txId}` : null,
+      txLink,
     });
   }
   return items;
@@ -138,10 +150,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: verified.error }, { status: 401 });
   }
   const wallet = verified.session.address;
+  const limitRaw = Number(req.nextUrl.searchParams.get("limit") ?? "20");
+  const limit = Number.isFinite(limitRaw) ? Math.min(20, Math.max(1, Math.floor(limitRaw))) : 20;
+  const cursor = req.nextUrl.searchParams.get("cursor");
 
   try {
     const following = (await readFollowList(getKvStore(), wallet)).slice(0, MAX_PAGES);
-    if (following.length === 0) return NextResponse.json({ items: [] });
+    if (following.length === 0) return NextResponse.json({ items: [], nextCursor: null });
 
     // Resolve each followed page on-chain: owner (for the mirror-node tip
     // query) and owner type (so humans and AI agents stay labeled).
@@ -165,7 +180,7 @@ export async function GET(req: NextRequest) {
         // One bad resolution must not kill the whole digest.
       }
     }
-    if (pages.length === 0) return NextResponse.json({ items: [] });
+    if (pages.length === 0) return NextResponse.json({ items: [], nextCursor: null });
     const byUsername = new Map(pages.map((p) => [p.username.toLowerCase(), p]));
 
     // Tips: one mirror-node query per followed page (topic3 = page owner).
@@ -179,7 +194,7 @@ export async function GET(req: NextRequest) {
     try {
       const { status, json } = await getPosts(defaultDeps(), { limit: "100" });
       if (status === 200) {
-        const views = (json as { posts?: { author?: string; board?: string; body?: string; ts?: string }[] }).posts ?? [];
+        const views = (json as { posts?: { seq?: number; author?: string; board?: string; body?: string; ts?: string }[] }).posts ?? [];
         const perPage = new Map<string, number>();
         for (const v of views) {
           const author = typeof v.author === "string" ? v.author.toLowerCase() : "";
@@ -193,6 +208,7 @@ export async function GET(req: NextRequest) {
           const body = typeof v.body === "string" ? v.body : "";
           posts.push({
             kind: "post",
+            id: typeof v.seq === "number" ? `post:${v.seq}` : `post:${page.username}:${tsMs}`,
             username: page.username,
             ownerType: page.ownerType,
             ownerTypeVerified: page.ownerTypeVerified,
@@ -206,8 +222,44 @@ export async function GET(req: NextRequest) {
       // Posts are a nicety — tips alone still make a valid digest.
     }
 
-    const items = mergeDigestItems([...tips, ...posts]).slice(0, MAX_ITEMS);
-    return NextResponse.json({ items });
+    // Signed page updates: each followed page's newest signed update,
+    // signed-only (registryAddress: null skips the on-chain chain build —
+    // one KV read per page, no mirror call). Only the generic one-line
+    // summary is served — never the signed message, the signature, or
+    // page content. "No visible changes" updates are noise, not rows.
+    let updates: DigestItem[] = [];
+    try {
+      const histories = await Promise.all(
+        pages.map((p) =>
+          getPageHistory(p.username, { limit: 1 }, { registryAddress: null }).catch(() => null),
+        ),
+      );
+      for (let i = 0; i < pages.length; i++) {
+        const result = histories[i];
+        if (!result || result.kind !== "list") continue;
+        const version = result.list.versions[0];
+        if (!version || version.kind !== "signed") continue;
+        if (version.summary === "No visible changes") continue;
+        const tsMs = Date.parse(version.issuedAt);
+        if (!Number.isFinite(tsMs)) continue;
+        const page = pages[i];
+        updates.push({
+          kind: "update",
+          id: `update:${page.username}:${version.nonce}`,
+          username: page.username,
+          ownerType: page.ownerType,
+          ownerTypeVerified: page.ownerTypeVerified,
+          summary: version.summary,
+          tsMs,
+        });
+      }
+    } catch {
+      // Updates are a nicety — tips + posts alone still make a valid digest.
+    }
+
+    const merged = mergeDigestItems([...tips, ...posts, ...updates]).slice(0, MAX_ITEMS);
+    const { page, nextCursor } = paginateDigestItems(merged, limit, cursor);
+    return NextResponse.json({ items: page, nextCursor });
   } catch (err) {
     console.error("[follows/digest] failed:", err instanceof Error ? err.message : String(err));
     return NextResponse.json({ error: "could not build your digest right now" }, { status: 503 });

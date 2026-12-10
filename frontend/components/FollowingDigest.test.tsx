@@ -36,6 +36,7 @@ vi.mock("@/components/WalletConnect", async () => {
 });
 
 import { FollowingDigest } from "./FollowingDigest";
+import { SEEDED_FOLLOWS } from "@/lib/follows";
 
 describe("FollowingDigest", () => {
   it("prompts signed-out visitors to connect instead of showing a feed", () => {
@@ -61,5 +62,24 @@ describe("FollowingDigest", () => {
   it("links tips to on-chain proof and rows to blockpages (source)", () => {
     expect(src).toContain("following.viewTx");
     expect(src).toContain("following.visitPage");
+  });
+
+  it("empty state offers exactly the four D18 starter pages, one tap each (source)", () => {
+    expect(SEEDED_FOLLOWS.map((s) => s.username)).toEqual([
+      "user-10424063",
+      "voicescape-webseries",
+      "informinmotion",
+      "danny",
+    ]);
+    expect(src).toContain("SEEDED_FOLLOWS");
+    expect(src).toContain("FollowButton");
+    expect(src).toContain('href="/explore"');
+  });
+
+  it("renders signed page updates as rows and pages the digest with a cursor (source)", () => {
+    expect(src).toContain("updated their page");
+    expect(src).toContain("nextCursor");
+    expect(src).toContain("Load more");
+    expect(src).toContain("/api/follows/digest?");
   });
 });
