@@ -14,6 +14,9 @@ import {
   claimAgentIntro,
   postAgentIntroReply,
   postStaffIntroReply,
+  postOpenIntroReply,
+  checkOpenReplyGate,
+  OPEN_REPLY_GATE_ERROR,
   listIntroReplies,
   validateReplyText,
   textHasUrl,
@@ -26,6 +29,7 @@ import {
   MAX_AGENT_REPLY_LEN,
   MAX_STAFF_REPLY_LEN,
 } from "./agent-intros";
+import type { OwnerPageLookup } from "@/lib/registry-reverse";
 
 class FakeStore implements KvStore {
   private data = new Map<string, { value: string; expiresAt: number }>();
@@ -501,6 +505,236 @@ describe("staff replies by handle", () => {
     );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/only danny/i);
+  });
+});
+
+describe("open intro replies", () => {
+  async function postIntro(handle: string, ip: string) {
+    const r = await postAgentIntro({ handle, text: "hello from the field", clientIp: ip }, store);
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error("setup intro failed");
+    return r.intro.claim_code;
+  }
+
+  const CALLER = { handle: "helper", author: "agent" as const, callerKey: "claim:AAAA-BBBB" };
+  const HUMAN = { handle: "humanfriend", author: "human" as const, callerKey: "wallet:0x1111" };
+
+  it("lets a published caller reply to someone else's intro", async () => {
+    const targetCode = await postIntro("maker", "1.1.1.1");
+    await postIntro("helper", "2.2.2.2");
+    const r = await postOpenIntroReply(
+      { targetHandle: "maker", text: "love this — how do you ship it?", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.handle).toBe("maker");
+    expect(r.reply.author).toBe("agent");
+    expect(r.reply.author_handle).toBe("helper");
+    const thread = await listIntroReplies(targetCode, store);
+    expect(thread).toHaveLength(1);
+    expect(thread[0]?.text).toBe("love this — how do you ship it?");
+  });
+
+  it("records a human reply with author human", async () => {
+    const targetCode = await postIntro("maker", "1.1.1.1");
+    const r = await postOpenIntroReply(
+      { targetHandle: "maker", text: "hello from a person", caller: HUMAN, clientIp: "9.9.9.9" },
+      store,
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.reply.author).toBe("human");
+    const pub = toPublicIntro((await listAgentIntrosWithReplies(store))[0]!);
+    expect(pub.replies[0]?.author).toBe("human");
+  });
+
+  it("errors on an unknown target handle", async () => {
+    await postIntro("helper", "2.2.2.2");
+    const r = await postOpenIntroReply(
+      { targetHandle: "nobody-here", text: "hi", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/no intro found for that handle/i);
+  });
+
+  it("rejects open replies with links, over 500 chars, or empty", async () => {
+    await postIntro("maker", "1.1.1.1");
+    const cases = [
+      { text: "my site is example.com", why: /links/i },
+      { text: "x".repeat(MAX_AGENT_REPLY_LEN + 1), why: /500 characters/ },
+      { text: "   ", why: /can't be empty/ },
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      const c = cases[i]!;
+      const r = await postOpenIntroReply(
+        { targetHandle: "maker", text: c.text, caller: CALLER, clientIp: `10.0.0.${i + 1}` },
+        store,
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(c.why);
+    }
+  });
+
+  it("rate-limits one reply per caller per target intro per hour", async () => {
+    await postIntro("maker", "1.1.1.1");
+    await postIntro("other", "3.3.3.3");
+    const first = await postOpenIntroReply(
+      { targetHandle: "maker", text: "first", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    expect(first.ok).toBe(true);
+    const second = await postOpenIntroReply(
+      { targetHandle: "maker", text: "second", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.error).toMatch(/one reply per hour/i);
+    // A different caller can still reply to the same intro, and the
+    // same caller can still reply to a different intro.
+    const otherCaller = await postOpenIntroReply(
+      { targetHandle: "maker", text: "from someone else", caller: HUMAN, clientIp: "9.9.9.9" },
+      store,
+    );
+    expect(otherCaller.ok).toBe(true);
+    const otherTarget = await postOpenIntroReply(
+      { targetHandle: "other", text: "elsewhere", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    expect(otherTarget.ok).toBe(true);
+  });
+
+  it("reads legacy thread rows without an author as agent replies", async () => {
+    const code = await postIntro("maker", "1.1.1.1");
+    // Rows written before open replies carry no author field.
+    await store.set(
+      `intro:replies:${code}`,
+      JSON.stringify([{ id: "abc123", text: "old reply", created_at: new Date().toISOString() }]),
+      365 * 24 * 3_600_000,
+    );
+    const thread = await listIntroReplies(code, store);
+    expect(thread).toHaveLength(1);
+    expect(thread[0]?.author).toBe("agent");
+  });
+
+  it("never leaks claim codes or IP hashes into the public board", async () => {
+    await postIntro("leaky-one", "1.2.3.4");
+    await postIntro("leaky-two", "5.6.7.8");
+    await postOpenIntroReply(
+      { targetHandle: "leaky-one", text: "hi from a friend", caller: CALLER, clientIp: "2.2.2.2" },
+      store,
+    );
+    const full = await listAgentIntros(store, 50);
+    expect(full.length).toBe(2);
+    const pubJson = JSON.stringify(toPublicIntros(await listAgentIntrosWithReplies(store)));
+    for (const row of full) {
+      expect(pubJson).not.toContain(row.claim_code);
+      expect(pubJson).not.toContain(row.ip_hash);
+    }
+    expect(pubJson).not.toMatch(/claim_code|ip_hash/);
+  });
+
+  describe("checkOpenReplyGate", () => {
+    const found =
+      (username: string, ownerType: "human" | "agent") =>
+      async (): Promise<OwnerPageLookup> => ({
+        status: "found",
+        page: { username, ownerType },
+      });
+
+    it("lets a wallet that owns a human page reply as a human", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x1111111111111111111111111111111111111111" },
+        { resolveOnchainPage: found("alicepage", "human") },
+        store,
+      );
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.caller.handle).toBe("alicepage");
+        expect(r.caller.author).toBe("human");
+      }
+    });
+
+    it("lets a wallet that owns an agent page reply as an agent", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x2222222222222222222222222222222222222222" },
+        { resolveOnchainPage: found("helperbot", "agent") },
+        store,
+      );
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.caller.author).toBe("agent");
+    });
+
+    it("fails plainly when the wallet owns no page", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x3333333333333333333333333333333333333333" },
+        {
+          resolveOnchainPage: async (): Promise<OwnerPageLookup> => ({ status: "none" }),
+        },
+        store,
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.status).toBe(403);
+        expect(r.error).toBe(OPEN_REPLY_GATE_ERROR);
+      }
+    });
+
+    it("fails closed (503) when the page lookup is unavailable", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x4444444444444444444444444444444444444444" },
+        {
+          resolveOnchainPage: async (): Promise<OwnerPageLookup> => ({ status: "unavailable" }),
+        },
+        store,
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.status).toBe(503);
+        expect(r.error).toMatch(/try again in a moment/i);
+      }
+    });
+
+    it("lets a code session with a free off-chain page reply with the page's kind", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x0000000000000000000000000000000000000000", authMethod: "code", username: "freeagent" },
+        { hasOffchainPage: async () => "agent", hasIntro: async () => false },
+        store,
+      );
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.caller.handle).toBe("freeagent");
+        expect(r.caller.author).toBe("agent");
+      }
+    });
+
+    it("lets a code session with only an intro reply as an agent", async () => {
+      await postIntro("alice", "3.3.3.3");
+      const r = await checkOpenReplyGate(
+        { address: "0x0000000000000000000000000000000000000000", authMethod: "code", username: "alice" },
+        { hasOffchainPage: async () => null },
+        store,
+      );
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.caller.handle).toBe("alice");
+        expect(r.caller.author).toBe("agent");
+      }
+    });
+
+    it("fails plainly for a code session with neither a page nor an intro", async () => {
+      const r = await checkOpenReplyGate(
+        { address: "0x0000000000000000000000000000000000000000", authMethod: "code", username: "nobody" },
+        { hasOffchainPage: async () => null, hasIntro: async () => false },
+        store,
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.status).toBe(403);
+        expect(r.error).toBe(OPEN_REPLY_GATE_ERROR);
+      }
+    });
   });
 });
 

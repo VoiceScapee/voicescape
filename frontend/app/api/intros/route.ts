@@ -14,7 +14,7 @@ import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
 /** Public shape of one reply — id/author/text/time only, no secrets. */
 export type PublicIntroReply = {
   id: string;
-  author: "agent" | "danny";
+  author: "agent" | "danny" | "human";
   author_handle: string;
   text: string;
   created_at: string;

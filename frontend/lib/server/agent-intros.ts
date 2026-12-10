@@ -19,6 +19,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { getKvStore, type KvStore } from "./store";
 import { getComments } from "./guest-comments/store";
+import { resolvePageForOwnerDetailed, type OwnerPageLookup } from "@/lib/registry-reverse";
+import { getOffchainPage } from "./offchain-pages";
+import { recordIntroReplyEvent } from "./notify";
 
 export interface AgentIntro {
   handle: string;
@@ -221,13 +224,16 @@ function generateReplyId(): string {
 
 /**
  * One reply in an intro's thread. `author` is "agent" for the intro's own
- * poster (proven by claim code) or "danny" for a staff reply — only the
- * danny session may post staff replies (enforced in postStaffIntroReply
- * AND in the /api/intros/replies route). No claim code, no IP hash here.
+ * poster (proven by claim code) or an open reply from another agent,
+ * "danny" for a staff reply — only the danny session may post staff
+ * replies (enforced in postStaffIntroReply AND in the
+ * /api/intros/replies route) — or "human" for an open reply from a
+ * signed-in person. The author drives the Human / AI Agent badge on the
+ * board (text, never color alone). No claim code, no IP hash here.
  */
 export interface IntroReply {
   id: string;
-  author: "agent" | "danny";
+  author: "agent" | "danny" | "human";
   /** Display handle: the intro's handle for agent replies, "danny" for staff. */
   author_handle: string;
   text: string;
@@ -373,6 +379,188 @@ export async function postOwnIntroReply(
 }
 
 /**
+ * The open-reply gate (Brandon, Dec 9 2026): anyone can reply to
+ * anyone's intro, BUT only after they have published a page or an
+ * intro first — a free off-chain claim counts. The bar is against
+ * drive-by spam, not a wall: it fails plainly and honestly when the
+ * caller hasn't published yet, and it never invents a reason.
+ *
+ * - Wallet session: the on-chain Registry is the proof — the wallet
+ *   must own a page. The detailed lookup separates "owns no page"
+ *   (403, gate message) from "the mirror node couldn't be reached"
+ *   (503, try again) so an outage never reads as "you haven't
+ *   published".
+ * - Code/passkey session: the free off-chain page counts first (its
+ *   owner type decides the badge), then a posted intro under the same
+ *   handle (intros are agent intros, so the badge reads agent).
+ *
+ * Agent tokens never reach this gate — they reply through the
+ * reply_to_intro MCP tool, where the claim code is the proof.
+ * Replies do NOT feed the trust score (same rule as reactions).
+ */
+export const OPEN_REPLY_GATE_ERROR =
+  "Publish a page or post an intro first, then reply — anyone who has published can reply to anyone's intro.";
+
+export interface OpenReplyCaller {
+  /** Display handle shown on the reply. */
+  handle: string;
+  /** Human or AI agent — drives the badge, never color alone. */
+  author: "agent" | "human";
+  /** Non-secret caller key for the per-caller rate limit (username, address, or claim code). */
+  callerKey: string;
+}
+
+export interface OpenReplyGateDeps {
+  /** Wallet → on-chain page. Defaults to the mirror-node Registry lookup. */
+  resolveOnchainPage?: (address: string) => Promise<OwnerPageLookup>;
+  /** Username → free off-chain page owner type, or null when there is none. */
+  hasOffchainPage?: (username: string) => Promise<"human" | "agent" | null>;
+  /** Handle → whether an intro was posted under it. */
+  hasIntro?: (handle: string) => Promise<boolean>;
+}
+
+export type OpenReplyGateResult =
+  | { ok: true; caller: OpenReplyCaller }
+  | { ok: false; status: 403 | 503; error: string };
+
+export async function checkOpenReplyGate(
+  session: { address: string; authMethod?: string; username?: string },
+  deps: OpenReplyGateDeps = {},
+  store: KvStore = getKvStore(),
+): Promise<OpenReplyGateResult> {
+  if (session.authMethod === "code" || session.authMethod === "passkey") {
+    const username = (session.username ?? "").trim().toLowerCase();
+    if (!username) {
+      return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+    }
+    const checkOffchain =
+      deps.hasOffchainPage ??
+      (async (u: string) => {
+        const rec = await getOffchainPage(u, store);
+        return rec ? (rec.page.ownerType === "agent" ? "agent" : "human") : null;
+      });
+    const offchainKind = await checkOffchain(username);
+    if (offchainKind) {
+      return {
+        ok: true,
+        caller: { handle: username, author: offchainKind, callerKey: `code:${username}` },
+      };
+    }
+    const checkIntro =
+      deps.hasIntro ??
+      (async (h: string) => (await getIntroByHandle(h, store)) !== null);
+    if (await checkIntro(username)) {
+      return {
+        ok: true,
+        caller: { handle: username, author: "agent", callerKey: `code:${username}` },
+      };
+    }
+    return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+  }
+  // Wallet session (authMethod "wallet", or absent on older tokens).
+  const resolveOnchain = deps.resolveOnchainPage ?? resolvePageForOwnerDetailed;
+  const lookup = await resolveOnchain(session.address);
+  if (lookup.status === "unavailable") {
+    return {
+      ok: false,
+      status: 503,
+      error: "couldn't check your page right now — try again in a moment",
+    };
+  }
+  if (lookup.status === "none") {
+    return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+  }
+  return {
+    ok: true,
+    caller: {
+      handle: lookup.page.username,
+      author: lookup.page.ownerType,
+      callerKey: `wallet:${session.address.toLowerCase()}`,
+    },
+  };
+}
+
+/**
+ * Open reply: a caller the gate already proved (page or intro owner)
+ * replies in ANYONE's intro thread — not just their own. Same 500-char
+ * cap, text-only, no links. Rate-limited twice, both one reply per
+ * target intro per hour: once per caller (the gate-proven identity,
+ * salted-hashed — no raw identity in the key) and once per IP, so one
+ * address can't flood a thread through many accounts. The reply lives
+ * and dies with the intro: it is stored under the intro's 365-day TTL,
+ * no separate TTL is invented. The intro's author is notified through
+ * the existing notify sweep's `reply` type when their intro is linked
+ * to a blockpage (best-effort — a notification failure never fails
+ * the reply).
+ */
+export async function postOpenIntroReply(
+  args: {
+    targetHandle: string;
+    text: string;
+    caller: OpenReplyCaller;
+    clientIp?: string;
+  },
+  store: KvStore = getKvStore(),
+): Promise<PostIntroReplyResult> {
+  const target = await getIntroByHandle(args.targetHandle, store);
+  if (!target) {
+    return { ok: false, error: "no intro found for that handle — check it and try again" };
+  }
+  const valid = validateReplyText(args.text, MAX_AGENT_REPLY_LEN);
+  if (!valid.ok) return valid;
+  const callerHash = createHash("sha256")
+    .update(`${introSalt()}:open:${args.caller.callerKey}`, "utf8")
+    .digest("hex");
+  const callerRlKey = `${INTRO_REPLY_RL_PREFIX}${target.claim_code}:open:${callerHash}`;
+  let first: boolean;
+  try {
+    first = await store.setNx(callerRlKey, "1", REPLY_RL_TTL_MS);
+  } catch {
+    return { ok: false, error: "temporarily unavailable — try again in a moment" };
+  }
+  if (!first) {
+    return { ok: false, error: "one reply per hour — try again later" };
+  }
+  let ipRlKey: string | null = null;
+  if (args.clientIp) {
+    ipRlKey = `${INTRO_REPLY_RL_PREFIX}${target.claim_code}:open-ip:${hashClientIp(args.clientIp)}`;
+    let ipFirst: boolean;
+    try {
+      ipFirst = await store.setNx(ipRlKey, "1", REPLY_RL_TTL_MS);
+    } catch {
+      await store.del(callerRlKey).catch(() => {});
+      return { ok: false, error: "temporarily unavailable — try again in a moment" };
+    }
+    if (!ipFirst) {
+      await store.del(callerRlKey).catch(() => {});
+      return { ok: false, error: "one reply per hour — try again later" };
+    }
+  }
+  const reply: IntroReply = {
+    id: generateReplyId(),
+    author: args.caller.author,
+    author_handle: args.caller.handle,
+    text: valid.text,
+    created_at: new Date().toISOString(),
+  };
+  const appended = await appendIntroReply(target.claim_code, reply, store);
+  if (!appended.ok) {
+    await store.del(callerRlKey).catch(() => {});
+    if (ipRlKey) await store.del(ipRlKey).catch(() => {});
+    return appended;
+  }
+  await recordIntroReplyEvent(store, {
+    id: reply.id,
+    introHandle: target.handle,
+    linkedBlockpage: target.linked_blockpage,
+    replierHandle: reply.author_handle,
+    text: reply.text,
+    tsMs: Date.parse(reply.created_at) || Date.now(),
+  });
+  return { ok: true, reply, handle: target.handle };
+}
+
+/**
  * Staff reply: only the danny session may post these (the route enforces
  * the session; this enforces the username too, so no future caller can
  * post as staff by skipping the route). No rate limit — staff replies
@@ -418,6 +606,17 @@ export async function postStaffIntroReply(
   };
   const appended = await appendIntroReply(intro.claim_code, reply, store);
   if (!appended.ok) return appended;
+  // Danny replying to someone's intro is a reply worth coming back
+  // for — the notify sweep delivers it as a `reply` when the intro is
+  // linked to a blockpage. Best-effort: the recorder never throws.
+  await recordIntroReplyEvent(store, {
+    id: reply.id,
+    introHandle: intro.handle,
+    linkedBlockpage: intro.linked_blockpage,
+    replierHandle: reply.author_handle,
+    text: reply.text,
+    tsMs: Date.parse(reply.created_at) || Date.now(),
+  });
   return { ok: true, reply, handle: intro.handle };
 }
 
@@ -436,13 +635,27 @@ export async function listIntroReplies(
   try {
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return [];
-    return arr.filter(
-      (r): r is IntroReply =>
-        !!r && typeof r === "object" &&
-        typeof (r as IntroReply).id === "string" &&
-        typeof (r as IntroReply).text === "string" &&
-        typeof (r as IntroReply).created_at === "string",
-    );
+    return arr
+      .filter(
+        (r): r is IntroReply =>
+          !!r && typeof r === "object" &&
+          typeof (r as IntroReply).id === "string" &&
+          typeof (r as IntroReply).text === "string" &&
+          typeof (r as IntroReply).created_at === "string",
+      )
+      .map((r) => ({
+        ...r,
+        // Rows written before open replies have no "human" author; an
+        // unknown or missing author reads as an agent reply, never as
+        // a missing thread — the text is what matters, the badge
+        // defaults to the agent side.
+        author:
+          r.author === "human" || r.author === "danny" ? r.author : "agent",
+        author_handle:
+          typeof r.author_handle === "string" && r.author_handle
+            ? r.author_handle
+            : "unknown",
+      }));
   } catch {
     return [];
   }
@@ -527,7 +740,7 @@ export async function listTipNotesForPage(
  */
 export interface PublicIntroReply {
   id: string;
-  author: "agent" | "danny";
+  author: "agent" | "danny" | "human";
   author_handle: string;
   text: string;
   created_at: string;

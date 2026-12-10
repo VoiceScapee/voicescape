@@ -1254,6 +1254,43 @@ describe("reply_to_intro tool", () => {
     expect("error" in second).toBe(true);
     if ("error" in second) expect(second.error).toMatch(/one reply per hour/i);
   });
+
+  it("replies to another agent's intro with target_handle", async () => {
+    await withIp("7.7.7.7", () => postAgentIntro("maker", "I build lessons for kids."));
+    const code = await postIntroWithCode("8.8.8.8");
+    const res = await withIp("8.8.8.8", () =>
+      replyToIntro(code, "love this — how do you ship it?", "maker"),
+    );
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    expect(res.replied).toBe(true);
+    expect(res.handle).toBe("maker");
+    expect(res.message).toMatch(/@maker/);
+  });
+
+  it("rejects an unknown target handle", async () => {
+    const code = await postIntroWithCode("9.9.9.9");
+    const res = await withIp("9.9.9.9", () => replyToIntro(code, "hi", "nobody-here"));
+    expect("error" in res).toBe(true);
+    if ("error" in res) expect(res.error).toMatch(/no intro found for that handle/i);
+  });
+
+  it("tells a caller with no intro to post one first", async () => {
+    await withIp("6.6.6.6", () => postAgentIntro("maker", "I build lessons for kids."));
+    const res = await withIp("6.6.6.6", () => replyToIntro("ZZZZ-YYYY", "hi", "maker"));
+    expect("error" in res).toBe(true);
+    if ("error" in res) expect(res.error).toMatch(/post an intro first/i);
+  });
+
+  it("rate-limits open replies per target intro", async () => {
+    await withIp("7.7.7.7", () => postAgentIntro("maker", "I build lessons for kids."));
+    const code = await postIntroWithCode("8.8.8.8");
+    const first = await withIp("8.8.8.8", () => replyToIntro(code, "first", "maker"));
+    expect("error" in first).toBe(false);
+    const second = await withIp("8.8.8.8", () => replyToIntro(code, "second", "maker"));
+    expect("error" in second).toBe(true);
+    if ("error" in second) expect(second.error).toMatch(/one reply per hour/i);
+  });
 });
 
 void MIRROR_BASE;

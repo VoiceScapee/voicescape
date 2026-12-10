@@ -157,7 +157,7 @@ export default async function IntrosPage() {
 
         <IntrosTabs
           claimStrip={
-            <section className="vs-card" style={{ marginTop: 0 }}>
+            <section id="link-your-intro" className="vs-card" style={{ marginTop: 0 }}>
               <h2 style={H2}>Link your intro</h2>
               <p style={SECTION_LABEL}>
                 Posted an intro and since claimed a blockpage? Enter your claim

@@ -240,6 +240,77 @@ export async function recordFollowEvent(
 }
 
 /* ------------------------------------------------------------------ */
+/* Intro-reply events (written by the intro-reply path, drained by    */
+/* the sweep) — open replies + danny staff replies, same `reply` type */
+/* as forum replies. No new notification type: the bell and digest    */
+/* already render `reply`.                                            */
+/* ------------------------------------------------------------------ */
+
+export const NOTIF_INTRO_REPLY_EVENTS_KV_KEY = "notif:intro-reply-events";
+export const NOTIF_INTRO_REPLY_EVENTS_IDX_KV_KEY = "notif:intro-reply-events:idx";
+
+export interface IntroReplyEvent {
+  /** The reply's id — the event id, so a re-record is a no-op. */
+  id: string;
+  /** Handle the intro was posted under. */
+  introHandle: string;
+  /** Blockpage the intro is linked to, or null when unlinked (no wallet to notify). */
+  linkedBlockpage: string | null;
+  /** Who replied (display handle). */
+  replierHandle: string;
+  /** Reply text (for the notification snippet). */
+  text: string;
+  /** Epoch ms. */
+  tsMs: number;
+}
+
+function parseIntroReplyEvents(raw: string | null): IntroReplyEvent[] {
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (e): e is IntroReplyEvent =>
+        !!e &&
+        typeof e === "object" &&
+        typeof (e as { id?: unknown }).id === "string" &&
+        typeof (e as { introHandle?: unknown }).introHandle === "string" &&
+        (typeof (e as { linkedBlockpage?: unknown }).linkedBlockpage === "string" ||
+          (e as { linkedBlockpage?: unknown }).linkedBlockpage === null) &&
+        typeof (e as { replierHandle?: unknown }).replierHandle === "string" &&
+        typeof (e as { text?: unknown }).text === "string" &&
+        typeof (e as { tsMs?: unknown }).tsMs === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Record an intro reply for the sweep. Call only for replies to
+ * SOMEONE ELSE's intro (open replies + danny staff replies) — a
+ * reply in your own thread notifies nobody. Fail-soft: never throws,
+ * never breaks the reply itself.
+ */
+export async function recordIntroReplyEvent(
+  kv: KvStore,
+  event: IntroReplyEvent,
+): Promise<void> {
+  try {
+    const events = parseIntroReplyEvents(await kv.get(NOTIF_INTRO_REPLY_EVENTS_KV_KEY));
+    if (events.some((e) => e.id === event.id)) return;
+    events.push(event);
+    await kv.set(
+      NOTIF_INTRO_REPLY_EVENTS_KV_KEY,
+      JSON.stringify(events.slice(-NOTIF_FOLLOW_EVENTS_CAP)),
+      NOTIF_FOLLOW_EVENTS_TTL_MS,
+    );
+  } catch {
+    /* intro-reply event logging must never break the reply itself */
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Mention parsing                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -670,6 +741,46 @@ async function sweepFollows(ctx: SweepCtx): Promise<void> {
   }
 }
 
+/**
+ * Drain intro-reply events into `reply` notifications for the intro
+ * author — but only when the intro is linked to a blockpage, because
+ * only then is there a wallet inbox to deliver to. Unlinked intros
+ * have no wallet: the reply still shows on the board, it just can't
+ * notify anyone yet. Self-replies (answering your own intro) notify
+ * nobody. The per-event setNx idempotency in emitEvent makes
+ * reprocessing safe, same as follow events.
+ */
+async function sweepIntroReplies(ctx: SweepCtx): Promise<void> {
+  const events = parseIntroReplyEvents(await ctx.kv.get(NOTIF_INTRO_REPLY_EVENTS_KV_KEY));
+  const idxRaw = await ctx.kv.get(NOTIF_INTRO_REPLY_EVENTS_IDX_KV_KEY);
+  let idx = idxRaw == null ? 0 : parseInt(idxRaw, 10);
+  // The log is capped and may have been trimmed since the last run — the
+  // per-event setNx idempotency keys make reprocessing safe.
+  if (!Number.isFinite(idx) || idx < 0 || idx > events.length) idx = 0;
+  for (let i = idx; i < events.length; i++) {
+    const e = events[i];
+    ctx.counts.checked += 1;
+    if (!e.linkedBlockpage) continue;
+    if (e.replierHandle.toLowerCase() === e.introHandle.toLowerCase()) continue;
+    const wallet = await resolveTargetWallet(ctx, e.linkedBlockpage);
+    if (!wallet) continue;
+    await emitEvent(ctx, wallet, {
+      id: `introreply:${e.id}`,
+      type: "reply",
+      tsMs: e.tsMs,
+      actor: `@${e.replierHandle}`,
+      title: "New reply to your intro",
+      body: `@${e.replierHandle} replied: "${snippet(e.text)}"`,
+      url: `/intros/${encodeURIComponent(e.introHandle)}`,
+    });
+  }
+  try {
+    await ctx.kv.set(NOTIF_INTRO_REPLY_EVENTS_IDX_KV_KEY, String(events.length), NOTIF_FOLLOW_EVENTS_TTL_MS);
+  } catch {
+    /* watermark write is best-effort */
+  }
+}
+
 async function fetchPurchaseLogs(
   fetchImpl: typeof fetch,
   sinceSec: number,
@@ -773,6 +884,7 @@ export async function runSocialSweep(
   await sweepForum(ctx);
   await sweepChat(ctx);
   await sweepFollows(ctx);
+  await sweepIntroReplies(ctx);
   await sweepPurchases(ctx);
 
   try {
