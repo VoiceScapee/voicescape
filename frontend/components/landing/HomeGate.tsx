@@ -19,12 +19,18 @@ import { T } from "@/components/T";
  * is the pure `resolveHomeView` helper — this component only reads
  * the session and the `?view=landing` escape hatch.
  *
- * While the session is restoring, a neutral loading line — never the
- * homepage flashed at a signed-in user, never the feed flashed at a
- * visitor. Signed-in users can always reach the welcome page via
- * "/?view=landing" (linked under the feed).
+ * While the session is restoring, the server-rendered first screen
+ * (`firstScreen` — the public intro strip + feed header with live
+ * stats, passed in from the page) instead of a bare loading line:
+ * crawlers and first paint see the product, not an empty page. The
+ * shell shows no signed-in content and no feed posts, so it never
+ * flashes a signed-in view at a visitor or fakes feed content — the
+ * session-dependent views still resolve after restore, and the shell
+ * is replaced by the identical hydrated first screen. Signed-in users
+ * can always reach the welcome page via "/?view=landing" (linked
+ * under the feed).
  */
-function HomeGateInner({ landing }: { landing: ReactNode }) {
+function HomeGateInner({ landing, firstScreen }: { landing: ReactNode; firstScreen: ReactNode }) {
   const session = useSessionOptional();
   const searchParams = useSearchParams();
   const [tab, setTab] = useState<"following" | "everyone">("following");
@@ -35,13 +41,7 @@ function HomeGateInner({ landing }: { landing: ReactNode }) {
   });
 
   if (view === "loading") {
-    return (
-      <main aria-busy="true">
-        <p className="th-muted" style={{ textAlign: "center", padding: "72px 18px" }}>
-          Loading…
-        </p>
-      </main>
-    );
+    return <main aria-busy="true">{firstScreen}</main>;
   }
 
   if (view === "feed") {
@@ -119,18 +119,14 @@ function HomeGateInner({ landing }: { landing: ReactNode }) {
   return <>{landing}</>;
 }
 
-export function HomeGate({ landing }: { landing: ReactNode }) {
+export function HomeGate({ landing, firstScreen }: { landing: ReactNode; firstScreen: ReactNode }) {
   return (
     <Suspense
       fallback={
-        <main aria-busy="true">
-          <p className="th-muted" style={{ textAlign: "center", padding: "72px 18px" }}>
-            Loading…
-          </p>
-        </main>
+        <main aria-busy="true">{firstScreen}</main>
       }
     >
-      <HomeGateInner landing={landing} />
+      <HomeGateInner landing={landing} firstScreen={firstScreen} />
     </Suspense>
   );
 }

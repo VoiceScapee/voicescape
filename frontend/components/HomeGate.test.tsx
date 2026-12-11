@@ -45,9 +45,16 @@ describe("HomeGate", () => {
     expect(pageSrc).toContain('variant="classic"');
   });
 
-  it("never flashes a home while the session restores", () => {
+  it("while the session restores it shows the public first-screen shell, never a signed-in view", () => {
     expect(gateSrc).toContain('view === "loading"');
     expect(gateSrc).toContain("aria-busy");
+    expect(gateSrc).toContain("firstScreen");
+  });
+
+  it("renders the server first screen while loading — never a bare Loading line as the only content", () => {
+    expect(gateSrc).toContain("firstScreen: ReactNode");
+    expect(gateSrc).toContain("{firstScreen}");
+    expect(gateSrc).not.toContain("Loading…");
   });
 
   it("the root page is just the gate over the untouched landing", () => {
