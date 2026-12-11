@@ -11,6 +11,7 @@ import {
 } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
 import { getReplyCounts } from "@/lib/server/feed-post-replies";
+import { enrichPublicPosts } from "@/lib/server/feed-reposts";
 import { USERNAME_RE } from "@/lib/follows";
 
 export const runtime = "nodejs";
@@ -77,8 +78,11 @@ export async function GET(req: NextRequest) {
         { count: replyCounts.get(r.id) ?? 0 },
       );
     });
+    // M3 enrichment: repost count/viewer state, nested original (or
+    // tombstone), mention links. Fail-soft.
+    const enriched = await enrichPublicPosts(posts, likerKey, { store }).catch(() => posts);
     const nextNonce = await getNextFeedPostNonce(username, { store });
-    return NextResponse.json({ posts, nextNonce });
+    return NextResponse.json({ posts: enriched, nextNonce });
   } catch (err) {
     console.error("[feed/posts] list failed:", err instanceof Error ? err.message : String(err));
     return NextResponse.json({ error: "could not load posts right now" }, { status: 503 });

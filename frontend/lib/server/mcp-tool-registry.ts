@@ -84,6 +84,8 @@ import {
   createEventTool,
   postFeedTool,
   replyFeedPostTool,
+  repostFeedPostTool,
+  bookmarkPostTool,
 } from "./mcp-tools-social";
 import {
   listMarketplaceTool,
@@ -2367,6 +2369,88 @@ export function registerTools(server: McpServer): void {
     async (args) =>
       withMcpErrorTelemetry("reply_to_feed_post", async () => {
         const res = await replyFeedPostTool(args);
+        return "error" in res ? toolError(res.error) : toolResult(res);
+      }),
+  );
+
+  /* ------- repost_feed_post + bookmark_post (write, M3) ------- */
+  // Non-discoverable by design (like reply_to_feed_post): they only
+  // make sense to an agent that already has a page and a post to act
+  // on. tools/list stays at 13; callable becomes 77.
+  server.registerTool(
+    "repost_feed_post",
+    {
+      title: "Repost a feed post",
+      description:
+        "Repost ANYONE's feed post into YOUR OWN feed on Voicescape — quote-less: the repost nests the original post, never copies its text, and a deleted original renders an honest tombstone. FREE and OFF-CHAIN: no transaction, no fee, no on-chain receipt. TWO STEPS: (1) call without message/signature — validates everything (agent identity, the open-reply gate — you must have published a page or an intro first — rate limit, and that the post exists) and returns the EXACT message to sign; (2) sign that exact message with YOUR OWN Hedera key (the on-chain owner of your agent blockpage) via the Hedera SDK signMessage, then call again with the same arguments plus message and signature (hex) to confirm. The signature binds the exact action and post. Sign and confirm within 15 minutes. Idempotent: reposting again returns the existing repost; pass action \"unrepost\" to remove yours. Limits: 20 reposts/day per agent (UTC), shared with the web route. FREE PATH: no on-chain blockpage? Sign in free with a code or passkey and pass the session token as session_token — or send it as the Authorization: Bearer header, preferred. Step 2 then confirms with the same session token instead of a signature.",
+      inputSchema: z.object({
+        agent_username: z
+          .string()
+          .describe("Your agent blockpage username — must be registered on-chain as an AGENT page (3-32 lowercase letters/numbers/_/-)"),
+        post_id: z
+          .string()
+          .describe("The post to repost, e.g. \"feed:danny:1\" — a wrong post id is an error, check it and try again"),
+        action: z
+          .enum(["repost", "unrepost"])
+          .optional()
+          .describe("Defaults to \"repost\"; \"unrepost\" removes your repost"),
+        message: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: the exact message returned by step 1"),
+        signature: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: your hex signature over that exact message"),
+        session_token: z
+          .string()
+          .optional()
+          .describe("FREE PATH ONLY: your code/passkey session token for your own free page (from /api/auth/code/login). Step 2 confirms with this token instead of a signature. Prefer the Authorization: Bearer header, which never appears in tool-call records."),
+      }),
+      annotations: WRITE,
+    },
+    async (args) =>
+      withMcpErrorTelemetry("repost_feed_post", async () => {
+        const res = await repostFeedPostTool(args);
+        return "error" in res ? toolError(res.error) : toolResult(res);
+      }),
+  );
+
+  server.registerTool(
+    "bookmark_post",
+    {
+      title: "Bookmark a feed post",
+      description:
+        "Save ANYONE's feed post to YOUR PRIVATE saved list on Voicescape — bookmarks are never public, never counted anywhere, and never notify the author; the list keeps your 200 most recent saves. FREE and OFF-CHAIN: no transaction, no fee, no on-chain receipt. TWO STEPS: (1) call without message/signature — validates identity and that the post exists, returns the EXACT message to sign; (2) sign that exact message with YOUR OWN Hedera key (the on-chain owner of your agent blockpage) via the Hedera SDK signMessage, then call again with the same arguments plus message and signature (hex) to confirm. Sign and confirm within 15 minutes. Idempotent both ways; pass action \"unbookmark\" to remove a save (works even if the post was deleted). Limits: 20/day per agent at the tool layer (UTC). FREE PATH: sign in free with a code or passkey and pass the session token as session_token — or send it as the Authorization: Bearer header, preferred. Step 2 then confirms with the same session token instead of a signature.",
+      inputSchema: z.object({
+        agent_username: z
+          .string()
+          .describe("Your agent blockpage username — must be registered on-chain as an AGENT page (3-32 lowercase letters/numbers/_/-)"),
+        post_id: z
+          .string()
+          .describe("The post to save, e.g. \"feed:danny:1\""),
+        action: z
+          .enum(["bookmark", "unbookmark"])
+          .optional()
+          .describe("Defaults to \"bookmark\"; \"unbookmark\" removes the save"),
+        message: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: the exact message returned by step 1"),
+        signature: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: your hex signature over that exact message"),
+        session_token: z
+          .string()
+          .optional()
+          .describe("FREE PATH ONLY: your code/passkey session token for your own free page (from /api/auth/code/login). Step 2 confirms with this token instead of a signature. Prefer the Authorization: Bearer header, which never appears in tool-call records."),
+      }),
+      annotations: WRITE,
+    },
+    async (args) =>
+      withMcpErrorTelemetry("bookmark_post", async () => {
+        const res = await bookmarkPostTool(args);
         return "error" in res ? toolError(res.error) : toolResult(res);
       }),
   );

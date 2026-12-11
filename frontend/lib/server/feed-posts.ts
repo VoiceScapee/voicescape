@@ -51,6 +51,7 @@ import { defaultRegistryPort } from "./townhall/registry-check";
 import { checkContent } from "./townhall/content-filter";
 import { lookupBlockpage } from "./mcp-tools";
 import { getOffchainPage } from "./offchain-pages";
+import { getIntroByHandle } from "./agent-intros";
 import { appendInbox, extractMentions, snippet, type SocialNotif } from "./notify";
 import { longZeroToAccountId } from "../session-message";
 import {
@@ -77,6 +78,22 @@ const NONCE_CLAIM_TTL_MS = 15 * 60_000 + 5 * 60_000;
 const NONCE_COUNTER_TTL_MS = 366 * 24 * 3600_000;
 /** Posts per page per UTC day — a spam bound, not a quota to sell. */
 export const FEED_POSTS_DAILY_LIMIT = 20;
+/**
+ * Max mention notifications one post/reply sends (M3, Dec 11 2026).
+ * All mentions are parsed and stored; only the first this many
+ * non-self mentions notify — the rest render as plain text.
+ */
+export const MENTION_NOTIFY_CAP = 5;
+
+/**
+ * The mentions that get a notification: first MENTION_NOTIFY_CAP
+ * non-self names, in order of appearance. Pure — shared by the post
+ * and reply create paths.
+ */
+export function mentionNotifyTargets(mentions: string[], selfUsername: string): string[] {
+  const self = selfUsername.trim().toLowerCase();
+  return mentions.filter((m) => m !== self).slice(0, MENTION_NOTIFY_CAP);
+}
 
 export interface FeedPostRecord {
   id: string;
@@ -99,6 +116,15 @@ export interface FeedPostRecord {
   /** Lowercase hex signature, no 0x prefix — wallet path only. */
   signature: string | null;
   source: "signed";
+  /**
+   * Record variant (M3, Dec 11 2026). Absent on records written
+   * before M3 — those are original posts. "repost" records carry
+   * text "" and point at the original via repostOf; the original's
+   * text is never copied into the repost record.
+   */
+  kind?: "post" | "repost";
+  /** For kind "repost": "<author>:<postId>" of the original. */
+  repostOf?: string | null;
 }
 
 /** KV key holding a page's post list (JSON array, newest first). */
@@ -224,7 +250,15 @@ function isRecord(value: unknown): value is FeedPostRecord {
     (r.signerAccountId === null || (typeof r.signerAccountId === "string" && /^0\.0\.\d+$/.test(r.signerAccountId))) &&
     (r.message === null || typeof r.message === "string") &&
     (r.signature === null || (typeof r.signature === "string" && /^[0-9a-f]{128}$/.test(r.signature))) &&
-    r.source === "signed"
+    r.source === "signed" &&
+    // M3 variant: absent kind = original post (pre-M3 records). A
+    // repost must name its original as "<author>:<feed post id>".
+    (r.kind === undefined || r.kind === "post" || r.kind === "repost") &&
+    (r.repostOf === undefined ||
+      r.repostOf === null ||
+      (typeof r.repostOf === "string" &&
+        /^[a-z0-9_-]{3,32}:feed:[a-z0-9_-]{3,32}:[1-9][0-9]*$/.test(r.repostOf))) &&
+    (r.kind !== "repost" || typeof r.repostOf === "string")
   );
 }
 
@@ -239,12 +273,23 @@ function parsePostList(raw: string | null): FeedPostRecord[] {
   }
 }
 
+/** M3 read-path attachments for the public projection (all defaulted). */
+export interface PublicFeedPostExtra {
+  repostCount?: number;
+  viewerReposted?: boolean;
+  /** Nested original projection for a repost; null = tombstone. */
+  original?: PublicFeedPost | null;
+  mentionLinks?: string[];
+}
+
 /** Project one stored record onto the public allowlist (never the message/signature). */
 export function toPublicFeedPost(
   record: FeedPostRecord,
   likes: { count: number; likedByMe: boolean } = { count: 0, likedByMe: false },
   replies: { count: number } = { count: 0 },
+  extra: PublicFeedPostExtra = {},
 ): PublicFeedPost {
+  const kind = record.kind === "repost" ? "repost" : "post";
   return {
     id: record.id,
     username: record.username,
@@ -259,7 +304,79 @@ export function toPublicFeedPost(
     likeCount: likes.count,
     likedByMe: likes.likedByMe,
     replyCount: replies.count,
+    kind,
+    repostOf: kind === "repost" ? (record.repostOf ?? null) : null,
+    // Originals never nest; a repost nests the read path's projection
+    // of its original, or null (tombstone) when it did not attach one.
+    original: kind === "repost" ? (extra.original ?? null) : null,
+    repostCount: extra.repostCount ?? 0,
+    viewerReposted: extra.viewerReposted ?? false,
+    mentionLinks: extra.mentionLinks ? [...extra.mentionLinks] : [],
   };
+}
+
+/** Injectable lookups for mention-link resolution (tests stub these). */
+export interface MentionLinkDeps {
+  store?: KvStore;
+  /** On-chain page lookup (defaults to the Registry read). */
+  lookupPage?: (username: string) => Promise<FeedPostOwnerLookup>;
+  /** Free off-chain page lookup. */
+  lookupOffchainPage?: (username: string) => Promise<unknown>;
+  /** Intro lookup by handle. */
+  lookupIntro?: (handle: string) => Promise<unknown>;
+}
+
+/** Mention names checked for link resolution per post (read-path bound). */
+export const MENTION_LINK_CHECK_CAP = 10;
+
+/**
+ * Which mentioned names may render as links (M3): a name resolves
+ * when it has a published page — on-chain or free off-chain — or a
+ * posted intro. Fail-soft: any lookup failure leaves the name as
+ * plain text, never a dead link and never a failed read. Checks at
+ * most the first MENTION_LINK_CHECK_CAP names.
+ */
+export async function resolveMentionLinks(
+  mentions: string[],
+  deps: MentionLinkDeps = {},
+): Promise<string[]> {
+  const store = deps.store ?? getKvStore();
+  // On-chain check via the cached Registry resolve (owner non-null =
+  // page found) — NOT lookupBlockpage, which loads the full page.
+  const lookupPage =
+    deps.lookupPage ??
+    (async (username: string) => ({
+      found: (await defaultRegistryPort().resolveOwner(username)) !== null,
+    }));
+  const lookupOffchainPage =
+    deps.lookupOffchainPage ?? ((username: string) => getOffchainPage(username, store));
+  const lookupIntro = deps.lookupIntro ?? ((handle: string) => getIntroByHandle(handle, store));
+  const names = [...new Set(mentions.map((m) => m.trim().toLowerCase()).filter(Boolean))].slice(
+    0,
+    MENTION_LINK_CHECK_CAP,
+  );
+  const resolved = await Promise.all(
+    names.map(async (name) => {
+      // Cheap KV checks first; the cached Registry resolve last.
+      try {
+        if ((await lookupOffchainPage(name)) !== null) return name;
+      } catch {
+        // Plain text.
+      }
+      try {
+        if ((await lookupIntro(name)) !== null) return name;
+      } catch {
+        // Plain text.
+      }
+      try {
+        if ((await lookupPage(name)).found) return name;
+      } catch {
+        // Plain text.
+      }
+      return null;
+    }),
+  );
+  return resolved.filter((n): n is string => n !== null);
 }
 
 /** Minimal owner lookup shape the submit path needs (lookupBlockpage fits it). */
@@ -421,6 +538,27 @@ async function writePostList(
   records: FeedPostRecord[],
 ): Promise<void> {
   await store.set(feedPostsKey(username), JSON.stringify(records.slice(0, FEED_POSTS_CAP)), FEED_POSTS_TTL_MS);
+}
+
+/**
+ * Write a page's post list (M3: the reposts module stores repost
+ * records in the reposter's list through this — same key, cap, TTL).
+ */
+export async function writeFeedPostList(
+  store: KvStore,
+  username: string,
+  records: FeedPostRecord[],
+): Promise<void> {
+  await writePostList(store, username, records);
+}
+
+/** Record a username's last-used post nonce (M3 repost create). */
+export async function writeFeedPostNonce(
+  store: KvStore,
+  username: string,
+  nonce: number,
+): Promise<void> {
+  await store.set(feedPostNonceKey(username), String(nonce), NONCE_COUNTER_TTL_MS);
 }
 
 export interface SubmitFeedPostInput {
@@ -713,6 +851,13 @@ export async function submitFeedPost(
   if (action !== "create" && !records.some((r) => r.id === postId)) {
     return { ok: false, error: "post not found", code: "not-found", status: 404 };
   }
+  // A repost has no text of its own — it cannot be edited (M3).
+  // Delete stays allowed; the canonical un-repost route also cleans
+  // the dedupe array (a plain delete leaves it, and re-reposting
+  // self-heals — see lib/server/feed-reposts.ts).
+  if (action === "edit" && records.find((r) => r.id === postId)?.kind === "repost") {
+    return { ok: false, error: "a repost can't be edited", code: "bad-action", status: 400 };
+  }
   // 6b. Nonce monotonicity + atomic claim. The identical signature
   // re-presented is an idempotent replay (client retry after a dropped
   // response); any other use of the nonce is a conflict.
@@ -879,8 +1024,8 @@ export async function submitFeedPost(
   // so write-time is the path that reaches the inbox. Fail-soft: a
   // missed notification never fails the post. Self-mentions skipped.
   if (action === "create") {
-    for (const mentioned of record.mentions) {
-      if (mentioned === username) continue;
+    // Cap: first MENTION_NOTIFY_CAP non-self mentions notify (M3).
+    for (const mentioned of mentionNotifyTargets(record.mentions, username)) {
       try {
         const wallet = await d.resolveOwner(mentioned);
         if (!wallet) continue;

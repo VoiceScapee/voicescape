@@ -46,6 +46,12 @@ describe("isPublicFeedPost", () => {
     likeCount: 0,
     likedByMe: false,
     replyCount: 0,
+    kind: "post",
+    repostOf: null,
+    original: null,
+    repostCount: 0,
+    viewerReposted: false,
+    mentionLinks: [],
   };
 
   it("accepts the allowlisted shape", () => {

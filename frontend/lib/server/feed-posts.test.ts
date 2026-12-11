@@ -157,6 +157,12 @@ describe("submitFeedPost — wallet path", () => {
       likeCount: 0,
       likedByMe: false,
       replyCount: 0,
+    kind: "post",
+      repostOf: null,
+      original: null,
+      repostCount: 0,
+      viewerReposted: false,
+      mentionLinks: [],
     });
     expect(JSON.stringify(res.publicPost)).not.toContain("SEED");
     expect("message" in res.publicPost).toBe(false);

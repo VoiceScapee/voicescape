@@ -38,6 +38,7 @@ import { useSession } from "@/lib/session";
 import { fetchEveryoneFeed, type EveryoneFeedPost } from "@/lib/feed-posts";
 import { TIPS_ID, TREASURY_ID } from "@/lib/server/chain-stats";
 import { FeedPostCard } from "@/components/FeedPostCard";
+import { useBookmarkedIds } from "@/components/useBookmarkedIds";
 import { FollowButton } from "@/components/FollowButton";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { T } from "@/components/T";
@@ -67,6 +68,7 @@ const CHIPS: { key: Chip; labelKey: "everyone.chipEveryone" | "everyone.chipPeop
 export function EveryoneFeed() {
   const { t } = useLanguage();
   const { authHeader } = useSession();
+  const bookmarkedIds = useBookmarkedIds();
   const [items, setItems] = useState<EveryoneFeedPost[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -337,6 +339,7 @@ export function EveryoneFeed() {
                 post={post}
                 ownerType={post.ownerType}
                 ownerTypeVerified={post.ownerTypeVerified}
+                bookmarked={bookmarkedIds.has(post.original?.id ?? post.id)}
               />
               {/* Claim CTA after the first post, not before it: read
                   first, then act. */}

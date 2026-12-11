@@ -72,6 +72,12 @@ const POST = {
   likeCount: 2,
   likedByMe: false,
   replyCount: 0,
+  kind: "post" as const,
+  repostOf: null,
+  original: null,
+  repostCount: 0,
+  viewerReposted: false,
+  mentionLinks: [] as string[],
 };
 
 describe("FeedPostCard", () => {
@@ -126,6 +132,79 @@ describe("FeedPostCard", () => {
     // Collapsed: no thread, no composer, no network call on first paint.
     expect(html).not.toContain("Write a reply");
     expect(html).not.toContain("Sign in to reply.");
+  });
+
+  it("links only server-resolved mentions; unresolved mentions and hashtags stay text (M3)", () => {
+    const html = renderCard({
+      post: {
+        ...POST,
+        text: "hi @danny and @ghostpage #Voicescape",
+        mentions: ["danny", "ghostpage"],
+        mentionLinks: ["danny"],
+      },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
+    expect(html).toContain('href="/danny"');
+    expect(html).toContain("@ghostpage");
+    expect(html).not.toContain('href="/ghostpage"');
+    expect(html).toContain("#Voicescape");
+    expect(html).not.toContain("tag=voicescape");
+  });
+
+  it("renders the M3 action row — repost count, share, save — with pressed states", () => {
+    const html = renderCard({
+      post: { ...POST, repostCount: 3, viewerReposted: true },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+      bookmarked: true,
+    });
+    expect(html).toContain("Reposted");
+    expect(html).toContain(">3<");
+    expect(html).toContain("Share");
+    expect(html).toContain("Saved");
+    expect(html).toContain('aria-pressed="true"');
+    // Share permalink anchor lives on the article.
+    expect(html).toContain('id="post-feed:danny:1"');
+  });
+
+  it("renders a repost header + nested original, actions targeting the original (M3)", () => {
+    const original = { ...POST, id: "feed:forge:7", username: "forge", text: "original words", repostCount: 1 };
+    const html = renderCard({
+      post: {
+        ...POST,
+        id: "feed:danny:2",
+        text: "",
+        kind: "repost" as const,
+        repostOf: "forge:feed:forge:7",
+        original,
+        repostCount: 1,
+      },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
+    expect(html).toContain("@danny reposted");
+    expect(html).toContain("original words");
+    expect(html).toContain('href="/forge#post-feed:forge:7"');
+    expect(html).toContain("View post");
+  });
+
+  it("renders an honest tombstone when the original is gone — no stale text, no actions (M3)", () => {
+    const html = renderCard({
+      post: {
+        ...POST,
+        id: "feed:danny:3",
+        text: "",
+        kind: "repost" as const,
+        repostOf: "forge:feed:forge:7",
+        original: null,
+      },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
+    expect(html).toContain("Original post unavailable");
+    expect(html).not.toContain("Share");
+    expect(html).not.toContain("Write a reply");
   });
 
   it("never frames a post as a transaction or on-chain (source)", () => {

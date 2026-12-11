@@ -10,6 +10,7 @@ import {
 } from "@/lib/feed-posts";
 import { FeedPostComposer } from "./FeedPostComposer";
 import { FeedPostCard } from "./FeedPostCard";
+import { useBookmarkedIds } from "./useBookmarkedIds";
 
 /**
  * A page's feed posts: composer (owner only) + newest-first list.
@@ -30,6 +31,7 @@ export function FeedPostList({
   ownerTypeVerified?: boolean;
 }) {
   const { session, authHeader } = useSession();
+  const bookmarkedIds = useBookmarkedIds();
   const [posts, setPosts] = useState<PublicFeedPost[]>([]);
   const [nextNonce, setNextNonce] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -109,6 +111,7 @@ export function FeedPostList({
           ownerType={ownerType}
           ownerTypeVerified={ownerTypeVerified}
           isOwner={isOwner}
+          bookmarked={bookmarkedIds.has(post.original?.id ?? post.id)}
           onEdit={isOwner ? setEditing : undefined}
           onDelete={isOwner ? (p) => void handleDelete(p) : undefined}
         />

@@ -38,7 +38,12 @@ import { randomBytes } from "crypto";
 import { getKvStore, type KvStore } from "./store";
 import { checkContent } from "./townhall/content-filter";
 import { FEED_POST_ID_RE } from "../feed-post-message";
-import { getFeedPostRecord, FEED_POSTS_TTL_MS } from "./feed-posts";
+import {
+  getFeedPostRecord,
+  mentionNotifyTargets,
+  FEED_POSTS_TTL_MS,
+} from "./feed-posts";
+import { defaultRegistryPort } from "./townhall/registry-check";
 import { MAX_FEED_REPLY_LEN } from "../feed-posts";
 import type { FeedPostReply } from "../feed-posts";
 import {
@@ -47,7 +52,13 @@ import {
   validateReplyText,
   type OpenReplyCaller,
 } from "./agent-intros";
-import { recordFeedReplyEvent } from "./notify";
+import {
+  appendInbox,
+  extractMentions,
+  recordFeedReplyEvent,
+  snippet,
+  type SocialNotif,
+} from "./notify";
 
 /** Per-target-post dual rate limit window (same as intro replies). */
 const FEED_POST_REPLY_RL_TTL_MS = 3_600_000;
@@ -173,6 +184,10 @@ export interface FeedPostReplyDeps {
   nowMs?: () => number;
   /** Content safety gate (defaults to the Town Hall filter). */
   checkText?: (text: string) => { allowed: boolean; reason?: string };
+  /** Mentioned username → owner wallet for the mention notification. */
+  resolveOwner?: (username: string) => Promise<string | null>;
+  /** Mention notifier (defaults to the inbox append). Tests inject a spy. */
+  notifyMention?: (wallet: string, notif: SocialNotif) => Promise<void>;
 }
 
 function defaultDeps(deps: FeedPostReplyDeps): Required<Pick<FeedPostReplyDeps, "store" | "nowMs" | "checkText">> {
@@ -285,6 +300,35 @@ export async function postFeedPostReply(
       text: reply.text,
       tsMs: Date.parse(reply.created_at) || d.nowMs(),
     });
+  }
+  // Mentions in the reply (M3): same `mention` type + cap as posts.
+  // The post author is skipped (already reply-notified above) and so
+  // is the replier. Fail-soft — a missed notification never fails
+  // the reply.
+  const mentionTargets = mentionNotifyTargets(
+    extractMentions(reply.text).filter((name) => name !== post.username.toLowerCase()),
+    reply.author_handle,
+  );
+  for (const mentioned of mentionTargets) {
+    try {
+      const resolveOwner =
+        deps.resolveOwner ?? ((u: string) => defaultRegistryPort().resolveOwner(u));
+      const wallet = await resolveOwner(mentioned);
+      if (!wallet) continue;
+      const notifyMention =
+        deps.notifyMention ?? ((w, n) => appendInbox(d.store, w, n));
+      await notifyMention(wallet.toLowerCase(), {
+        id: `mention:feed-reply:${reply.id}:${mentioned}`,
+        type: "mention",
+        tsMs: Date.parse(reply.created_at) || d.nowMs(),
+        actor: `@${reply.author_handle}`,
+        title: "You were mentioned",
+        body: `@${reply.author_handle} mentioned you: "${snippet(reply.text)}"`,
+        url: `/${post.username}`,
+      });
+    } catch {
+      // One bad mention must not fail the reply.
+    }
   }
   return { ok: true, reply, postAuthor: post.username };
 }

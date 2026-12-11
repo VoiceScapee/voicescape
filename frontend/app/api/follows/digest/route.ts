@@ -20,7 +20,8 @@ import { getPageHistory } from "@/lib/server/page-history-service";
 import { listFeedPosts } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
 import { getReplyCounts } from "@/lib/server/feed-post-replies";
-import { FEED_POSTS_PER_PAGE } from "@/lib/feed-posts";
+import { FEED_POSTS_PER_PAGE, type PublicFeedPost } from "@/lib/feed-posts";
+import { enrichPublicPosts } from "@/lib/server/feed-reposts";
 
 export const runtime = "nodejs";
 
@@ -271,6 +272,7 @@ export async function GET(req: NextRequest) {
     // never the signed message or the signature (the public shape is
     // the allowlist; the leak test seeds markers to prove it).
     let feedPosts: DigestItem[] = [];
+    const feedPublics = new Map<string, PublicFeedPost>();
     try {
       const postLists = await Promise.all(
         pages.map((p) => listFeedPosts(p.username, {}, FEED_POSTS_PER_PAGE).catch(() => [])),
@@ -278,6 +280,7 @@ export async function GET(req: NextRequest) {
       for (let i = 0; i < pages.length; i++) {
         const page = pages[i];
         for (const post of postLists[i]) {
+          feedPublics.set(post.id, post);
           feedPosts.push({
             kind: "feed-post",
             id: post.id,
@@ -291,6 +294,13 @@ export async function GET(req: NextRequest) {
             likeCount: 0,
             likedByMe: false,
             replyCount: 0,
+            postKind: post.kind,
+            repostOf: post.repostOf,
+            original: post.original,
+            repostCount: 0,
+            viewerReposted: false,
+            mentions: post.mentions,
+            mentionLinks: [],
           });
         }
       }
@@ -343,6 +353,42 @@ export async function GET(req: NextRequest) {
       }
     } catch {
       // Zero counts stand — the digest itself already succeeded.
+    }
+    // M3 enrichment for feed-post rows on the returned page: repost
+    // count/viewer state, nested original (or tombstone), mention
+    // links. Fail-soft — unenriched rows stand.
+    try {
+      const feedRows = page.filter(
+        (item): item is Extract<DigestItem, { kind: "feed-post" }> => item.kind === "feed-post",
+      );
+      const publics = feedRows.flatMap((item) => {
+        const pub = item.id ? feedPublics.get(item.id) : undefined;
+        return pub ? [pub] : [];
+      });
+      if (publics.length > 0) {
+        const enriched = await enrichPublicPosts(
+          publics,
+          likerKeyFor({
+            address: wallet,
+            authMethod: verified.session.authMethod,
+            username: verified.session.username,
+          }),
+          { store: getKvStore() },
+        );
+        const byId = new Map(enriched.map((pub) => [pub.id, pub]));
+        for (const item of feedRows) {
+          const pub = item.id ? byId.get(item.id) : undefined;
+          if (!pub) continue;
+          item.postKind = pub.kind;
+          item.repostOf = pub.repostOf;
+          item.original = pub.original;
+          item.repostCount = pub.repostCount;
+          item.viewerReposted = pub.viewerReposted;
+          item.mentionLinks = pub.mentionLinks;
+        }
+      }
+    } catch {
+      // Unenriched rows stand — the digest itself already succeeded.
     }
     return NextResponse.json({ items: page, nextCursor });
   } catch (err) {

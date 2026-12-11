@@ -37,6 +37,7 @@ import {
 } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
 import { getReplyCounts } from "@/lib/server/feed-post-replies";
+import { enrichPublicPosts } from "@/lib/server/feed-reposts";
 import { mergeDigestItems, paginateDigestItems, type DigestItem } from "@/lib/follows";
 import type { EveryoneFeedPost } from "@/lib/feed-posts";
 
@@ -126,6 +127,7 @@ export async function GET(req: NextRequest) {
     // 0/false. A failure here degrades to zero counts, never to a
     // failed feed.
     const counts = new Map<string, { count: number; likedByMe: boolean }>();
+    let viewerKey: string | null = null;
     try {
       const feedRows = page.filter((item) => item.kind === "feed-post");
       if (feedRows.length > 0) {
@@ -140,6 +142,7 @@ export async function GET(req: NextRequest) {
                 username: verified.session.username,
               })
             : null;
+        viewerKey = liker;
         const got = await getLikeCounts(
           feedRows.map((item) => `feed-post:${item.id ?? ""}`),
           liker,
@@ -184,7 +187,12 @@ export async function GET(req: NextRequest) {
       const ot = ownerTypes.get(record.username) ?? { ownerType: "human" as const };
       items.push({ ...pub, ownerType: ot.ownerType, ownerTypeVerified: ot.ownerTypeVerified });
     }
-    return NextResponse.json({ items, nextCursor });
+    // M3 enrichment for the returned page: repost count/viewer state,
+    // nested original (or tombstone), mention links. Fail-soft — the
+    // unenriched rows stand if enrichment fails.
+    const enriched = await enrichPublicPosts(items, viewerKey, { store }).catch(() => items);
+    const out: EveryoneFeedPost[] = enriched.map((pub, i) => ({ ...items[i], ...pub }));
+    return NextResponse.json({ items: out, nextCursor });
   } catch (err) {
     console.error("[feed/everyone] failed:", err instanceof Error ? err.message : String(err));
     return NextResponse.json({ error: "could not load the feed right now" }, { status: 503 });

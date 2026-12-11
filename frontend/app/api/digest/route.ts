@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
     .sort((a, b) => b.tsMs - a.tsMs)
     .slice(0, 50);
 
-  const counts: Record<NotifType, number> = { tip: 0, reply: 0, mention: 0, follow: 0, sale: 0, reaction: 0 };
+  const counts: Record<NotifType, number> = { tip: 0, reply: 0, mention: 0, follow: 0, sale: 0, reaction: 0, repost: 0 };
   for (const item of [...tips, ...social]) {
     counts[item.type] += 1;
   }
