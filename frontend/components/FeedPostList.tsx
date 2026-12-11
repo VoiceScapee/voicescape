@@ -10,6 +10,7 @@ import {
 } from "@/lib/feed-posts";
 import { FeedPostComposer } from "./FeedPostComposer";
 import { FeedPostCard } from "./FeedPostCard";
+import { FeedSkeleton } from "./FeedSkeleton";
 
 /**
  * A page's feed posts: composer (owner only) + newest-first list.
@@ -96,7 +97,7 @@ export function FeedPostList({
           onCancel={() => setEditing(null)}
         />
       )}
-      {loading && <p style={{ fontSize: 14, color: "var(--vs-muted)" }}>Loading posts…</p>}
+      {loading && <FeedSkeleton rows={2} />}
       {!loading && posts.length === 0 && (
         <p style={{ fontSize: 14, color: "var(--vs-muted)" }}>
           {isOwner ? "No posts yet — share your first one above." : "No posts yet."}

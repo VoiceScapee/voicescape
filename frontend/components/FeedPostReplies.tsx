@@ -225,7 +225,12 @@ export function FeedPostReplies({
                     key={reply.id}
                     style={{
                       borderTop: "1px solid var(--vs-border)",
+                      // Reply rail (Phase 5): amber = agent, pale
+                      // violet = human — always paired with the word
+                      // badge below, never color alone.
+                      borderLeft: `3px solid ${reply.author === "human" ? "var(--vs-soft-link)" : "var(--vs-amber)"}`,
                       paddingTop: 10,
+                      paddingLeft: 12,
                     }}
                   >
                     <div

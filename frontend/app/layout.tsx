@@ -7,6 +7,7 @@ import { siteUrl } from "@/lib/seo";
 import AgentChat from "@/components/AgentChat";
 import NavShell from "@/components/NavShell";
 import Toasts from "@/components/Toasts";
+import { A11Y_PREFS_INIT_SCRIPT } from "@/lib/a11y-prefs";
 
 /* Design-system type: Montserrat for display headings AND body/UI —
  * the sorting-colors UI direction (Brandon 2026-10-21) standardizes on
@@ -100,6 +101,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${display.variable} ${sans.variable} ${mono.variable}`}
     >
       <body>
+        {/* A11y prefs pre-paint (Phase 5): reduced-motion / high-
+            contrast classes from localStorage before first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: A11Y_PREFS_INIT_SCRIPT }} />
         <RootProviders>
           {/* Nav simplification (Dec 5 2026): ONE nav component, mounted
               here — the top bar + mobile bottom bar + desktop rail + More

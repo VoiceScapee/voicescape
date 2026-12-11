@@ -2911,3 +2911,45 @@ body > dialog button + button { margin-left: 8px; }
     border-left: 1px solid var(--vs-border);
   }
 }
+
+/* Feed skeleton (Phase 5): shimmer bars, exact-height cards. Stops
+ * under OS reduced-motion and the in-app switch alike. */
+.vs-skeleton-bar {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--vs-panel2) 25%, rgba(255,255,255,0.09) 50%, var(--vs-panel2) 75%);
+  background-size: 200% 100%;
+  animation: vsSkeletonShimmer 1.4s ease-in-out infinite;
+}
+@keyframes vsSkeletonShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vs-skeleton-bar { animation: none; }
+}
+
+/* Accessibility switches (Phase 5, /account): reduced motion kills
+ * animation/transition app-wide; high contrast strengthens text and
+ * borders inside the dark identity (muted #e8eaf0 on base >14:1,
+ * soft link #e6deff >13:1, borders 0.38 alpha). No dark-mode toggle:
+ * the platform is dark. */
+html.vs-reduce-motion *,
+html.vs-reduce-motion *::before,
+html.vs-reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+html.vs-high-contrast {
+  --muted: #e8eaf0;
+  --line: rgba(255, 255, 255, 0.38);
+  --vs-soft-link: #e6deff;
+  --bg: #000000;
+  --panel: #0a0d14;
+  --panel2: #10141f;
+}
+html.vs-high-contrast :focus-visible {
+  outline: 3px solid var(--vs-amber);
+  outline-offset: 2px;
+}

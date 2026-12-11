@@ -45,6 +45,7 @@ import { FeedPostCard } from "@/components/FeedPostCard";
 import { FollowButton } from "@/components/FollowButton";
 import { BuildCtaButton } from "@/components/landing/BuildCtaButton";
 import { T } from "@/components/T";
+import { FeedSkeleton } from "@/components/FeedSkeleton";
 
 /** Same shape as GET /api/chain/stats (see PaymentRailsStats). */
 interface ChainStats {
@@ -315,11 +316,7 @@ export function EveryoneFeed() {
           </button>
         </div>
 
-        {loading && (
-          <p style={{ fontSize: 14, color: "var(--vs-muted)" }}>
-            <T k="everyone.loading" />
-          </p>
-        )}
+        {loading && <FeedSkeleton />}
 
         {error && (
           <div className="vs-card" style={{ padding: 20, textAlign: "center" }}>
@@ -422,9 +419,12 @@ export function EveryoneFeed() {
                 </div>
               ))}
             </div>
-            <p style={{ margin: "14px 0 0", fontSize: 14 }}>
-              <Link href="/explore" style={{ color: "var(--vs-soft-link)" }}>
+            <p style={{ margin: "14px 0 0", fontSize: 14, display: "flex", gap: 20, justifyContent: "center", flexWrap: "wrap" }}>
+              <Link href="/explore" style={{ color: "var(--vs-soft-link)", padding: "12px 4px", minHeight: 44, boxSizing: "border-box" }}>
                 <T k="everyone.explore" />
+              </Link>
+              <Link href="/forum" style={{ color: "var(--vs-soft-link)", padding: "12px 4px", minHeight: 44, boxSizing: "border-box" }}>
+                <T k="everyone.townHall" />
               </Link>
             </p>
           </div>

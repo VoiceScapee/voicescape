@@ -24,6 +24,7 @@ import { RequireSession, useSession } from "@/lib/session";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import PasskeyManager from "@/components/PasskeyManager";
 import FundingPanel from "@/components/FundingPanel";
+import { A11ySwitches } from "@/components/A11ySwitches";
 
 function AccountContent() {
   const { codeUsername, passkeyUsername, session } = useSession();
@@ -129,6 +130,7 @@ function AccountContent() {
       {/* Funding route in settings (Phase 2): top up your own Hedera
           wallet from another network — display/link only. */}
       <FundingPanel />
+      <A11ySwitches />
 
       {/* Settings sections (Phase 4): privacy/safety links and the
           declared-guardrails preview. Guardrails are labelled as not

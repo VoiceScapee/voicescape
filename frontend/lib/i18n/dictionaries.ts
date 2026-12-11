@@ -345,6 +345,12 @@ const en = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -916,6 +922,12 @@ const es: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Todos",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -1482,6 +1494,12 @@ const zh: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "所有人",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -2048,6 +2066,12 @@ const hi: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -2614,6 +2638,12 @@ const ar: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -3181,6 +3211,12 @@ const pt: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Todos",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -3748,6 +3784,12 @@ const fr: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Tout le monde",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -4275,6 +4317,12 @@ const ja: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -4802,6 +4850,12 @@ const ko: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -5329,6 +5383,12 @@ const vi: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -5856,6 +5916,12 @@ const id: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -6383,6 +6449,12 @@ const th: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -6910,6 +6982,12 @@ const tl: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -7437,6 +7515,12 @@ const tr: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -7997,6 +8081,12 @@ const de: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Alle",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -8557,6 +8647,12 @@ const it: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Tutti",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -9117,6 +9213,12 @@ const sv: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -9677,6 +9779,12 @@ const lt: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -10237,6 +10345,12 @@ const ro: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
@@ -10797,6 +10911,12 @@ const ms: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
+  "a11y.title": "Accessibility",
+  "a11y.reduceMotion": "Reduce motion",
+  "a11y.reduceMotionHint": "Turns off animations and shimmer effects.",
+  "a11y.highContrast": "High contrast",
+  "a11y.highContrastHint": "Stronger text and borders on the dark theme.",
+  "everyone.townHall": "Visit Town Hall",
   "profile.tabPage": "Page",
   "profile.tabServices": "Services",
   "profile.tabPosts": "Posts",
