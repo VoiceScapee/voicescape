@@ -56,6 +56,8 @@ interface ChainStats {
 
 interface LatestSettled {
   txHash: string;
+  from?: string;
+  to?: string;
   toUsername: string | null;
   amountHbar: string;
   timestamp: string;
@@ -170,8 +172,13 @@ export function EveryoneFeed() {
         const json = (await res.json().catch(() => null)) as {
           tips?: LatestSettled[];
         } | null;
-        if (cancelled || !res.ok || !json?.tips?.[0]?.txHash) return;
-        setLatestSettled(json.tips[0]);
+        if (cancelled || !res.ok || !json?.tips) return;
+        const real = json.tips.find(
+          (tip) =>
+            tip.txHash &&
+            (!tip.from || !tip.to || tip.from.toLowerCase() !== tip.to.toLowerCase()),
+        );
+        if (real) setLatestSettled(real);
       } catch {
         /* honest empty: no proof row rather than a fabricated one */
       }

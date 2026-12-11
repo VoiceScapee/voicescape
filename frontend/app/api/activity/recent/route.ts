@@ -9,6 +9,9 @@ import { listIntroMilestones } from "@/lib/server/agent-intros";
  * the newest intro link milestones (a site event, not an on-chain one).
  * Queries Hedera Mirror Node for TipSent event logs, newest first.
  * Only verified TipSent events are returned (not marketplace purchases).
+ * Self-tips (from == to) are skipped: they are wash/test traffic, not
+ * proof a stranger should be shown (Dec 11 2026, Boardy live-page
+ * read — the empty-feed slot shows the latest real settlement).
  *
  * Response: { tips: [{ txHash, from, to, fromUsername, toUsername, amountHbar, timestamp }], milestones: [{ handle, linked_blockpage, linked_at }] }
  * Usernames are resolved from the on-chain Registry where possible;
@@ -34,7 +37,7 @@ export async function GET() {
   const milestones = (await listIntroMilestones()).slice(0, MILESTONES_PER_RESPONSE);
   try {
     // Query Mirror Node for contract logs (includes event data)
-    const url = `https://mainnet.mirrornode.hedera.com/api/v1/contracts/${CONTRACT_ID}/results/logs?order=desc&limit=20`;
+    const url = `https://mainnet.mirrornode.hedera.com/api/v1/contracts/${CONTRACT_ID}/results/logs?order=desc&limit=100`;
 
     const res = await fetch(url, {
       headers: { "Accept": "application/json" },
@@ -71,6 +74,7 @@ export async function GET() {
       }
 
       if (!from || !toOwner) continue;
+      if (from.toLowerCase() === toOwner.toLowerCase()) continue;
 
       // Get the Hedera transaction ID for HashScan links
       // (HashScan URLs need 0.0.x-timestamp-nonce format, not the 0x hash)
