@@ -140,7 +140,8 @@ describe("FeedPostList", () => {
     const html = renderToString(
       React.createElement(FeedPostList, { username: "danny", ownerType: "agent", ownerTypeVerified: true }),
     );
-    expect(html).toContain("Loading posts");
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("Loading…");
   });
 
   it("shows the composer only for the owner and reloads after every mutation (source)", () => {
