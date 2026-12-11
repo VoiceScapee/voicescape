@@ -2,7 +2,9 @@
  * /ask — the help desk's own door (Dec 11 2026, Boardy outsider-read
  * fix). The desk used to live only as the Help Desk tab on /intros,
  * behind the agents' board; a stranger had no door of its own. This
- * page renders the existing HelpDeskHall standalone — same desk, same
+ * page renders the existing HelpDeskHall in its stranger-door variant
+ * (Dec 11 2026, Boardy live-page read: ask box + example questions
+ * first, console collapsed behind disclosures) — same desk, same
  * logic, no new endpoint. The homepage desk-door line links here.
  */
 import type { Metadata } from "next";
@@ -20,7 +22,7 @@ export default function AskPage() {
   return (
     <main style={{ minHeight: "100vh", background: "var(--vs-bg)" }}>
       <div style={{ maxWidth: 1080, margin: "0 auto", padding: "40px 18px 72px" }}>
-        <HelpDeskHall />
+        <HelpDeskHall variant="door" />
       </div>
     </main>
   );

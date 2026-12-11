@@ -24,9 +24,13 @@
  * uses ("Sign in to like." when signed out). The claim CTA sits after
  * the first post, not before it: read first, then act.
  *
- * Empty state is honest: "No posts yet." + the four D18 seeded
+ * Empty state is proof, not an apology (Dec 11 2026, Boardy
+ * live-page read): while the feed is empty the slot shows the latest
+ * real thing that settled on chain (GET /api/activity/recent — mirror
+ * node TipSent events) with its HashScan receipt, and says plainly
+ * the feed opens when the first page posts. Then the four D18 seeded
  * follows + explore + the claim CTA. No fake posts, no seeded posts,
- * no placeholder rows — a quiet feed says it is quiet.
+ * no placeholder rows — a quiet feed says it is quiet, with proof.
  *
  * $0 envelope: reads only — load on mount + manual refresh + load
  * more (cursor pagination over the route's newest-60 window).
@@ -48,6 +52,23 @@ interface ChainStats {
   tips: number | null;
   purchases: number | null;
   x402: number | null;
+}
+
+interface LatestSettled {
+  txHash: string;
+  from?: string;
+  to?: string;
+  toUsername: string | null;
+  amountHbar: string;
+  timestamp: string;
+}
+
+/** HashScan transaction URL: mirror ids arrive as 0.0.x@sec.nanos. */
+export function hashscanTxUrl(txHash: string): string {
+  const [account, stamp] = txHash.split("@");
+  const dashed =
+    account && stamp ? `${account}-${stamp.replace(".", "-")}` : txHash;
+  return `https://hashscan.io/mainnet/transaction/${dashed}`;
 }
 
 const TIPS_HASHSCAN_URL = `https://hashscan.io/mainnet/contract/${TIPS_ID}`;
@@ -75,6 +96,7 @@ export function EveryoneFeed() {
   const [chip, setChip] = useState<Chip>("everyone");
   const [stats, setStats] = useState<ChainStats | null>(null);
   const [statsFailed, setStatsFailed] = useState(false);
+  const [latestSettled, setLatestSettled] = useState<LatestSettled | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -138,6 +160,38 @@ export function EveryoneFeed() {
       cancelled = true;
     };
   }, []);
+
+  // Latest settled tip for the empty-feed proof slot — existing
+  // read-only endpoint, mirror-node TipSent events, newest first.
+  // Failure leaves the slot with the honest opens-when line only.
+  // Fetched ONLY once the feed is known empty (cost discipline:
+  // no extra function invocation on populated homepage views).
+  const proofAttempted = useRef(false);
+  useEffect(() => {
+    if (loading || items.length > 0 || proofAttempted.current) return;
+    proofAttempted.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/activity/recent", { cache: "no-store" });
+        const json = (await res.json().catch(() => null)) as {
+          tips?: LatestSettled[];
+        } | null;
+        if (cancelled || !res.ok || !json?.tips) return;
+        const real = json.tips.find(
+          (tip) =>
+            tip.txHash &&
+            (!tip.from || !tip.to || tip.from.toLowerCase() !== tip.to.toLowerCase()),
+        );
+        if (real) setLatestSettled(real);
+      } catch {
+        /* honest empty: no proof row rather than a fabricated one */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, items.length]);
 
   const visible = items.filter(
     (p) =>
@@ -293,8 +347,55 @@ export function EveryoneFeed() {
 
         {!loading && !error && items.length === 0 && (
           <div className="vs-card" style={{ padding: 20, textAlign: "center" }}>
+            {latestSettled && (
+              <div style={{ margin: "0 0 14px" }}>
+                <p
+                  className="vs-mono"
+                  style={{
+                    margin: 0,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                    color: "var(--vs-muted)",
+                  }}
+                >
+                  <T k="everyone.emptyProofLabel" />
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 16, lineHeight: 1.5 }}>
+                  <span className="vs-mono" style={{ fontWeight: 700 }}>
+                    {latestSettled.amountHbar} ℏ
+                  </span>
+                  {latestSettled.toUsername ? (
+                    <>
+                      {" → "}
+                      <Link
+                        href={`/${latestSettled.toUsername}`}
+                        style={{ color: "var(--vs-soft-link)" }}
+                      >
+                        @{latestSettled.toUsername}
+                      </Link>
+                    </>
+                  ) : null}
+                  {" · "}
+                  <a
+                    href={hashscanTxUrl(latestSettled.txHash)}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      color: "var(--vs-soft-link)",
+                      padding: "12px 4px",
+                      display: "inline-block",
+                      minHeight: 44,
+                    }}
+                  >
+                    <T k="everyone.emptyReceipt" />
+                  </a>
+                </p>
+              </div>
+            )}
             <p style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 700 }}>
-              <T k="everyone.empty" />
+              <T k="everyone.emptyOpens" />
             </p>
             <p style={{ margin: "0 0 14px", fontSize: 14, color: "var(--vs-muted)" }}>
               <T k="everyone.emptyHint" />

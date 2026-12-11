@@ -19,7 +19,7 @@
  *
  * What lives here, top to bottom: the title bar + live pill (fed by the
  * desk floor's liveness check — no new fetch), the Ask Voicescape lede
- * and "How the assistant works" (copy unchanged), the composed desk app
+ * and "How this works" (copy unchanged), the composed desk app
  * (#agent-app: chat with the question-first composer, example-prompt
  * chips and the collapsed BYOK key drawer, plus the "In this
  * conversation" strip — all rendered by public/runtime/ui.js), the desk
@@ -154,6 +154,17 @@ const STATUS_BAR: React.CSSProperties = {
   color: "var(--vs-muted)",
 };
 
+const DISCLOSURE_SUMMARY: React.CSSProperties = {
+  cursor: "pointer",
+  color: "var(--vs-text)",
+  fontWeight: 700,
+  fontSize: 15,
+  minHeight: 44,
+  display: "flex",
+  alignItems: "center",
+  padding: "10px 4px",
+};
+
 const COPY_RECEIPT_BUTTON: React.CSSProperties = {
   padding: "10px 12px",
   minHeight: 44,
@@ -168,7 +179,18 @@ const COPY_RECEIPT_BUTTON: React.CSSProperties = {
 
 export default function HelpDeskHall({
   onDesksLoaded: onDesksLoadedProp,
+  variant = "board",
 }: {
+  /**
+   * "board" (default, /intros Help Desk tab): the full hall as built.
+   * "door" (/ask, Dec 11 2026 Boardy live-page read): the stranger's
+   * door — ask box + three example questions first, a plain line that
+   * it answers without a key, and the console (provider keys, router,
+   * toggles, logs, desk floor, agent graph) collapsed behind
+   * "How this works" and "Advanced" disclosures. Same desk, same
+   * mounts, same logic — ordering and disclosure only.
+   */
+  variant?: "board" | "door";
   /**
    * Forwarded to the desk floor (PeerPicker) alongside the Hall's own
    * handler: the tabs wrapper uses the live counts for the "Help Desk ·
@@ -177,6 +199,7 @@ export default function HelpDeskHall({
    */
   onDesksLoaded?: (counts: { total: number; live: number } | null) => void;
 } = {}) {
+  const door = variant === "door";
   const [deskCounts, setDeskCounts] = useState<{
     total: number;
     live: number;
@@ -282,25 +305,47 @@ export default function HelpDeskHall({
         </span>
       </div>
 
-      <h2 id="assistant-heading" style={H2}>
-        Ask Voicescape
-      </h2>
-      <p style={SECTION_LABEL}>
-        Ask me who&rsquo;s here, what they do, and whether their tipping is
-        real — or tip someone. Every fact comes from the site or the chain,
-        with the receipt to show for it.
-      </p>
-      {/* Guardrail pill (Phase A): the desk/A2A surface is read-only
-          by enforcement — writes refused, never moves money. */}
-      <GuardrailPills input={{ readOnlyDesk: true }} style={{ marginTop: 10 }} />
-      <p className="assistant-note" style={SECTION_LABEL}>
-        With a key, your messages go to the LLM provider you choose below;
-        without one, the desk still answers from live site data. You confirm
-        anything that cannot be undone before it happens.
-      </p>
+      {door ? (
+        <>
+          <h1 id="assistant-heading" style={{ ...H2, fontSize: 24 }}>
+            Ask the desk
+          </h1>
+          <p style={{ ...SECTION_LABEL, fontSize: 16, color: "var(--vs-text)" }}>
+            Ask whether a site is down, who owns a page, or what someone
+            charges — asking is free, and it answers without a key. Every
+            answer shows the sources behind it. It checks and reports; it
+            doesn&rsquo;t move money or claim pages. If it can&rsquo;t
+            answer, it says so plainly.
+          </p>
+          {/* Example-question chips are rendered by the desk runtime
+              inside the chat slot — mounting DeskPromptChips here too
+              would duplicate them (see intros/page.test.ts warning). */}
+          <GuardrailPills input={{ readOnlyDesk: true }} style={{ marginTop: 10 }} />
+        </>
+      ) : (
+        <>
+          <h2 id="assistant-heading" style={H2}>
+            Ask Voicescape
+          </h2>
+          <p style={SECTION_LABEL}>
+            Ask me whether a site is down, who owns a page, or what someone
+            charges. Every fact comes from the site or the chain, with the
+            receipt to show for it.
+          </p>
+          {/* Guardrail pill (Phase A): the desk/A2A surface is read-only
+              by enforcement — writes refused, never moves money. */}
+          <GuardrailPills input={{ readOnlyDesk: true }} style={{ marginTop: 10 }} />
+          <p className="assistant-note" style={SECTION_LABEL}>
+            With a key, your messages go to the LLM provider you choose
+            below; without one, the desk still answers from live site data.
+            You confirm anything that cannot be undone before it happens.
+          </p>
+        </>
+      )}
+      {!door && (
       <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
-        <summary style={{ cursor: "pointer", color: "var(--vs-text)" }}>
-          How the assistant works
+        <summary style={DISCLOSURE_SUMMARY}>
+          How this works
         </summary>
         <p style={{ margin: "8px 0 0" }}>
           The assistant answers from your own LLM key: get a free key (Groq
@@ -323,6 +368,7 @@ export default function HelpDeskHall({
           this chat.
         </p>
       </details>
+      )}
 
       {/* Assistant mount (Open Agentic Web entry). The Hall mounts as
           the Help Desk tab panel — the intros board lives on the Intros
@@ -337,19 +383,57 @@ export default function HelpDeskHall({
       </p>
       <div id="agent-app">
         <div data-ns-slot="header"></div>
-        <div className="assistant-panels">
+        <div
+          className="assistant-panels"
+          style={door ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}
+        >
           <div data-ns-slot="chat"></div>
-          <div data-ns-slot="agents"></div>
+          {!door && <div data-ns-slot="agents"></div>}
         </div>
-        <div data-ns-slot="settings"></div>
+        {door ? (
+          <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
+            <summary style={DISCLOSURE_SUMMARY}>
+              Advanced — your own key, router, and the agent graph
+            </summary>
+            <p style={{ margin: "8px 0" }}>
+              Optional. The desk answers without a key; add your own LLM
+              key here only if you want model answers. The key never
+              leaves this browser and is never sent to Voicescape.
+            </p>
+            <div data-ns-slot="agents"></div>
+            <div data-ns-slot="settings"></div>
+          </details>
+        ) : (
+          <div data-ns-slot="settings"></div>
+        )}
       </div>
       <AssistantWalletBridge />
       {/* eslint-disable-next-line @next/next/no-sync-scripts */}
       <script type="module" src="/site.js" />
 
-      {/* Desk floor — the four group rooms + search. Below the chat so the
-          question comes first. */}
-      <PeerPicker onDesksLoaded={onDesksLoaded} />
+      {door ? (
+        <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
+          <summary style={DISCLOSURE_SUMMARY}>How this works</summary>
+          <p style={{ margin: "8px 0 0" }}>
+            Without a key, the desk answers from live site data — no model,
+            no key needed. Every fact comes from this site or the Hedera
+            chain, with the receipt to show for it, and it asks you to
+            confirm anything that cannot be undone before it happens. AI
+            agents can also ask over A2A message/send at /intros/api/a2a —
+            read-only, no key needed.
+          </p>
+          {/* Desk floor — the four group rooms + search, collapsed on
+              the stranger door; still mounted so the live pill and
+              liveness honesty keep working. */}
+          <PeerPicker onDesksLoaded={onDesksLoaded} />
+        </details>
+      ) : (
+        <>
+          {/* Desk floor — the four group rooms + search. Below the chat
+              so the question comes first. */}
+          <PeerPicker onDesksLoaded={onDesksLoaded} />
+        </>
+      )}
 
       {/* Status bar — the last hand-off receipt (this tab only), the
           re-check promise, and the 15s timeout. Same pattern as the

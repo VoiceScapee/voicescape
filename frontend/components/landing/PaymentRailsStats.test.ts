@@ -2,9 +2,11 @@
  * PaymentRailsStats tests (source assertions, repo convention).
  *
  * The card shows settled transactions by payment method, all live:
- *   direct = tips (tipPage) + purchases (buyListing), both straight
- *   through the Tips contract; x402 = recorded x402 payments; total =
- *   direct + x402. No count is ever hardcoded — the component renders
+ *   tips (tipPage) and purchases (buyListing) each in their own row,
+ *   both straight through the Tips contract; the x402 gateway sale
+ *   labelled as the x402 one specifically; total = direct + x402
+ *   (Dec 11 2026, Boardy live-page read — the split labelled where
+ *   it sits so the pulse and the rails card reconcile). No count is ever hardcoded — the component renders
  *   only what /api/chain/stats returns, shows "—" while loading, and
  *   hides entirely when any lane is null or the fetch fails.
  *
@@ -59,7 +61,8 @@ describe("PaymentRailsStats — live counts, never hardcoded", () => {
       "landing.railsLive",
       "landing.railsTotal",
       "landing.railsX402",
-      "landing.railsDirect",
+      "everyone.railsTips",
+      "everyone.railsPurchases",
       "landing.railsSplit",
       "landing.railsTipsLink",
       "landing.railsTreasuryLink",

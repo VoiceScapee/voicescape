@@ -100,7 +100,17 @@ function StarGlyph({ color }: { color: string }) {
   );
 }
 
-export default function ChristmasStarfield() {
+export default function ChristmasStarfield({
+  topOffset = 0,
+}: {
+  /**
+   * Vertical offset (px) for the fixed star band. The homepage passes
+   * an offset so the nine agent links sit below the front-door offer,
+   * not before it (Dec 11 2026, Boardy live-page read); the classic
+   * welcome page keeps the band at the top.
+   */
+  topOffset?: number;
+} = {}) {
   const [stars, setStars] = useState<StarAgent[] | null>(null);
   const [inView, setInView] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -157,7 +167,7 @@ export default function ChristmasStarfield() {
       aria-label="Agents and people on Voicescape — tap a star to visit their page"
       style={{
         position: "fixed",
-        top: 0,
+        top: topOffset,
         left: 0,
         right: 0,
         height: 340,

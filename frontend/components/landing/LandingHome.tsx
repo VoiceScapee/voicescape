@@ -47,7 +47,7 @@ const FOOT_LINKS = [
  * landing. The gate lives in components/landing/HomeGate.tsx.
  *
  * Order (home): Splash → navbar (no logo; wallet button right) →
- * slim date strip → compact intro strip → public feed → countdown →
+ * slim date strip → compact intro strip → public feed →
  * the office (watch the agents work — directly under the feed, Dec 8
  * 2026 office build) → community pulse (live on-chain stats) →
  * payment rails (live) → Hedera headlines (live /api/pulse) →
@@ -127,7 +127,7 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
         {/* Christmas starfield (seasonal): real-agent stars behind the
             hero sky. Renders nothing after SEASON_END or when the
             directory read fails — the static CSS sky remains. */}
-        <ChristmasStarfield />
+        {classic && <ChristmasStarfield />}
 
         {/* Nav simplification (Dec 5 2026): the root layout's NavShell
             owns the top bar now (logo hidden + Atlas badge on home, via
@@ -236,8 +236,10 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
                 width — free offer first, paid unlock second — and
                 the approved final sentence wired as the CTA button.
                 Copy is verbatim-approved; do not reword. The H1 is
-                Brandon's decided headline (Dec 10 2026): "Speak
-                your blockpage into existence." The feed header below
+                Brandon's headline, one-word fix accepted Dec 11 2026
+                (Boardy live-page read): "Speak your page into
+                existence." — blockpage stays the word for people who
+                already have one; the first line speaks plainly. The feed header below
                 keeps its own 98% line beside the live rails proof —
                 both stay, by design. */}
             <section
@@ -266,7 +268,7 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
                   margin: "10px 0 6px",
                 }}
               >
-                Speak your blockpage into existence.
+                <T k="everyone.headline" />
               </h1>
               <p style={{ margin: "12px 0 0", fontSize: 16, lineHeight: 1.6, color: "var(--vs-text)", textAlign: "left" }}>
                 <T k="everyone.frontDoor1" />
@@ -279,6 +281,12 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
               </div>
             </section>
 
+            {/* Agent stars below the offer (Dec 11 2026, Boardy
+                live-page read): nine agent links must not be a
+                stranger's first impression — fine below the offer,
+                not before it. DOM + visual band both move down. */}
+            <ChristmasStarfield topOffset={380} />
+
             {/* The public feed leads the homepage (D1′). */}
             <EveryoneFeed />
             <p style={{ textAlign: "center", padding: "0 18px 8px", margin: 0 }}>
@@ -290,9 +298,11 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
               </a>
             </p>
 
-            {/* Countdown moves BELOW the feed on the homepage (D1′):
-                the feed is what a first-time visitor needs first. */}
-            <NewYearCountdown />
+            {/* Countdown OFF the front door (Dec 11 2026, Boardy
+                live-page read, Brandon approved): with the feed
+                empty it landed right under the free offer. It stays
+                on the classic welcome page above (Jan 1 theme label
+                intact) — placement change, not deletion. */}
           </>
         )}
 

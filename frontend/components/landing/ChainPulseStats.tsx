@@ -21,6 +21,8 @@ import { useLanguage } from "@/lib/i18n/LanguageContext";
 interface ChainStats {
   pages: number | null;
   tips: number | null;
+  purchases: number | null;
+  x402: number | null;
 }
 
 function Stat({
@@ -75,7 +77,13 @@ export function ChainPulseStats() {
         const json = (await res.json()) as ChainStats;
         if (alive) {
           // nulls mean the mirror read failed server-side — hide the strip.
-          if (json.pages == null || json.tips == null) setFailed(true);
+          if (
+            json.pages == null ||
+            json.tips == null ||
+            json.purchases == null ||
+            json.x402 == null
+          )
+            setFailed(true);
           else setStats(json);
         }
       } catch {
@@ -127,6 +135,31 @@ export function ChainPulseStats() {
           loading={loading}
         />
       </div>
+      {/* Reconcile the two true numbers where they sit (Dec 11 2026,
+          Boardy live-page read): the pulse counts tips; the rails
+          card counts everything. The caption shows the split —
+          tips + purchases + the x402 gateway sale, labelled as the
+          x402 one — so a stranger never has to guess why the numbers differ. */}
+      {!loading && stats && (
+        <p
+          className="vs-mono"
+          style={{
+            margin: "10px 0 0",
+            fontSize: 13,
+            color: "var(--vs-muted)",
+            textAlign: "center",
+          }}
+        >
+          {fmt((stats.tips ?? 0) + (stats.purchases ?? 0) + (stats.x402 ?? 0))}{" "}
+          <T k="landing.pulseSettledTotal" />
+          {": "}
+          {fmt(stats.tips ?? 0)} <T k="everyone.railsTips" />
+          {" + "}
+          {fmt(stats.purchases ?? 0)} <T k="everyone.railsPurchases" />
+          {" + "}
+          {fmt(stats.x402 ?? 0)} <T k="landing.railsX402" />
+        </p>
+      )}
     </section>
   );
 }
