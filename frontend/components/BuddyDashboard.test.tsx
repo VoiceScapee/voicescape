@@ -44,7 +44,7 @@ describe("BuddyDashboard", () => {
   it("polls the cheap inbox often and the heavier overview rarely", () => {
     expect(chatSrc).toContain('"/api/agents/proposals"');
     expect(chatSrc).toContain('"/api/agents/overview"');
-    expect(chatSrc).toContain("setInterval(pollProposals, 15_000)");
-    expect(chatSrc).toContain("setInterval(pollOverview, 60_000)");
+    expect(chatSrc).toContain("startVisiblePoll(pollProposals, 15_000, { immediate: true })");
+    expect(chatSrc).toContain("startVisiblePoll(pollOverview, 60_000, { immediate: true })");
   });
 });

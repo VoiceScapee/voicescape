@@ -6,7 +6,7 @@
  * A hairline EKG trace + status dot + micro-mono readout on the page's
  * proof row. Two layered signals, never one fake pulse:
  *
- * 1. Liveness — the dot blinks once per successful data check (~10s).
+ * 1. Liveness — the dot blinks once per successful data check (~15s).
  *    It says "this page is talking to the chain right now."
  * 2. Events — each REAL settled tip on the page's wallet (TipSent logs
  *    from the Tips contract, read via /api/heartbeat) draws ONE
@@ -46,7 +46,7 @@ interface HeartbeatResponse {
 
 type ConnState = "live" | "degraded" | "offline";
 
-const POLL_VISIBLE_MS = 10_000;
+const POLL_VISIBLE_MS = 15_000; // Dec 11 2026 cost diet (was 10s)
 const POLL_IDLE_MS = 30_000;
 /** Ticks per second for the trace advance (20fps is plenty for a hairline). */
 const TRACE_FPS = 20;

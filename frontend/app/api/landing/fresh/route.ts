@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 import { ethers } from "ethers";
 import { resolvePage, getRegistryAddress } from "@/lib/contracts";
 import { CHAINS } from "@/lib/chains";
@@ -223,7 +224,7 @@ export async function GET() {
     pages.sort(
       (a, b) => Number(b.pinned) - Number(a.pinned) || b.registeredAt - a.registeredAt,
     );
-    return NextResponse.json({ pages });
+    return NextResponse.json({ pages }, { headers: publicCacheHeaders(300, 900) });
   } catch {
     return NextResponse.json({ pages: [] });
   }

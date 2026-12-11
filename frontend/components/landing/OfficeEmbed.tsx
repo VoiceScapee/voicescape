@@ -55,6 +55,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import type { OfficeLivePayload } from "@/lib/server/office-live";
 import {
   OFFICE_AGENTS,
@@ -506,11 +507,11 @@ export default function OfficeEmbed() {
         /* keep the last good state; the pill shows unavailable */
       }
     };
-    void load();
-    const t = window.setInterval(() => void load(), 60_000);
+    // 60s cadence kept; paused while the tab is hidden (cost diet).
+    const stop = startVisiblePoll(load, 60_000, { immediate: true });
     return () => {
       alive = false;
-      window.clearInterval(t);
+      stop();
     };
   }, [scene, clearedAgents]);
 
@@ -533,11 +534,11 @@ export default function OfficeEmbed() {
       if (!alive) return;
       setCommunityFeed(parseCommunityFeed(community));
     };
-    void load();
-    const t = window.setInterval(() => void load(), 60_000);
+    // 60s cadence kept; paused while the tab is hidden (cost diet).
+    const stop = startVisiblePoll(load, 60_000, { immediate: true });
     return () => {
       alive = false;
-      window.clearInterval(t);
+      stop();
     };
   }, []);
 

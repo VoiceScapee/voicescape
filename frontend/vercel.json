@@ -128,6 +128,222 @@
     {
       "headers": [
         {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600"
+        }
+      ],
+      "source": "/api/pulse"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=20, stale-while-revalidate=60"
+        }
+      ],
+      "source": "/api/townhall/activity"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/activity/recent"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        }
+      ],
+      "source": "/api/trending"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        }
+      ],
+      "source": "/api/townhall/trending"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=900"
+        }
+      ],
+      "source": "/api/chain/stats",
+      "missing": [
+        {
+          "type": "query",
+          "key": "fresh"
+        }
+      ]
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/agents",
+      "missing": [
+        {
+          "type": "query",
+          "key": "fresh"
+        }
+      ]
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=15, stale-while-revalidate=60"
+        }
+      ],
+      "source": "/api/agents/directory",
+      "missing": [
+        {
+          "type": "query",
+          "key": "fresh"
+        }
+      ]
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, s-maxage=60, stale-while-revalidate=300"
+        }
+      ],
+      "source": "/api/agents/:agent/feed"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/office/community"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60"
+        }
+      ],
+      "source": "/api/office/live"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        }
+      ],
+      "source": "/api/office/roster"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, s-maxage=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/social/activity"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=10, stale-while-revalidate=30"
+        }
+      ],
+      "source": "/api/heartbeat"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        }
+      ],
+      "source": "/api/mcp/stats"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=15, stale-while-revalidate=60"
+        }
+      ],
+      "source": "/api/intros"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=300, stale-while-revalidate=900"
+        }
+      ],
+      "source": "/api/landing/fresh"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        }
+      ],
+      "source": "/api/explore/pages"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=120, stale-while-revalidate=600"
+        }
+      ],
+      "source": "/api/leaderboard/weekly"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600"
+        }
+      ],
+      "source": "/api/townhall/boards"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600"
+        }
+      ],
+      "source": "/api/townhall/topics"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/fundraisers"
+    },
+    {
+      "headers": [
+        {
           "key": "Access-Control-Allow-Origin",
           "value": "*"
         }

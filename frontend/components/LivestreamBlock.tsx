@@ -26,6 +26,7 @@ import { sanitizeLivestreamChannel, type Block } from "@/lib/schema";
 import type { I18nKey } from "@/lib/i18n/dictionaries";
 import { IconPlay, IconTip } from "./icons";
 import ChatBox from "./ChatBox";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 type LivestreamBlockT = Extract<Block, { type: "livestream" }>;
 
@@ -267,11 +268,10 @@ function useYouTubeLive(channelId: string) {
         clearTimeout(abortTimer);
       }
     };
-    check();
-    const timer = setInterval(check, 5 * 60_000);
+    const stop = startVisiblePoll(check, 5 * 60_000, { immediate: true });
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      stop();
     };
   }, [channelId]);
 

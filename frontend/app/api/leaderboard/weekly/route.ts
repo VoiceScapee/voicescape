@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 import {
   aggregateWeeklyTips,
   decodeTipSentLog,
@@ -94,7 +95,10 @@ export async function GET() {
         uniqueTippers: l.uniqueTippers,
       }));
 
-    return NextResponse.json({ leaders, windowDays: WINDOW_DAYS });
+    return NextResponse.json(
+      { leaders, windowDays: WINDOW_DAYS },
+      { headers: publicCacheHeaders(120, 600) },
+    );
   } catch (err) {
     console.error("[leaderboard] Error fetching weekly leaderboard:", err);
     return NextResponse.json({ leaders: [], error: "Failed to load leaderboard" });

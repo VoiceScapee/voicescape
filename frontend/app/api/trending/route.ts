@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 /**
  * GET /api/trending
@@ -69,10 +70,10 @@ export async function GET() {
       .sort((a, b) => b.score - a.score)
       .slice(0, 10);
 
-    return NextResponse.json({
-      trending: ranked,
-      count: ranked.length,
-    });
+    return NextResponse.json(
+      { trending: ranked, count: ranked.length },
+      { headers: publicCacheHeaders(60, 300) },
+    );
   } catch (err) {
     console.error("[trending] Error:", err);
     return NextResponse.json({ trending: [], count: 0 });

@@ -9,6 +9,7 @@ import {
 } from "@/lib/server/chain-stats";
 import { readCachedDirectory } from "@/lib/server/directory-cache";
 import { countAllX402Sales } from "@/lib/server/x402-sales";
+import { publicCacheControl } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -86,22 +87,28 @@ export async function GET(req: NextRequest) {
   // failure, and answer no-store. The desk's GET endpoint passes this
   // through on its self-fetch (2026-12-09).
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
-  const headers = fresh
-    ? { "cache-control": "no-cache, no-store, must-revalidate" }
-    : undefined;
+  // Plain reads are public aggregate counts (15-min in-memory cache
+  // behind them): CDN holds 60s. ?fresh=1 stays no-store, always.
+  const headers = {
+    "cache-control": fresh
+      ? "no-cache, no-store, must-revalidate"
+      : publicCacheControl(60, 900),
+  };
   const cacheFresh = !fresh && cache && Date.now() - cache.at < CACHE_TTL_MS;
-  if (cacheFresh && cache) return NextResponse.json(cache.data);
+  if (cacheFresh && cache) return NextResponse.json(cache.data, { headers });
   try {
     const data = await refreshStats();
     cache = { at: Date.now(), data };
-    return NextResponse.json(data, headers ? { headers } : undefined);
+    return NextResponse.json(data, { headers });
   } catch {
     // Fail-soft: stale numbers beat fake ones; nulls beat crashing.
     // A fresh read never serves the stale entry — nulls instead.
-    if (!fresh && cache) return NextResponse.json(cache.data);
+    if (!fresh && cache) return NextResponse.json(cache.data, { headers });
+    // Nulls are a failure state: never CDN-cache them, or recovery
+    // would be hidden for the whole window.
     return NextResponse.json(
       { ...NULL_STATS },
-      headers ? { headers } : undefined,
+      { headers: { "cache-control": "no-cache, no-store, must-revalidate" } },
     );
   }
 }

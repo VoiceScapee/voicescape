@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { WalletConnect } from "@/components/WalletConnect";
 import { useSession } from "@/lib/session";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 interface Conversation {
   with: string;
@@ -64,8 +65,8 @@ export default function DMsPage() {
   // Poll the open thread so new replies appear without a manual reload.
   useEffect(() => {
     if (!selected || !isAuthenticated) return;
-    const t = setInterval(() => loadThread(selected), 10000);
-    return () => clearInterval(t);
+    // 15s, visible tab only (Dec 11 2026 cost diet, was 10s).
+    return startVisiblePoll(() => loadThread(selected), 15_000);
   }, [selected, isAuthenticated]);
 
   const loadThread = async (withAddr: string) => {

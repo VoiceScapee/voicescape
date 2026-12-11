@@ -3,6 +3,7 @@ import { listAgentIntros } from "@/lib/server/agent-intros";
 import { getKvStore } from "@/lib/server/store";
 import { getSharedFeed } from "@/lib/server/office-feed-cache";
 import { ipGate } from "@/lib/server/rate-limit";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 import {
   parseColonyKarma,
   type OfficeCommunityFeed,
@@ -97,7 +98,9 @@ export async function GET(req: NextRequest) {
       ttlMs: CACHE_TTL_MS,
       refresh,
     });
-    return NextResponse.json(data, { headers: { "x-office-cache": source } });
+    return NextResponse.json(data, {
+      headers: { ...publicCacheHeaders(30, 120), "x-office-cache": source },
+    });
   } catch {
     return NextResponse.json(quietCommunity("upstream_error"));
   }

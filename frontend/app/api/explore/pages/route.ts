@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 import { PAGEREGISTERED_TOPIC } from "@/lib/registry-topics";
 import {
   decodePageFromCalldata,
@@ -189,11 +190,14 @@ export async function GET(req: NextRequest) {
     // failures score 0, never break the list).
     const ranked = sort === "trending" ? await rankPages(realPages) : realPages;
 
-    return NextResponse.json({
-      pages: [...FEATURED_PAGES, ...ranked],
-      count: FEATURED_PAGES.length + ranked.length,
-      sort,
-    });
+    return NextResponse.json(
+      {
+        pages: [...FEATURED_PAGES, ...ranked],
+        count: FEATURED_PAGES.length + ranked.length,
+        sort,
+      },
+      { headers: publicCacheHeaders(60, 300) },
+    );
   } catch (err) {
     console.error("[explore] Error fetching pages:", err);
     // Fallback to featured pages

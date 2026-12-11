@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { defaultFundraiserDeps, listFundraisers } from "@/lib/server/fundraisers";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,10 @@ export async function GET() {
         { status: 503 },
       );
     }
-    return NextResponse.json({ fundraisers });
+    return NextResponse.json(
+      { fundraisers },
+      { headers: publicCacheHeaders(30, 120) },
+    );
   } catch {
     return NextResponse.json(
       { error: "The fundraiser board could not be loaded — try again in a moment.", fundraisers: [] },

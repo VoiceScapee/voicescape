@@ -207,7 +207,9 @@ describe("office station feeds — F1/F2/F3 hidden completely, F5 community stay
     expect(embed).not.toContain('fetchFeed("/api/office/build")');
     expect(embed).not.toContain('fetchFeed("/api/office/gates")');
     expect(embed).not.toContain('fetchFeed("/api/office/deploy")');
-    expect(embed).toContain("window.setInterval(() => void load(), 60_000)");
+    // 60s cadence kept, now via the visible-only poll helper (Dec 11
+    // 2026 cost diet): paused while the tab is hidden.
+    expect(embed).toContain("startVisiblePoll(load, 60_000, { immediate: true })");
   });
 
   it("renders only the community line — no build/gates/deploy formatter survives", () => {

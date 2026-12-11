@@ -10,6 +10,7 @@
  * nothing.
  */
 import { useEffect, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import Link from "next/link";
 import { T } from "@/components/T";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
@@ -44,11 +45,10 @@ export function FreshBlockpages() {
         if (alive) setLoaded(true);
       }
     };
-    void load();
-    const id = setInterval(load, 5 * 60_000);
+    const stop = startVisiblePoll(load, 5 * 60_000, { immediate: true });
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

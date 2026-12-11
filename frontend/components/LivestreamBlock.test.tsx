@@ -111,7 +111,7 @@ describe("LivestreamBlock — YouTube wiring", () => {
     // through the IFrame API never fired on real phones, so the badge stayed
     // offline on a live stream. Live state now comes from /api/youtube-live.
     expect(src).toContain("/api/youtube-live?channel=");
-    expect(src).toMatch(/setInterval\(check, 5 \* 60_000\)/);
+    expect(src).toMatch(/startVisiblePoll\(check, 5 \* 60_000, \{ immediate: true \}\)/);
   });
 
   it("embeds the concrete live video directly when the server says live", () => {
@@ -119,7 +119,7 @@ describe("LivestreamBlock — YouTube wiring", () => {
   });
 
   it("re-checks live status periodically so an ended stream flips offline", () => {
-    expect(src).toMatch(/setInterval\(check, 5 \* 60_000\)/);
+    expect(src).toMatch(/startVisiblePoll\(check, 5 \* 60_000, \{ immediate: true \}\)/);
     // Offline is the default and any check failure keeps it.
     expect(src).toContain("offline-first");
   });

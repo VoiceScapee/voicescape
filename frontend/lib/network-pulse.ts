@@ -24,18 +24,20 @@
 /** Latest-block query: one block, a few hundred bytes. */
 export const MIRROR_BLOCKS_URL =
   "https://mainnet.mirrornode.hedera.com/api/v1/blocks?order=desc&limit=1";
-/** Poll cadence while the tab is visible (~7–10s per the verified design). */
-export const PULSE_POLL_MS = 8_000;
+/** Poll cadence while the tab is visible. 30s since the Dec 11 2026
+ *  Vercel cost diet (was 8s): the dot still pulses once per real block,
+ *  just batched into a catch-up stagger every half minute. */
+export const PULSE_POLL_MS = 30_000;
 /** Backoff cadence after a mirror error/throttle, until blocks resume. */
-export const PULSE_POLL_SILENT_MS = 30_000;
+export const PULSE_POLL_SILENT_MS = 60_000;
 /** Stagger between catch-up pulses so each block's pulse is perceptible. */
 export const PULSE_STAGGER_MS = 180;
 /**
  * Max blocks to pulse individually before a silent resync. Mainnet settles
- * roughly every ~2s, so a normal 8s poll sees ~4; anything far above that
+ * roughly every ~2s, so a normal 30s poll sees ~15; anything far above that
  * means the tab slept or the mirror was unreachable.
  */
-export const PULSE_CATCH_UP_CAP = 8;
+export const PULSE_CATCH_UP_CAP = 20;
 
 export interface PulsePlan {
   /** How many individual pulses to fire (0 = stay still). */
