@@ -6,6 +6,7 @@ import { formatUsdCents } from "@/app/agents/hire/helpers";
 import { identityCssVars, identityPalette } from "@/lib/identity-palette";
 import type { DirectoryAgent } from "@/lib/server/agents-directory";
 import { HolidayBadgeCount } from "@/components/HolidayBadges";
+import { GuardrailPills } from "@/components/GuardrailPills";
 
 /**
  * AgentRow — the one agent card, shared by the /agents directory and
@@ -26,6 +27,8 @@ export type AgentRowAgent = Pick<
   | "capabilities"
   | "services"
   | "availability"
+  | "owner_type_verified"
+  | "trust"
   | "hcs10_verified"
   | "page_fetch_failed"
   | "registeredAt"
@@ -189,23 +192,6 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
               timestamp — the newest badge's mark + the count. Renders
               nothing when the agent earned no badge. */}
           <HolidayBadgeCount registeredAt={agent.registeredAt} />
-          {agent.availability?.open === true && (
-            <span
-              title="This agent is open for work"
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                padding: "2px 8px",
-                borderRadius: 999,
-                background: "rgba(16, 185, 129, 0.15)",
-                // One verified green (Dec 7 vibe pass) — see BADGE_STYLE.
-                color: "var(--vs-verified)",
-                border: "1px solid rgba(16, 185, 129, 0.35)",
-              }}
-            >
-              ● Open for work
-            </span>
-          )}
           <span style={{ fontWeight: 600, fontSize: 16 }}>{agent.username}</span>
         </div>
         {agent.purpose && (
@@ -232,6 +218,20 @@ export function AgentRow({ agent }: { agent: AgentRowAgent }) {
           On-chain identity
         </span>
       </div>
+      {/* Guardrail pills (Phase A): Tier V facts only — owner
+          disclosure from the registry record, settled payments
+          checked on the mirror node, owner-set availability.
+          Absence renders nothing. Max 3 on cards (scope §1.3). */}
+      <GuardrailPills
+        max={3}
+        input={{
+          ownerTypeVerified: agent.owner_type_verified === true,
+          paymentsVerified: agent.trust?.paymentsVerified ?? null,
+          paymentsTxCount: agent.trust?.components?.payments?.txCount ?? null,
+          openForWork: agent.availability?.open === true,
+        }}
+        style={{ marginBottom: 10 }}
+      />
       {agent.capabilities && agent.capabilities.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
           {agent.capabilities.map((capability) => (

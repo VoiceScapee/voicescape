@@ -39,6 +39,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AssistantWalletBridge from "@/components/AssistantWalletBridge";
 import PeerPicker from "@/components/PeerPicker";
+import { GuardrailPills } from "@/components/GuardrailPills";
 
 /** Tab-only hand-off receipt store — same key site-actions.js writes. */
 const RECEIPT_KEY = "voicescape-handoff-receipts";
@@ -289,6 +290,9 @@ export default function HelpDeskHall({
         real — or tip someone. Every fact comes from the site or the chain,
         with the receipt to show for it.
       </p>
+      {/* Guardrail pill (Phase A): the desk/A2A surface is read-only
+          by enforcement — writes refused, never moves money. */}
+      <GuardrailPills input={{ readOnlyDesk: true }} style={{ marginTop: 10 }} />
       <p className="assistant-note" style={SECTION_LABEL}>
         With a key, your messages go to the LLM provider you choose below;
         without one, the desk still answers from live site data. You confirm

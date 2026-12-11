@@ -87,6 +87,17 @@ function projectAgent(a: DirectoryAgent): Record<string, unknown> {
     // row renders the computed holiday badges from this, never from
     // page JSON. Null when the replay could not resolve a timestamp.
     registeredAt: a.registeredAt ?? null,
+    // Guardrail pills (Phase A): allowlist projection of the trust
+    // computation — only the two facts the payments pill needs.
+    // Never spread the full trust object to the client.
+    trust: a.trust
+      ? {
+          paymentsVerified: a.trust.paymentsVerified,
+          components: {
+            payments: { txCount: a.trust.components.payments.txCount },
+          },
+        }
+      : null,
   };
 }
 
