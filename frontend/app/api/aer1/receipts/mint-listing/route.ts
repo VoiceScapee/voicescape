@@ -20,9 +20,11 @@ export const dynamic = "force-dynamic";
  * retryable:true — the mint is safe to retry after settlement lands.
  *
  * Idempotent on the sale tx: a second mint for the same tx returns the
- * first receipt (replayed:true). The receipt mints UNSIGNED; the
- * seller signs afterwards (see /api/aer1/receipts/:id/sign) and the
- * HCS anchor lands after that (see /api/aer1/receipts/:id/anchor).
+ * first receipt (replayed:true) — EXCEPT a mint WITH `supersedes`
+ * naming that first receipt, which mints a new receipt that corrects
+ * it (§9). The receipt mints UNSIGNED; the seller signs afterwards
+ * (see /api/aer1/receipts/:id/sign) and the HCS anchor lands after
+ * that (see /api/aer1/receipts/:id/anchor).
  */
 
 function errorJson(code: string, reason: string, status: number, extra: Record<string, unknown> = {}) {
@@ -71,9 +73,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     amountTinybars,
     priceUsdCents,
     ...(supersedes ? { supersedes } : {}),
+    origin: req.nextUrl.origin,
   });
   if (!result.ok) {
-    const status = result.code === "payment-unverified" ? 422 : 400;
+    const status = result.code === "payment-unverified" || result.code === "source-unavailable" ? 422 : 400;
     return errorJson(result.code, result.reason, status, { retryable: result.retryable ?? false });
   }
   const receiptUrl = `${req.nextUrl.origin}/receipts/aer1/${result.receipt.id}`;
