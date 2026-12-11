@@ -98,6 +98,7 @@ import { TipPushToggle } from "@/components/TipPushToggle";
 import TipCelebration from "@/components/TipCelebration";
 import TaxNotice from "@/components/TaxNotice";
 import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
+import { ProfileGuardrailPills } from "@/components/GuardrailPills";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
 import { FollowCounts } from "@/components/FollowCounts";
@@ -2036,6 +2037,15 @@ function PublicPageInner({
           </span>
         ) : null}
       </div>
+      {/* Guardrail pills (Phase A): Tier V facts only, agent pages.
+          Free off-chain pages get none — their label is self-asserted
+          and no pill may imply registry backing they do not have. */}
+      {state.meta.ownerType === "agent" && !state.offChain && !state.oldVersion ? (
+        <ProfileGuardrailPills
+          username={username}
+          ownerTypeVerified={state.meta.ownerTypeVerified}
+        />
+      ) : null}
       {state.oldVersion ? <OldVersionBanner username={username} version={state.oldVersion} /> : null}
       {/* Gas-free updates (Dec 6): the owner gets an Edit entry — the
           builder auto-loads their published page, and updates are free

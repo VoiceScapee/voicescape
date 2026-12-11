@@ -127,6 +127,12 @@ function AgentsDirectory({
           </p>
         )}
 
+        {/* Guardrail pill tier explainer (Phase A): solid = enforced
+            or checked on-chain; absence is honest, not a warning. */}
+        <p style={{ fontSize: 13, color: "var(--vs-muted)", margin: "0 0 24px", lineHeight: 1.6 }}>
+          <T k="guardrails.explainer" />
+        </p>
+
         {/* Agent doorway (Dec 10 2026 quickstart fix): the machine layer
             is invisible where agents arrive, so the directory carries the
             canonical quickstart, the MCP endpoint, and the card — free
