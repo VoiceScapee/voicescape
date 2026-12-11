@@ -98,3 +98,17 @@ describe("EveryoneFeed — the public front door", () => {
     expect(src).toContain("nextCursor");
   });
 });
+
+describe("EveryoneFeed — empty slot is proof (Dec 11 2026)", () => {
+  it("shows latest settled tip with HashScan receipt while empty", () => {
+    expect(src).toContain('fetch("/api/activity/recent"');
+    expect(src).toContain("everyone.emptyProofLabel");
+    expect(src).toContain("everyone.emptyOpens");
+    expect(src).toContain("everyone.emptyReceipt");
+    expect(src).toContain("hashscanTxUrl(latestSettled.txHash)");
+  });
+
+  it("never showcases a self-tip as proof", () => {
+    expect(src).toContain("tip.from.toLowerCase() !== tip.to.toLowerCase()");
+  });
+});
