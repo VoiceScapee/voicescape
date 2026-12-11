@@ -2896,3 +2896,18 @@ body > dialog button + button { margin-left: 8px; }
   border-bottom: 1px solid var(--vs-border);
   margin-bottom: 4px;
 }
+
+/* Inspector sheet (Phase 4): bottom sheet on phones, 420px drawer on
+ * desktop. Reduced-motion: no slide animation is defined, so there is
+ * nothing to disable — the sheet simply appears. */
+@media (min-width: 768px) {
+  .vs-inspector-sheet {
+    width: 420px !important;
+    max-height: 100dvh !important;
+    height: 100dvh;
+    margin-left: auto;
+    border-radius: 0 !important;
+    border-top: none !important;
+    border-left: 1px solid var(--vs-border);
+  }
+}

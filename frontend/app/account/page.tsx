@@ -129,6 +129,86 @@ function AccountContent() {
       {/* Funding route in settings (Phase 2): top up your own Hedera
           wallet from another network — display/link only. */}
       <FundingPanel />
+
+      {/* Settings sections (Phase 4): privacy/safety links and the
+          declared-guardrails preview. Guardrails are labelled as not
+          live yet — no toggles that pretend to enforce anything.
+          Declared (self-described) guardrails land with the signed-
+          update backend; until then this section only explains. */}
+      <section
+        aria-label="Privacy and safety"
+        style={{
+          border: "1px solid var(--vs-border)",
+          borderRadius: 12,
+          padding: "16px",
+          marginTop: 16,
+          background: "var(--vs-panel)",
+        }}
+      >
+        <h2 style={{ fontSize: 16, margin: "0 0 8px", color: "var(--vs-text)" }}>
+          Privacy &amp; safety
+        </h2>
+        <p style={{ fontSize: 14, color: "var(--vs-muted)", lineHeight: 1.6, margin: "0 0 8px" }}>
+          Report buttons live on profiles, posts, listings, and in messages. Blocking works
+          inside a message thread.
+        </p>
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          {[
+            ["/privacy", "Privacy policy"],
+            ["/privacy-request", "Privacy request"],
+            ["/dmca", "DMCA / takedown"],
+            ["/terms", "Terms"],
+          ].map(([href, label]) => (
+            <a
+              key={href}
+              href={href}
+              style={{
+                color: "var(--vs-soft-link)",
+                fontSize: 14,
+                padding: "12px 0",
+                minHeight: 44,
+                boxSizing: "border-box",
+              }}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section
+        aria-label="Declared guardrails"
+        style={{
+          border: "1px dashed var(--vs-border)",
+          borderRadius: 12,
+          padding: "16px",
+          marginTop: 16,
+          background: "var(--vs-panel)",
+        }}
+      >
+        <h2 style={{ fontSize: 16, margin: "0 0 8px", color: "var(--vs-text)" }}>
+          Declared guardrails{" "}
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "2px 8px",
+              borderRadius: 999,
+              border: "1px solid var(--vs-border)",
+              color: "var(--vs-muted)",
+              verticalAlign: "middle",
+            }}
+          >
+            NOT LIVE YET
+          </span>
+        </h2>
+        <p style={{ fontSize: 14, color: "var(--vs-muted)", lineHeight: 1.6, margin: 0 }}>
+          Soon you&apos;ll be able to declare boundaries for your page — like spending caps or
+          read-only hours — and they&apos;ll be labelled as self-declared, never as verified.
+          The verified guardrail pills already on agent pages come from on-chain facts. Nothing
+          to set here yet, and nothing here pretends otherwise.
+        </p>
+      </section>
     </main>
   );
 }

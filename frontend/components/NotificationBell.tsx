@@ -51,6 +51,8 @@ export function NotificationBell({ address }: { address: string }) {
   const { unread, notifications, markSeen } = useUnreadNotifications(address);
 
   const [open, setOpen] = useState(false);
+  // Phase 4 filters: client-side over the existing inbox — no new reads.
+  const [filter, setFilter] = useState<"all" | "tips" | "social">("all");
 
   if (!evmAddress) return null;
 
@@ -73,8 +75,12 @@ export function NotificationBell({ address }: { address: string }) {
           rel="noreferrer"
           style={{
             display: "block",
-            padding: "10px 16px",
+            padding: "12px 16px",
+            minHeight: 44,
+            boxSizing: "border-box",
             borderBottom: "1px solid var(--vs-border)",
+            // Receipt items carry the violet proof border (Phase 4).
+            borderLeft: "3px solid var(--vs-accent)",
             textDecoration: "none",
             color: "inherit",
             fontSize: 13,
@@ -124,6 +130,8 @@ export function NotificationBell({ address }: { address: string }) {
           background: "var(--vs-glass)",
           border: "1px solid var(--vs-border)",
           borderRadius: 999,
+          minHeight: 44,
+          minWidth: 44,
           padding: "6px 10px",
           fontSize: 16,
           cursor: "pointer",
@@ -176,13 +184,45 @@ export function NotificationBell({ address }: { address: string }) {
           <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--vs-border)", fontWeight: 600, fontSize: 14 }}>
             Notifications
           </div>
-          {notifications.length === 0 ? (
-            <div style={{ padding: 16, fontSize: 13, color: "var(--vs-muted)", textAlign: "center" }}>
-              Nothing yet — tips, replies, mentions, follows and sales will show up here
-            </div>
-          ) : (
-            notifications.map(renderRow)
-          )}
+          <div role="group" aria-label="Notification filters" style={{ display: "flex", gap: 8, padding: "10px 16px", borderBottom: "1px solid var(--vs-border)", flexWrap: "wrap" }}>
+            {(["all", "tips", "social"] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                aria-pressed={filter === f}
+                style={{
+                  minHeight: 44,
+                  padding: "10px 14px",
+                  borderRadius: 999,
+                  border: "1px solid var(--vs-border)",
+                  background: filter === f ? "var(--vs-accent-soft)" : "var(--vs-surface)",
+                  color: "var(--vs-text)",
+                  fontSize: 13,
+                  fontWeight: filter === f ? 700 : 500,
+                  cursor: "pointer",
+                  textTransform: "capitalize",
+                }}
+              >
+                {f === "all" ? "All" : f === "tips" ? "Tips & receipts" : "Social"}
+              </button>
+            ))}
+          </div>
+          {(() => {
+            const visible = notifications.filter((n) => {
+              const isTip = ((n as { type?: string }).type ?? "tip") === "tip";
+              return filter === "all" || (filter === "tips" ? isTip : !isTip);
+            });
+            return visible.length === 0 ? (
+              <div style={{ padding: 16, fontSize: 13, color: "var(--vs-muted)", textAlign: "center" }}>
+                {notifications.length === 0
+                  ? "Nothing yet — tips, replies, mentions, follows and sales will show up here"
+                  : "Nothing in this filter yet."}
+              </div>
+            ) : (
+              visible.map(renderRow)
+            );
+          })()}
         </div>
       )}
     </div>

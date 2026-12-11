@@ -100,6 +100,9 @@ import TipCelebration from "@/components/TipCelebration";
 import TaxNotice from "@/components/TaxNotice";
 import { EarningsPanel, type EarningsData } from "@/components/EarningsPanel";
 import { ProfileGuardrailPills } from "@/components/GuardrailPills";
+import { ProfileTabs } from "@/components/ProfileTabs";
+import { InspectorSheet } from "@/components/InspectorSheet";
+import { T } from "@/components/T";
 import { GoalBar } from "@/components/GoalBar";
 import { FollowButton } from "@/components/FollowButton";
 import { FollowCounts } from "@/components/FollowCounts";
@@ -1632,10 +1635,13 @@ function PublicPageInner({
   // jar again closes the dialog.
   const [tipTarget, setTipTarget] = useState<string | null>(null);
   const [service, setService] = useState<ServiceItem | null>(null);
+  // Inspector sheet (Phase 4): ?inspect=1 deep-links it open.
+  const [inspectOpen, setInspectOpen] = useState(false);
   // Deep link from the fundraiser board: /<username>?tip=1 opens the tip box
   // so a donation is one tap from the campaign card. ?goal=1 scrolls to the
   // funding-goal setter so starting a fundraiser is one tap, not a hunt.
   let autoTip = false;
+  let autoInspect = false;
   let autoGoal = false;
   let widgetId: string | null = null;
   let invocationId: string | null = null;
@@ -1646,6 +1652,7 @@ function PublicPageInner({
   try {
     const sp = useSearchParams();
     autoTip = sp.get("tip") === "1";
+    autoInspect = sp.get("inspect") === "1";
     autoGoal = sp.get("goal") === "1";
     const rawV = sp.get("v");
     if (rawV && rawV.length <= 128) vParam = rawV;
@@ -1665,6 +1672,10 @@ function PublicPageInner({
     autoTip = false;
     autoGoal = false;
   }
+  useEffect(() => {
+    if (autoInspect) setInspectOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoInspect]);
   useEffect(() => {
     // No auto-tip on an old version — it is read-only. No auto-tip on
     // a free off-chain page either — there is no wallet to tip.
@@ -2140,6 +2151,50 @@ function PublicPageInner({
           </a>
         </div>
       )}
+      {/* Profile tabs + inspector (Phase 4): anchors over sections
+          that already render; Saved waits for bookmarks (M3). */}
+      <ProfileTabs
+        hasServices={state.page.blocks.some(
+          (b) => b.type === "services" && b.items.length > 0,
+        )}
+      />
+      <div style={{ display: "flex", justifyContent: "center", padding: "10px 18px 0" }}>
+        <button
+          type="button"
+          onClick={() => setInspectOpen(true)}
+          style={{
+            minHeight: 44,
+            padding: "10px 18px",
+            borderRadius: 999,
+            border: "1px solid var(--vs-border)",
+            background: "var(--vs-surface)",
+            color: "var(--vs-text)",
+            fontSize: 14,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          <T k="inspector.open" />
+        </button>
+      </div>
+      {inspectOpen && (
+        <InspectorSheet
+          data={{
+            mode: "profile",
+            username,
+            ownerType: state.meta.ownerType,
+            ownerTypeVerified: state.meta.ownerTypeVerified,
+            offChain: Boolean(state.offChain),
+            operator: state.meta.operator || undefined,
+            purpose: state.meta.purpose || undefined,
+            ownerHashscanUrl: state.offChain
+              ? null
+              : `https://hashscan.io/mainnet/account/${state.meta.owner}`,
+          }}
+          onClose={() => setInspectOpen(false)}
+        />
+      )}
+      <div id="profile-page" style={{ scrollMarginTop: 64 }}>
       <PageRenderer
         page={state.page}
         meta={state.meta}
@@ -2173,6 +2228,7 @@ function PublicPageInner({
         readOnly={Boolean(state.oldVersion) || isOffChain}
         offChain={isOffChain}
       />
+      </div>
       {/* Voice lives in the unified Buddy widget (Phase 4): the panel's
           mic button answers page questions from this page's live blocks,
           with the page username as context. No second widget here. */}
@@ -2190,7 +2246,9 @@ function PublicPageInner({
       <div style={{ maxWidth: 860, margin: "0 auto", padding: "0 18px 72px" }}>
         {/* Verified delivery attestations (E2): renders only when the
             seller has a step-2-confirmed receipt — nothing otherwise. */}
-        <DeliveryReceipts username={username} />
+        <div id="profile-receipts" style={{ scrollMarginTop: 64 }}>
+          <DeliveryReceipts username={username} />
+        </div>
         <X402ForwardFlags username={username} />
         <PageHistory username={username} />
         {/* danny's blockpage shows the liaison's live A2A agent card, fetched
@@ -2238,12 +2296,14 @@ function PublicPageInner({
         )}
         {/* Feed posts (Phase 1B): the page's free signed off-chain posts —
             composer for the owner, newest-first list for everyone. */}
+        <div id="profile-posts" style={{ scrollMarginTop: 64 }}>
         <FeedPostList
           username={username}
           isOwner={isOwner}
           ownerType={state.meta.ownerType}
           ownerTypeVerified={state.meta.ownerTypeVerified}
         />
+        </div>
         <CommentWall username={username} owner={state.meta.owner} readOnly={Boolean(state.oldVersion)} />
       </div>
     </>

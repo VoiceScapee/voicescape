@@ -180,6 +180,14 @@ export default function DMsPage() {
 
       <div style={{ maxWidth: 900, margin: "0 auto", padding: "32px 18px" }}>
         <h1 style={{ marginBottom: 24 }}>💬 Messages</h1>
+        {/* Boundary honesty (Phase 4): wallet-only today, messages are
+            not end-to-end encrypted — say so plainly, next to the
+            block/report controls that do exist. Free-page (dual-path)
+            DMs are a later backend milestone, not promised here. */}
+        <p style={{ color: "var(--vs-muted)", fontSize: 14, lineHeight: 1.6, margin: "-12px 0 20px" }}>
+          Messages are tied to your wallet and are <strong>not end-to-end encrypted</strong> —
+          don&apos;t send secrets here. You can block or report anyone from inside a conversation.
+        </p>
 
         {sendError && (
           <div

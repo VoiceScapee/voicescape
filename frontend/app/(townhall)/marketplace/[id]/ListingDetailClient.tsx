@@ -23,6 +23,7 @@ import { isX402SettlementProven, payX402, probeX402 } from "@/lib/x402-core";
 import { WalletTimeoutError } from "@/lib/wallet-timeout";
 import { usdToWei } from "@/lib/tokens";
 import TaxNotice from "@/components/TaxNotice";
+import { SplitBar } from "@/components/SplitBar";
 import {
   accountToEvmAddress,
   getJson,
@@ -600,6 +601,9 @@ export default function ListingDetailClient({ id }: { id: string }) {
               ? "HBAR price unavailable — HBAR conversion unknown"
               : `${usdToHbarDisplay(usd, hbarPrice)} · settled in HBAR`}
           </div>
+          {/* Exact split, method-aware (Phase 4): contract = atomic
+              98/2; x402 = seller 100% then 2% forwards. */}
+          <SplitBar priceUsdCents={listing.priceUsdCents} method={payMethod} />
           <p style={{ whiteSpace: "pre-wrap", marginTop: 14, color: "var(--vs-text)" }}>
             {listing.description}
           </p>
@@ -721,6 +725,44 @@ export default function ListingDetailClient({ id }: { id: string }) {
               {statusError && <p className="th-error" style={{ marginTop: 8 }}>{statusError}</p>}
               {hcs.phase.kind === "error" && <p className="th-error" style={{ marginTop: 8 }}>Failed to submit: {hcs.phase.message}</p>}
             </div>
+          )}
+
+          {/* Buy stepper (Phase 4): submitted → confirming → settled,
+              driven by the existing BuyPhase — display only. */}
+          {buy.kind !== "idle" && buy.kind !== "error" && (
+            <ol
+              aria-label="Purchase progress"
+              style={{ display: "flex", gap: 8, flexWrap: "wrap", listStyle: "none", margin: "16px 0 8px", padding: 0 }}
+            >
+              {(["Submitted", "Confirming on-chain", "Settled"] as const).map(
+                (label, i) => {
+                  const step =
+                    buy.kind === "buying" ? 0 : buy.kind === "done" ? 2 : 1;
+                  const active = i === step;
+                  const doneStep = i < step;
+                  return (
+                    <li
+                      key={label}
+                      aria-current={active ? "step" : undefined}
+                      style={{
+                        minHeight: 44,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        padding: "10px 14px",
+                        borderRadius: 999,
+                        border: "1px solid var(--vs-border)",
+                        background: active ? "var(--vs-accent-soft)" : "var(--vs-surface)",
+                        color: active || doneStep ? "var(--vs-text)" : "var(--vs-muted)",
+                        fontSize: 13,
+                        fontWeight: active ? 700 : 500,
+                      }}
+                    >
+                      {doneStep ? "✓ " : ""}{label}
+                    </li>
+                  );
+                },
+              )}
+            </ol>
           )}
 
           {buy.kind === "buying" && (

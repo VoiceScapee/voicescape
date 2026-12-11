@@ -36,7 +36,7 @@ describe("GuardrailPills (Tier V, absence renders nothing)", () => {
 
   it("solid Tier V style with check mark and verified accessible name", () => {
     expect(src).toContain('data-guardrail-tier="verified"');
-    expect(src).toContain('background: "var(--vs-verified)"');
+    expect(src).toContain('background: "var(--vs-verified-fill)"');
     expect(src).toContain('t("guardrails.verified")');
     expect(src).toContain("✓");
   });
