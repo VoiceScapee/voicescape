@@ -38,10 +38,25 @@ vi.mock("@/lib/session", () => ({
     isAuthenticated: false,
     authHeader: () => ({}),
   }),
+  // The replies thread degrades to the "sign in" note outside a
+  // provider; the card renders inside one in tests too.
+  useSessionOptional: () => null,
 }));
 
+import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { FeedPostCard } from "./FeedPostCard";
 import { FeedPostList } from "./FeedPostList";
+
+/** Render the card inside the language provider the replies thread needs. */
+function renderCard(props: React.ComponentProps<typeof FeedPostCard>): string {
+  return renderToString(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(FeedPostCard, props),
+    ),
+  );
+}
 
 const POST = {
   id: "feed:danny:1",
@@ -56,13 +71,12 @@ const POST = {
   source: "signed" as const,
   likeCount: 2,
   likedByMe: false,
+  replyCount: 0,
 };
 
 describe("FeedPostCard", () => {
   it("renders the post text, author link, and the signed-not-on-chain label", () => {
-    const html = renderToString(
-      React.createElement(FeedPostCard, { post: POST, ownerType: "agent", ownerTypeVerified: true }),
-    );
+    const html = renderCard({ post: POST, ownerType: "agent", ownerTypeVerified: true });
     expect(html).toContain("Hello from the office");
     expect(html).toContain('href="/danny"');
     expect(html).toContain("Signed post — not on-chain");
@@ -71,42 +85,47 @@ describe("FeedPostCard", () => {
   });
 
   it("marks unverified authors as self-declared in plain words", () => {
-    const html = renderToString(
-      React.createElement(FeedPostCard, { post: POST, ownerType: "human", ownerTypeVerified: false }),
-    );
+    const html = renderCard({ post: POST, ownerType: "human", ownerTypeVerified: false });
     expect(html).toContain("Human (self-declared)");
   });
 
   it("shows the image via the Pinata gateway when attached", () => {
-    const html = renderToString(
-      React.createElement(FeedPostCard, {
-        post: { ...POST, imageCid: "bafyimage1" },
-        ownerType: "agent",
-        ownerTypeVerified: true,
-      }),
-    );
+    const html = renderCard({
+      post: { ...POST, imageCid: "bafyimage1" },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
     expect(html).toContain("gateway.pinata.cloud/ipfs/bafyimage1");
   });
 
   it("shows Edit/Delete only for the owner, and Edited when edited", () => {
-    const ownerHtml = renderToString(
-      React.createElement(FeedPostCard, { post: POST, ownerType: "agent", ownerTypeVerified: true, isOwner: true }),
-    );
+    const ownerHtml = renderCard({ post: POST, ownerType: "agent", ownerTypeVerified: true, isOwner: true });
     expect(ownerHtml).toContain("Edit");
     expect(ownerHtml).toContain("Delete");
-    const editedHtml = renderToString(
-      React.createElement(FeedPostCard, {
-        post: { ...POST, editedAtMs: Date.parse("2026-09-13T07:00:00Z") },
-        ownerType: "agent",
-        ownerTypeVerified: true,
-      }),
-    );
+    const editedHtml = renderCard({
+      post: { ...POST, editedAtMs: Date.parse("2026-09-13T07:00:00Z") },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
     expect(editedHtml).toContain("Edited");
-    const visitorHtml = renderToString(
-      React.createElement(FeedPostCard, { post: POST, ownerType: "agent", ownerTypeVerified: true, isOwner: false }),
-    );
+    const visitorHtml = renderCard({ post: POST, ownerType: "agent", ownerTypeVerified: true, isOwner: false });
     expect(visitorHtml).not.toContain("Edit");
     expect(visitorHtml).not.toContain("Delete");
+  });
+
+  it("carries the replies thread behind the count (M2) — collapsed, lazy, signed-out reads only", () => {
+    const html = renderCard({ post: POST, ownerType: "agent", ownerTypeVerified: true });
+    // Zero replies reads as the bare "Reply" affordance, not "0 replies".
+    expect(html).toContain(">Reply<");
+    const countedHtml = renderCard({
+      post: { ...POST, replyCount: 3 },
+      ownerType: "agent",
+      ownerTypeVerified: true,
+    });
+    expect(countedHtml).toContain("3 replies");
+    // Collapsed: no thread, no composer, no network call on first paint.
+    expect(html).not.toContain("Write a reply");
+    expect(html).not.toContain("Sign in to reply.");
   });
 
   it("never frames a post as a transaction or on-chain (source)", () => {

@@ -311,6 +311,77 @@ export async function recordIntroReplyEvent(
 }
 
 /* ------------------------------------------------------------------ */
+/* Feed-post reply events (written by the feed-post reply path,       */
+/* drained by the sweep) — same `reply` type as intro replies,       */
+/* because a reply to your post is a reply to you. The inbox only    */
+/* exists for wallet-linked pages: a free off-chain author has no    */
+/* wallet inbox, so the reply still shows on the post but can't      */
+/* notify them (the documented M2 gap — no session-keyed inbox).     */
+/* ------------------------------------------------------------------ */
+
+export const NOTIF_FEED_POST_REPLY_EVENTS_KV_KEY = "notif:feed-post-reply-events";
+export const NOTIF_FEED_POST_REPLY_EVENTS_IDX_KV_KEY = "notif:feed-post-reply-events:idx";
+
+export interface FeedPostReplyEvent {
+  /** The reply's id — the event id, so a re-record is a no-op. */
+  id: string;
+  /** `feed:<username>:<nonce>` — the post answered. */
+  postId: string;
+  /** Handle the post was published under. */
+  postAuthor: string;
+  /** Who replied (display handle). */
+  replierHandle: string;
+  /** Reply text (for the notification snippet). */
+  text: string;
+  /** Epoch ms. */
+  tsMs: number;
+}
+
+function parseFeedPostReplyEvents(raw: string | null): FeedPostReplyEvent[] {
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (e): e is FeedPostReplyEvent =>
+        !!e &&
+        typeof e === "object" &&
+        typeof (e as { id?: unknown }).id === "string" &&
+        typeof (e as { postId?: unknown }).postId === "string" &&
+        typeof (e as { postAuthor?: unknown }).postAuthor === "string" &&
+        typeof (e as { replierHandle?: unknown }).replierHandle === "string" &&
+        typeof (e as { text?: unknown }).text === "string" &&
+        typeof (e as { tsMs?: unknown }).tsMs === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Record a feed-post reply for the sweep. Call only for replies to
+ * SOMEONE ELSE's post — a reply in your own thread notifies nobody.
+ * Fail-soft: never throws, never breaks the reply itself.
+ */
+export async function recordFeedReplyEvent(
+  kv: KvStore,
+  event: FeedPostReplyEvent,
+): Promise<void> {
+  try {
+    const events = parseFeedPostReplyEvents(await kv.get(NOTIF_FEED_POST_REPLY_EVENTS_KV_KEY));
+    if (events.some((e) => e.id === event.id)) return;
+    events.push(event);
+    await kv.set(
+      NOTIF_FEED_POST_REPLY_EVENTS_KV_KEY,
+      JSON.stringify(events.slice(-NOTIF_FOLLOW_EVENTS_CAP)),
+      NOTIF_FOLLOW_EVENTS_TTL_MS,
+    );
+  } catch {
+    /* feed-post reply event logging must never break the reply itself */
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Mention parsing                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -781,6 +852,45 @@ async function sweepIntroReplies(ctx: SweepCtx): Promise<void> {
   }
 }
 
+/**
+ * Drain feed-post reply events into `reply` notifications for the post
+ * author — but only when the author's page has a wallet to deliver to.
+ * A free off-chain author's page resolves to no wallet: the reply
+ * still shows on the post, it just can't notify them (the documented
+ * M2 gap; M2 does not build a session-keyed inbox). Self-replies
+ * notify nobody. The per-event setNx idempotency in emitEvent makes
+ * reprocessing safe, same as intro replies.
+ */
+async function sweepFeedPostReplies(ctx: SweepCtx): Promise<void> {
+  const events = parseFeedPostReplyEvents(await ctx.kv.get(NOTIF_FEED_POST_REPLY_EVENTS_KV_KEY));
+  const idxRaw = await ctx.kv.get(NOTIF_FEED_POST_REPLY_EVENTS_IDX_KV_KEY);
+  let idx = idxRaw == null ? 0 : parseInt(idxRaw, 10);
+  // The log is capped and may have been trimmed since the last run — the
+  // per-event setNx idempotency keys make reprocessing safe.
+  if (!Number.isFinite(idx) || idx < 0 || idx > events.length) idx = 0;
+  for (let i = idx; i < events.length; i++) {
+    const e = events[i];
+    ctx.counts.checked += 1;
+    if (e.replierHandle.toLowerCase() === e.postAuthor.toLowerCase()) continue;
+    const wallet = await resolveTargetWallet(ctx, e.postAuthor);
+    if (!wallet) continue;
+    await emitEvent(ctx, wallet, {
+      id: `feedreply:${e.id}`,
+      type: "reply",
+      tsMs: e.tsMs,
+      actor: `@${e.replierHandle}`,
+      title: "New reply to your post",
+      body: `@${e.replierHandle} replied: "${snippet(e.text)}"`,
+      url: `/${encodeURIComponent(e.postAuthor)}`,
+    });
+  }
+  try {
+    await ctx.kv.set(NOTIF_FEED_POST_REPLY_EVENTS_IDX_KV_KEY, String(events.length), NOTIF_FOLLOW_EVENTS_TTL_MS);
+  } catch {
+    /* watermark write is best-effort */
+  }
+}
+
 async function fetchPurchaseLogs(
   fetchImpl: typeof fetch,
   sinceSec: number,
@@ -885,6 +995,7 @@ export async function runSocialSweep(
   await sweepChat(ctx);
   await sweepFollows(ctx);
   await sweepIntroReplies(ctx);
+  await sweepFeedPostReplies(ctx);
   await sweepPurchases(ctx);
 
   try {

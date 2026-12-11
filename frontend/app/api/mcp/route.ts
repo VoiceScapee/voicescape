@@ -42,7 +42,7 @@ const mcpHandler = createMcpHandler(registerTools, {
  * only DISCOVERABLE_TOOLS. The MCP SDK builds tools/list from every
  * registered tool (72), and the runtime hands each listed schema to the
  * LLM — over 24,000 tokens vs Groq's free-tier 8,000 TPM cap. tools/call is
- * untouched: all 74 tools stay callable by name.
+ * untouched: all 75 tools stay callable by name.
  *
  * The transport answers tools/list as a single SSE `data:` message
  * (stateless server), or plain JSON when the client Accepts only

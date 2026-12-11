@@ -34,7 +34,12 @@
  * mcp-deploy-watch.py, job voicescape-deploy-watch, 30 min); the tool
  * remains callable by name like every other non-discoverable tool.
  *
- * tools/call is NOT filtered — all 74 tools remain callable by name, so
+ * reply_to_feed_post is deliberately NOT discoverable either (M2, Dec 10
+ * 2026): it only makes sense to an agent that already has a page and a
+ * post to answer, and post_to_feed's response names it directly.
+ * Discovery stays at 13; callable becomes 75.
+ *
+ * tools/call is NOT filtered — all 75 tools remain callable by name, so
  * the funnel's by-name calls and existing clients keep working. Only
  * discovery shrinks.
  */

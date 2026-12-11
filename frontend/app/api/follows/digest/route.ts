@@ -19,6 +19,7 @@ import { defaultDeps, getPosts } from "@/lib/server/townhall/handlers";
 import { getPageHistory } from "@/lib/server/page-history-service";
 import { listFeedPosts } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
+import { getReplyCounts } from "@/lib/server/feed-post-replies";
 import { FEED_POSTS_PER_PAGE } from "@/lib/feed-posts";
 
 export const runtime = "nodejs";
@@ -289,6 +290,7 @@ export async function GET(req: NextRequest) {
             tsMs: post.createdAtMs,
             likeCount: 0,
             likedByMe: false,
+            replyCount: 0,
           });
         }
       }
@@ -320,6 +322,23 @@ export async function GET(req: NextRequest) {
             item.likeCount = c.count;
             item.likedByMe = c.likedByMe;
           }
+        }
+      }
+    } catch {
+      // Zero counts stand — the digest itself already succeeded.
+    }
+    // Reply counts attach to the returned page only — one KV read per
+    // visible feed post, never per window row. A failure here degrades
+    // to zero counts, never to a failed digest.
+    try {
+      const feedRows = page.filter((item) => item.kind === "feed-post");
+      if (feedRows.length > 0) {
+        const counts = await getReplyCounts(
+          feedRows.map((item) => item.id ?? ""),
+          { store: getKvStore() },
+        );
+        for (const item of feedRows) {
+          item.replyCount = counts.get(item.id ?? "") ?? 0;
         }
       }
     } catch {

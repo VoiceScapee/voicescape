@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PINATA_GATEWAY } from "@/lib/ipfs";
 import type { PublicFeedPost } from "@/lib/feed-posts";
 import { LikeButton } from "./LikeButton";
+import { FeedPostReplies } from "./FeedPostReplies";
 
 /**
  * One feed post on a blockpage or in the digest.
@@ -144,6 +145,12 @@ export function FeedPostCard({
           </>
         )}
       </div>
+      <FeedPostReplies
+        postId={post.id}
+        postAuthor={post.username}
+        replyCount={post.replyCount}
+        isPostOwner={isOwner}
+      />
     </article>
   );
 }

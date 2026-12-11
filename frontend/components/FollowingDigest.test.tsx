@@ -22,6 +22,9 @@ vi.mock("@/lib/session", () => ({
     isAuthenticated: false,
     authHeader: () => ({}),
   }),
+  // The digest rows' replies thread degrades to the "sign in" note
+  // outside a provider; signed-out renders never open a thread.
+  useSessionOptional: () => null,
 }));
 
 vi.mock("@/lib/i18n/LanguageContext", () => ({

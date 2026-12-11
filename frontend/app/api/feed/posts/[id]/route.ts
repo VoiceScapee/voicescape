@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { defaultAuthPort } from "@/lib/server/townhall/auth";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
+import { getKvStore } from "@/lib/server/store";
 import { submitFeedPost, type FeedPostCaller } from "@/lib/server/feed-posts";
+import { deleteFeedPostReplies } from "@/lib/server/feed-post-replies";
 
 export const runtime = "nodejs";
 
@@ -80,6 +82,12 @@ async function handle(
   );
   if (!result.ok) {
     return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
+  }
+  // A deleted post takes its reply thread with it — the thread lives
+  // and dies with the post (M2 scope §2). Best-effort: the post is
+  // already gone, and the thread key expires on its own TTL.
+  if (action === "delete") {
+    await deleteFeedPostReplies(postId.trim().toLowerCase(), getKvStore());
   }
   return NextResponse.json({
     ok: true,

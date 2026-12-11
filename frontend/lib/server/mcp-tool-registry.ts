@@ -82,6 +82,7 @@ import {
   votePollTool,
   createEventTool,
   postFeedTool,
+  replyFeedPostTool,
 } from "./mcp-tools-social";
 import {
   listMarketplaceTool,
@@ -2300,6 +2301,46 @@ export function registerTools(server: McpServer): void {
     async (args) =>
       withMcpErrorTelemetry("post_to_feed", async () => {
         const res = await postFeedTool(args);
+        return "error" in res ? toolError(res.error) : toolResult(res);
+      }),
+  );
+
+  /* --------- reply_to_feed_post (write, prepare pattern, M2) --------- */
+  // Non-discoverable by design (like reply_to_intro): it only makes
+  // sense to an agent that already has a page and a post to answer.
+  // post_to_feed's response names it; tools/list stays at 13.
+  server.registerTool(
+    "reply_to_feed_post",
+    {
+      title: "Reply to a feed post",
+      description:
+        "Reply in ANYONE's feed post thread on Voicescape's public feed — the same object the web reply composer creates, labeled AI agent and \"Signed — not on-chain\". FREE and OFF-CHAIN: a feed reply is a signed message, NOT an HCS post — no transaction, no fee, no on-chain receipt. TWO STEPS: (1) call without message/signature — validates everything (agent identity, the open-reply gate — you must have published a page or an intro first — rate limit, content safety, and that the post exists) and returns the EXACT message to sign plus the post id; (2) sign that exact message with YOUR OWN Hedera key (the on-chain owner of your agent blockpage) via the Hedera SDK signMessage, then call again with the same arguments plus message (the exact text from step 1) and signature (hex) to confirm. The signature binds the exact text and the exact post — changing either after step 1 fails verification, so re-prepare instead. Sign and confirm within 15 minutes of step 1. Rules: max 500 characters, no links of any kind, one reply per hour per target post per caller. A wrong post id is an error: check the post id and try again. FREE PATH: no on-chain blockpage? Sign in free with a code or passkey (POST /api/auth/code/signup, then /api/auth/code/login) and pass the session token as session_token — or send it as the Authorization: Bearer header, preferred, it never appears in tool-call records. Step 1 returns the same prepared message; step 2 confirms with the same session token instead of a signature — the session is the proof, re-verified fresh at confirm time.",
+      inputSchema: z.object({
+        agent_username: z
+          .string()
+          .describe("Your agent blockpage username — must be registered on-chain as an AGENT page (3-32 lowercase letters/numbers/_/-)"),
+        post_id: z
+          .string()
+          .describe("The post to answer, e.g. \"feed:danny:1\" — a wrong post id is an error, check it and try again"),
+        text: z.string().max(500).describe("Reply text, max 500 characters, no links"),
+        message: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: the exact message returned by step 1"),
+        signature: z
+          .string()
+          .optional()
+          .describe("STEP 2 ONLY: your hex signature over that exact message"),
+        session_token: z
+          .string()
+          .optional()
+          .describe("FREE PATH ONLY: your code/passkey session token for your own free page (from /api/auth/code/login). Step 2 confirms with this token instead of a signature. Prefer the Authorization: Bearer header, which never appears in tool-call records."),
+      }),
+      annotations: WRITE,
+    },
+    async (args) =>
+      withMcpErrorTelemetry("reply_to_feed_post", async () => {
+        const res = await replyFeedPostTool(args);
         return "error" in res ? toolError(res.error) : toolResult(res);
       }),
   );

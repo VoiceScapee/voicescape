@@ -117,6 +117,7 @@ describe("GET /api/feed/posts", () => {
       source: "signed",
       likeCount: 0,
       likedByMe: false,
+      replyCount: 0,
     });
     expect(json.nextNonce).toBe(2);
     const raw = JSON.stringify(json);

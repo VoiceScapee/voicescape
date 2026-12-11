@@ -7,6 +7,7 @@ import { useSession } from "@/lib/session";
 import { WalletConnect } from "@/components/WalletConnect";
 import { FollowButton } from "@/components/FollowButton";
 import { LikeButton } from "@/components/LikeButton";
+import { FeedPostReplies } from "@/components/FeedPostReplies";
 import { PINATA_GATEWAY } from "@/lib/ipfs";
 import { SEEDED_FOLLOWS } from "@/lib/follows";
 
@@ -73,6 +74,7 @@ interface FeedPostItem {
   tsMs: number;
   likeCount?: number;
   likedByMe?: boolean;
+  replyCount?: number;
 }
 
 type DigestItem = TipItem | PostItem | UpdateItem | FeedPostItem;
@@ -219,6 +221,19 @@ function DigestRow({ item }: { item: DigestItem }) {
           </a>
         )}
       </div>
+      {item.kind === "feed-post" && item.id && (
+        <FeedPostReplies
+          postId={item.id}
+          postAuthor={item.username}
+          replyCount={item.replyCount ?? 0}
+          // The digest doesn't resolve the viewer's own page, so the
+          // post-owner delete path is not offered here — the card on
+          // the author's own page is that surface. Reply authors still
+          // see their own delete button when their handle is known
+          // (code/passkey sessions).
+          isPostOwner={false}
+        />
+      )}
     </article>
   );
 }

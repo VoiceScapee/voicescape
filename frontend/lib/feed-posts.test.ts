@@ -45,6 +45,7 @@ describe("isPublicFeedPost", () => {
     source: "signed",
     likeCount: 0,
     likedByMe: false,
+    replyCount: 0,
   };
 
   it("accepts the allowlisted shape", () => {

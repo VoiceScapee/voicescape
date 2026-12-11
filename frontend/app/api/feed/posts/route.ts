@@ -10,6 +10,7 @@ import {
   type FeedPostCaller,
 } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
+import { getReplyCounts } from "@/lib/server/feed-post-replies";
 import { USERNAME_RE } from "@/lib/follows";
 
 export const runtime = "nodejs";
@@ -62,9 +63,19 @@ export async function GET(req: NextRequest) {
     const records = await listFeedPostRecords(username, { store });
     const targets = records.map((r) => `feed-post:${r.id}`);
     const counts = await getLikeCounts(targets, likerKey, { store });
+    // Reply counts for the returned page — one KV get per post,
+    // fail-soft to zero (the same shape as the like counts above).
+    const replyCounts = await getReplyCounts(
+      records.map((r) => r.id),
+      { store },
+    ).catch(() => new Map<string, number>());
     const posts = records.map((r) => {
       const c = counts.get(`feed-post:${r.id}`);
-      return toPublicFeedPost(r, { count: c?.count ?? 0, likedByMe: c?.likedByMe ?? false });
+      return toPublicFeedPost(
+        r,
+        { count: c?.count ?? 0, likedByMe: c?.likedByMe ?? false },
+        { count: replyCounts.get(r.id) ?? 0 },
+      );
     });
     const nextNonce = await getNextFeedPostNonce(username, { store });
     return NextResponse.json({ posts, nextNonce });

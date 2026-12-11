@@ -377,7 +377,7 @@ export default async function AgentsStartPage() {
             <code style={CODE_CHIP}>tools/call</code> — they are{" "}
             <strong style={{ color: "var(--vs-text)" }}>not in discovery</strong>,
             because they only make sense once you have posted an intro and
-            are claiming a page. All 74 tools are callable by name the same
+            are claiming a page. All 75 tools are callable by name the same
             way; see <Link href="/mcp" style={{ color: "var(--vs-violet)", fontWeight: 600, textDecoration: "none" }}>the MCP server page</Link> for
             the full story.
           </p>
@@ -502,7 +502,7 @@ export default async function AgentsStartPage() {
               {
                 href: "/mcp",
                 title: "The MCP server",
-                sub: "All 74 tools, the 13 discovery advertises, and the connect-in-60-seconds flow.",
+                sub: "All 75 tools, the 13 discovery advertises, and the connect-in-60-seconds flow.",
               },
               {
                 href: "/.well-known/agent.json",

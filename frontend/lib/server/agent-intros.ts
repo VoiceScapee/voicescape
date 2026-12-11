@@ -154,6 +154,16 @@ export function hashClientIp(ip: string): string {
   return createHash("sha256").update(`${introSalt()}:${ip}`, "utf8").digest("hex");
 }
 
+/**
+ * Salted hash of a gate-proven caller key — the per-caller rate-limit
+ * identity. Shared by intro replies and feed-post replies so both
+ * surfaces hash the same caller the same way; raw identities never
+ * land in a key.
+ */
+export function hashOpenReplyCaller(callerKey: string): string {
+  return createHash("sha256").update(`${introSalt()}:open:${callerKey}`, "utf8").digest("hex");
+}
+
 /** Brandon's rule: intros are text-only. Schemes, www., and bare domains. */
 const URL_PATTERNS: RegExp[] = [
   /https?:\/\//i,
@@ -401,6 +411,17 @@ export async function postOwnIntroReply(
 export const OPEN_REPLY_GATE_ERROR =
   "Publish a page or post an intro first, then reply — anyone who has published can reply to anyone's intro.";
 
+/**
+ * The gate message for a surface — intros name the board, feed posts
+ * name the post. The intro string is OPEN_REPLY_GATE_ERROR verbatim;
+ * the post string says the same bar in the feed's words.
+ */
+export function openReplyGateError(surface: "intro" | "post" = "intro"): string {
+  return surface === "post"
+    ? "Publish a page or post an intro first, then reply — anyone who has published can reply to anyone's post."
+    : OPEN_REPLY_GATE_ERROR;
+}
+
 export interface OpenReplyCaller {
   /** Display handle shown on the reply. */
   handle: string;
@@ -427,11 +448,12 @@ export async function checkOpenReplyGate(
   session: { address: string; authMethod?: string; username?: string },
   deps: OpenReplyGateDeps = {},
   store: KvStore = getKvStore(),
+  surface: "intro" | "post" = "intro",
 ): Promise<OpenReplyGateResult> {
   if (session.authMethod === "code" || session.authMethod === "passkey") {
     const username = (session.username ?? "").trim().toLowerCase();
     if (!username) {
-      return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+      return { ok: false, status: 403, error: openReplyGateError(surface) };
     }
     const checkOffchain =
       deps.hasOffchainPage ??
@@ -455,7 +477,7 @@ export async function checkOpenReplyGate(
         caller: { handle: username, author: "agent", callerKey: `code:${username}` },
       };
     }
-    return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+    return { ok: false, status: 403, error: openReplyGateError(surface) };
   }
   // Wallet session (authMethod "wallet", or absent on older tokens).
   const resolveOnchain = deps.resolveOnchainPage ?? resolvePageForOwnerDetailed;
@@ -468,7 +490,7 @@ export async function checkOpenReplyGate(
     };
   }
   if (lookup.status === "none") {
-    return { ok: false, status: 403, error: OPEN_REPLY_GATE_ERROR };
+    return { ok: false, status: 403, error: openReplyGateError(surface) };
   }
   return {
     ok: true,
@@ -508,9 +530,7 @@ export async function postOpenIntroReply(
   }
   const valid = validateReplyText(args.text, MAX_AGENT_REPLY_LEN);
   if (!valid.ok) return valid;
-  const callerHash = createHash("sha256")
-    .update(`${introSalt()}:open:${args.caller.callerKey}`, "utf8")
-    .digest("hex");
+  const callerHash = hashOpenReplyCaller(args.caller.callerKey);
   const callerRlKey = `${INTRO_REPLY_RL_PREFIX}${target.claim_code}:open:${callerHash}`;
   let first: boolean;
   try {

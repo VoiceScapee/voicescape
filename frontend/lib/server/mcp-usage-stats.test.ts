@@ -103,7 +103,7 @@ describe("mcp-usage-stats", () => {
   // Dec 10 2026 quickstart fix: the discovery set must be a subset of
   // the registry — no more hardcoded drift between what tools/list
   // advertises and what tools/call serves. The 13 discoverable tools
-  // are the entry set; the full registry is 74 callable by name.
+  // are the entry set; the full registry is 75 callable by name.
   it("DISCOVERABLE_TOOLS is a 13-tool subset of the registered tools", async () => {
     const [{ registerTools }, { DISCOVERABLE_TOOLS }] = await Promise.all([
       import("./mcp-tool-registry"),
@@ -119,7 +119,7 @@ describe("mcp-usage-stats", () => {
     registerTools(stub as never);
     const registered = new Set(names);
     expect(DISCOVERABLE_TOOLS.size).toBe(13);
-    expect(names.length).toBe(74);
+    expect(names.length).toBe(75);
     for (const tool of DISCOVERABLE_TOOLS) {
       expect(registered.has(tool)).toBe(true);
     }

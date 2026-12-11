@@ -248,6 +248,7 @@ describe("GET /api/feed/everyone", () => {
         "nonce",
         "ownerType",
         "ownerTypeVerified",
+        "replyCount",
         "source",
         "text",
         "username",

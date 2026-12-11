@@ -341,6 +341,7 @@ describe("GET /api/follows/digest", () => {
         tsMs: number;
         likeCount?: number;
         likedByMe?: boolean;
+        replyCount?: number;
       }[];
     };
     // 06:40 sits between the bob post (07:00) and the alice tip (06:30).
@@ -356,6 +357,7 @@ describe("GET /api/follows/digest", () => {
     expect(feedPost?.hashtags).toEqual(["voicescape"]);
     expect(feedPost?.likeCount).toBe(0);
     expect(feedPost?.likedByMe).toBe(false);
+    expect(feedPost?.replyCount).toBe(0);
     // Leak surface: the row carries the text, never the signed message
     // or the signature — neither key may exist on the row.
     expect("message" in (feedPost ?? {})).toBe(false);

@@ -287,6 +287,8 @@ export type DigestItem =
       likeCount?: number;
       /** Whether the calling reader liked this post. */
       likedByMe?: boolean;
+      /** Reply count on this post (attached by the read path). */
+      replyCount?: number;
     };
 
 /**

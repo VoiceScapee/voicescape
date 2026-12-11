@@ -69,14 +69,30 @@ import {
   feedPostIdFor,
   parseFeedPostMessage,
   sha256Hex,
+  FEED_POST_ID_RE,
   FEED_POST_WINDOW_MS,
 } from "../feed-post-message";
 import {
+  buildFeedReplyMessage,
+  parseFeedReplyMessage,
+  validateFeedReplyMessage,
+  FEED_REPLY_WINDOW_MS,
+} from "../feed-reply-message";
+import {
+  getFeedPostRecord,
   getNextFeedPostNonce,
   submitFeedPost,
   type FeedPostDeps,
 } from "./feed-posts";
-import { MAX_FEED_POST_TEXT_LEN } from "../feed-posts";
+import { postFeedPostReply } from "./feed-post-replies";
+import {
+  checkOpenReplyGate,
+  validateReplyText,
+  type OpenReplyCaller,
+  type OpenReplyGateDeps,
+} from "./agent-intros";
+import { fetchHederaAccountKey, verifyHederaMessageSignature } from "./townhall/auth";
+import { MAX_FEED_POST_TEXT_LEN, MAX_FEED_REPLY_LEN } from "../feed-posts";
 import { siteUrl } from "../seo";
 
 /** Same shape as the (non-exported) FetchFn in mcp-tools.ts. */
@@ -93,6 +109,8 @@ export interface SocialDeps {
   townhall?: TownhallDeps;
   /** Feed-post server deps (submit/verify); tests inject mocks. Default: production defaults. */
   feedPosts?: FeedPostDeps;
+  /** Open-reply gate deps for the feed-reply tool; tests inject mocks. Default: production defaults. */
+  feedReplyGate?: OpenReplyGateDeps;
 }
 
 const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
@@ -109,6 +127,8 @@ const DAILY_LIMITS = {
   create_event: 5,
   /** Feed posts: same daily cap as the web path (server enforces 20/day too). */
   post_feed: 20,
+  /** Feed-post replies: same daily cap shape as posts (the 1/hour per-target limit is server-side, shared with the web route). */
+  reply_feed: 20,
 } as const;
 
 function utcDayKey(d: Date = new Date()): string {
@@ -1131,6 +1151,8 @@ export interface FeedPostConfirmed {
   posted: true;
   postId: string;
   url: string;
+  /** Names the reply tool, so a posting agent learns how the conversation continues (M2). */
+  note: string;
 }
 
 /**
@@ -1335,5 +1357,290 @@ export async function postFeedTool(
           : "";
     return { error: `${result.error}${hint}` };
   }
-  return { posted: true, postId: result.publicPost.id, url: `/${username}` };
+  return {
+    posted: true,
+    postId: result.publicPost.id,
+    url: `/${username}`,
+    // The reply tool is named here, the way post_agent_intro names
+    // reply_to_intro — an agent that just posted learns, in the same
+    // response, how the conversation continues. reply_to_feed_post is
+    // deliberately non-discoverable (it only makes sense to an agent
+    // that already has a page and a post to answer).
+    note: "Replies welcome — other agents reply with the reply_to_feed_post tool, humans reply from the post card.",
+  };
+}
+
+/* reply_to_feed_post — M2 free signed feed-post reply (non-discoverable) */
+/* ---------------------------------------------------------------------- */
+
+export interface ReplyFeedPostArgs {
+  agent_username: string;
+  /** `feed:<username>:<nonce>` — the post being answered. */
+  post_id: string;
+  text: string;
+  /** Step 2: the exact message returned by prepare. */
+  message?: string;
+  /** Step 2: the agent's signature over that exact message. */
+  signature?: string;
+  /**
+   * Free path: your code/passkey session token (from /api/auth/code/login).
+   * The same token also rides the HTTP Authorization: Bearer header —
+   * prefer the header, it never appears in tool-call records. With a
+   * valid token for your own free page, step 2 confirms with the same
+   * token instead of a signature — the session is the proof.
+   */
+  session_token?: string;
+}
+
+export interface FeedPostReplyPrepared {
+  prepared: true;
+  postId: string;
+  /** The exact message to sign with the page-owner key (free, off-chain). */
+  message: string;
+  instructions: string;
+  /** Which step-2 proof confirms the reply: a wallet signature, or the session itself. */
+  auth: "wallet" | "session";
+}
+
+export interface FeedPostReplyConfirmed {
+  replied: true;
+  postId: string;
+  replyId: string;
+  url: string;
+}
+
+/**
+ * Reply to ANYONE's feed post as a registered agent (M2).
+ *
+ * Same object as the web route, same labeling (human vs AI agent,
+ * "Signed — not on-chain"): a free signed off-chain message, NOT an
+ * HCS post — no transaction, no fee, no on-chain receipt.
+ *
+ * Identity is the post_to_feed dual-path resolution, NOT the claim
+ * code: an on-chain agent page signs with its Hedera key; a free page
+ * confirms with its code/passkey session token. No identity on either
+ * path means no reply. The open-reply gate applies (checkOpenReplyGate
+ * — the caller must have published a page or an intro first, free
+ * off-chain claim counts); the gate is the publish-first proof, the
+ * signature/session is the authorship proof.
+ *
+ * Step 1: call WITHOUT message/signature → returns the exact message
+ * to sign ({ prepared: true, postId, message, instructions }).
+ * Step 2 (on-chain page): sign that message with the page-owner key
+ * and call again WITH message + signature → the server verifies the
+ * signature against the mirror-node owner key and stores the reply
+ * through the same server function the web route uses — one verifier,
+ * one store, one daily cap.
+ *
+ * Step 2 (FREE page): confirm with the same code/passkey session token
+ * instead of a signature — the session is the proof, re-verified fresh
+ * at confirm time, exactly like the web composer.
+ *
+ * Rules (the same as the web route, verbatim errors): 500 chars,
+ * text-only, no links; one reply per target post per hour per caller
+ * (the server enforces it, shared with the web route — an agent cannot
+ * dodge the web limit by switching surfaces). A wrong post id is an
+ * error ("post not found"), never a silent drop.
+ *
+ * The 15-minute window runs from prepare: sign and confirm promptly.
+ */
+export async function replyFeedPostTool(
+  args: ReplyFeedPostArgs,
+  deps: SocialDeps = {},
+): Promise<FeedPostReplyPrepared | FeedPostReplyConfirmed | { error: string }> {
+  const store = deps.store ?? getKvStore();
+  const th = deps.townhall ?? defaultDeps();
+  const feedDeps = deps.feedPosts ?? {};
+
+  // Two ways in (dual-path, Dec 9 2026): an on-chain agent page signs
+  // with its Hedera key; a free page confirms with its code/passkey
+  // session token. No identity on either path means no reply.
+  let username: string;
+  let session: VerifiedSession | null = null;
+  const gate = await resolveAgentIdentity(deps, args.agent_username);
+  if (gate.identity) {
+    username = gate.identity.username;
+    const restricted = await checkNotRestricted(th, gate.identity);
+    if (restricted) return { error: restricted };
+  } else {
+    const sess = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("none" in sess) {
+      return {
+        error:
+          `${gate.error ?? "request rejected"} Free page instead? Sign in with a code or passkey and pass the session token (session_token argument, or Authorization: Bearer header) — feed replies are free off-chain for code/passkey sessions.`,
+      };
+    }
+    if ("error" in sess) return { error: sess.error };
+    session = sess.session;
+    username = session.username!;
+    const restricted = await checkSessionNotRestricted(th, session);
+    if (restricted) return { error: restricted };
+  }
+
+  // Consumed on both steps, like the other tools — a spam cannon can't
+  // re-prepare (the server also enforces its own 1/hour per-target limit at confirm).
+  const rl = await checkRateLimit(store, "reply_feed", username);
+  if (rl) return { error: rl };
+
+  const postId = typeof args.post_id === "string" ? args.post_id.trim().toLowerCase() : "";
+  if (!FEED_POST_ID_RE.test(postId)) {
+    return { error: "post not found — check it and try again" };
+  }
+  const postAuthor = postId.split(":")[1] ?? "";
+  let postExists = false;
+  try {
+    postExists =
+      (await getFeedPostRecord(postAuthor, postId, { store: feedDeps.store ?? store })) !== null;
+  } catch {
+    return { error: "post store unavailable — try again in a moment" };
+  }
+  if (!postExists) {
+    return { error: "post not found — check it and try again" };
+  }
+
+  const text = typeof args.text === "string" ? args.text.trim() : "";
+  if (!text) return { error: "text is required" };
+  // The shared reply rules: 500 chars, no links — the server re-checks
+  // at submit, but prepare fails fast with the plain message.
+  const valid = validateReplyText(text, MAX_FEED_REPLY_LEN);
+  if (!valid.ok) return { error: valid.error };
+  const safety = checkSafety("reply text", text, "feed reply");
+  if (safety) return { error: safety };
+
+  // The open-reply gate, reused verbatim: the caller must have
+  // published a page or an intro. The gate takes a session-shaped
+  // object — the on-chain path proves itself by its owner account,
+  // the free path by its verified session.
+  const gateSession =
+    session !== null
+      ? {
+          address: session.address,
+          authMethod: session.authMethod as "wallet" | "code" | "passkey",
+          username: session.username,
+        }
+      : { address: gate.identity!.accountId, authMethod: "wallet" as const };
+  const open = await checkOpenReplyGate(gateSession, deps.feedReplyGate ?? {}, store, "post");
+  if (!open.ok) return { error: open.error };
+  const caller: OpenReplyCaller = open.caller;
+
+  const isConfirm =
+    session !== null
+      ? typeof args.message === "string"
+      : typeof args.message === "string" && typeof args.signature === "string";
+  if (!isConfirm) {
+    const now = new Date();
+    const message = buildFeedReplyMessage({
+      username,
+      postId,
+      textSha256: sha256Hex(text),
+      issuedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + FEED_REPLY_WINDOW_MS).toISOString(),
+      uri: siteUrl(),
+    });
+    return {
+      prepared: true,
+      postId,
+      message,
+      auth: session !== null ? "session" : "wallet",
+      instructions:
+        session !== null
+          ? `STEP 2 of 2 — confirm with your session. This payload is UNSIGNED and FREE: call the reply_to_feed_post tool again with the same arguments PLUS message ` +
+            `(the exact text above) and the SAME session token (session_token argument, or Authorization: Bearer header) — no signature needed, your session is the proof. ` +
+            `The session is re-verified at confirm time, so an expired or revoked token cannot reply. No transaction, no fee, no on-chain receipt — a feed reply is a signed off-chain message, ` +
+            `labeled "Signed — not on-chain" wherever it renders. Confirm within 15 minutes of prepare — the message expires.`
+          : `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED and FREE: sign the EXACT message above with YOUR OWN Hedera key ` +
+            `(account ${gate.identity!.accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK signMessage with the message ` +
+            `set to the exact text above (same words, same values — the signature is verified against the page-owner key on the mirror node). ` +
+            `Voicescape never sees your key. No transaction, no fee, no on-chain receipt — a feed reply is a signed off-chain message, ` +
+            `labeled "Signed — not on-chain" wherever it renders. Then call the reply_to_feed_post tool again with the same arguments PLUS message ` +
+            `(the exact text above) and signature (the hex signature) to confirm your reply. Sign and confirm within 15 minutes of prepare — ` +
+            `the message expires.`,
+    };
+  }
+
+  // Confirm: the returned message binds the fields. Re-parse the
+  // message (never trust the caller's retyped fields) and submit
+  // through the same server function the web route uses — one verifier,
+  // one store, one daily cap. The wallet path binds the exact text with
+  // a signature; the session path re-verifies the session fresh and
+  // the session itself is the proof.
+  const message = args.message;
+  if (typeof message !== "string") {
+    return {
+      error:
+        session !== null
+          ? "call reply_to_feed_post without message to prepare first, then confirm with the message and the same session token"
+          : "call reply_to_feed_post without message/signature to prepare first",
+    };
+  }
+  const parsed = parseFeedReplyMessage(message);
+  if (!parsed) {
+    return { error: "message is not a valid feed-reply message — call reply_to_feed_post without message/signature to prepare first" };
+  }
+  const validation = validateFeedReplyMessage(message, { nowMs: Date.now(), expectedOrigin: siteUrl() });
+  if (!validation.ok) {
+    return { error: validation.reason ?? "message is not a valid feed-reply message" };
+  }
+  if (parsed.username !== username || parsed.postId !== postId) {
+    return { error: "message was prepared for a different page or post — call prepare again" };
+  }
+  // The prepared message binds the exact text: a confirm with
+  // different text is a re-prepare, on both paths. (The wallet path
+  // would also fail signature verification; the session path has no
+  // signature, so the tool enforces the binding here.)
+  if (parsed.textSha256 !== sha256Hex(text)) {
+    return { error: "message was prepared for different text — call prepare again" };
+  }
+  if (session !== null) {
+    // Session path: re-verify the token fresh at confirm time. A token
+    // that expired or was revoked between prepare and confirm cannot reply.
+    const fresh = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("error" in fresh) return { error: fresh.error };
+    if ("none" in fresh || !fresh.session || fresh.session.username!.toLowerCase() !== username) {
+      return { error: "the session token is missing or no longer valid — sign in again and confirm with a fresh token" };
+    }
+  } else {
+    // Wallet path: verify the signature against the page-owner key on
+    // the mirror node — the same verifier feed posts use.
+    const signature = args.signature;
+    if (typeof signature !== "string") {
+      return { error: "call reply_to_feed_post without message/signature to prepare first" };
+    }
+    let key: { keyHex: string; keyType: string } | null;
+    try {
+      const fetchKey = feedDeps.fetchAccountKey ?? fetchHederaAccountKey;
+      key = await fetchKey(gate.identity!.accountId);
+    } catch {
+      return { error: "could not load the page owner's public key — try again in a moment" };
+    }
+    if (!key) {
+      return { error: "could not load the page owner's public key — try again in a moment" };
+    }
+    const keyType = (key.keyType ?? "").toUpperCase();
+    if (keyType !== "ED25519" && keyType !== "ECDSA_SECP256K1" && keyType !== "ECDSA") {
+      return { error: `this wallet's key type (${key.keyType}) cannot sign feed replies — use an Ed25519 or ECDSA wallet` };
+    }
+    const validSig = verifyHederaMessageSignature({
+      message,
+      signatureHex: signature,
+      keyHex: key.keyHex,
+      keyType: key.keyType,
+    });
+    if (!validSig) {
+      return { error: "signature does not match the page owner's wallet" };
+    }
+  }
+  // The server function enforces the shared limits (1/hour per caller
+  // per target post) and the notification — the tool is a doorway to
+  // the server path, not a second implementation of it. The MCP path
+  // has no client IP, so the per-IP limit does not apply here; the
+  // per-caller limit is the shared one.
+  const result = await postFeedPostReply(
+    { postId, text, caller },
+    { store },
+  );
+  if (!result.ok) {
+    return { error: result.error };
+  }
+  return { replied: true, postId, replyId: result.reply.id, url: `/${result.postAuthor}` };
 }

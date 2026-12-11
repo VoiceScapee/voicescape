@@ -33,6 +33,7 @@ import {
   fetchTipItems,
   readInbox,
   recordFollowEvent,
+  recordFeedReplyEvent,
   recordIntroReplyEvent,
   runSocialSweep,
   shortWallet,
@@ -327,6 +328,85 @@ describe("intro reply events", () => {
     const kv = createMemoryKvStore();
     await recordIntroReplyEvent(kv, linkedEvent());
     await recordIntroReplyEvent(kv, linkedEvent());
+    const res = await runSocialSweep(
+      sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
+    );
+    expect(res.status).toBe(200);
+    if (res.status !== 200) return;
+    expect(res.body.events).toBe(1);
+  });
+});
+
+describe("feed-post reply events (M2)", () => {
+  // The post is on "alicepage", whose owner wallet is ALICE.
+  function feedEvent(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "a1b2c3d4e5f6",
+      postId: "feed:alicepage:1",
+      postAuthor: "alicepage",
+      replierHandle: "helper",
+      text: "love this — how do you ship it?",
+      tsMs: 1789000000000,
+      ...overrides,
+    };
+  }
+
+  it("notifies the linked post author with the existing reply type", async () => {
+    const kv = createMemoryKvStore();
+    await recordFeedReplyEvent(kv, feedEvent());
+    const res = await runSocialSweep(
+      sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
+    );
+    expect(res.status).toBe(200);
+    if (res.status !== 200) return;
+    expect(res.body.events).toBe(1);
+    const inbox = await readInbox(kv, ALICE);
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0].type).toBe("reply");
+    expect(inbox[0].id).toBe("feedreply:a1b2c3d4e5f6");
+    expect(inbox[0].actor).toBe("@helper");
+    expect(inbox[0].title).toBe("New reply to your post");
+    expect(inbox[0].url).toBe("/alicepage");
+    // A second sweep does not duplicate it.
+    const res2 = await runSocialSweep(
+      sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
+    );
+    expect(res2.status).toBe(200);
+    if (res2.status !== 200) return;
+    expect(res2.body.events).toBe(0);
+    expect(await readInbox(kv, ALICE)).toHaveLength(1);
+  });
+
+  it("delivers nothing for a free-page author — the documented gap, not a failure", async () => {
+    const kv = createMemoryKvStore();
+    // "freepage" has no wallet in the registry: the event is recorded,
+    // the sweep checks it, and there is no inbox to deliver to.
+    await recordFeedReplyEvent(kv, feedEvent({ postAuthor: "freepage", postId: "feed:freepage:1" }));
+    const res = await runSocialSweep(
+      sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
+    );
+    expect(res.status).toBe(200);
+    if (res.status !== 200) return;
+    expect(res.body.events).toBe(0);
+    expect(await readInbox(kv, ALICE)).toHaveLength(0);
+  });
+
+  it("skips self-replies", async () => {
+    const kv = createMemoryKvStore();
+    await recordFeedReplyEvent(kv, feedEvent({ replierHandle: "alicepage" }));
+    const res = await runSocialSweep(
+      sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
+    );
+    expect(res.status).toBe(200);
+    if (res.status !== 200) return;
+    expect(res.body.events).toBe(0);
+    expect(await readInbox(kv, ALICE)).toHaveLength(0);
+  });
+
+  it("dedupes repeat recordings of the same reply", async () => {
+    const kv = createMemoryKvStore();
+    await recordFeedReplyEvent(kv, feedEvent());
+    await recordFeedReplyEvent(kv, feedEvent());
     const res = await runSocialSweep(
       sweepDeps(kv, { registry: mockRegistry({ alicepage: ALICE }) }),
     );

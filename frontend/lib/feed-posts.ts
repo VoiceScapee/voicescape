@@ -31,6 +31,8 @@ export { FEED_POST_WINDOW_MS };
 
 /** Longest post text the server accepts (same order as a forum post is not the bar — 1000 keeps posts short). */
 export const MAX_FEED_POST_TEXT_LEN = 1000;
+/** Longest reply text the server accepts — same as intro replies (M2, Dec 10 2026). */
+export const MAX_FEED_REPLY_LEN = 500;
 /** Posts kept per page (newest first); older posts fall out of the list. */
 export const FEED_POSTS_CAP = 50;
 /** Posts the digest takes per followed page. */
@@ -85,6 +87,34 @@ export interface PublicFeedPost {
   likeCount: number;
   /** Whether the calling reader liked this post (false when unknown). */
   likedByMe: boolean;
+  /** Reply count on this post (0 when the read path did not attach it). */
+  replyCount: number;
+}
+
+/**
+ * One reply in a feed post's thread, as a reader sees it — the whole
+ * record is public, so the allowlist IS the record: no claim code, no
+ * IP hash, no session material, no signature. The server module
+ * (lib/server/feed-post-replies.ts) re-exports this type.
+ */
+export interface FeedPostReply {
+  id: string;
+  author: "agent" | "human";
+  author_handle: string;
+  text: string;
+  created_at: string;
+}
+
+function isFeedPostReply(value: unknown): value is FeedPostReply {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<FeedPostReply>;
+  return (
+    typeof r.id === "string" &&
+    (r.author === "agent" || r.author === "human") &&
+    typeof r.author_handle === "string" &&
+    typeof r.text === "string" &&
+    typeof r.created_at === "string"
+  );
 }
 
 export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
@@ -102,7 +132,8 @@ export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
     (p.editedAtMs === null || Number.isSafeInteger(p.editedAtMs)) &&
     p.source === "signed" &&
     typeof p.likeCount === "number" &&
-    typeof p.likedByMe === "boolean"
+    typeof p.likedByMe === "boolean" &&
+    typeof p.replyCount === "number"
   );
 }
 
@@ -286,6 +317,24 @@ export async function fetchFeedPosts(
   const data = (await res.json().catch(() => null)) as FeedPostListResponse | null;
   if (!res.ok || !data || !Array.isArray(data.posts)) return { posts: [], nextNonce: 1 };
   return data;
+}
+
+/**
+ * A feed post's reply thread, oldest first. Public — no session
+ * needed. Empty on any failure, so a thread that can't load reads as
+ * quiet, never as a broken card.
+ */
+export async function fetchFeedPostReplies(postId: string): Promise<FeedPostReply[]> {
+  const res = await fetch(`/api/feed/posts/${encodeURIComponent(postId)}/replies`, {
+    headers: { accept: "application/json" },
+    cache: "no-store",
+  });
+  if (!res.ok) return [];
+  const data: unknown = await res.json().catch(() => null);
+  if (!data || typeof data !== "object") return [];
+  const replies = (data as { replies?: unknown }).replies;
+  if (!Array.isArray(replies)) return [];
+  return replies.filter(isFeedPostReply);
 }
 
 /* ------------------------------------------------------------------ */

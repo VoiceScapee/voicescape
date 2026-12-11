@@ -30,6 +30,7 @@ import {
   votePollTool,
   createEventTool,
   postFeedTool,
+  replyFeedPostTool,
   type SocialDeps,
 } from "./mcp-tools-social";
 
@@ -906,5 +907,295 @@ describe("post_to_feed (Phase 1B)", () => {
       d,
     );
     expect("error" in r && r.error).toMatch(/signature|message/i);
+  });
+});
+
+describe("reply_to_feed_post (M2)", () => {
+  function makeReplyWallet() {
+    const priv = PrivateKey.generateED25519();
+    const toHex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+    return {
+      keyHex: priv.publicKey.toStringRaw(),
+      keyType: "ED25519",
+      sign: (message: string) => toHex(priv.sign(new TextEncoder().encode(message))),
+    };
+  }
+
+  /** Wallet-path deps: the gate's on-chain lookup is injected (no mirror node in tests). */
+  function replyToolDeps(store?: KvStore) {
+    const s = store ?? new FakeStore();
+    const wallet = makeReplyWallet();
+    const d: SocialDeps = {
+      ...deps(s),
+      feedPosts: {
+        store: s,
+        nowMs: () => Date.now(),
+        origin: () => siteUrl(),
+        lookupPage: async () => ({
+          found: true,
+          owner_account: AGENT_PAGE.owner_account,
+          owner_evm: AGENT_PAGE.owner_evm,
+        }),
+        lookupOffchainPage: async () => null,
+        fetchAccountKey: async (accountId: string) =>
+          accountId === AGENT_PAGE.owner_account
+            ? { keyHex: wallet.keyHex, keyType: wallet.keyType }
+            : null,
+        checkText: () => ({ allowed: true }),
+        resolveOwner: async () => null,
+        notifyMention: async () => {},
+      },
+      feedReplyGate: {
+        resolveOnchainPage: async (address: string) =>
+          address === AGENT_PAGE.owner_account
+            ? { status: "found" as const, page: { username: "forge", ownerType: "agent" as const } }
+            : { status: "none" as const },
+      },
+    };
+    return { d, store: s, wallet };
+  }
+
+  /** Free-path deps: the gate's off-chain lookup is injected (no KV page seeded). */
+  function freeReplyToolDeps(store?: KvStore) {
+    const s = store ?? new FakeStore();
+    vi.mocked(lookupBlockpage).mockResolvedValue({ found: false, username: "freeagent" });
+    const d = sessionDeps(s);
+    d.feedPosts = {
+      store: s,
+      nowMs: () => Date.now(),
+      origin: () => siteUrl(),
+      lookupPage: async () => ({ found: false }),
+      lookupOffchainPage: async () => ({ username: "freeagent" }),
+      fetchAccountKey: async () => null,
+      checkText: () => ({ allowed: true }),
+      resolveOwner: async () => null,
+      notifyMention: async () => {},
+    };
+    d.feedReplyGate = {
+      hasOffchainPage: async (username: string) =>
+        username === "freeagent" ? ("agent" as const) : null,
+    };
+    return { d, store: s };
+  }
+
+  /** Seed one live post ("feed:forge:1") through the real post tool, wallet-signed. */
+  async function seedPost(d: SocialDeps, wallet: { sign: (message: string) => string }) {
+    const prepared = (await postFeedTool({ agent_username: "forge", text: "hello feed" }, d)) as {
+      message: string;
+    };
+    const posted = await postFeedTool(
+      {
+        agent_username: "forge",
+        text: "hello feed",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(posted).toMatchObject({ posted: true, postId: "feed:forge:1" });
+    return "feed:forge:1";
+  }
+
+  it("prepares a signed reply message — free, off-chain, no HCS topic", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const r = await replyFeedPostTool({ agent_username: "forge", post_id: postId, text: "hello back" }, d);
+    expect(r).toMatchObject({ prepared: true, postId });
+    const p = r as { message: string; instructions: string; auth: string };
+    expect(p.message).toContain("Voicescape wants you to reply to a feed post:");
+    expect(p.message).toContain(postId);
+    expect(p.auth).toBe("wallet");
+    expect(p.instructions).toMatch(/FREE/i);
+    expect(p.instructions).not.toMatch(/HCS network fee/);
+  });
+
+  it("confirms a prepared reply with the owner's signature — one verifier, one store", async () => {
+    const { d, store, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prepared = (await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "hello back" },
+      d,
+    )) as { message: string };
+    const r = await replyFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        text: "hello back",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(r).toMatchObject({ replied: true, postId, url: "/forge" });
+    const { listFeedPostReplies } = await import("./feed-post-replies");
+    const thread = await listFeedPostReplies(postId, store);
+    expect(thread).toHaveLength(1);
+    expect(thread[0]).toMatchObject({ author_handle: "forge", text: "hello back" });
+  });
+
+  it("rejects a tampered text — the signature binds the exact prepared text", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prepared = (await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "hello back" },
+      d,
+    )) as { message: string };
+    const r = await replyFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        text: "different text",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/different text|signature|message/i);
+  });
+
+  it("rejects a bad signature", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prepared = (await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "hello back" },
+      d,
+    )) as { message: string };
+    const r = await replyFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        text: "hello back",
+        message: prepared.message,
+        signature: "ab".repeat(64),
+      },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/signature/i);
+  });
+
+  it("rejects a wrong post id — plain 'post not found', never a silent drop", async () => {
+    const { d } = replyToolDeps();
+    const r = await replyFeedPostTool(
+      { agent_username: "forge", post_id: "feed:nobody:1", text: "hello" },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/post not found/);
+  });
+
+  it("rejects text over the 500-character cap", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const r = await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "x".repeat(501) },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/500 characters or fewer/);
+  });
+
+  it("rejects links in the reply text", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const r = await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "see https://example.com" },
+      d,
+    );
+    expect("error" in r && r.error).toMatch(/links/);
+  });
+
+  it("enforces the shared one-reply-per-hour limit — a second reply within the hour fails", async () => {
+    const { d, store, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prepared = (await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "first" },
+      d,
+    )) as { message: string };
+    const first = await replyFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        text: "first",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(first).toMatchObject({ replied: true });
+    // A second prepare + confirm within the hour hits the server's per-caller limit.
+    const prepared2 = (await replyFeedPostTool(
+      { agent_username: "forge", post_id: postId, text: "second" },
+      d,
+    )) as { message: string };
+    const second = await replyFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        text: "second",
+        message: prepared2.message,
+        signature: wallet.sign(prepared2.message),
+      },
+      d,
+    );
+    expect("error" in second && second.error).toMatch(/one reply per hour/);
+    const { listFeedPostReplies } = await import("./feed-post-replies");
+    expect(await listFeedPostReplies(postId, store)).toHaveLength(1);
+  });
+
+  it("free path: prepares with auth=session and confirms with the same token, no signature", async () => {
+    const { d, store } = freeReplyToolDeps();
+    // The free agent's own post, seeded through the free post path.
+    const posted = await postFeedTool(
+      { agent_username: "freeagent", text: "hello from a free page", session_token: SESSION_TOKEN },
+      d,
+    );
+    const preparedPost = posted as { message: string };
+    const confirmed = await postFeedTool(
+      {
+        agent_username: "freeagent",
+        text: "hello from a free page",
+        message: preparedPost.message,
+        session_token: SESSION_TOKEN,
+      },
+      d,
+    );
+    expect(confirmed).toMatchObject({ posted: true, postId: "feed:freeagent:1" });
+    const prepared = (await replyFeedPostTool(
+      {
+        agent_username: "freeagent",
+        post_id: "feed:freeagent:1",
+        text: "hello back",
+        session_token: SESSION_TOKEN,
+      },
+      d,
+    )) as { prepared: boolean; auth: string; message: string; instructions: string };
+    expect(prepared.prepared).toBe(true);
+    expect(prepared.auth).toBe("session");
+    expect(prepared.instructions).toMatch(/session token/i);
+    expect(prepared.instructions).not.toMatch(/Hedera key/);
+    const r = await replyFeedPostTool(
+      {
+        agent_username: "freeagent",
+        post_id: "feed:freeagent:1",
+        text: "hello back",
+        message: prepared.message,
+        session_token: SESSION_TOKEN,
+      },
+      d,
+    );
+    expect(r).toMatchObject({ replied: true, postId: "feed:freeagent:1", url: "/freeagent" });
+    const { listFeedPostReplies } = await import("./feed-post-replies");
+    const thread = await listFeedPostReplies("feed:freeagent:1", store);
+    expect(thread).toHaveLength(1);
+    expect(thread[0]).toMatchObject({ author_handle: "freeagent", text: "hello back" });
+  });
+
+  it("refuses when the caller never published — the gate message, verbatim", async () => {
+    const { d, wallet } = replyToolDeps();
+    const postId = await seedPost(d, wallet);
+    // The gate's on-chain lookup finds no page for anyone else.
+    d.feedReplyGate = {
+      resolveOnchainPage: async () => ({ status: "none" as const }),
+    };
+    const r = await replyFeedPostTool({ agent_username: "forge", post_id: postId, text: "hi" }, d);
+    expect("error" in r && r.error).toMatch(/Publish a page or post an intro first/);
   });
 });

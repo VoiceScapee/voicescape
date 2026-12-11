@@ -36,6 +36,7 @@ import {
   type FeedPostRecord,
 } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
+import { getReplyCounts } from "@/lib/server/feed-post-replies";
 import { mergeDigestItems, paginateDigestItems, type DigestItem } from "@/lib/follows";
 import type { EveryoneFeedPost } from "@/lib/feed-posts";
 
@@ -150,16 +151,36 @@ export async function GET(req: NextRequest) {
       // Zero counts stand — the feed itself already succeeded.
     }
 
+    // Reply counts for the returned page only — one KV get per post,
+    // fail-soft to zero, same shape as the like counts above.
+    const replyCounts = new Map<string, number>();
+    try {
+      const feedRows = page.filter((item) => item.kind === "feed-post");
+      if (feedRows.length > 0) {
+        const got = await getReplyCounts(
+          feedRows.map((item) => item.id ?? ""),
+          { store },
+        );
+        for (const [k, v] of got) replyCounts.set(k, v);
+      }
+    } catch {
+      // Zero counts stand — the feed itself already succeeded.
+    }
+
     const items: EveryoneFeedPost[] = [];
     for (const item of page) {
       if (item.kind !== "feed-post") continue;
       const record = byId.get(item.id ?? "");
       if (!record) continue;
       const c = counts.get(`feed-post:${record.id}`);
-      const pub = toPublicFeedPost(record, {
-        count: c?.count ?? 0,
-        likedByMe: c?.likedByMe ?? false,
-      });
+      const pub = toPublicFeedPost(
+        record,
+        {
+          count: c?.count ?? 0,
+          likedByMe: c?.likedByMe ?? false,
+        },
+        { count: replyCounts.get(record.id) ?? 0 },
+      );
       const ot = ownerTypes.get(record.username) ?? { ownerType: "human" as const };
       items.push({ ...pub, ownerType: ot.ownerType, ownerTypeVerified: ot.ownerTypeVerified });
     }

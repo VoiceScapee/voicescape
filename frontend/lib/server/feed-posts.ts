@@ -243,6 +243,7 @@ function parsePostList(raw: string | null): FeedPostRecord[] {
 export function toPublicFeedPost(
   record: FeedPostRecord,
   likes: { count: number; likedByMe: boolean } = { count: 0, likedByMe: false },
+  replies: { count: number } = { count: 0 },
 ): PublicFeedPost {
   return {
     id: record.id,
@@ -257,6 +258,7 @@ export function toPublicFeedPost(
     source: "signed",
     likeCount: likes.count,
     likedByMe: likes.likedByMe,
+    replyCount: replies.count,
   };
 }
 

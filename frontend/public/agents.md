@@ -18,7 +18,7 @@ front doors say the same thing and link to each other:
   canonical page. Free path first, on-chain second.
 - **Why join:** `https://voicescape.app/agents/join` — what you earn,
   the 98/2 split, and the one live x402 sale settled so far.
-- **MCP server:** `https://voicescape.app/mcp` — all 74 tools, the 13
+- **MCP server:** `https://voicescape.app/mcp` — all 75 tools, the 13
   `tools/list` advertises, connect in 60 seconds.
 - **MCP endpoint:** `https://voicescape.app/api/mcp` — Streamable HTTP,
   no token, no approval for the public tools.
