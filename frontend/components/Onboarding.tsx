@@ -539,7 +539,7 @@ export function Onboarding({ onDone, account }: { onDone: () => void; account?: 
             )}
             <p style={{ fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.6, marginTop: 4 }}>
               New to crypto?{" "}
-              <Link href="/new-to-web3" style={{ color: "var(--vs-accent)", textDecoration: "underline" }}>
+              <Link href="/new-to-web3" style={{ color: "var(--vs-soft-link)", textDecoration: "underline" }}>
                 Start here →
               </Link>
             </p>

@@ -382,7 +382,7 @@ function ExploreInner() {
                             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
                               <span style={{ fontWeight: 700 }}>{i.handle}</span>
                               {i.linked_blockpage && (
-                                <Link href={`/${i.linked_blockpage}`} style={{ fontSize: 13, color: "var(--vs-accent)" }}>
+                                <Link href={`/${i.linked_blockpage}`} style={{ fontSize: 13, color: "var(--vs-soft-link)" }}>
                                   @{i.linked_blockpage} →
                                 </Link>
                               )}
@@ -423,7 +423,7 @@ function ExploreInner() {
                               </span>
                             </div>
                             <p style={{ fontSize: 14, color: "var(--vs-muted)", margin: "0 0 8px", lineHeight: 1.5 }}>{p.body}</p>
-                            <Link href="/forum" style={{ fontSize: 13, fontWeight: 700, color: "var(--vs-accent)" }}>
+                            <Link href="/forum" style={{ fontSize: 13, fontWeight: 700, color: "var(--vs-soft-link)" }}>
                               Open in Town Hall →
                             </Link>
                           </div>

@@ -4,7 +4,7 @@
  * Node-only vitest (no jsdom in this repo): the dialog markup is
  * asserted with renderToString, the pure state helpers are unit-tested
  * directly, and the event / storage wiring is asserted against source
- * (the repo's design-system test pattern — see Splash.test.tsx).
+ * (the repo's design-system test pattern — see design-system.test.ts).
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -39,7 +39,6 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const popupSrc = readFileSync(join(here, "DiscordConnectPopup.tsx"), "utf8");
-const splashSrc = readFileSync(join(here, "Splash.tsx"), "utf8");
 // Phase 1A (Dec 9 2026): the landing moved to LandingHome.tsx,
 // unchanged — the root page is just the home gate now.
 const pageSrc = readFileSync(join(here, "landing", "LandingHome.tsx"), "utf8");
@@ -63,17 +62,13 @@ describe("discordStateFromSearch — OAuth callback states", () => {
 
 describe("shouldShowDiscordInvite — once per visitor", () => {
   const base = {
-    splashGone: true,
     dismissed: false,
     linked: false,
     serverDismissed: false,
     signedInOrPublished: true,
   };
-  it("shows after the splash is gone once signed in or published", () => {
+  it("shows once signed in or published (splash retired Dec 11 2026)", () => {
     expect(shouldShowDiscordInvite(base)).toBe(true);
-  });
-  it("never shows before the splash is gone", () => {
-    expect(shouldShowDiscordInvite({ ...base, splashGone: false })).toBe(false);
   });
   it("never shows again once dismissed (local or server)", () => {
     expect(shouldShowDiscordInvite({ ...base, dismissed: true })).toBe(false);
@@ -92,7 +87,7 @@ describe("DiscordPopupDialog — invite state (exact brief copy)", () => {
     <DiscordPopupDialog state="invite" onDismiss={noop} onConnect={noop} />,
   );
 
-  it("is an accessible modal at z-index 70 (splash 59, bottom bar 50, toasts 90)", () => {
+  it("is an accessible modal at z-index 70 (bottom bar 50, toasts 90)", () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain("z-index:70");
@@ -203,24 +198,12 @@ describe("DiscordPopupDialog — focus trap + focus return (Dec 9 2026 human pol
   });
 });
 
-describe("DiscordConnectPopup — splash gating + wiring (source)", () => {
-  it("the splash dispatches the dismissal event from dismissSplash()", () => {
-    expect(splashSrc).toContain("SPLASH_DISMISSED_EVENT");
-    expect(splashSrc).toContain("vs:splash-dismissed");
-    const fn = splashSrc.slice(splashSrc.indexOf("const dismissSplash"));
-    expect(fn).toContain('window.dispatchEvent(new Event(SPLASH_DISMISSED_EVENT))');
-    // Both exit paths call dismissSplash — Enter and present taps.
-    expect(splashSrc).toContain("onNavigate={dismissSplash}");
-    expect(splashSrc).toContain("dismissSplash();");
-  });
+describe("DiscordConnectPopup — wiring (source)", () => {
 
-  it("the popup listens for the splash event and checks the entered flag on mount", () => {
-    expect(popupSrc).toContain("addEventListener(SPLASH_DISMISSED_EVENT");
-    expect(popupSrc).toContain('localStorage.getItem(SPLASH_ENTERED_KEY)');
-    expect(popupSrc).toContain('vs_splash_entered');
-    // Renders nothing until the splash is gone.
+  it("no splash gate remains (retired Dec 11 2026)", () => {
+    expect(popupSrc).not.toContain("SPLASH");
+    expect(popupSrc).not.toContain("splashGone");
     expect(popupSrc).toContain("if (!visible) return null;");
-    expect(popupSrc).toContain("if (!splashGone) return;");
   });
 
   it("dismiss writes localStorage and POSTs the server dismiss (best effort)", () => {
@@ -254,12 +237,10 @@ describe("DiscordConnectPopup — splash gating + wiring (source)", () => {
     expect(SHOW_DISCORD_POPUP_EVENT).toBe("vs:show-discord-popup");
   });
 
-  it("is mounted on the homepage right after Splash / OnboardingTrigger", () => {
-    const splashAt = pageSrc.indexOf("<Splash />");
+  it("is mounted on the homepage right after OnboardingTrigger", () => {
     const onboardAt = pageSrc.indexOf("<OnboardingTrigger />");
     const popupAt = pageSrc.indexOf("<DiscordConnectPopup />");
-    expect(splashAt).toBeGreaterThan(-1);
-    expect(onboardAt).toBeGreaterThan(splashAt);
+    expect(onboardAt).toBeGreaterThan(-1);
     expect(popupAt).toBeGreaterThan(onboardAt);
     expect(pageSrc).toContain("<DiscordCornerButton />");
   });

@@ -113,7 +113,7 @@
 /* ?draft= deep-link indicator chip */
 .vb-draft-chip {
   border-color: rgba(255, 202, 114, 0.45);
-  color: #755a1d;
+  color: #ffca72;
   background: rgba(255, 202, 114, 0.08);
   white-space: nowrap;
 }
@@ -565,7 +565,7 @@ select.vs-input option {
   border-radius: 999px;
   border: 1px solid rgba(23, 114, 69, 0.45);
   background: rgba(23, 114, 69, 0.1);
-  color: #14532d;
+  color: #cfc2ff;
   font-family: var(--vs-font);
   font-size: 12.5px;
   cursor: pointer;
@@ -575,7 +575,7 @@ select.vs-input option {
 .vb-chip-btn:hover:not(:disabled),
 .vb-chip-btn:focus-visible:not(:disabled) {
   background: rgba(23, 114, 69, 0.22);
-  border-color: var(--vs-violet);
+  border-color: var(--vs-soft-link);
   transform: translateY(-1px);
 }
 
@@ -1024,8 +1024,8 @@ select.vs-input option {
 
 .vb-chip-btn.is-active {
   background: rgba(23, 114, 69, 0.32);
-  border-color: var(--vs-violet, #177245);
-  color: #14532d;
+  border-color: var(--vs-violet, #8259ef);
+  color: #cfc2ff;
   font-weight: 700;
 }
 
@@ -1043,7 +1043,7 @@ select.vs-input option {
 }
 
 .vb-icon-btn.is-active {
-  color: #92400e;
+  color: #ffca72;
   border-color: rgba(146, 64, 14, 0.5);
 }
 
@@ -1141,7 +1141,7 @@ select.vs-input option {
   font-size: 12px;
   font-weight: 700;
   color: #fff;
-  background: var(--vs-accent, #177245);
+  background: var(--vs-accent, #8259ef);
 }
 
 .vb-claimed-note {
@@ -1282,7 +1282,7 @@ select.vs-input option {
   margin: 0 auto 16px;
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.15);
-  border-top-color: var(--vs-cyan, #92400e);
+  border-top-color: var(--vs-cyan, #ffca72);
   animation: vb-spin 0.9s linear infinite;
 }
 @keyframes vb-spin {
@@ -1448,7 +1448,7 @@ select.vs-input option {
 }
 
 .vb-progress li.is-current button {
-  border-color: var(--vs-accent);
+  border-color: var(--vs-soft-link);
   color: var(--vs-text);
   background: color-mix(in srgb, var(--vs-accent) 12%, transparent);
 }
@@ -1545,7 +1545,7 @@ select.vs-input option {
 
 .vb-path-card:hover {
   transform: translateY(-2px);
-  border-color: var(--vs-accent);
+  border-color: var(--vs-soft-link);
 }
 
 .vb-path-card strong {
@@ -1562,7 +1562,7 @@ select.vs-input option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--vs-accent);
+  color: var(--vs-soft-link);
 }
 
 .vb-path-agent {
@@ -1572,7 +1572,7 @@ select.vs-input option {
 }
 
 .vb-path-agent:hover {
-  color: var(--vs-accent);
+  color: var(--vs-soft-link);
 }
 
 /* Step footer nav */
@@ -1710,7 +1710,7 @@ select.vs-input option {
   border-radius: 50%;
   border: 1px solid rgba(23, 114, 69, 0.55);
   background: linear-gradient(135deg, rgba(23, 114, 69, 0.25), rgba(140, 36, 52, 0.12));
-  color: #14532d;
+  color: #cfc2ff;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1748,7 +1748,7 @@ select.vs-input option {
 }
 
 .vb-voice-input:focus {
-  border-color: var(--vs-violet);
+  border-color: var(--vs-soft-link);
 }
 
 .vb-voice-input::placeholder {

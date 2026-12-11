@@ -140,7 +140,7 @@ export function WeeklyLeaderboard() {
                 </div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontWeight: 700, color: "var(--vs-accent)", fontSize: 15 }}>
+                <div style={{ fontWeight: 700, color: "var(--vs-soft-link)", fontSize: 15 }}>
                   {l.totalHbar} ℏ
                 </div>
                 <div style={{ fontSize: 11, color: "var(--vs-muted)" }}>{t("leaderboard.total")}</div>

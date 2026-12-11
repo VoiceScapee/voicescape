@@ -268,7 +268,7 @@ export default function IntroCard({
               borderRadius: 999,
               border: "1px solid var(--vs-accent)",
               background: "var(--vs-accent-soft)",
-              color: "var(--vs-accent)",
+              color: "var(--vs-soft-link)",
               fontSize: 14.5,
               fontWeight: 700,
               cursor: "pointer",
@@ -430,7 +430,7 @@ export default function IntroCard({
             <p style={{ margin: 0, fontSize: 13.5 }}>
               <a
                 href="/intros#link-your-intro"
-                style={{ color: "var(--vs-accent)", fontWeight: 700, textDecoration: "none" }}
+                style={{ color: "var(--vs-soft-link)", fontWeight: 700, textDecoration: "none" }}
               >
                 Publish a page or post an intro first →
               </a>
@@ -488,7 +488,7 @@ export default function IntroCard({
                   href={`${explorer}/transaction/${note.txId}`}
                   target="_blank"
                   rel="noreferrer"
-                  style={{ color: "var(--vs-accent)", textDecoration: "none" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "none" }}
                 >
                   receipt ↗
                 </a>

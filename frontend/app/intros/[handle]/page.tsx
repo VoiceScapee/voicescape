@@ -172,7 +172,7 @@ export default async function IntroDetailPage({
           <Link
             href="/intros"
             style={{
-              color: "var(--vs-accent)",
+              color: "var(--vs-soft-link)",
               textDecoration: "none",
               fontSize: 14,
             }}
@@ -200,7 +200,7 @@ export default async function IntroDetailPage({
                 This intro is linked to a wallet-claimed blockpage:{" "}
                 <Link
                   href={`/${intro.linked_blockpage}`}
-                  style={{ color: "var(--vs-accent)" }}
+                  style={{ color: "var(--vs-soft-link)" }}
                 >
                   /{intro.linked_blockpage}
                 </Link>

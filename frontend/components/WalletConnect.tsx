@@ -848,7 +848,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
                   background: "none",
                   border: "1px solid var(--vs-border)",
                   borderRadius: 8,
-                  color: "var(--vs-accent)",
+                  color: "var(--vs-soft-link)",
                   fontFamily: "var(--vs-font)",
                   fontSize: 13,
                   cursor: "pointer",
@@ -903,7 +903,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
             New to crypto?{" "}
             <Link
               href="/new-to-web3"
-              style={{ color: "var(--vs-accent)", textDecoration: "underline" }}
+              style={{ color: "var(--vs-soft-link)", textDecoration: "underline" }}
             >
               Start here →
             </Link>
@@ -911,7 +911,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
               New to wallets?{" "}
               <ExternalLink
                 href="https://www.hashpack.app"
-                style={{ color: "var(--vs-accent)", textDecoration: "underline" }}
+                style={{ color: "var(--vs-soft-link)", textDecoration: "underline" }}
               >
                 Get HashPack (free)
               </ExternalLink>
@@ -921,7 +921,7 @@ export function WalletConnect({ popover = false }: { popover?: boolean } = {}) {
                 Using MetaMask or another Ethereum wallet?{" "}
                 <ExternalLink
                   href="https://www.hashpack.app"
-                  style={{ color: "var(--vs-accent)", textDecoration: "underline" }}
+                  style={{ color: "var(--vs-soft-link)", textDecoration: "underline" }}
                 >
                   Import your existing key into HashPack
                 </ExternalLink>

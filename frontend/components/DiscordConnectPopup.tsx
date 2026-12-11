@@ -9,10 +9,7 @@
  * a linked identity, NOT a login method — nothing here signs anyone in.
  *
  * Show logic:
- *   - Only AFTER the Christmas splash is dismissed. The splash dispatches
- *     `vs:splash-dismissed` from dismissSplash(); this popup listens for
- *     it, and on mount also checks localStorage `vs_splash_entered === "1"`
- *     so returning visitors (splash already gone) can see it on load.
+ *   - No splash gate (splash retired Dec 11 2026, whole-UI Phase 1).
  *   - Once per visitor: signed-out visitors are remembered in
  *     localStorage `vs_discord_dismissed`; signed-in visitors also consult
  *     GET /api/auth/discord/status (`dismissed`, and hide entirely when
@@ -33,15 +30,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/lib/session";
 import { PlatformIcon } from "./icons";
-import { SPLASH_DISMISSED_EVENT } from "./Splash";
 
 export const DISCORD_INVITE_URL = "https://discord.gg/2KGzPduUN5";
 export const DISCORD_LOGIN_URL = "/api/auth/discord/login";
 export const DISCORD_STATUS_URL = "/api/auth/discord/status";
 export const DISCORD_DISMISS_URL = "/api/auth/discord/dismiss";
 
-/** Dispatched by Splash.dismissSplash() when the splash goes away. */
-export { SPLASH_DISMISSED_EVENT };
 /** Dispatched by DiscordCornerButton to re-open the popup. */
 export const SHOW_DISCORD_POPUP_EVENT = "vs:show-discord-popup";
 /** Dispatched by this popup when it becomes visible / closes. */
@@ -49,7 +43,6 @@ export const DISCORD_POPUP_OPEN_EVENT = "vs:discord-popup-open";
 export const DISCORD_POPUP_CLOSED_EVENT = "vs:discord-popup-closed";
 
 export const DISCORD_DISMISSED_KEY = "vs_discord_dismissed";
-export const SPLASH_ENTERED_KEY = "vs_splash_entered";
 
 export type DiscordPopupState = "invite" | "connected" | "pending" | "error";
 
@@ -102,17 +95,15 @@ export function discordStateFromSearch(search: string): DiscordPopupState | null
  * (they are decided by the caller), so this only gates the invite.
  */
 export function shouldShowDiscordInvite(opts: {
-  splashGone: boolean;
   dismissed: boolean;
   linked: boolean;
   serverDismissed: boolean;
   /** Dec 11 2026: the plain invite waits until the human has signed
-   *  in or published — first visit is splash → front door, not a
+   *  in or published — first visit is the front door, not a
    *  popup stack. Callback states and the corner button bypass. */
   signedInOrPublished: boolean;
 }): boolean {
   return (
-    opts.splashGone &&
     opts.signedInOrPublished &&
     !opts.dismissed &&
     !opts.linked &&
@@ -133,14 +124,6 @@ function readPublished(): boolean {
 function readDismissed(): boolean {
   try {
     return localStorage.getItem(DISCORD_DISMISSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function readSplashEntered(): boolean {
-  try {
-    return localStorage.getItem(SPLASH_ENTERED_KEY) === "1";
   } catch {
     return false;
   }
@@ -406,7 +389,6 @@ export default function DiscordConnectPopup() {
   const { isAuthenticated, status } = useSession();
   const [visible, setVisible] = useState(false);
   const [popupState, setPopupState] = useState<DiscordPopupState>("invite");
-  const [splashGone, setSplashGone] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [serverState, setServerState] = useState<DiscordStatus>({
     linked: false,
@@ -419,14 +401,12 @@ export default function DiscordConnectPopup() {
   // on the re-open path — gets focus back when it closes.
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
-  // Mount: read the callback state + the stored flags, and listen for
-  // the splash dismissal and for re-open requests from the corner button.
+  // Mount: read the callback state + the stored flags, and listen
+  // for re-open requests from the corner button.
   useEffect(() => {
     const callback = discordStateFromSearch(window.location.search);
     if (callback) setPopupState(callback);
     setDismissed(readDismissed());
-    if (readSplashEntered()) setSplashGone(true);
-    const onSplashGone = () => setSplashGone(true);
     const onShow = () => {
       // Capture the trigger before the dialog moves focus to CONNECT,
       // so dismiss can return focus to it.
@@ -441,10 +421,8 @@ export default function DiscordConnectPopup() {
       );
       setVisible(true);
     };
-    window.addEventListener(SPLASH_DISMISSED_EVENT, onSplashGone);
     window.addEventListener(SHOW_DISCORD_POPUP_EVENT, onShow);
     return () => {
-      window.removeEventListener(SPLASH_DISMISSED_EVENT, onSplashGone);
       window.removeEventListener(SHOW_DISCORD_POPUP_EVENT, onShow);
     };
   }, []);
@@ -472,10 +450,9 @@ export default function DiscordConnectPopup() {
     };
   }, [isAuthenticated, status]);
 
-  // Decide visibility once the splash is gone. Callback states bypass
-  // the once-per-visitor dismiss; the plain invite does not.
+  // Decide visibility. Callback states bypass the once-per-visitor
+  // dismiss; the plain invite does not.
   useEffect(() => {
-    if (!splashGone) return;
     if (popupState === "connected") {
       setVisible(true);
       return;
@@ -486,7 +463,6 @@ export default function DiscordConnectPopup() {
     }
     if (
       shouldShowDiscordInvite({
-        splashGone: true,
         dismissed,
         linked: serverState.linked,
         serverDismissed: serverState.dismissed,
@@ -495,7 +471,7 @@ export default function DiscordConnectPopup() {
     ) {
       setVisible(true);
     }
-  }, [splashGone, popupState, dismissed, serverState, isAuthenticated]);
+  }, [popupState, dismissed, serverState, isAuthenticated]);
 
   // Tell the corner button when the popup opens / closes.
   useEffect(() => {

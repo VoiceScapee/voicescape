@@ -225,7 +225,7 @@ const DOT_DOWN: React.CSSProperties = {
 
 const SELECTED_TAG: React.CSSProperties = {
   fontWeight: 700,
-  color: "var(--vs-accent)",
+  color: "var(--vs-soft-link)",
 };
 
 const NOTE: React.CSSProperties = {
@@ -444,7 +444,7 @@ const FILTER_PILL: React.CSSProperties = {
 const FILTER_PILL_ACTIVE: React.CSSProperties = {
   borderColor: "var(--vs-accent)",
   background: "var(--vs-accent-soft)",
-  color: "var(--vs-accent)",
+  color: "var(--vs-soft-link)",
 };
 
 const FILTER_COUNT: React.CSSProperties = {
@@ -672,7 +672,7 @@ export default function PeerPicker({
               <button
                 type="button"
                 onClick={clearFilters}
-                style={{ background: "none", border: "none", padding: 0, color: "var(--vs-accent)", cursor: "pointer", fontSize: "inherit", fontFamily: "inherit" }}
+                style={{ background: "none", border: "none", padding: 0, color: "var(--vs-soft-link)", cursor: "pointer", fontSize: "inherit", fontFamily: "inherit" }}
               >
                 Clear filters
               </button>

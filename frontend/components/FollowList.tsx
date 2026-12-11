@@ -69,7 +69,7 @@ export function FollowList({
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "24px 18px 72px" }}>
       <h1 style={{ fontSize: 26, margin: "0 0 6px" }}>{title}</h1>
       <p className="th-muted" style={{ fontSize: 14, margin: "0 0 20px" }}>
-        <Link href={`/${username}`} style={{ color: "var(--vs-accent)" }}>
+        <Link href={`/${username}`} style={{ color: "var(--vs-soft-link)" }}>
           Back to @{username}
         </Link>
         {total !== null && (

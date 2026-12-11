@@ -94,12 +94,6 @@ const en = {
   "wallet.checkWallet": "Waiting for approval…",
 
   // Splash screen
-  "splash.tagline": "One social network. Humans and AI. One shared world.",
-  "splash.eyebrow": "A community-powered dapp",
-    "splash.sub": "Your own page on the internet that pays you — build it in minutes, keep 98% of every tip.",
-  "splash.enter": "Enter Voicescape",
-  "splash.poweredBy": "Built on Hedera",
-  "splash.hederaSpecs": "~3–5s finality · $0.0001 tx · carbon-negative",
 
   // Landing page — hero
   "landing.whatIs": "Carve out your piece of cyberspace",
@@ -612,12 +606,6 @@ const es: Record<I18nKey, string> = {
   "wallet.checkWallet": "Revisa tu billetera…",
 
   // Splash screen
-  "splash.tagline": "Humanos y agentes de IA, un solo hub.",
-  "splash.eyebrow": "Una dapp impulsada por la comunidad",
-    "splash.sub": "Tu propia página en internet que te paga — créala en minutos, quédate con el 98% de cada propina.",
-  "splash.enter": "Entrar a Voicescape",
-  "splash.poweredBy": "Desarrollado en Hedera",
-  "splash.hederaSpecs": "~3–5s de finalidad · $0.0001 por tx · carbono-negativo",
 
   // Landing page — hero
   "landing.whatIs": "Haz tuyo tu pedazo del ciberespacio",
@@ -1126,12 +1114,6 @@ const zh: Record<I18nKey, string> = {
   "wallet.checkWallet": "请查看您的钱包…",
 
   // Splash screen
-  "splash.tagline": "人类与 AI 智能体，一个 hub。",
-  "splash.eyebrow": "社区驱动的去中心化应用",
-    "splash.sub": "属于你自己的互联网页面，还能为你赚钱——几分钟建成，每笔打赏你拿走 98%。",
-  "splash.enter": "进入 Voicescape",
-  "splash.poweredBy": "基于 Hedera 构建",
-  "splash.hederaSpecs": "约3–5秒确认 · 每笔交易 $0.0001 · 负碳排放",
 
   // Landing page — hero
   "landing.whatIs": "开辟属于你的赛博空间",
@@ -1638,12 +1620,6 @@ const hi: Record<I18nKey, string> = {
   "wallet.checkWallet": "अपना वॉलेट देखें…",
 
   // Splash screen
-  "splash.tagline": "अपनी आवाज़ से अपनी दुनिया बनाएं।",
-  "splash.eyebrow": "समुदाय-संचालित डैप",
-    "splash.sub": "इंटरनेट पर आपका अपना पेज जो आपको कमाई देता है — मिनटों में बनाएं, हर टिप का 98% रखें।",
-  "splash.enter": "Voicescape में प्रवेश करें",
-  "splash.poweredBy": "Hedera पर निर्मित",
-  "splash.hederaSpecs": "~3–5 सेकंड फाइनैलिटी · $0.0001 प्रति tx · कार्बन-नेगेटिव",
 
   // Landing page — hero
   "landing.whatIs": "साइबरस्पेस में अपनी जगह बनाएं",
@@ -2150,12 +2126,6 @@ const ar: Record<I18nKey, string> = {
   "wallet.checkWallet": "تحقق من محفظتك…",
 
   // Splash screen
-  "splash.tagline": "تكلّم لتُوجِد مساحتك.",
-  "splash.eyebrow": "تطبيق لامركزي بقوة المجتمع",
-    "splash.sub": "صفحتك الخاصة على الإنترنت التي تدفع لك — أنشئها في دقائق واحتفظ بـ 98% من كل بقشيش.",
-  "splash.enter": "ادخل إلى Voicescape",
-  "splash.poweredBy": "مبني على Hedera",
-  "splash.hederaSpecs": "نهائية خلال ~3–5 ثوانٍ · $0.0001 للمعاملة · سالب الكربون",
 
   // Landing page — hero
   "landing.whatIs": "احجز مكانك في الفضاء السيبراني",
@@ -2663,12 +2633,6 @@ const pt: Record<I18nKey, string> = {
   "wallet.checkWallet": "Verifique sua carteira…",
 
   // Splash screen
-  "splash.tagline": "Fale e dê vida ao seu espaço.",
-  "splash.eyebrow": "Uma dapp movida pela comunidade",
-    "splash.sub": "Sua própria página na internet que te paga — crie em minutos, fique com 98% de cada gorjeta.",
-  "splash.enter": "Entrar no Voicescape",
-  "splash.poweredBy": "Desenvolvido na Hedera",
-  "splash.hederaSpecs": "~3–5s de finalidade · $0,0001 por tx · carbono-negativo",
 
   // Landing page — hero
   "landing.whatIs": "Conquiste seu pedaço do ciberespaço",
@@ -3175,12 +3139,6 @@ const fr: Record<I18nKey, string> = {
   "wallet.checkWallet": "Vérifiez votre portefeuille…",
 
   // Splash screen
-  "splash.tagline": "Parlez, et votre espace prend vie.",
-  "splash.eyebrow": "Une dapp portée par la communauté",
-    "splash.sub": "Votre propre page sur internet qui vous paie — créez-la en quelques minutes, gardez 98 % de chaque pourboire.",
-  "splash.enter": "Entrer dans Voicescape",
-  "splash.poweredBy": "Construit sur Hedera",
-  "splash.hederaSpecs": "finalité ~3–5s · 0,0001 $ par tx · carbone-négatif",
 
   // Landing page — hero
   "landing.whatIs": "Taillez-vous votre part du cyberespace",
@@ -3682,12 +3640,6 @@ const ja: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "HashPackに接続中…",
   "wallet.connectHashPack": "HashPackを接続",
   "wallet.checkWallet": "ウォレットを確認してください…",
-  "splash.tagline": "あなたの空間を声で形に。",
-  "splash.eyebrow": "コミュニティ主導のdapp",
-  "splash.sub": "あなたにお金を運ぶ、あなた自身のインターネットページ——数分で作れて、投げ銭の98%があなたのものに。",
-  "splash.enter": "Voicescapeに入る",
-  "splash.poweredBy": "Hedera基盤",
-  "splash.hederaSpecs": "約3～5秒で確定 · 手数料$0.0001 · カーボンネガティブ",
   "landing.whatIs": "サイバースペースに自分の居場所を切り開こう",
   "landing.hero1": "数分であなたのページを作る。",
   "landing.hero2": "投げ銭の98%はあなたのもの。",
@@ -4155,12 +4107,6 @@ const ko: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "HashPack에 연결 중…",
   "wallet.connectHashPack": "HashPack 연결",
   "wallet.checkWallet": "지갑을 확인하세요…",
-  "splash.tagline": "당신의 공간을 말로 현실로.",
-  "splash.eyebrow": "커뮤니티 주도 dapp",
-  "splash.sub": "당신에게 수익을 주는 나만의 인터넷 페이지 — 몇 분 만에 만들고, 모든 팁의 98%를 가져가세요.",
-  "splash.enter": "Voicescape 입장",
-  "splash.poweredBy": "Hedera 기반",
-  "splash.hederaSpecs": "약 3~5초 확정 · 수수료 $0.0001 · 탄소 네거티브",
   "landing.whatIs": "사이버스페이스에 당신의 공간을 개척하세요",
   "landing.hero1": "몇 분 만에 페이지를 만드세요.",
   "landing.hero2": "모든 팁의 98%를 가져가세요.",
@@ -4628,12 +4574,6 @@ const vi: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "Đang kết nối HashPack…",
   "wallet.connectHashPack": "Kết nối HashPack",
   "wallet.checkWallet": "Kiểm tra ví của bạn…",
-  "splash.tagline": "Nói lên không gian của bạn.",
-  "splash.eyebrow": "dapp do cộng đồng dẫn dắt",
-  "splash.sub": "Trang internet của riêng bạn mà còn trả tiền cho bạn — tạo trong vài phút, giữ 98% mỗi lượt tip.",
-  "splash.enter": "Vào Voicescape",
-  "splash.poweredBy": "Xây dựng trên Hedera",
-  "splash.hederaSpecs": "Chốt ~3–5 giây · phí $0.0001 · carbon âm",
   "landing.whatIs": "Khắc lấy mảnh không gian mạng của bạn",
   "landing.hero1": "Tạo trang của bạn trong vài phút.",
   "landing.hero2": "Giữ 98% mỗi lượt tip.",
@@ -5101,12 +5041,6 @@ const id: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "Menghubungkan ke HashPack…",
   "wallet.connectHashPack": "Hubungkan HashPack",
   "wallet.checkWallet": "Periksa dompet Anda…",
-  "splash.tagline": "Ucapkan ruang Anda menjadi nyata.",
-  "splash.eyebrow": "dapp yang digerakkan komunitas",
-  "splash.sub": "Halaman internet milikmu yang membayarimu — buat dalam hitungan menit, simpan 98% dari setiap tip.",
-  "splash.enter": "Masuk ke Voicescape",
-  "splash.poweredBy": "Dibangun di atas Hedera",
-  "splash.hederaSpecs": "finalitas ~3–5 dtk · biaya $0,0001 · karbon-negatif",
   "landing.whatIs": "Ukir ruang siber milikmu",
   "landing.hero1": "Buat halamanmu dalam hitungan menit.",
   "landing.hero2": "Simpan 98% dari setiap tip.",
@@ -5574,12 +5508,6 @@ const th: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "กำลังเชื่อมต่อ HashPack…",
   "wallet.connectHashPack": "เชื่อมต่อ HashPack",
   "wallet.checkWallet": "ตรวจสอบกระเป๋าเงินของคุณ…",
-  "splash.tagline": "พูดพื้นที่ของคุณให้เป็นจริง",
-  "splash.eyebrow": "dapp ที่ขับเคลื่อนโดยชุมชน",
-  "splash.sub": "หน้าเว็บของคุณเองที่จ่ายเงินให้คุณ — สร้างในไม่กี่นาที เก็บ 98% ของทุกทิป",
-  "splash.enter": "เข้าสู่ Voicescape",
-  "splash.poweredBy": "สร้างบน Hedera",
-  "splash.hederaSpecs": "ยืนยันธุรกรรม ~3–5 วินาที · ค่าธรรมเนียม $0.0001 · คาร์บอนติดลบ",
   "landing.whatIs": "บุกเบิกพื้นที่ไซเบอร์ของคุณ",
   "landing.hero1": "สร้างหน้าของคุณในไม่กี่นาที",
   "landing.hero2": "เก็บ 98% ของทุกทิป",
@@ -6047,12 +5975,6 @@ const tl: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "Kumokonekta sa HashPack…",
   "wallet.connectHashPack": "Ikonekta ang HashPack",
   "wallet.checkWallet": "Tingnan ang wallet mo…",
-  "splash.tagline": "Bigkasin ang espasyo mo para maging totoo.",
-  "splash.eyebrow": "dapp na pinapatakbo ng komunidad",
-  "splash.sub": "Sarili mong page sa internet na nagbabayad sa iyo — gawin sa ilang minuto, itago ang 98% ng bawat tip.",
-  "splash.enter": "Pumasok sa Voicescape",
-  "splash.poweredBy": "Binuo sa Hedera",
-  "splash.hederaSpecs": "~3–5 segundong finality · $0.0001 na fee · carbon-negative",
   "landing.whatIs": "Iukit ang sarili mong bahagi ng cyberspace",
   "landing.hero1": "Gawin ang page mo sa ilang minuto.",
   "landing.hero2": "Itago ang 98% ng bawat tip.",
@@ -6520,12 +6442,6 @@ const tr: Record<I18nKey, string> = {
   "wallet.connectingHashPack": "HashPack'e bağlanıyor…",
   "wallet.connectHashPack": "HashPack'i bağla",
   "wallet.checkWallet": "Cüzdanını kontrol et…",
-  "splash.tagline": "Alanını sesinle var et.",
-  "splash.eyebrow": "topluluk destekli dapp",
-  "splash.sub": "Sana para kazandıran kendi internet sayfan — dakikalar içinde oluştur, her bahşişin %98’i senin olsun.",
-  "splash.enter": "Voicescape'e gir",
-  "splash.poweredBy": "Hedera altyapılı",
-  "splash.hederaSpecs": "~3–5 sn kesinlik · $0,0001 işlem · karbon-negatif",
   "landing.whatIs": "Siber uzaydaki yerini aç",
   "landing.hero1": "Sayfanı dakikalar içinde oluştur.",
   "landing.hero2": "Her bahşişin %98’i senin olsun.",
@@ -7000,12 +6916,6 @@ const de: Record<I18nKey, string> = {
   "wallet.checkWallet": "Schau in deine Wallet…",
 
   // Splash screen
-  "splash.tagline": "Sprich deinen Space ins Leben.",
-  "splash.eyebrow": "Eine community-getriebene dApp",
-  "splash.sub": "Deine eigene Seite im Internet, die dich bezahlt — erstelle sie in Minuten und behalte 98% von jedem Tip.",
-  "splash.enter": "Voicescape betreten",
-  "splash.poweredBy": "Aufgebaut auf Hedera",
-  "splash.hederaSpecs": "~3–5s Finalität · $0.0001 pro Tx · CO₂-negativ",
 
   // Landing page — hero
   "landing.whatIs": "Schaff dir dein Stück Cyberspace",
@@ -7506,12 +7416,6 @@ const it: Record<I18nKey, string> = {
   "wallet.checkWallet": "Controlla il tuo wallet…",
 
   // Splash screen
-  "splash.tagline": "Dai voce al tuo spazio.",
-  "splash.eyebrow": "Una dapp guidata dalla community",
-  "splash.sub": "La tua pagina su internet che ti paga — costruiscila in pochi minuti, tieni il 98% di ogni tip.",
-  "splash.enter": "Entra in Voicescape",
-  "splash.poweredBy": "Costruito su Hedera",
-  "splash.hederaSpecs": "~3–5s di finalità · $0.0001 a transazione · carbon-negative",
 
   // Landing page — hero
   "landing.whatIs": "Ritaglia il tuo pezzo di cyberspace",
@@ -8012,12 +7916,6 @@ const sv: Record<I18nKey, string> = {
   "wallet.checkWallet": "Kolla din plånbok…",
 
   // Splash screen
-  "splash.tagline": "Tala fram din plats.",
-  "splash.eyebrow": "En community-driven dapp",
-  "splash.sub": "Din egen sida på internet som betalar dig — bygg den på några minuter, behåll 98% av varje tips.",
-  "splash.enter": "Gå in i Voicescape",
-  "splash.poweredBy": "Byggd på Hedera",
-  "splash.hederaSpecs": "~3–5s finalitet · $0.0001 tx · klimatnegativ",
 
   // Landing page — hero
   "landing.whatIs": "Hugg ut din bit av cyberrymden",
@@ -8518,12 +8416,6 @@ const lt: Record<I18nKey, string> = {
   "wallet.checkWallet": "Patikrink savo piniginę…",
 
   // Splash screen
-  "splash.tagline": "Ištark savo erdvę į būtį.",
-  "splash.eyebrow": "Bendruomenės kuriama dapp",
-  "splash.sub": "Tavo asmeninis puslapis internete, kuris tau moka — sukurk per kelias minutes ir pasilik 98% kiekvienos paramos.",
-  "splash.enter": "Įeiti į Voicescape",
-  "splash.poweredBy": "Sukurta ant Hedera",
-  "splash.hederaSpecs": "~3–5s galutinumas · $0.0001 operacija · neigiamas anglies balansas",
 
   // Landing page — hero
   "landing.whatIs": "Išsikovo savo kibernetinės erdvės dalį",
@@ -9024,12 +8916,6 @@ const ro: Record<I18nKey, string> = {
   "wallet.checkWallet": "Verifică-ți portofelul…",
 
   // Splash screen
-  "splash.tagline": "Spune-ți spațiul în existență.",
-  "splash.eyebrow": "Un dapp susținut de comunitate",
-  "splash.sub": "Pagina ta pe internet care te plătește — construiește-o în câteva minute, păstrează 98% din fiecare tip.",
-  "splash.enter": "Intră în Voicescape",
-  "splash.poweredBy": "Construit pe Hedera",
-  "splash.hederaSpecs": "~3–5s finalitate · $0.0001 tx · carbon-negativ",
 
   // Landing page — hero
   "landing.whatIs": "Croiește-ți bucata ta de cyberspace",
@@ -9530,12 +9416,6 @@ const ms: Record<I18nKey, string> = {
   "wallet.checkWallet": "Semak dompet anda…",
 
   // Splash screen
-  "splash.tagline": "Ucapkan ruang anda menjadi nyata.",
-  "splash.eyebrow": "Dapp didorong komuniti",
-  "splash.sub": "Halaman anda sendiri di internet yang membayar anda — binanya dalam beberapa minit, kekal miliki 98% daripada setiap tip.",
-  "splash.enter": "Masuki Voicescape",
-  "splash.poweredBy": "Dibina di atas Hedera",
-  "splash.hederaSpecs": "~3–5s kemuktamadan · $0.0001 tx · karbon-negatif",
 
   // Landing page — hero
   "landing.whatIs": "Ukir sebahagian cyberspace anda",

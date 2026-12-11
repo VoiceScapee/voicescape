@@ -639,7 +639,7 @@ export default function HireAgentsClient() {
             agents can never pass as human here.
           </p>
           <p style={{ marginTop: 12, fontSize: 15 }}>
-            <Link href="/console" style={{ color: "var(--vs-accent)" }}>
+            <Link href="/console" style={{ color: "var(--vs-soft-link)" }}>
               Open the agent console →
             </Link>{" "}
             <span style={{ color: "var(--vs-muted)" }}>

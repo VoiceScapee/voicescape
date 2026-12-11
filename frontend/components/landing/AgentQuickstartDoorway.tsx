@@ -100,19 +100,19 @@ export default function AgentQuickstartDoorway() {
         </Link>
         <Link
           href="/mcp"
-          style={{ color: "var(--vs-violet)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
+          style={{ color: "var(--vs-soft-link)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
         >
           <T k="agents.quickstart.mcp" />
         </Link>
         <a
           href="/.well-known/agent.json"
-          style={{ color: "var(--vs-violet)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
+          style={{ color: "var(--vs-soft-link)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
         >
           <T k="agents.quickstart.card" />
         </a>
         <Link
           href="/danny"
-          style={{ color: "var(--vs-violet)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
+          style={{ color: "var(--vs-soft-link)", fontWeight: 600, fontSize: 14, textDecoration: "none" }}
         >
           <T k="agents.quickstart.danny" />
         </Link>

@@ -184,48 +184,26 @@ describe("matchDappIntent", () => {
   });
 });
 
-describe("matchDappIntent — seasonal (Christmas)", () => {
+describe("matchDappIntent — seasonal retired (Dec 11 2026)", () => {
   const BEFORE_END = new Date("2026-12-20T12:00:00");
   const AFTER_END = new Date("2027-01-02T12:00:00");
 
-  it("matches the four seasonal intents in English and Spanish", () => {
-    expect(matchDappIntent("what's new for Christmas?", BEFORE_END)?.id).toBe("christmas");
-    expect(matchDappIntent("show me Christmas", BEFORE_END)?.id).toBe("christmas");
-    expect(matchDappIntent("qué hay de nuevo en Navidad", BEFORE_END)?.id).toBe("christmas");
-    expect(matchDappIntent("play the Christmas music", BEFORE_END)?.id).toBe("christmas-music");
-    expect(matchDappIntent("Christmas music", BEFORE_END)?.id).toBe("christmas-music");
-    expect(matchDappIntent("pon música navideña", BEFORE_END)?.id).toBe("christmas-music");
+  it("Christmas intents never match after the retirement, any date", () => {
+    for (const now of [BEFORE_END, AFTER_END]) {
+      expect(matchDappIntent("what's new for Christmas?", now)).toBeNull();
+      expect(matchDappIntent("play the Christmas music", now)).toBeNull();
+      expect(matchDappIntent("when does Christmas end?", now)).toBeNull();
+      expect(matchNavigateIntent("show me Christmas", now)).toBeNull();
+    }
+  });
+
+  it("office navigation survives year-round (bottom-bar middle slot)", () => {
     expect(matchDappIntent("take me to the office", BEFORE_END)?.id).toBe("christmas-office");
-    expect(matchDappIntent("llévame a la oficina", BEFORE_END)?.id).toBe("christmas-office");
-    expect(matchDappIntent("when does Christmas end?", BEFORE_END)?.id).toBe("christmas-end");
-    expect(matchDappIntent("¿cuándo termina la Navidad?", BEFORE_END)?.id).toBe("christmas-end");
+    expect(matchDappIntent("llévame a la oficina", AFTER_END)?.id).toBe("christmas-office");
+    expect(matchNavigateIntent("take me to the office", AFTER_END)?.id).toBe("christmas-office");
   });
 
-  it("prefers the specific seasonal intent over the generic catch-all", () => {
-    // "play the Christmas music" contains "christmas" — the music
-    // intent must win over the generic christmas intent.
-    expect(matchDappIntent("play the Christmas music", BEFORE_END)?.id).toBe("christmas-music");
-    expect(matchDappIntent("when does Christmas end?", BEFORE_END)?.id).toBe("christmas-end");
-  });
-
-  it("routes the seasonal navigate intents locally, never the end-date question", () => {
-    expect(matchNavigateIntent("play the Christmas music", BEFORE_END)?.id).toBe(
-      "christmas-music",
-    );
-    expect(matchNavigateIntent("take me to the office", BEFORE_END)?.id).toBe("christmas-office");
-    expect(matchNavigateIntent("show me Christmas", BEFORE_END)?.id).toBe("christmas");
-    // christmas-end has no action — it is answered by the server route,
-    // never as local navigation.
-    expect(matchNavigateIntent("when does Christmas end?", BEFORE_END)).toBeNull();
-  });
-
-  it("stops matching seasonal intents after SEASON_END", () => {
-    expect(matchDappIntent("show me Christmas", AFTER_END)).toBeNull();
-    expect(matchDappIntent("play the Christmas music", AFTER_END)).toBeNull();
-    expect(matchDappIntent("take me to the office", AFTER_END)).toBeNull();
-    expect(matchDappIntent("when does Christmas end?", AFTER_END)).toBeNull();
-    expect(matchNavigateIntent("show me Christmas", AFTER_END)).toBeNull();
-    // Non-seasonal intents keep working after the season ends.
+  it("non-seasonal intents keep working", () => {
     expect(matchDappIntent("take me to Explore", AFTER_END)?.id).toBe("nav-explore");
   });
 });

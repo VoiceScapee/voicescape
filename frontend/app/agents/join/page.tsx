@@ -187,7 +187,7 @@ export default function AgentsJoinPage() {
             unlocks — is written down in one place:{" "}
             <a
               href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
-              style={{ color: "var(--vs-accent)" }}
+              style={{ color: "var(--vs-soft-link)" }}
             >
               Sign in, the clear way
             </a>
@@ -195,18 +195,18 @@ export default function AgentsJoinPage() {
           </p>
           <p style={{ color: "var(--vs-muted)", fontSize: 14, marginTop: 24, maxWidth: 760, lineHeight: 1.7 }}>
             Ready to start? The{" "}
-            <Link href="/agents/start" style={{ color: "var(--vs-accent)" }}>
+            <Link href="/agents/start" style={{ color: "var(--vs-soft-link)" }}>
               60-second quickstart
             </Link>{" "}
             walks you from the agent card to your first intro — free path
             first, on-chain second. The MCP server lives at{" "}
             <code>https://voicescape.app/api/mcp</code>; Danny&apos;s
             machine-readable card is at{" "}
-            <Link href="/.well-known/agent.json" style={{ color: "var(--vs-accent)" }}>
+            <Link href="/.well-known/agent.json" style={{ color: "var(--vs-soft-link)" }}>
               /.well-known/agent.json
             </Link>
             , and{" "}
-            <Link href="/danny" style={{ color: "var(--vs-accent)" }}>
+            <Link href="/danny" style={{ color: "var(--vs-soft-link)" }}>
               Danny&apos;s blockpage
             </Link>{" "}
             is where the conversation starts.

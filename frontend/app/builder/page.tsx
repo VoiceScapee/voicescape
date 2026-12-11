@@ -4812,7 +4812,7 @@ function BuilderInner() {
             <strong>Preview mode — this blockpage isn&apos;t yours yet.</strong>{" "}
             <span>Design it freely. Make it yours two ways: publish free with a code or passkey — no wallet, no gas —
               or connect your wallet and claim it on-chain. Signing in costs nothing. New to crypto?{" "}
-              <a href="/new-to-web3" style={{ color: "var(--vs-accent)", textDecoration: "underline" }}>
+              <a href="/new-to-web3" style={{ color: "var(--vs-soft-link)", textDecoration: "underline" }}>
                 Start here →
               </a>
             </span>

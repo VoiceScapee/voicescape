@@ -115,78 +115,19 @@ describe("POST /api/page-voice — navigate intents (C9)", () => {
   });
 });
 
-describe("POST /api/page-voice — seasonal intents (Christmas)", () => {
-  // The YouTube /live page variants the seasonal cases parse: a live
-  // channel serves a canonical link to the live video; an offline one
-  // serves a page with no live signal at all.
-  const LIVE_HTML =
-    '<html><head><link rel="canonical" href="https://www.youtube.com/watch?v=y3ml6k9uuvU"></head></html>';
-  const OFFLINE_HTML = "<html><head></head><body>not live</body></html>";
-
-  function stubYouTube(html: string) {
-    vi.mocked(global.fetch).mockResolvedValue({
-      ok: true,
-      text: async () => html,
-    } as unknown as Response);
-  }
-
-  it("christmas-music navigates to Brandon's page when the stream is live", async () => {
-    stubYouTube(LIVE_HTML);
-    const body = await json(await POST(post("play the Christmas music")));
-    expect(body.ok).toBe(true);
-    expect(body.action?.navigateTo).toBe("/user-10424063");
-    expect(body.speak).toContain("playing live");
+describe("POST /api/page-voice — seasonal retired (Dec 11 2026)", () => {
+  it("Christmas intents fall through to the AI fallback, never navigate", async () => {
+    for (const q of ["play the Christmas music", "what's new for Christmas?", "when does Christmas end?"]) {
+      const body = await json(await POST(post(q)));
+      expect(body.speak).toBe("AI answer here.");
+      expect(body.action).toBeUndefined();
+    }
   });
 
-  it("christmas navigates to the stream when it is live, and names the end date", async () => {
-    stubYouTube(LIVE_HTML);
-    const body = await json(await POST(post("what's new for Christmas?")));
-    expect(body.action?.navigateTo).toBe("/user-10424063");
-    expect(body.speak).toContain("January 1, 2027");
-  });
-
-  it("christmas-music answers WITHOUT navigating when the stream is not live", async () => {
-    stubYouTube(OFFLINE_HTML);
-    const body = await json(await POST(post("play the Christmas music")));
-    expect(body.ok).toBe(true);
-    expect(body.action).toBeUndefined();
-    expect(body.speak).toContain("isn't live right now");
-  });
-
-  it("christmas-music answers WITHOUT navigating when the live check fails", async () => {
-    // Honest unknown: a flaky scrape must never be reported as "offline",
-    // and must never navigate to a page whose stream state is unknown.
-    vi.mocked(global.fetch).mockRejectedValue(new Error("youtube down"));
-    const body = await json(await POST(post("play the Christmas music")));
-    expect(body.ok).toBe(true);
-    expect(body.action).toBeUndefined();
-    expect(body.speak).toContain("couldn't confirm");
-  });
-
-  it("christmas-office navigates to the home anchor, no live check needed", async () => {
+  it("office navigation still works year-round", async () => {
     const body = await json(await POST(post("take me to the office")));
     expect(body.action?.navigateTo).toBe("/#office");
     expect(body.speak).toContain("office");
-  });
-
-  it("christmas-end speaks the exact end date with no action", async () => {
-    const body = await json(await POST(post("when does Christmas end?")));
-    expect(body.ok).toBe(true);
-    expect(body.speak).toContain("January 1, 2027");
-    expect(body.action).toBeUndefined();
-  });
-
-  it("seasonal intents stop matching after SEASON_END", async () => {
-    vi.useFakeTimers().setSystemTime(new Date("2027-01-02T12:00:00"));
-    try {
-      const body = await json(await POST(post("show me Christmas")));
-      // Falls through to the AI fallback (stubbed) — no seasonal answer,
-      // no navigation to a dead season.
-      expect(body.speak).toBe("AI answer here.");
-      expect(body.action).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

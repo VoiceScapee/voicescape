@@ -38,7 +38,7 @@ const AUTO_BUILD_PHRASES = [
   "الذكاء الاصطناعي يبني",
   "a IA constrói",
   "l'IA le construit",
-  // splash.sub hero forms (now fixed to drafting language — keep them fixed).
+  // former splash.sub hero forms (key retired Dec 11 2026; phrases stay banned).
   "la IA la construye",
   "AI 为您建造",
   "AI उसे बनाता है",
@@ -98,10 +98,6 @@ describe("i18n dictionaries", () => {
       }
     });
 
-    it(`${code} hedera specs use documented finality (3–5s, not ~2s)`, () => {
-      const specs = dictionaries[code as Lang]["splash.hederaSpecs"];
-      expect(specs).not.toMatch(/~2s|约2秒|2 सेकंड|ثانيتين\b/);
-    });
   }
 
   it("en AI-builder copy describes draft → review → apply, not auto-build", () => {
@@ -111,9 +107,6 @@ describe("i18n dictionaries", () => {
     expect(f2b.toLowerCase()).toMatch(/apply or discard/);
   });
 
-  it("en splash chip uses compliant 'Built on Hedera' wording", () => {
-    expect(dictionaries.en["splash.poweredBy"]).toBe("Built on Hedera");
-  });
 
   it("no language uses non-compliant 'Powered by Hedera' wording", () => {
     for (const { code } of LANGS) {

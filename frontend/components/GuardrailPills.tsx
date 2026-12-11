@@ -9,9 +9,9 @@
  * milestone), so no touch-target requirement applies yet; text is
  * 12px and wraps to at most two rows at 375px via flex-wrap.
  *
- * Contrast (computed): white text on --vs-verified (#047857) is
- * 5.48:1 — WCAG AA for normal text. The pill itself sits on cream
- * (#f7efdd, 4.79:1) / panel (#fffdf8, 5.39:1), AA for UI components.
+ * Contrast (computed): white text on --vs-verified-fill (#047857) is
+ * 5.48:1 — WCAG AA for normal text. The pill itself sits on the dark
+ * base (#090b12) / panel (#11151d), AA for UI components.
  *
  * Renders nothing when no pill's data source supports it.
  */
@@ -56,9 +56,9 @@ const PILL_STYLE: React.CSSProperties = {
   borderRadius: 999,
   // Tier V solid fill — Tier S pills, when they exist, will be
   // outline-only and labelled as such.
-  background: "var(--vs-verified)",
+  background: "var(--vs-verified-fill)",
   color: "#fff",
-  border: "1px solid var(--vs-verified)",
+  border: "1px solid var(--vs-verified-fill)",
   whiteSpace: "nowrap",
 };
 

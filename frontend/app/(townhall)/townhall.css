@@ -79,7 +79,7 @@
   background: none;
   border: none;
   padding: 0;
-  color: var(--vs-violet);
+  color: var(--vs-soft-link);
   font-size: 13px;
   cursor: pointer;
   font-family: var(--vs-font);
@@ -296,8 +296,8 @@
 }
 
 .th-action.is-tip:hover {
-  border-color: var(--vs-violet);
-  color: #14532d;
+  border-color: var(--vs-soft-link);
+  color: #cfc2ff;
 }
 
 .th-action.is-danger {
@@ -395,7 +395,7 @@
 }
 
 .th-rep.is-good {
-  color: #1d4ed8;
+  color: #7db4f5;
   border-color: rgba(29, 78, 216, 0.4);
   background: rgba(29, 78, 216, 0.08);
 }
@@ -513,7 +513,7 @@
 }
 
 .th-chip.is-active {
-  border-color: var(--vs-violet);
+  border-color: var(--vs-soft-link);
   background: rgba(23, 114, 69, 0.18);
   box-shadow: 0 0 14px rgba(23, 114, 69, 0.3);
 }
@@ -555,7 +555,7 @@
 }
 
 .th-tip-done svg {
-  color: #1d4ed8;
+  color: #7db4f5;
   margin-bottom: 8px;
 }
 
@@ -584,7 +584,7 @@
 }
 
 .th-tally-item.is-yes {
-  color: #1d4ed8;
+  color: #7db4f5;
   border-color: rgba(29, 78, 216, 0.4);
 }
 
@@ -658,7 +658,7 @@
 }
 
 .th-chat-status.is-retry {
-  color: #92400e;
+  color: #ffca72;
 }
 
 .th-composer-row {

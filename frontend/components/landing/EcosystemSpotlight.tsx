@@ -71,7 +71,7 @@ export function EcosystemSpotlight() {
             >
               <T k={s.descKey} />
             </p>
-            <span style={{ color: "var(--vs-accent)", fontSize: 14, fontWeight: 600 }}>
+            <span style={{ color: "var(--vs-soft-link)", fontSize: 14, fontWeight: 600 }}>
               {s.domain} →
             </span>
           </a>

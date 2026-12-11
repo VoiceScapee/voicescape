@@ -170,7 +170,7 @@ export function RecentActivity() {
                     marginLeft: "auto",
                   }}
                 >
-                  <span style={{ fontWeight: 700, color: "var(--vs-accent)" }}>
+                  <span style={{ fontWeight: 700, color: "var(--vs-soft-link)" }}>
                     {item.tip.amountHbar} ℏ
                   </span>
                   <span style={{ color: "var(--vs-muted)", fontSize: 12 }}>

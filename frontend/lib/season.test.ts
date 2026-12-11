@@ -16,8 +16,8 @@ const ON_END = new Date("2027-01-01T12:00:00");
 const AFTER_END = new Date("2027-01-02T12:00:00");
 
 describe("season", () => {
-  it("has an active season set", () => {
-    expect(ACTIVE_SEASON).toBe("christmas");
+  it("season retired Dec 11 2026: no active season", () => {
+    expect(ACTIVE_SEASON).toBe("none");
   });
 
   it("ends Jan 1, 2027 — and the interactive layer reads the same date", () => {
@@ -30,10 +30,12 @@ describe("season", () => {
     expect(formatSeasonEndDate("es")).toBe("1 de enero de 2027");
   });
 
-  it("is active before and on the end date, off the day after", () => {
-    expect(isSeasonActive(BEFORE_END)).toBe(true);
-    expect(isSeasonActive(ON_END)).toBe(true);
+  it("is never active after the Dec 11 2026 retirement, any date", () => {
+    expect(isSeasonActive(BEFORE_END)).toBe(false);
+    expect(isSeasonActive(ON_END)).toBe(false);
     expect(isSeasonActive(AFTER_END)).toBe(false);
+    expect(seasonForPath("/", BEFORE_END)).toBe("none");
+    expect(seasonForPath("/forum", BEFORE_END)).toBe("none");
   });
 
   it("maps shell routes to their seasonal page motifs", () => {

@@ -213,7 +213,7 @@ export function TipPushToggle({ wallet }: { wallet: string }) {
             // Toggle ON state: one verified green (Dec 7 vibe pass).
             // The white knob reads 4.79:1 on it (3:1 UI bar); the knob
             // position + aria-checked carry the state, never color alone.
-            background: isOn ? "var(--vs-verified)" : "rgba(255,255,255,0.18)",
+            background: isOn ? "var(--vs-verified-fill)" : "rgba(255,255,255,0.18)",
             position: "relative",
             transition: "background 0.15s ease",
             opacity: state === "unsupported" ? 0.5 : 1,

@@ -51,7 +51,7 @@ const PILL: React.CSSProperties = {
 const PILL_ACTIVE: React.CSSProperties = {
   borderColor: "var(--vs-accent)",
   background: "var(--vs-accent-soft)",
-  color: "var(--vs-accent)",
+  color: "var(--vs-soft-link)",
 };
 
 const PILL_COUNT: React.CSSProperties = {

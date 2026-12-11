@@ -173,7 +173,7 @@ function DigestRow({ item }: { item: DigestItem }) {
             />
           )}
           {item.hashtags.length > 0 && (
-            <p style={{ fontSize: 13, color: "var(--vs-accent)", margin: "8px 0 0" }}>
+            <p style={{ fontSize: 13, color: "var(--vs-soft-link)", margin: "8px 0 0" }}>
               {item.hashtags.map((h) => `#${h}`).join(" ")}
             </p>
           )}
@@ -207,7 +207,7 @@ function DigestRow({ item }: { item: DigestItem }) {
             initialLiked={item.likedByMe ?? false}
           />
         )}
-        <Link href={`/${item.username}`} style={{ color: "var(--vs-accent)" }}>
+        <Link href={`/${item.username}`} style={{ color: "var(--vs-soft-link)" }}>
           {t("following.visitPage")}
         </Link>
         {item.kind === "tip" && item.txLink && (
@@ -215,7 +215,7 @@ function DigestRow({ item }: { item: DigestItem }) {
             href={item.txLink}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: "var(--vs-accent)" }}
+            style={{ color: "var(--vs-soft-link)" }}
           >
             {t("following.viewTx")}
           </a>
@@ -372,7 +372,7 @@ export function FollowingDigest() {
               ))}
             </ul>
             <p style={{ fontSize: 14, margin: "0 0 12px" }}>
-              <Link href="/explore" style={{ color: "var(--vs-accent)" }}>
+              <Link href="/explore" style={{ color: "var(--vs-soft-link)" }}>
                 Explore all blockpages →
               </Link>
             </p>

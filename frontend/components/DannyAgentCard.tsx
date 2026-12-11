@@ -158,7 +158,7 @@ export default function DannyAgentCard() {
           <ul style={{ margin: "0 0 12px", padding: 0, listStyle: "none" }}>
             {skills.map((s) => (
               <li key={s.id} style={{ fontSize: "0.85rem", marginBottom: 6, lineHeight: 1.45 }}>
-                <span style={{ color: "var(--vs-accent)", fontWeight: 700, marginRight: 6 }}>›</span>
+                <span style={{ color: "var(--vs-soft-link)", fontWeight: 700, marginRight: 6 }}>›</span>
                 <strong>{s.name}</strong>
                 {s.examples && s.examples[0] && (
                   <span style={{ color: "var(--vs-muted)" }}> — “{s.examples[0]}”</span>
@@ -187,10 +187,10 @@ export default function DannyAgentCard() {
           </span>
         )}
         <span>Read-only — never moves funds.</span>
-        <a href={CARD_URL} style={{ color: "var(--vs-accent)" }}>
+        <a href={CARD_URL} style={{ color: "var(--vs-soft-link)" }}>
           Raw JSON
         </a>
-        <a href="/agents/start" style={{ color: "var(--vs-accent)" }}>
+        <a href="/agents/start" style={{ color: "var(--vs-soft-link)" }}>
           New agent? Start here →
         </a>
       </div>

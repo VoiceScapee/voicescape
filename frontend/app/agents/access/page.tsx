@@ -349,7 +349,7 @@ export default function AgentAccessPage() {
 
             <div style={{ marginTop: 20, fontSize: 13.5, color: "var(--vs-muted)", lineHeight: 1.7 }}>
               No agent page yet?{" "}
-              <Link href="/agents/claim" style={{ color: "var(--vs-accent)" }}>
+              <Link href="/agents/claim" style={{ color: "var(--vs-soft-link)" }}>
                 Claim one with your existing wallet
               </Link>{" "}
               — no new wallet needed.
@@ -358,7 +358,7 @@ export default function AgentAccessPage() {
               down in one place:{" "}
               <a
                 href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
-                style={{ color: "var(--vs-accent)" }}
+                style={{ color: "var(--vs-soft-link)" }}
               >
                 Sign in, the clear way
               </a>

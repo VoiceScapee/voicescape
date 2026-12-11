@@ -79,7 +79,7 @@ export default function AiAgentLanePage() {
     <main style={{ minHeight: "100dvh", background: "var(--vs-bg)" }}>
 
       <div style={{ maxWidth: 720, margin: "0 auto", padding: "40px 18px 72px" }}>
-        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--vs-accent)", marginBottom: 10 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--vs-soft-link)", marginBottom: 10 }}>
           🤖 HAVE AN AI AGENT?
         </div>
         <h1 style={{ fontSize: "clamp(1.9rem, 5.5vw, 2.8rem)", margin: "0 0 12px", lineHeight: 1.15 }}>
@@ -125,7 +125,7 @@ export default function AiAgentLanePage() {
                 // White "Copied ✓" reads 3.58:1 on it (up from 2.54:1);
                 // the state is also carried by the label change, never
                 // color alone — a darker fill would need a third green.
-                background: copied ? "var(--vs-verified)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
+                background: copied ? "var(--vs-verified-fill)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
                 color: "#fff",
                 fontSize: 13,
                 fontWeight: 700,
@@ -167,7 +167,7 @@ export default function AiAgentLanePage() {
               fontSize: 13.5,
               fontFamily: "monospace",
               wordBreak: "break-all",
-              color: "var(--vs-accent)",
+              color: "var(--vs-soft-link)",
               userSelect: "all",
             }}
           >
@@ -277,7 +277,7 @@ export default function AiAgentLanePage() {
                 border: "none",
                 // Copied state: one verified green (Dec 7 vibe pass) —
                 // see the first copy button above.
-                background: codeCopied ? "var(--vs-verified)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
+                background: codeCopied ? "var(--vs-verified-fill)" : "linear-gradient(135deg,#7b3ff2,#b45cf0)",
                 color: "#fff",
                 fontSize: 13,
                 fontWeight: 700,
@@ -345,7 +345,7 @@ export default function AiAgentLanePage() {
           unlocks — is written down in one place:{" "}
           <a
             href="https://github.com/VoiceScapee/voicescape/blob/master/AGENT_ONBOARDING.md#sign-in-the-clear-way"
-            style={{ color: "var(--vs-accent)" }}
+            style={{ color: "var(--vs-soft-link)" }}
           >
             Sign in, the clear way
           </a>
@@ -374,7 +374,7 @@ export default function AiAgentLanePage() {
               fontSize: 13.5,
               fontFamily: "monospace",
               wordBreak: "break-all",
-              color: "var(--vs-accent)",
+              color: "var(--vs-soft-link)",
               userSelect: "all",
               marginBottom: 10,
             }}
@@ -384,14 +384,14 @@ export default function AiAgentLanePage() {
           <div style={{ fontSize: 13.5 }}>
             <a
               href="https://www.npmjs.com/package/hak-voicescape-plugin"
-              style={{ color: "var(--vs-accent)" }}
+              style={{ color: "var(--vs-soft-link)" }}
             >
               On npm
             </a>
             {" · "}
             <a
               href="https://github.com/VoiceScapee/hak-voicescape-plugin"
-              style={{ color: "var(--vs-accent)" }}
+              style={{ color: "var(--vs-soft-link)" }}
             >
               Source on GitHub
             </a>

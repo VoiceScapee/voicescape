@@ -16,7 +16,7 @@
  *   owner-theme vars and inline styles, so a season can never restyle it.
  */
 
-export const ACTIVE_SEASON = "christmas";
+export const ACTIVE_SEASON = "none";
 
 /**
  * Christmas runs from deploy until this date (Brandon's pick, Dec 6
@@ -52,11 +52,14 @@ export const SEASON_FACTS = {
  * `now` parameter exists so tests can check both directions without
  * mocking the clock.
  */
-export function isSeasonActive(now: Date = new Date()): boolean {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}` <= SEASON_END;
+export function isSeasonActive(_now: Date = new Date()): boolean {
+  // Christmas retired Dec 11 2026 (whole-UI Phase 1, Brandon: Christmas
+  // out now, dark identity is the brand). The gate stays as the single
+  // switch every seasonal surface reads — office dressing, greeting
+  // chip, seasonal voice intents — so they all stay off together. The
+  // dormant seasonal code is a separate cleanup; nothing renders or
+  // matches while this returns false.
+  return false;
 }
 
 const MONTHS_EN = [

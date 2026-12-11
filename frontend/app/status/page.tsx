@@ -220,7 +220,7 @@ export default async function StatusPage() {
 
       <p style={{ ...p, fontSize: 13, marginTop: 24 }}>
         Something wrong that this page doesn&apos;t show? See{" "}
-        <a href="/trust" style={{ color: "var(--vs-violet)" }}>
+        <a href="/trust" style={{ color: "var(--vs-soft-link)" }}>
           /trust
         </a>{" "}
         for how to verify the contracts yourself, or report it via{" "}

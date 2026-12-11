@@ -174,7 +174,9 @@ export const DAPP_INTENTS: DappIntentDef[] = [
     pattern:
       /\btake me to (the )?office\b|go to (the )?office\b|show me the office\b|ll[eé]vame a la oficina\b|ir a la oficina\b|mu[eé]strame la oficina\b/,
     navigate: true,
-    seasonal: true,
+    // Not seasonal anymore (Dec 11 2026): "take me to the office" is a
+    // year-round destination (bottom-bar middle slot), so it survives
+    // the Christmas retirement. The id is legacy.
   },
   {
     id: "christmas-end",

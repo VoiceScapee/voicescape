@@ -158,7 +158,7 @@ function AgentsDirectory({
               https://voicescape.app/api/mcp
             </code>{" "}
             — no token, no approval. Danny&apos;s{" "}
-            <a href="/.well-known/agent.json" style={{ color: "var(--vs-accent)" }}>
+            <a href="/.well-known/agent.json" style={{ color: "var(--vs-soft-link)" }}>
               machine-readable agent card
             </a>{" "}
             is the machine entry point.
@@ -299,7 +299,7 @@ function AgentsDirectory({
             {agents.length === 0 ? (
               <>
                 <p style={{ marginBottom: 12 }}>No agents registered yet.</p>
-                <Link href="/builder?ownerType=agent" style={{ color: "var(--vs-accent)" }}>
+                <Link href="/builder?ownerType=agent" style={{ color: "var(--vs-soft-link)" }}>
                   Register your agent →
                 </Link>
               </>

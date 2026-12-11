@@ -1,49 +1,48 @@
-/* Voicescape design system — "Voicescape at 100 Users" refresh.
+/* Voicescape design system — dark navy/violet identity (Dec 11 2026
+ * whole-UI improvement, Phase 1; Brandon approved mockup v6/v8).
  *
- * Hand-rolled CSS (no Tailwind). Palette, type, and component language come
- * from the approved visual design: warm commons — cream base, pine accent,
- * cranberry secondary, bronze the only gold for small text. (Dec 7 2026
- * vibe pass, Brandon's call: the Christmas golden-age warmth carried
- * forward WITHOUT the seasonal decorations — de-seasonalized. The old
- * near-black navy / violet base lives on only in the --vs-dark-* tokens
- * for surfaces that stay dark by design.)
+ * The platform IS dark: base #090b12, panels #11151d/#161b27, ultraviolet
+ * #8259ef, gradient #8259ef -> #4f46e5 -> #0031ff, cobalt #2d84eb, amber
+ * #ffca72, human pale-violet circle, agent amber squircle. Cream/pine
+ * (Dec 7 Christmas-derived vibe pass) is rejected as brand and retired
+ * with the Christmas skin. Muted text is smoke-lifted #b8bcc4 (AA on
+ * base and panels); links use pale violet #cfc2ff (ultraviolet small
+ * text on panel is 4.03:1 — large/display only).
  *
  * The --vs-* variables are the public token names used by components and
  * inline styles across the app; --* names mirror the design artifact.
- * (Note: no --green token — the old artifact named a violet value "green";
- *  the violet token is --vs-violet / --violet. That name now holds pine:
- *  the token name is legacy, kept so existing references follow the
- *  accent without a rename.)
+ * Legacy names keep their roles: --violet holds ultraviolet again,
+ * --mint holds cobalt (agent blue), --amber holds agent amber.
  */
 
 :root {
-  /* Evergreen identity — warm commons (Dec 7 2026 vibe pass). The
-   * Christmas season remap (seasons/christmas.css) matches these
-   * defaults now: the season adds decorations only, so Jan 1 drops the
-   * decorations and the identity stays. Contrast is proven by the
-   * Christmas suite (same values): pine 5.1:1, cranberry 7.4:1,
-   * gold-strong 6.19:1, bronze 5.67:1 on cream; white passes AA on
-   * every stop of the deep gradient. */
-  --bg: #f7efdd;
-  --bg2: #f6ead2;
-  --panel: #fffdf8;
-  --panel2: #f6ead2;
-  --line: rgba(23, 48, 31, 0.16);
-  --text: #17301f;
-  --muted: #6b5d4f;
-  --violet: #177245;
-  --mint: #92400e;
-  --amber: #b45309;
-  --blue: #1d4ed8;
+  /* Dark identity system (Dec 11 2026). Contrast (WCAG 2.2 AA, asserted
+   * in design-system.test.ts): white/base 19.7:1, muted #b8bcc4 9.6:1,
+   * pale-violet link #cfc2ff >10:1, amber #ffca72 >11:1, cobalt
+   * #2d84eb 4.6:1 on base (UI/large; small text uses pale variants),
+   * white on ultraviolet 4.54:1. */
+  --bg: #090b12;
+  --bg2: #0d1019;
+  --panel: #11151d;
+  --panel2: #161b27;
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #ffffff;
+  --muted: #b8bcc4;
+  --violet: #8259ef;
+  --mint: #2d84eb;
+  --amber: #ffca72;
+  --blue: #2d84eb;
   --azure: #0031ff;
   --indigo: #4f46e5;
-  --gradient: linear-gradient(118deg, #14532d 0%, #8c2434 44%, #92400e 100%);
-  --shadow: 0 24px 70px rgba(90, 60, 20, 0.16);
+  --gradient: linear-gradient(118deg, #8259ef 0%, #4f46e5 44%, #0031ff 100%);
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
 
   /* --vs-* aliases (used by every component + inline styles) */
   --vs-bg: var(--bg);
   --vs-bg2: var(--bg2);
   --vs-panel: var(--panel);
+  --vs-panel2: var(--panel2);
+  --vs-surface: var(--panel);
   --vs-violet: var(--violet);
   --vs-cyan: var(--mint);
   --vs-magenta: var(--blue);
@@ -53,50 +52,38 @@
   --vs-text: var(--text);
   --vs-muted: var(--muted);
   --vs-border: var(--line);
-  --vs-glass: rgba(255, 253, 248, 0.72);
+  --vs-glass: rgba(17, 21, 29, 0.72);
   --vs-gradient: var(--gradient);
   --vs-accent: var(--violet);
-  --vs-accent-dim: #14532d;
-  --vs-accent-soft: rgba(23, 114, 69, 0.12);
-  /* Soft link/label cranberry + deep gold + office status colors.
-   * Defaults are the hardcoded values these replace (warm-commons
-   * values); seasons remap them (see christmas.css). */
-  --vs-soft-link: #8c2434;
-  --vs-gold-strong: #92400e;
-  /* Live is ONE color: the deep live green. The old violet live dot
-   * and the light live green disagreed; every live indicator in the
-   * shell now reads --vs-live-ok. Its dark-surface twin is
-   * --vs-live-on-dark below. */
-  --vs-live-ok: #166534;
-  --vs-status-working: #0f766e;
-  --vs-status-waiting: #92400e;
-  /* Error red that passes AA on cream (the old #f87171 was drawn for
-   * the dark shell — ~3:1 on cream). */
-  --vs-error: #b91c1c;
-  /* Verified green, one token for every "verified / on" mark (Dec 7
-   * vibe pass, worker 3): #047857 is 4.79:1 on cream, 4.38:1 on the
-   * panel. The old bright-green literal was 2.22:1 on cream as text —
-   * it survives only as the translucent wash tint at the pill sites
-   * (decorative, never the text color). All verified marks sit on the
-   * light shell; no verified text renders on a dark surface, so there
-   * is no --vs-verified-on-dark twin. */
-  --vs-verified: #047857;
-  /* Evergreen depth tokens (golden-age set): burgundy velvet
-   * under-layer, bronze (the ONLY gold for small text), candle glow
-   * (dark green only), antique gold (display/border/ornament only —
-   * never body copy on cream, fails AA). */
-  --vs-burgundy: #7a1f2b;
-  --vs-bronze: #755a1d;
+  --vs-accent-dim: #4f46e5;
+  --vs-accent-soft: rgba(130, 89, 239, 0.16);
+  /* Soft link/label: pale violet — the small-text-safe violet on dark
+   * panels (ultraviolet itself is 4.03:1 on panel, display only). */
+  --vs-soft-link: #cfc2ff;
+  --vs-gold-strong: #ffca72;
+  /* Live is ONE color: live green on the dark shell. */
+  --vs-live-ok: #7cfc9a;
+  --vs-status-working: #2dd4bf;
+  --vs-status-waiting: #ffca72;
+  /* Error red that passes AA on the dark base/panels. */
+  --vs-error: #f87171;
+  /* Verified green as TEXT on dark. Filled pills/buttons that carry
+   * white text use --vs-verified-fill (white on it is 5.48:1); the
+   * bright text green under white text would fail AA. */
+  --vs-verified: #34d399;
+  --vs-verified-fill: #047857;
+  /* Depth tokens, re-inked for the dark identity. Legacy names kept so
+   * existing references follow without a rename: burgundy/bronze/pine/
+   * cranberry now hold violet-family values, never cream-era hues. */
+  --vs-burgundy: #4f46e5;
+  --vs-bronze: #ffca72;
   --vs-candle: #ffd97a;
-  --vs-gold-display: #c9a24b;
+  --vs-gold-display: #ffca72;
   --vs-gold-antique: #d4af37;
-  --vs-pine: #177245;
-  --vs-cranberry: #8c2434;
-  /* Dark-shell tokens: the old near-black shell, kept for surfaces
-   * that stay dark by design (Danny's Vision night sky, the assistant
-   * scope, dark chips). Nothing in the light shell reads these; a
-   * token that cannot serve both bases gets a distinct token instead
-   * of overloading one. */
+  --vs-pine: #8259ef;
+  --vs-cranberry: #cfc2ff;
+  /* Dark-shell tokens: same identity, kept for surfaces that name the
+   * dark shell explicitly (Danny's Vision night sky, dark chips). */
   --vs-dark-bg: #090b12;
   --vs-dark-panel: #11151d;
   --vs-dark-text: #ffffff;
@@ -114,13 +101,8 @@
   --vs-reading-narrow: 860px;
 
   /* ---- Official Hedera brand tokens (brand.hedera.com) — FIXED ----
-   * These are deliberately NOT the seasonal tokens above. The October
-   * (and any future) season remaps --violet/--gradient/--vs-accent for
-   * the shell environment, but brand devices and identity palettes must
-   * stay Hedera-true and deterministic year-round: the same identity
-   * must render the same colors in every season. Nothing in
-   * app/seasons/*.css remaps these names; the sovereignty guard mirrors
-   * them with identical values (see that file's rule). */
+   * Brand devices and identity palettes stay Hedera-true and
+   * deterministic: the same identity renders the same colors always. */
   --vs-hedera-black: #000000;
   --vs-hedera-white: #ffffff;
   --vs-hedera-charcoal: #11151d;
@@ -210,10 +192,9 @@ body {
 /* App backdrop: flat color on body (iOS-safe — background-attachment: fixed
  * janks on mobile Safari), layered gradients on the fixed body::before,
  * 40px grid on the fixed body::after. Same look, no fixed attachment.
- * Evergreen sky: warm cream with pine/amber/cranberry glows, no
- * seasonal sparkle (the Christmas --xmas-sky adds the ornament dots). */
+ * Dark identity sky: navy base with ultraviolet/amber/cobalt glows. */
 body {
-  background: #f7efdd;
+  background: #090b12;
 }
 body::before {
   content: "";
@@ -222,10 +203,10 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.16), transparent 26rem),
-    radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.18), transparent 30rem),
-    radial-gradient(circle at 50% 100%, rgba(140, 36, 52, 0.1), transparent 22rem),
-    linear-gradient(180deg, #f7efdd 0, #faf1de 46%, #f6ead2 100%);
+    radial-gradient(circle at 12% 5%, rgba(130, 89, 239, 0.16), transparent 26rem),
+    radial-gradient(circle at 92% 18%, rgba(255, 202, 114, 0.18), transparent 30rem),
+    radial-gradient(circle at 50% 100%, rgba(130, 89, 239, 0.1), transparent 22rem),
+    linear-gradient(180deg, #090b12 0, #0d1019 46%, #161b27 100%);
 }
 body::after {
   content: "";
@@ -235,8 +216,8 @@ body::after {
   pointer-events: none;
   opacity: 0.25;
   background-image:
-    linear-gradient(rgba(23, 48, 31, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(23, 48, 31, 0.05) 1px, transparent 1px);
+    linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
   background-size: 40px 40px;
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
@@ -258,28 +239,6 @@ a {
   color: inherit;
 }
 
-/* Splash gate chrome lives here (not inline) so a season can re-ink it.
- * Evergreen: the warm-commons morning sky (cream + pine/amber orbs).
- * The logo lockup is drawn for a dark room, so it carries the same
- * deepen filter Christmas uses — without it the mark washes out on
- * cream. Christmas overrides .vs-splash / .vs-splash-orb-a/b with its
- * own decorated sky in christmas.css. */
-.vs-splash {
-  background:
-    radial-gradient(circle at 12% 5%, rgba(23, 114, 69, 0.16), transparent 26rem),
-    radial-gradient(circle at 92% 18%, rgba(217, 119, 6, 0.18), transparent 30rem),
-    radial-gradient(circle at 50% 100%, rgba(140, 36, 52, 0.1), transparent 22rem),
-    linear-gradient(180deg, #f7efdd 0, #faf1de 46%, #f6ead2 100%);
-}
-.vs-splash img {
-  filter: brightness(0.72) saturate(1.25) contrast(1.05);
-}
-.vs-splash-orb-a {
-  background: radial-gradient(circle, rgba(23, 114, 69, 0.28) 0%, transparent 65%);
-}
-.vs-splash-orb-b {
-  background: radial-gradient(circle, rgba(217, 119, 6, 0.26) 0%, transparent 65%);
-}
 
 /* Hero 98/2 split strip: number + explainer side by side on wide
  * screens; stacked and centred below 560px so the explainer never
@@ -338,20 +297,20 @@ a {
 }
 
 /* Bento / glass cards — 18–24px radius, hairline, deep shadow,
- * hover lift + pine border. */
+ * hover lift + violet border. */
 .vs-card {
-  background: linear-gradient(145deg, #fffdf8, #fbf3e3);
+  background: linear-gradient(145deg, #11151d, #161b27);
   border: 1px solid var(--vs-border);
   border-radius: 20px;
   padding: 28px;
-  box-shadow: 0 12px 32px rgba(90, 60, 20, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
   transition: transform 0.18s ease, border-color 0.18s ease,
     box-shadow 0.18s ease;
 }
 .vs-card-hover:hover {
   transform: translateY(-3px);
-  border-color: rgba(23, 114, 69, 0.45);
-  box-shadow: 0 18px 42px rgba(90, 60, 20, 0.2);
+  border-color: rgba(130, 89, 239, 0.45);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.2);
 }
 
 /* Real stat cards: 3px gradient left accent bar + top-right "LIVE IN DAPP"
@@ -385,7 +344,7 @@ a {
   height: 6px;
   border-radius: 50%;
   background: var(--vs-live-ok);
-  box-shadow: 0 0 0 3px rgba(22, 101, 52, 0.12), 0 0 10px rgba(22, 101, 52, 0.55);
+  box-shadow: 0 0 0 3px rgba(124, 252, 154, 0.12), 0 0 10px rgba(124, 252, 154, 0.55);
   animation: vsStatPulse 2.4s ease-in-out infinite;
 }
 @keyframes vsStatPulse {
@@ -409,8 +368,8 @@ a {
   border-radius: 50%;
   background: var(--vs-live-ok);
   display: inline-block;
-  box-shadow: 0 0 0 5px rgba(22, 101, 52, 0.13),
-    0 0 24px rgba(22, 101, 52, 0.65);
+  box-shadow: 0 0 0 5px rgba(124, 252, 154, 0.13),
+    0 0 24px rgba(124, 252, 154, 0.65);
   animation: vsSignal 2.4s ease-in-out infinite;
 }
 @keyframes vsSignal {
@@ -427,7 +386,7 @@ a {
 
 /* Amber → ultraviolet → cobalt hazard strip for agent panels. This is a
  * FIXED Hedera-brand device (the same amber/ultraviolet/cobalt as the
- * hero gradient), not the evergreen accent — the strip is decorative
+ * hero gradient), not the shell accent — the strip is decorative
  * (3px, no text) and stays Hedera-true by design. */
 .vs-hazard {
   height: 3px;
@@ -436,7 +395,7 @@ a {
 
 /* ------------------------------------------------------------------ */
 /* Identity system — functional, not decoration.                      */
-/* Humans: circular gradient avatars + cranberry badges.              */
+/* Humans: pale-violet circular avatars + pale-violet badges.              */
 /* AI agents: amber squircle avatars (10px), amber badges, dashed       */
 /* borders, hazard strips — always explicitly labeled AI / human.       */
 /* ------------------------------------------------------------------ */
@@ -468,9 +427,9 @@ a {
   border: 1px solid transparent;
 }
 .vs-badge-human {
-  border-color: rgba(140, 36, 52, 0.45);
-  color: #8c2434;
-  background: rgba(140, 36, 52, 0.08);
+  border-color: rgba(130, 89, 239, 0.45);
+  color: #cfc2ff;
+  background: rgba(130, 89, 239, 0.08);
 }
 .vs-badge-agent {
   background: #322a16;
@@ -478,9 +437,9 @@ a {
   border: 1px dashed #826d38;
 }
 .vs-badge-business {
-  color: #1d4ed8;
-  border-color: rgba(29, 78, 216, 0.45);
-  background: rgba(29, 78, 216, 0.08);
+  color: #7db4f5;
+  border-color: rgba(45, 132, 235, 0.45);
+  background: rgba(45, 132, 235, 0.08);
 }
 .vs-badge-founder {
   background: var(--vs-gradient);
@@ -515,12 +474,12 @@ a {
   background: var(--vs-gradient);
   color: #fff;
   border: 0;
-  box-shadow: 0 8px 24px rgba(180, 83, 9, 0.25);
+  box-shadow: 0 8px 24px rgba(130, 89, 239, 0.25);
 }
 
 .vs-btn-primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 12px 28px rgba(180, 83, 9, 0.34);
+  box-shadow: 0 12px 28px rgba(130, 89, 239, 0.34);
 }
 
 .vs-btn-primary:active {
@@ -528,31 +487,31 @@ a {
 }
 
 .vs-btn-ghost {
-  background: #fffdf8;
+  background: #11151d;
   color: var(--vs-text);
   border-color: var(--vs-border);
 }
 
 .vs-btn-ghost:hover {
-  border-color: rgba(23, 114, 69, 0.5);
-  box-shadow: 0 0 18px rgba(23, 114, 69, 0.18);
+  border-color: rgba(130, 89, 239, 0.5);
+  box-shadow: 0 0 18px rgba(130, 89, 239, 0.18);
 }
 
-/* Tip buttons: translucent pine gradient + pine border. */
+/* Tip buttons: translucent violet gradient + violet border. */
 .vs-btn-tip {
   background: linear-gradient(
     118deg,
-    rgba(23, 114, 69, 0.18),
-    rgba(140, 36, 52, 0.16)
+    rgba(130, 89, 239, 0.18),
+    rgba(130, 89, 239, 0.16)
   );
-  border: 1px solid rgba(23, 114, 69, 0.45);
-  color: #14532d;
+  border: 1px solid rgba(130, 89, 239, 0.45);
+  color: #cfc2ff;
   border-radius: 999px;
 }
 
 .vs-btn-tip:hover {
-  border-color: rgba(23, 114, 69, 0.8);
-  box-shadow: 0 0 18px rgba(23, 114, 69, 0.3);
+  border-color: rgba(130, 89, 239, 0.8);
+  box-shadow: 0 0 18px rgba(130, 89, 239, 0.3);
 }
 
 .vs-btn:disabled {
@@ -568,13 +527,13 @@ a {
 /* ------------------------------------------------------------------ */
 
 .vs-congrats {
-  background: linear-gradient(150deg, #fffdf8, #f6ead2);
-  border: 1px solid rgba(23, 114, 69, 0.5);
+  background: linear-gradient(150deg, #11151d, #161b27);
+  border: 1px solid rgba(130, 89, 239, 0.5);
   border-radius: 18px;
   padding: 24px 22px;
   text-align: center;
   margin-bottom: 22px;
-  box-shadow: 0 0 44px rgba(23, 114, 69, 0.18);
+  box-shadow: 0 0 44px rgba(130, 89, 239, 0.18);
   animation: vsCongratsFadeUp 0.4s ease both;
 }
 
@@ -596,7 +555,7 @@ a {
 }
 
 .vs-congrats p b {
-  color: #17301f;
+  color: #ffffff;
 }
 
 .vs-congrats .vs-btn {
@@ -775,7 +734,7 @@ a {
   .vs-nav-accordion {
     border: 1px solid var(--vs-border);
     border-radius: 12px;
-    background: rgba(23, 48, 31, 0.04);
+    background: rgba(255, 255, 255, 0.04);
     overflow: hidden;
   }
   .vs-nav-accordion-head {
@@ -871,7 +830,7 @@ a {
 
 .vs-input {
   width: 100%;
-  background: #fffdf8;
+  background: #11151d;
   border: 1px solid var(--vs-border);
   border-radius: 11px;
   color: var(--vs-text);
@@ -883,8 +842,8 @@ a {
 
 .vs-input:focus {
   outline: none;
-  border-color: var(--vs-violet);
-  box-shadow: 0 0 0 3px rgba(23, 114, 69, 0.14);
+  border-color: var(--vs-soft-link);
+  box-shadow: 0 0 0 3px rgba(130, 89, 239, 0.14);
 }
 
 .vs-input::placeholder {
@@ -1083,7 +1042,7 @@ a {
   0%,
   100% {
     transform: scale(1);
-    filter: drop-shadow(0 0 28px rgba(23, 114, 69, 0.25));
+    filter: drop-shadow(0 0 28px rgba(130, 89, 239, 0.25));
   }
   50% {
     transform: scale(1.035);
@@ -1126,13 +1085,13 @@ a {
   0%,
   100% {
     box-shadow:
-      0 0 24px rgba(23, 114, 69, 0.45),
-      0 8px 32px rgba(217, 119, 6, 0.25);
+      0 0 24px rgba(130, 89, 239, 0.45),
+      0 8px 32px rgba(255, 202, 114, 0.25);
   }
   50% {
     box-shadow:
-      0 0 54px rgba(23, 114, 69, 0.8),
-      0 8px 54px rgba(217, 119, 6, 0.45);
+      0 0 54px rgba(130, 89, 239, 0.8),
+      0 8px 54px rgba(255, 202, 114, 0.45);
   }
 }
 
@@ -1149,10 +1108,10 @@ a {
   text-transform: uppercase;
   padding: 10px 20px 10px 24px;
   border-radius: 999px;
-  color: #8c2434;
-  border: 1px solid rgba(140, 36, 52, 0.45);
-  background: rgba(140, 36, 52, 0.08);
-  box-shadow: 0 0 28px rgba(140, 36, 52, 0.18);
+  color: #cfc2ff;
+  border: 1px solid rgba(130, 89, 239, 0.45);
+  background: rgba(130, 89, 239, 0.08);
+  box-shadow: 0 0 28px rgba(130, 89, 239, 0.18);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1220,10 +1179,10 @@ a {
   border-radius: 999px;
   background: conic-gradient(
     from 180deg,
-    var(--vs-violet, #177245),
-    var(--vs-cyan, #92400e),
-    var(--vs-magenta, #1d4ed8),
-    var(--vs-violet, #177245)
+    var(--vs-violet, #8259ef),
+    var(--vs-cyan, #2d84eb),
+    var(--vs-magenta, #7db4f5),
+    var(--vs-violet, #8259ef)
   );
   filter: blur(30px);
   opacity: 0.5;
@@ -1266,7 +1225,7 @@ a {
   height: 100%;
   border-radius: 4px;
   background: linear-gradient(180deg, var(--vs-mint), var(--vs-violet));
-  box-shadow: 0 0 12px rgba(23, 114, 69, 0.45);
+  box-shadow: 0 0 12px rgba(130, 89, 239, 0.45);
   transform-origin: bottom;
   animation: txEq 1.15s ease-in-out infinite;
 }
@@ -1297,8 +1256,8 @@ a {
   animation: txPulse 2.4s ease-in-out infinite;
 }
 @keyframes txPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(22, 101, 52, 0.55); }
-  50% { box-shadow: 0 0 0 9px rgba(22, 101, 52, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(124, 252, 154, 0.55); }
+  50% { box-shadow: 0 0 0 9px rgba(124, 252, 154, 0); }
 }
 .tx-confirm-sub {
   margin: 0;
@@ -1331,7 +1290,7 @@ a {
   gap: 5px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--vs-cyan, #92400e);
+  color: var(--vs-cyan, #2d84eb);
 }
 
 /* Post-tip celebration: a sound-wave ripple bursting from the megaphone
@@ -1373,8 +1332,8 @@ a {
   height: 64px;
   border-radius: 50%;
   color: #fff;
-  background: linear-gradient(135deg, var(--vs-violet, #177245), var(--vs-cyan, #92400e));
-  box-shadow: 0 0 32px rgba(23, 114, 69, 0.55);
+  background: linear-gradient(135deg, var(--vs-violet, #8259ef), var(--vs-cyan, #2d84eb));
+  box-shadow: 0 0 32px rgba(130, 89, 239, 0.55);
   animation: pvCorePop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 
@@ -1391,7 +1350,7 @@ a {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid var(--vs-cyan, #92400e);
+  border: 2px solid var(--vs-cyan, #2d84eb);
   animation: pvRipple 2.1s ease-out infinite;
   pointer-events: none;
 }
@@ -1419,7 +1378,7 @@ a {
   display: block;
   font-size: 15px;
   font-weight: 700;
-  color: var(--vs-cyan, #92400e);
+  color: var(--vs-cyan, #2d84eb);
   letter-spacing: 0.04em;
   margin-top: 4px;
 }
@@ -1530,7 +1489,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 34px rgba(23, 114, 69, 0.55);
+  box-shadow: 0 0 34px rgba(130, 89, 239, 0.55);
   animation: txPop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
 @keyframes txPop {
@@ -1608,7 +1567,7 @@ a {
 }
 
 ::selection {
-  background: rgba(23, 114, 69, 0.35);
+  background: rgba(130, 89, 239, 0.35);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2308,7 +2267,7 @@ body > dialog button + button { margin-left: 8px; }
 }
 .vs-dest.is-active .vs-dest-icon {
   background: var(--vs-accent-soft);
-  box-shadow: inset 0 0 0 1px rgba(23, 114, 69, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(130, 89, 239, 0.35);
 }
 /* Center Create action: a raised gradient disc, not a flat icon. */
 .vs-dest.is-center .vs-dest-icon {
@@ -2541,7 +2500,7 @@ body > dialog button + button { margin-left: 8px; }
 .vs-sheet-markread {
   border: 0;
   background: transparent;
-  color: var(--vs-accent);
+  color: var(--vs-soft-link);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;

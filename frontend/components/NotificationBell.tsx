@@ -85,7 +85,7 @@ export function NotificationBell({ address }: { address: string }) {
               <span style={{ marginRight: 6 }}>💸</span>
               <code>{shortAddr(t.from)}</code>
             </span>
-            <span style={{ fontWeight: 600, color: "var(--vs-accent)" }}>
+            <span style={{ fontWeight: 600, color: "var(--vs-soft-link)" }}>
               {t.amountHbar} ℏ
             </span>
           </div>

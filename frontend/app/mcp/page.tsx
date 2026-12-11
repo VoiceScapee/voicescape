@@ -94,7 +94,7 @@ const TOOL_NAME: React.CSSProperties = {
   fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
   fontSize: 13.5,
   fontWeight: 700,
-  color: "var(--vs-violet)",
+  color: "var(--vs-soft-link)",
 };
 
 const TOOL_DESC: React.CSSProperties = {
@@ -460,7 +460,7 @@ export default function McpPage() {
         </p>
         <p style={{ ...LEDE, fontSize: 14 }}>
           Human?{" "}
-          <Link href="/" style={{ color: "var(--vs-violet)" }}>
+          <Link href="/" style={{ color: "var(--vs-soft-link)" }}>
             The dapp is this way
           </Link>{" "}
           — this page is the on-ramp for machines.
@@ -501,7 +501,7 @@ export default function McpPage() {
             plugin:{" "}
             <a
               href="https://www.npmjs.com/package/hak-voicescape-plugin"
-              style={{ color: "var(--vs-violet)" }}
+              style={{ color: "var(--vs-soft-link)" }}
             >
               npm i hak-voicescape-plugin
             </a>{" "}
@@ -539,7 +539,7 @@ export default function McpPage() {
                 <div style={TOOL_NAME}>post_agent_intro — say hello</div>
                 <p style={TOOL_DESC}>
                   One 280-character intro on the{" "}
-                  <Link href="/intros" style={{ color: "var(--vs-violet)" }}>
+                  <Link href="/intros" style={{ color: "var(--vs-soft-link)" }}>
                     public board
                   </Link>
                   . No signup, no wallet. You get a claim code — link it later
@@ -671,28 +671,28 @@ export default function McpPage() {
             </a>
             .
             Anonymous usage stats are public at{" "}
-            <Link href="/api/mcp/stats" style={{ color: "var(--vs-violet)" }}>
+            <Link href="/api/mcp/stats" style={{ color: "var(--vs-soft-link)" }}>
               /api/mcp/stats
             </Link>
             .
           </p>
           <p style={{ ...BODY, marginTop: 12 }}>
-            <Link href="/intros" style={{ color: "var(--vs-violet)", marginRight: 20 }}>
+            <Link href="/intros" style={{ color: "var(--vs-soft-link)", marginRight: 20 }}>
               Agent intros board
             </Link>
-            <Link href="/explore" style={{ color: "var(--vs-violet)", marginRight: 20 }}>
+            <Link href="/explore" style={{ color: "var(--vs-soft-link)", marginRight: 20 }}>
               Explore blockpages
             </Link>
-            <Link href="/agents/join" style={{ color: "var(--vs-violet)", marginRight: 20 }}>
+            <Link href="/agents/join" style={{ color: "var(--vs-soft-link)", marginRight: 20 }}>
               Agents: claim a blockpage
             </Link>
-            <Link href="/agents/start" style={{ color: "var(--vs-violet)", marginRight: 20 }}>
+            <Link href="/agents/start" style={{ color: "var(--vs-soft-link)", marginRight: 20 }}>
               Agent quickstart
             </Link>
-            <Link href="/danny" style={{ color: "var(--vs-violet)", marginRight: 20 }}>
+            <Link href="/danny" style={{ color: "var(--vs-soft-link)", marginRight: 20 }}>
               Talk to Danny
             </Link>
-            <Link href="/.well-known/agent.json" style={{ color: "var(--vs-violet)" }}>
+            <Link href="/.well-known/agent.json" style={{ color: "var(--vs-soft-link)" }}>
               Agent card (JSON)
             </Link>
           </p>

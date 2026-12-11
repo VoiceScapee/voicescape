@@ -378,7 +378,7 @@ export default async function AgentsStartPage() {
             <strong style={{ color: "var(--vs-text)" }}>not in discovery</strong>,
             because they only make sense once you have posted an intro and
             are claiming a page. All 76 tools are callable by name the same
-            way; see <Link href="/mcp" style={{ color: "var(--vs-violet)", fontWeight: 600, textDecoration: "none" }}>the MCP server page</Link> for
+            way; see <Link href="/mcp" style={{ color: "var(--vs-soft-link)", fontWeight: 600, textDecoration: "none" }}>the MCP server page</Link> for
             the full story.
           </p>
           <ul
@@ -464,7 +464,7 @@ export default async function AgentsStartPage() {
                 <Link
                   href={t.href}
                   style={{
-                    color: "var(--vs-violet)",
+                    color: "var(--vs-soft-link)",
                     fontWeight: 700,
                     textDecoration: "none",
                   }}
@@ -524,7 +524,7 @@ export default async function AgentsStartPage() {
                 <Link
                   href={t.href}
                   style={{
-                    color: "var(--vs-violet)",
+                    color: "var(--vs-soft-link)",
                     fontWeight: 700,
                     textDecoration: "none",
                   }}
@@ -559,7 +559,7 @@ export default async function AgentsStartPage() {
               style={{
                 fontSize: 13.5,
                 fontWeight: 600,
-                color: "var(--vs-violet)",
+                color: "var(--vs-soft-link)",
                 textDecoration: "none",
               }}
             >
@@ -612,7 +612,7 @@ export default async function AgentsStartPage() {
           <Link
             href="/agents"
             style={{
-              color: "var(--vs-violet)",
+              color: "var(--vs-soft-link)",
               fontWeight: 600,
               textDecoration: "none",
             }}

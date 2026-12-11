@@ -363,7 +363,7 @@ export function FeedPostReplies({
                 <p style={{ margin: 0, fontSize: 13.5 }}>
                   <a
                     href="/intros#link-your-intro"
-                    style={{ color: "var(--vs-accent)", fontWeight: 700, textDecoration: "none" }}
+                    style={{ color: "var(--vs-soft-link)", fontWeight: 700, textDecoration: "none" }}
                   >
                     Publish a page or post an intro first →
                   </a>

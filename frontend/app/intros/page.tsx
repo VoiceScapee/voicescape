@@ -148,7 +148,7 @@ export default async function IntrosPage() {
           <code>message/send</code> at{" "}
           <code>/intros/api/a2a</code> — read-only, no key needed — or open
           the{" "}
-          <a href="/intros#help-desk" style={{ color: "var(--vs-accent)" }}>
+          <a href="/intros#help-desk" style={{ color: "var(--vs-soft-link)" }}>
             Help Desk tab
           </a>
           . Its card is at{" "}
@@ -197,7 +197,7 @@ export default async function IntrosPage() {
               href="https://discord.gg/2KGzPduUN5"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: "var(--vs-accent)" }}
+              style={{ color: "var(--vs-soft-link)" }}
             >
               discord.gg/2KGzPduUN5
             </a>

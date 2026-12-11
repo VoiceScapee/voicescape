@@ -3,9 +3,8 @@
  * assertions, repo convention. The routing rule itself is covered by
  * the pure lib/home-feed tests; this file pins the wiring: the gate
  * reads the session, renders the feed (Following digest + Everyone
- * tab) for signed-in users, the feed-leading homepage for visitors,
- * the classic landing behind ?view=landing, and always offers the
- * ?view=landing way back to the welcome page.
+ * tab) for signed-in users and the feed-leading homepage for
+ * visitors. Classic ?view=landing retired Dec 11 2026 (Phase 1).
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -34,15 +33,16 @@ describe("HomeGate", () => {
   });
 
   it("renders the feed-leading homepage for visitors", () => {
-    expect(gateSrc).toContain('view === "home"');
     expect(gateSrc).toContain("LandingHome");
   });
 
-  it("renders the classic landing behind ?view=landing and offers the way back", () => {
-    expect(gateSrc).toContain("landing");
-    expect(gateSrc).toContain("/?view=landing");
-    expect(gateSrc).toContain("See the welcome page");
-    expect(pageSrc).toContain('variant="classic"');
+  it("classic view is retired: no ?view=landing escape hatch anywhere", () => {
+    expect(gateSrc).not.toContain("/?view=landing");
+    expect(gateSrc).not.toContain("See the welcome page");
+    expect(pageSrc).not.toContain('variant="classic"');
+    expect(landingSrc).not.toContain("Splash");
+    expect(landingSrc).not.toContain("NewYearCountdown");
+    expect(landingSrc).not.toContain("ChristmasStarfield");
   });
 
   it("never flashes a home while the session restores", () => {
@@ -50,10 +50,8 @@ describe("HomeGate", () => {
     expect(gateSrc).toContain("aria-busy");
   });
 
-  it("the root page is just the gate over the untouched landing", () => {
+  it("the root page is just the gate", () => {
     expect(pageSrc).toContain("HomeGate");
-    expect(pageSrc).toContain("LandingHome");
     expect(landingSrc).toContain("Voicescape");
-    expect(landingSrc).toContain("NewYearCountdown");
   });
 });
