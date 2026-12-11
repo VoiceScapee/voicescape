@@ -457,7 +457,7 @@ export async function mintAer1ListingReceipt(
   const createdAt = new Date(nowMs()).toISOString();
   const id = deps.uuid ? deps.uuid() : randomUUID();
   const badgeId = input.listingId === AER1_BADGE_LISTING_ID ? AER1_BADGE_ID : `purchase:${input.listingId}`;
-  const mirrorTxUrl = `${mirrorBaseUrl()}/transactions/${encodeURIComponent(tx.txId)}`;
+  const mirrorTxUrl = `${mirrorBaseUrl()}/api/v1/transactions/${encodeURIComponent(tx.txId)}`;
   // The buyer's blockpage (the page the badge lands on), resolved
   // best-effort. A failed lookup is null, never a refusal — the award
   // stands on the verified payment either way.
@@ -825,7 +825,7 @@ export async function submitAer1Anchor(
   );
   if (existing) return { ok: true, anchor: existing, replayed: true };
 
-  const mirrorUrl = `${mirrorBaseUrl()}/topics/${topic}/messages/${input.sequence}`;
+  const mirrorUrl = `${mirrorBaseUrl()}/api/v1/topics/${topic}/messages/${input.sequence}`;
   const raw = await mirrorGetJson(mirrorUrl, fetchImpl);
   if (raw === null) {
     return { ok: false, code: "mirror-unreachable", reason: "mirror node did not answer", retryable: true };

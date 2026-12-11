@@ -88,6 +88,12 @@ describe("mintAer1ListingReceipt", () => {
     expect(payload.outputs.badgeId).toBe("bacon-badge");
     expect(payload.outputs.buyerPage).toBe("danny");
     expect(payload.outputs.purchaseEvent.tx).toBe(SALE_TX);
+    // Regression: the mirror base has no /api/v1 suffix, so the link
+    // must carry it — without it the "Mirror-node transaction" link
+    // 404s (Dec 10, live: the anchor submit failed the same way).
+    expect(payload.outputs.awardVerifiedAgainst).toBe(
+      "https://mainnet.mirrornode.hedera.com/api/v1/transactions/0.0.10857765-1765365600-000000000",
+    );
     // Inner commitments (AER-1 core rule 9): the schema version and
     // the provenance claim are committed inside the hashed bytes and
     // must equal the outer receipt members.
@@ -347,6 +353,48 @@ describe("submitAer1Anchor", () => {
     // The receipt itself is untouched.
     const stored = await getAer1Receipt(receipt.id, { store: deps.store });
     expect(JSON.stringify(stored)).not.toContain("anchor");
+  });
+
+  it("fetches the HCS message from the mirror node's /api/v1 path", async () => {
+    const { result: minted, deps } = await mintOnce();
+    const receipt = minted.receipt;
+    const digestHex = receipt.output_hash.replace(/^sha256:/, "");
+    const anchorMessage = JSON.stringify({
+      v: 1,
+      kind: "aer1_anchor",
+      receipt_id: receipt.id,
+      anchored_digest: digestHex,
+      attested_at: "2026-12-10T14:00:00.000Z",
+    });
+    const seenUrls: string[] = [];
+    const fetchImpl = (async (url: string) =>
+      (seenUrls.push(url),
+      {
+        ok: true,
+        json: async () => ({
+          consensus_timestamp: "1765365600.123456789",
+          message: Buffer.from(anchorMessage, "utf8").toString("base64"),
+          sequence_number: 7,
+        }),
+      }) as unknown as Response) as typeof fetch;
+    const result = await submitAer1Anchor(
+      {
+        receiptId: receipt.id,
+        topic: "0.0.10977494",
+        sequence: 7,
+        receiptUrl: `https://voicescape.app/receipts/aer1/${receipt.id}`,
+        statementUrl: `https://voicescape.app/api/aer1/receipts/${receipt.id}/anchor-statement?topic=0.0.10977494&sequence=7`,
+      },
+      { store: deps.store, fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    // Regression: the townhall mirrorBaseUrl() has no /api/v1 suffix,
+    // so the path must be added at the call site. Without it the
+    // mirror 404s, mirrorGetJson returns null, and the anchor reports
+    // "mirror-unreachable" — the live Dec 10 failure (6 attempts).
+    expect(seenUrls).toEqual([
+      "https://mainnet.mirrornode.hedera.com/api/v1/topics/0.0.10977494/messages/7",
+    ]);
   });
 
   it("refuses an HCS message anchoring a different digest", async () => {

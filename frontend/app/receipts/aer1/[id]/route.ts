@@ -61,7 +61,7 @@ function receiptHtml(
   const purchaseEvent = (outputs.purchaseEvent ?? {}) as Record<string, unknown>;
   const settlementTx = typeof payment.settlementTx === "string" ? payment.settlementTx : "";
   const mirrorTxUrl = settlementTx
-    ? `${mirrorBaseUrl()}/transactions/${encodeURIComponent(settlementTx)}`
+    ? `${mirrorBaseUrl()}/api/v1/transactions/${encodeURIComponent(settlementTx)}`
     : "";
   const sig = attachments.signature;
   const anchors = attachments.anchors ?? [];

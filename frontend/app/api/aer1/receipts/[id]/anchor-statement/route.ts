@@ -38,7 +38,7 @@ export async function GET(
   if (!/^0\.0\.\d+$/.test(topic) || !Number.isSafeInteger(sequence) || sequence < 0) {
     return new NextResponse("bad topic or sequence", { status: 400 });
   }
-  const mirrorUrl = `${mirrorBaseUrl()}/topics/${topic}/messages/${sequence}`;
+  const mirrorUrl = `${mirrorBaseUrl()}/api/v1/topics/${topic}/messages/${sequence}`;
   let raw: unknown;
   try {
     const ctrl = new AbortController();
