@@ -19,7 +19,7 @@
  *
  * What lives here, top to bottom: the title bar + live pill (fed by the
  * desk floor's liveness check — no new fetch), the Ask Voicescape lede
- * and "How the assistant works" (copy unchanged), the composed desk app
+ * and "How this works" (copy unchanged), the composed desk app
  * (#agent-app: chat with the question-first composer, example-prompt
  * chips and the collapsed BYOK key drawer, plus the "In this
  * conversation" strip — all rendered by public/runtime/ui.js), the desk
@@ -342,7 +342,7 @@ export default function HelpDeskHall({
       {!door && (
       <details style={{ ...SECTION_LABEL, marginTop: 8 }}>
         <summary style={DISCLOSURE_SUMMARY}>
-          How the assistant works
+          How this works
         </summary>
         <p style={{ margin: "8px 0 0" }}>
           The assistant answers from your own LLM key: get a free key (Groq
