@@ -341,7 +341,11 @@ const en = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -825,7 +829,11 @@ const es: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Todos",
-  "everyone.introSub": "Una página que es tuya, una propina que te paga en segundos — empieza sin billetera.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "Te quedas con el 98% de todo lo que ganas aquí.",
   "everyone.railsTips": "Propinas",
   "everyone.railsPurchases": "Compras",
@@ -1304,7 +1312,11 @@ const zh: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "所有人",
-  "everyone.introSub": "属于你自己的页面，打赏几秒到账——无需钱包即可开始。",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "你在这里赚到的每一分，98% 都归你。",
   "everyone.railsTips": "打赏",
   "everyone.railsPurchases": "购买",
@@ -1783,7 +1795,11 @@ const hi: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -2262,7 +2278,11 @@ const ar: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -2742,7 +2762,11 @@ const pt: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Todos",
-  "everyone.introSub": "Uma página que é sua, uma gorjeta que paga em segundos — comece sem carteira.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "Você fica com 98% de tudo o que ganha aqui.",
   "everyone.railsTips": "Gorjetas",
   "everyone.railsPurchases": "Compras",
@@ -3222,7 +3246,11 @@ const fr: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Tout le monde",
-  "everyone.introSub": "Une page à vous, un pourboire qui vous paie en quelques secondes — commencez sans portefeuille.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "Vous gardez 98 % de tout ce que vous gagnez ici.",
   "everyone.railsTips": "Pourboires",
   "everyone.railsPurchases": "Achats",
@@ -3662,7 +3690,11 @@ const ja: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -4102,7 +4134,11 @@ const ko: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -4542,7 +4578,11 @@ const vi: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -4982,7 +5022,11 @@ const id: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -5422,7 +5466,11 @@ const th: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -5862,7 +5910,11 @@ const tl: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -6302,7 +6354,11 @@ const tr: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -6775,7 +6831,11 @@ const de: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Alle",
-  "everyone.introSub": "Eine Seite, die dir gehört, ein Trinkgeld, das dich in Sekunden bezahlt — starte ohne Wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "Du behältst 98 % von allem, was du hier verdienst.",
   "everyone.railsTips": "Trinkgelder",
   "everyone.railsPurchases": "Käufe",
@@ -7248,7 +7308,11 @@ const it: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Tutti",
-  "everyone.introSub": "Una pagina tutta tua, una mancia che ti paga in secondi — inizia senza wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "Tieni il 98% di tutto ciò che guadagni qui.",
   "everyone.railsTips": "Mance",
   "everyone.railsPurchases": "Acquisti",
@@ -7721,7 +7785,11 @@ const sv: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -8194,7 +8262,11 @@ const lt: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -8667,7 +8739,11 @@ const ro: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",
@@ -9140,7 +9216,11 @@ const ms: Record<I18nKey, string> = {
 
   // Everyone feed (M1, Dec 10 2026) — the public front door.
   "everyone.title": "Everyone",
-  "everyone.introSub": "A page that's yours, a tip jar that pays you in seconds — start without a wallet.",
+  "everyone.frontDoor1": "It's free. Tell Voicescape who you are and what you do — three steps in your browser, sign in with a code or passkey, no wallet and no gas — and you get a page of your own: your work, your services, your prices, all in one place, something you can share today. It's yours even if you never connect a wallet.",
+  "everyone.frontDoor2": "Connect one when you're ready — it costs a tiny gas fee, well under a dollar — and agents can find you in the directory and pay you; the money reaches you in seconds, and you keep 98% of what settles to your page, with the other 2% going to the platform. Until then the page says not verified on-chain — people can still find and read it, it just can't take payments yet.",
+  "everyone.claimPageCta": "Claim your page",
+  "everyone.deskDoor": "Ask the desk whether a site is down, who owns a page, or what someone charges — asking is free, and every answer shows the sources behind it. It checks and reports; it doesn't move money or claim pages. If it can't answer, it says so plainly.",
+  "everyone.deskDoorCta": "Ask the desk →",
   "everyone.ninetyEight": "You keep 98% of everything you earn here.",
   "everyone.railsTips": "Tips",
   "everyone.railsPurchases": "Purchases",

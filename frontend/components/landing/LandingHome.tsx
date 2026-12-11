@@ -230,15 +230,16 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
           </>
         ) : (
           <>
-            {/* Compact intro strip (D1′, Dec 10 2026): the homepage
-                leads with the feed, so the full hero gives way to an
-                eyebrow + compact H1 + one-line sub, ≤150px, no CTAs,
-                no split strip. The H1 is Brandon's decided headline
-                (Dec 10 2026): "Speak your blockpage into existence."
-                — the Leemon line is NOT the headline. The sub is
-                plain-language (what you get, no jargon above the
-                fold): a page that's yours, a tip jar that pays you
-                in seconds, start without a wallet. */}
+            {/* Front door (Dec 11 2026, Boardy cold-read approved:
+                "It holds. Put it up."): eyebrow + H1 centered, then
+                the two approved paragraphs left-aligned at reading
+                width — free offer first, paid unlock second — and
+                the approved final sentence wired as the CTA button.
+                Copy is verbatim-approved; do not reword. The H1 is
+                Brandon's decided headline (Dec 10 2026): "Speak
+                your blockpage into existence." The feed header below
+                keeps its own 98% line beside the live rails proof —
+                both stay, by design. */}
             <section
               aria-label="About Voicescape"
               style={{ maxWidth: "var(--vs-reading)", margin: "0 auto", padding: "8px 24px 0", textAlign: "center" }}
@@ -267,9 +268,15 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
               >
                 Speak your blockpage into existence.
               </h1>
-              <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: "var(--vs-muted)" }}>
-                <T k="everyone.introSub" />
+              <p style={{ margin: "12px 0 0", fontSize: 16, lineHeight: 1.6, color: "var(--vs-text)", textAlign: "left" }}>
+                <T k="everyone.frontDoor1" />
               </p>
+              <p style={{ margin: "12px 0 0", fontSize: 16, lineHeight: 1.6, color: "var(--vs-text)", textAlign: "left" }}>
+                <T k="everyone.frontDoor2" />
+              </p>
+              <div style={{ margin: "18px 0 4px" }}>
+                <BuildCtaButton labelKey="everyone.claimPageCta" />
+              </div>
             </section>
 
             {/* The public feed leads the homepage (D1′). */}
@@ -302,15 +309,15 @@ export default function LandingHome({ variant = "home" }: { variant?: "home" | "
             Self-contained: it does not touch the navbar, the voice mic,
             or any section above it. */}
         <OfficeEmbedLazy />
-        {/* Help desk on home (Dec 7 2026 vibe pass): a plain-words line +
-            link to /intros — the full desk lives there (Hall build). The
-            desk count (79) is the Dec 7 verified peer-desk figure; if
-            the peer set changes, this line needs the new number. */}
+        {/* Desk door (Dec 11 2026, Boardy-approved line, verbatim):
+            the desk gets its own door at /ask — a live answer with
+            sources, asking is free, read-only stated plainly. The
+            full desk also remains the Help Desk tab on /intros. */}
         <section className="vs-section" style={{ paddingTop: 8, paddingBottom: 8, textAlign: "center" }}>
-          <p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--vs-text)" }}>
-            Ask Voicescape — our help desk answers from 79 live desks.{" "}
-            <Link href="/intros" style={{ color: "var(--vs-soft-link)", textDecoration: "underline", textUnderlineOffset: "2px" }}>
-              Ask a question →
+          <p style={{ margin: "0 auto", maxWidth: "var(--vs-reading)", fontSize: 16, lineHeight: 1.55, color: "var(--vs-text)" }}>
+            <T k="everyone.deskDoor" />{" "}
+            <Link href="/ask" style={{ color: "var(--vs-soft-link)", textDecoration: "underline", textUnderlineOffset: "2px", padding: "12px 4px", display: "inline-block", minHeight: 44 }}>
+              <T k="everyone.deskDoorCta" />
             </Link>
           </p>
         </section>
