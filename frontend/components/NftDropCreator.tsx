@@ -97,6 +97,7 @@ export default function NftDropCreator({
   const { account } = useWallet();
   const hcs = useHcsSubmit();
   const [name, setName] = useState("");
+  const [rights, setRights] = useState("");
   const [pieces, setPieces] = useState<PieceInput[]>([
     { name: "", priceUsd: "", cid: null, mime: null, fileName: null, uploading: false },
   ]);
@@ -150,6 +151,7 @@ export default function NftDropCreator({
       }>("/api/nfts/drop-prepare", {
         agent_username: username.trim().toLowerCase(),
         name: name.trim(),
+        rights: rights.trim() || undefined,
         pieces: pieces.map((p) => ({
           name: p.name.trim(),
           image_cid: p.cid,
@@ -358,6 +360,25 @@ export default function NftDropCreator({
         </p>
       )}
 
+      <label className="vs-label" htmlFor="nft-drop-rights" style={{ marginTop: 14 }}>
+        Rights / usage terms (optional)
+      </label>
+      <textarea
+        id="nft-drop-rights"
+        className="vs-input"
+        value={rights}
+        onChange={(e) => setRights(e.target.value)}
+        placeholder="e.g. Holders may display the artwork and use it on merchandise up to 100 units."
+        maxLength={500}
+        rows={2}
+        disabled={!!busy}
+      />
+      <p className="vs-hint" style={{ marginTop: 4 }}>
+        Written into every piece&apos;s metadata and listing. Leave blank for the default:
+        token ownership only — buying a token does not transfer copyright or commercial
+        rights in the artwork, which stay with you.
+      </p>
+
       <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 12 }}>
         {pieces.map((p, i) => (
           <div
@@ -463,7 +484,9 @@ export default function NftDropCreator({
         </ul>
         <p style={{ margin: "6px 0 0" }}>
           Creating isn&apos;t free, and nothing is escrowed: you sign three transactions
-          (fee, create, mint), the server never sees your keys, and you own everything.
+          (fee, create, mint), the server never sees your keys, and the collection is
+          yours. A buyer gets the token itself — copyright and commercial rights in the
+          artwork stay with you unless your rights terms above say otherwise.
         </p>      </div>
 
       <button

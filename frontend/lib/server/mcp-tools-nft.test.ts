@@ -21,6 +21,7 @@ import {
   prepareNftAssociation,
   buildHip412Metadata,
   validateHip412Metadata,
+  DEFAULT_NFT_RIGHTS,
   decodeNftMetadata,
   resolveNftMedia,
   type NftToolDeps,
@@ -132,6 +133,11 @@ const CTX = {
 };
 function withCtx<T>(fn: () => Promise<T>): Promise<T> {
   return requestContextStorage.run(CTX, fn);
+}
+/** Distinct client IP so added rights tests don't exhaust the shared
+ *  30/min mcp-nft rate-limit bucket the rest of the suite counts on. */
+function withCtx2<T>(fn: () => Promise<T>): Promise<T> {
+  return requestContextStorage.run({ ...CTX, clientIp: "9.9.9.10" }, fn);
 }
 
 /** 1x1 PNG bytes for the art pin path. */
@@ -279,6 +285,8 @@ describe("prepare_nft_mint", () => {
     const metaJson = JSON.parse(Buffer.from(d.pinned[1].bytes).toString("utf8"));
     expect(validateHip412Metadata(metaJson)).toEqual([]);
     expect(metaJson.name).toBe("Drip #1");
+    // No rights stated → token-ownership-only default in properties.rights.
+    expect(metaJson.properties.rights).toBe(DEFAULT_NFT_RIGHTS);
     // …and its image CID resolves to the pinned artwork.
     const imgCid = (metaJson.image as string).replace("ipfs://", "");
     expect(imgCid).toBe(ART_CID);
@@ -319,6 +327,37 @@ describe("prepare_nft_mint", () => {
     const metaJson = JSON.parse(Buffer.from(d.pinned[0].bytes).toString("utf8"));
     expect(metaJson.type).toBe("image/jpeg");
     expect(metaJson.image).toBe(`ipfs://${ART_CID}`);
+  });
+
+  it("writes creator-stated rights to metadata properties.rights", async () => {
+    const d = deps() as NftToolDeps & { pinned: Array<{ filename: string; mime: string; bytes: Uint8Array }> };
+    const res = await withCtx2(() =>
+      prepareNftMint(
+        {
+          agent_username: "testagent",
+          token_id: TOKEN_ID,
+          name: "Drip #3",
+          image_cid: ART_CID,
+          rights: "Holders may display the artwork and sell merch featuring it.",
+        },
+        d,
+      ),
+    );
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    const metaJson = JSON.parse(Buffer.from(d.pinned[0].bytes).toString("utf8"));
+    expect(metaJson.properties.rights).toBe("Holders may display the artwork and sell merch featuring it.");
+    expect(validateHip412Metadata(metaJson)).toEqual([]);
+  });
+
+  it("rejects oversized rights", async () => {
+    const res = await withCtx2(() =>
+      prepareNftMint(
+        { agent_username: "testagent", token_id: TOKEN_ID, name: "Drip", image_cid: ART_CID, rights: "x".repeat(501) },
+        deps(),
+      ),
+    );
+    expect("error" in res && res.error).toMatch(/rights must be/);
   });
 
   it("refuses to mint into someone else's collection", async () => {
@@ -383,6 +422,28 @@ describe("HIP-412 metadata schema", () => {
       tokenId: TOKEN_ID,
     });
     expect(validateHip412Metadata(good)).toEqual([]);
+
+    // Rights: default when omitted, creator text when stated.
+    expect((good.properties as Record<string, unknown>).rights).toBe(DEFAULT_NFT_RIGHTS);
+    const custom = buildHip412Metadata({
+      name: "Drip #1",
+      description: "First",
+      imageCid: ART_CID,
+      mime: "image/png",
+      creator: "testagent",
+      collectionName: "Test Drops",
+      tokenId: TOKEN_ID,
+      rights: "  Personal display only.  ",
+    });
+    expect((custom.properties as Record<string, unknown>).rights).toBe("Personal display only.");
+    expect(validateHip412Metadata(custom)).toEqual([]);
+    // Backward compatible: pre-rights metadata (no properties.rights) stays valid…
+    const legacy = { ...good, properties: { collection: "Test Drops", token_id: TOKEN_ID, artist: "testagent" } };
+    expect(validateHip412Metadata(legacy)).toEqual([]);
+    // …but a present rights must be a non-empty short string.
+    expect(validateHip412Metadata({ ...good, properties: { rights: "" } }).length).toBeGreaterThan(0);
+    expect(validateHip412Metadata({ ...good, properties: { rights: 42 } }).length).toBeGreaterThan(0);
+    expect(validateHip412Metadata({ ...good, properties: { rights: "x".repeat(501) } }).length).toBeGreaterThan(0);
 
     expect(validateHip412Metadata({ ...good, image: "https://example.com/x.png" }).length).toBeGreaterThan(0);
     expect(validateHip412Metadata({ ...good, name: "" }).length).toBeGreaterThan(0);

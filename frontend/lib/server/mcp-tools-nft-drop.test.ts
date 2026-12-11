@@ -19,6 +19,7 @@ import {
   TransferTransaction,
 } from "@hiero-ledger/sdk";
 import {
+  buildNftListingDescription,
   createNftDrop,
   finalizeNftDrop,
   prepareNftTransfer,
@@ -28,6 +29,7 @@ import {
   type NftDropToolDeps,
 } from "./mcp-tools-nft-drop";
 import { listNftRegistry, getNftRegistryEntry } from "./nft-registry";
+import { DEFAULT_NFT_RIGHTS } from "./mcp-tools-nft";
 import type { TownhallDeps } from "./townhall/handlers";
 import { requestContextStorage } from "./mcp-tools";
 import { createMemoryQuotaStore } from "./quota";
@@ -138,6 +140,11 @@ const CTX = {
 function withCtx<T>(fn: () => Promise<T>): Promise<T> {
   return requestContextStorage.run(CTX, fn);
 }
+/** Distinct client IP so added rights tests don't exhaust the shared
+ *  30/min mcp-nft rate-limit bucket the rest of the suite counts on. */
+function withCtx2<T>(fn: () => Promise<T>): Promise<T> {
+  return requestContextStorage.run({ ...CTX, clientIp: "9.9.9.10" }, fn);
+}
 
 const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -148,23 +155,27 @@ const PNG_B64 = PNG_BYTES.toString("base64");
 interface TestDeps extends NftDropToolDeps {
   kv: KvStore;
   pinCount: () => number;
+  pinned: Array<{ filename: string; mime: string; bytes: Uint8Array }>;
 }
 
 function deps(over: Partial<NftDropToolDeps> = {}): TestDeps {
   let pins = 0;
   const kv = createMemoryKvStore();
+  const pinned: TestDeps["pinned"] = [];
   return {
     fetchFn: over.fetchFn,
     townhallDeps: fakeDeps(),
     quotaStore: createMemoryQuotaStore(),
-    publishFn: async () => {
+    publishFn: async (data, filename, mime) => {
       pins += 1;
+      pinned.push({ filename, mime, bytes: data });
       return { cid: cidFor(pins) };
     },
     kvStore: kv,
     ...over,
     kv,
     pinCount: () => pins,
+    pinned,
   };
 }
 
@@ -294,6 +305,13 @@ describe("finalize_nft_drop", () => {
     expect(mintTx).toBeInstanceOf(TokenMintTransaction);
     expect((mintTx as TokenMintTransaction).tokenId?.toString()).toBe(NEW_TOKEN_ID);
 
+    // No rights stated → default statement in every piece's metadata
+    // (pins: piece-2 art, then the two metadata JSONs).
+    for (const pin of d.pinned.slice(1)) {
+      const meta = JSON.parse(Buffer.from(pin.bytes).toString("utf8"));
+      expect(meta.properties.rights).toBe(DEFAULT_NFT_RIGHTS);
+    }
+
     const entry = await getNftRegistryEntry(NEW_TOKEN_ID, { store: d.kv });
     expect(entry?.creatorUsername).toBe("mara");
     expect(entry?.creatorAccount).toBe(CREATOR_ACCOUNT);
@@ -389,9 +407,11 @@ describe("finalize_nft_drop", () => {
       ["Tide One", 1],
       ["Tide Two", 2],
     ]);
-    const payloads = p2.listing_payloads as Array<{ token_id: string; serial: number; price_usd_cents: number }>;
+    const payloads = p2.listing_payloads as Array<{ token_id: string; serial: number; price_usd_cents: number; description: string }>;
     expect(payloads).toHaveLength(1);
     expect(payloads[0]).toMatchObject({ token_id: NEW_TOKEN_ID, serial: 1, price_usd_cents: 2500 });
+    // Listing template carries the default rights line.
+    expect(payloads[0].description).toContain(`Rights: ${DEFAULT_NFT_RIGHTS}`);
 
     // Idempotent: a third call reports the completed status.
     const p3 = await withCtx(() =>
@@ -399,6 +419,47 @@ describe("finalize_nft_drop", () => {
     );
     expect("error" in p3).toBe(false);
     if (!("error" in p3)) expect(p3.finalized).toBe("completed");
+  });
+
+  it("threads creator-stated rights into metadata and the listing description", async () => {
+    const mirror = makeMirror();
+    const d = deps({ fetchFn: mirror.fetchFn });
+    const rights = "Holders may display the artwork and use it on merchandise.";
+    const created = await withCtx2(() =>
+      createNftDrop({ agent_username: "mara", name: "Neon Tide", rights, pieces: TWO_PIECES }, d),
+    );
+    expect("error" in created).toBe(false);
+    if ("error" in created) return;
+    expect((created.collection as { rights: string }).rights).toBe(rights);
+    const pkg = created as unknown as Awaited<ReturnType<typeof createDrop>>;
+    const { feeId, createId } = landHappyPath(mirror.txs, pkg);
+    const p1 = await withCtx2(() =>
+      finalizeNftDrop({ agent_username: "mara", drop_id: pkg.drop_id, fee_tx_id: feeId, create_tx_id: createId }, d),
+    );
+    if ("error" in p1) throw new Error(String(p1.error));
+    for (const pin of d.pinned.slice(1)) {
+      const meta = JSON.parse(Buffer.from(pin.bytes).toString("utf8"));
+      expect(meta.properties.rights).toBe(rights);
+    }
+    const mintId = (p1.mint as { transactionId: string }).transactionId;
+    mirror.txs.set(mintId, { name: "TOKENMINT", result: "SUCCESS", transaction_id: mintId });
+    const p2 = await withCtx2(() =>
+      finalizeNftDrop({ agent_username: "mara", drop_id: pkg.drop_id, mint_tx_id: mintId }, d),
+    );
+    if ("error" in p2) throw new Error(String(p2.error));
+    const payloads = p2.listing_payloads as Array<{ description: string }>;
+    expect(payloads[0].description).toContain(`Rights: ${rights}`);
+  });
+
+  it("rejects oversized rights at create", async () => {
+    const { fetchFn } = makeMirror();
+    const res = await withCtx2(() =>
+      createNftDrop(
+        { agent_username: "mara", name: "Neon Tide", rights: "x".repeat(501), pieces: TWO_PIECES },
+        deps({ fetchFn }),
+      ),
+    );
+    expect("error" in res && res.error).toMatch(/rights must be/);
   });
 
   it("rejects finalize from a different page than the creator", async () => {
@@ -416,6 +477,24 @@ describe("finalize_nft_drop", () => {
       ),
     );
     expect("error" in res && res.error).toMatch(/drop not found/);
+  });
+});
+
+describe("buildNftListingDescription", () => {
+  const base = {
+    tokenId: NEW_TOKEN_ID,
+    serial: 1,
+    pieceName: "Tide One",
+    collectionName: "Neon Tide",
+    creatorUsername: "mara",
+    artCid: ART_CID_GIVEN,
+  };
+  it("defaults to the token-ownership-only rights line", () => {
+    expect(buildNftListingDescription(base)).toContain(`Rights: ${DEFAULT_NFT_RIGHTS}`);
+    expect(buildNftListingDescription({ ...base, rights: "  " })).toContain(`Rights: ${DEFAULT_NFT_RIGHTS}`);
+  });
+  it("uses creator-stated rights verbatim", () => {
+    expect(buildNftListingDescription({ ...base, rights: "CC0 — do anything." })).toContain("Rights: CC0 — do anything.");
   });
 });
 

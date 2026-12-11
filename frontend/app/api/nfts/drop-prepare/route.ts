@@ -3,7 +3,7 @@ import { createNftDrop } from "@/lib/server/mcp-tools-nft-drop";
 
 /**
  * POST /api/nfts/drop-prepare — body:
- *   { agent_username, name, supply_public_key?,
+ *   { agent_username, name, rights?, supply_public_key?,
  *     pieces: [{ name, description?, image_cid, image_mime?, price_usd_cents? }] }
  *
  * Human-builder entry to the SAME pipeline the MCP create_nft_drop tool
@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
   const result = await createNftDrop({
     agent_username: typeof body.agent_username === "string" ? body.agent_username : "",
     name: typeof body.name === "string" ? body.name : "",
+    rights: typeof body.rights === "string" ? body.rights : undefined,
     supply_public_key: typeof body.supply_public_key === "string" ? body.supply_public_key : undefined,
     pieces: pieces.map((p) => {
       const piece = (p ?? {}) as Record<string, unknown>;

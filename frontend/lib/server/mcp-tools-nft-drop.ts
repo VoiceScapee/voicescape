@@ -57,10 +57,12 @@ import {
   fetchMirrorToken,
   freezeUnsigned,
   ipRateLimit,
+  MAX_NFT_RIGHTS,
   pinNftArtwork,
   pinNftMetadata,
   prepareQuota,
   prepareNftCollection,
+  resolveNftRights,
   resolvePageOwner,
   restrictionError,
   type NftFetchFn,
@@ -116,6 +118,8 @@ export interface NftDropRecord {
   creatorWallet: string;
   name: string;
   symbol: string;
+  /** Collection-level rights/usage terms; absent on pre-rights records (= default). */
+  rights?: string;
   pieces: NftDropPiece[];
   feeTxId: string;
   createTxId: string;
@@ -225,6 +229,12 @@ export interface CreateNftDropPieceArgs {
 export interface CreateNftDropArgs {
   agent_username: string;
   name: string;
+  /**
+   * Optional collection-level rights/usage terms, ≤500 chars — written to
+   * every piece's metadata (properties.rights) and listing description.
+   * Omitted = token-ownership-only default.
+   */
+  rights?: string;
   /** Optional — defaults to the page-owner account's on-chain key. */
   supply_public_key?: string;
   pieces: CreateNftDropPieceArgs[];
@@ -277,6 +287,14 @@ export async function createNftDrop(
   }
   const nameGate = checkContent(name, "collection name");
   if (!nameGate.allowed) return { error: nameGate.reason ?? "collection name blocked by safety filter" };
+  const rawRights = (args.rights ?? "").toString().trim();
+  if (rawRights.length > MAX_NFT_RIGHTS) {
+    return { error: `rights must be ≤${MAX_NFT_RIGHTS} characters` };
+  }
+  if (rawRights) {
+    const rightsGate = checkContent(rawRights, "rights");
+    if (!rightsGate.allowed) return { error: rightsGate.reason ?? "rights blocked by safety filter" };
+  }
   const symbol = deriveSymbol(name);
   if (!symbol) {
     return { error: "collection name needs at least one letter or digit — the token ticker is derived from it" };
@@ -364,6 +382,7 @@ export async function createNftDrop(
     creatorWallet: identity.wallet,
     name,
     symbol,
+    rights: resolveNftRights(rawRights),
     pieces,
     feeTxId: fee.transactionId,
     createTxId: create.transactionId,
@@ -380,7 +399,7 @@ export async function createNftDrop(
   return {
     prepared: true,
     drop_id: dropId,
-    collection: { name, symbol, max_supply: pieces.length, treasury: identity.accountId },
+    collection: { name, symbol, max_supply: pieces.length, treasury: identity.accountId, rights: record.rights },
     sign_in_order: [
       {
         step: 1,
@@ -433,6 +452,28 @@ export interface FinalizeNftDropArgs {
    * sell flow instead). Defaults to true.
    */
   prepare_listings?: boolean;
+}
+
+/**
+ * Marketplace listing description for one minted piece. The rights line
+ * always rides along — the creator's stated terms, or the
+ * token-ownership-only default when none were stated.
+ */
+export function buildNftListingDescription(input: {
+  tokenId: string;
+  serial: number;
+  pieceName: string;
+  collectionName: string;
+  creatorUsername: string;
+  artCid: string;
+  rights?: string;
+}): string {
+  return (
+    `HTS NFT ${input.tokenId} serial ${input.serial} — "${input.pieceName}" from the "${input.collectionName}" collection by ${input.creatorUsername} on Voicescape. ` +
+    `Artwork: ipfs://${input.artCid}. Pay through the listing: 98% goes to the seller, 2% to the treasury, atomic on-chain via the Tips contract, no escrow. ` +
+    `After payment the seller transfers the NFT serial to the buyer peer-to-peer. ` +
+    `Rights: ${resolveNftRights(input.rights)}`
+  );
 }
 
 function galleryBlock(record: NftDropRecord): Record<string, unknown> {
@@ -557,6 +598,7 @@ export async function finalizeNftDrop(
           creator: record.username,
           collectionName: token.name || record.name,
           tokenId,
+          rights: record.rights,
           wallet: record.creatorWallet,
         },
         quotaStore,
@@ -695,10 +737,15 @@ export async function finalizeNftDrop(
       if (piece.priceUsdCents === undefined) continue;
       const payload = {
         title: piece.name.slice(0, 120),
-        description:
-          `HTS NFT ${tokenId} serial ${piece.serial} — "${piece.name}" from the "${record.name}" collection by ${record.username} on Voicescape. ` +
-          `Artwork: ipfs://${piece.artCid}. Pay through the listing: 98% goes to the seller, 2% to the treasury, atomic on-chain via the Tips contract, no escrow. ` +
-          `After payment the seller transfers the NFT serial to the buyer peer-to-peer.`,
+        description: buildNftListingDescription({
+          tokenId,
+          serial: piece.serial as number,
+          pieceName: piece.name,
+          collectionName: record.name,
+          creatorUsername: record.username,
+          artCid: piece.artCid,
+          rights: record.rights,
+        }),
         price_usd_cents: piece.priceUsdCents,
         goods_type: "digital" as const,
         ipfs_hash: piece.artCid,

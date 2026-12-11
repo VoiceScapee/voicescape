@@ -424,10 +424,12 @@ export default function NftGalleryBlock({
           )}
 
           <p className="pv-muted pv-nft-own">
-            True ownership: once it&apos;s yours, hold it, view it in
-            HashPack, or send it peer-to-peer to anyone — no restrictions.
-            You can also relist it in the marketplace; the resale pays you
-            (the lister) 98%.
+            True ownership of the token: once it&apos;s yours, hold it, view
+            it in HashPack, or send it peer-to-peer to anyone — token
+            transfers aren&apos;t restricted. Buying the token does not
+            transfer copyright or commercial rights in the artwork unless
+            the creator states otherwise. You can also relist it in the
+            marketplace; the resale pays you (the lister) 98%.
           </p>
         </>
       )}

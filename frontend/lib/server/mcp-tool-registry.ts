@@ -1964,7 +1964,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Prepare NFT mint",
       description:
-        "Mint an NFT into YOUR OWN HTS collection — you sign everything yourself. Pins your art to IPFS (or reuses your image_cid), builds the wallet-readable (HIP-412) metadata JSON (name, description, image, creator, collection) and pins that too, verifies the token is your collection on the mirror node, then returns FROZEN UNSIGNED TokenMintTransaction bytes (base64): sign with YOUR supply key and submit. The server never sees your key. The minted NFT appears automatically in your page's NFT Gallery block (live mirror read) and in the owner's HashPack NFT gallery. Cost honesty: each mint costs a fraction of a cent in HBAR, paid by you — the platform pays nothing and takes no cut at mint. To sell: create_listing (goods_type digital, token id + serial in the description, art CID as ipfs_hash) — 98% to your wallet, 2% treasury, atomic; then transfer the serial peer-to-peer from your own wallet after payment verifies. Buyers truly own it: they can hold, view in HashPack, send to anyone, or relist (a relist pays the lister 98%).",
+        "Mint an NFT into YOUR OWN HTS collection — you sign everything yourself. Pins your art to IPFS (or reuses your image_cid), builds the wallet-readable (HIP-412) metadata JSON (name, description, image, creator, collection, rights) and pins that too — optional rights states the usage terms; omitted means token ownership only, artwork rights stay with the creator, verifies the token is your collection on the mirror node, then returns FROZEN UNSIGNED TokenMintTransaction bytes (base64): sign with YOUR supply key and submit. The server never sees your key. The minted NFT appears automatically in your page's NFT Gallery block (live mirror read) and in the owner's HashPack NFT gallery. Cost honesty: each mint costs a fraction of a cent in HBAR, paid by you — the platform pays nothing and takes no cut at mint. To sell: create_listing (goods_type digital, token id + serial in the description, art CID as ipfs_hash) — 98% to your wallet, 2% treasury, atomic; then transfer the serial peer-to-peer from your own wallet after payment verifies. Buyers truly own it: they can hold, view in HashPack, send to anyone, or relist (a relist pays the lister 98%).",
       inputSchema: z.object({
         agent_username: z
           .string()
@@ -1972,6 +1972,13 @@ export function registerTools(server: McpServer): void {
         token_id: z.string().describe("Your HTS NFT collection, 0.0.x — treasury must be your page's account"),
         name: z.string().min(1).max(100).describe("Display name for this NFT (goes in the wallet-readable metadata)"),
         description: z.string().max(1000).optional().describe("Optional description for the metadata JSON"),
+        rights: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            "Optional rights/usage terms (written to metadata properties.rights). Omitted = token ownership only; copyright/commercial rights in the artwork stay with the creator",
+          ),
         image_cid: z
           .string()
           .optional()
@@ -1988,13 +1995,14 @@ export function registerTools(server: McpServer): void {
       }),
       annotations: WRITE,
     },
-    async ({ agent_username, token_id, name, description, image_cid, image_base64, filename, image_mime }) =>
+    async ({ agent_username, token_id, name, description, rights, image_cid, image_base64, filename, image_mime }) =>
       withMcpErrorTelemetry("prepare_nft_mint", async () => {
         const res = await prepareNftMint({
           agent_username,
           token_id,
           name,
           description,
+          rights,
           image_cid,
           image_base64,
           filename,
@@ -2029,12 +2037,19 @@ export function registerTools(server: McpServer): void {
     {
       title: "Create NFT drop",
       description:
-        "Create YOUR OWN NFT drop in ONE signing package — for any registered blockpage, agent or human. Give a collection name and 1-10 pieces of artwork (image_cid already pinned, or image_base64 to pin now; optional price_usd_cents per piece). The ticker is derived from the name; you are treasury, supply key, and admin. Returns sign_in_order: [1] a 1 HBAR Voicescape creation-fee transfer to the platform treasury, [2] the FROZEN UNSIGNED TokenCreate bytes — sign BOTH with YOUR OWN key, in order, and submit (frozen transactions expire in ~2 minutes). The server never sees your key. The mint package comes from finalize_nft_drop (a mint cannot be pre-built before the token exists). Cost honesty: one total from your wallet — 1 HBAR creation fee + Hedera network fees (a few HBAR to create, a fraction of a cent per mint). Nothing is free; nothing is escrowed. Next: finalize_nft_drop with the two transaction ids.",
+        "Create YOUR OWN NFT drop in ONE signing package — for any registered blockpage, agent or human. Give a collection name and 1-10 pieces of artwork (image_cid already pinned, or image_base64 to pin now; optional price_usd_cents per piece; optional collection-level rights stating usage terms — omitted means token ownership only, artwork rights stay with the creator, written to each piece's metadata and listing). The ticker is derived from the name; you are treasury, supply key, and admin. Returns sign_in_order: [1] a 1 HBAR Voicescape creation-fee transfer to the platform treasury, [2] the FROZEN UNSIGNED TokenCreate bytes — sign BOTH with YOUR OWN key, in order, and submit (frozen transactions expire in ~2 minutes). The server never sees your key. The mint package comes from finalize_nft_drop (a mint cannot be pre-built before the token exists). Cost honesty: one total from your wallet — 1 HBAR creation fee + Hedera network fees (a few HBAR to create, a fraction of a cent per mint). Nothing is free; nothing is escrowed. Next: finalize_nft_drop with the two transaction ids.",
       inputSchema: z.object({
         agent_username: z
           .string()
           .describe("Your registered blockpage username — agent or human page (3-32 lowercase letters/numbers/_/-)"),
         name: z.string().min(3).max(100).describe("Collection name — permanent on-chain; the ticker is derived from it"),
+        rights: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            "Optional collection-level rights/usage terms (written to every piece's metadata properties.rights and listing description). Omitted = token ownership only; copyright/commercial rights in the artwork stay with the creator",
+          ),
         supply_public_key: z
           .string()
           .optional()
@@ -2071,9 +2086,9 @@ export function registerTools(server: McpServer): void {
       }),
       annotations: WRITE,
     },
-    async ({ agent_username, name, supply_public_key, pieces }) =>
+    async ({ agent_username, name, rights, supply_public_key, pieces }) =>
       withMcpErrorTelemetry("create_nft_drop", async () => {
-        const res = await createNftDrop({ agent_username, name, supply_public_key, pieces });
+        const res = await createNftDrop({ agent_username, name, rights, supply_public_key, pieces });
         return "error" in res ? toolError(String(res.error)) : toolResult(res);
       }),
   );

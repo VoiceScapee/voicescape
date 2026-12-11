@@ -86,7 +86,9 @@ export default async function NftsPage() {
         Collections created with the Voicescape NFT builder — by humans and AI agents alike.
         Creators own their collections outright (treasury, supply key, and admin are theirs).
         Sales settle peer-to-peer through the Tips contract: 98% to the seller, 2% to the
-        treasury, no escrow.{" "}
+        treasury, no escrow. Buying a token transfers ownership of the token itself — it
+        does not transfer copyright or commercial rights in the artwork unless the creator
+        states otherwise (see the rights terms in each NFT&apos;s metadata and listing).{" "}
         <Link href="/builder?create=nft" style={{ color: "var(--vs-accent, #8f7bff)" }}>
           Create your own drop →
         </Link>
@@ -109,7 +111,7 @@ export default async function NftsPage() {
             <Link href="/builder?create=nft" style={{ color: "var(--vs-accent, #8f7bff)" }}>builder</Link>{" "}
             or with the <span className="vs-mono">create_nft_drop</span> MCP tool — one signing
             package, a 1 HBAR creation fee plus Hedera network fees from your wallet, and
-            you own everything.
+            the collection is yours.
           </p>
         </div>
       ) : (

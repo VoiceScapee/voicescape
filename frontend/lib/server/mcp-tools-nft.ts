@@ -113,6 +113,21 @@ const MAX_METADATA_BYTES = 100;
 const HIP412_FORMAT = "HIP412@2.0.0";
 const MAX_NFT_NAME = 100;
 const MAX_NFT_DESCRIPTION = 1000;
+/** Collection-level rights/usage terms cap — a short statement, not a license. */
+export const MAX_NFT_RIGHTS = 500;
+/**
+ * Default rights statement written to every NFT's metadata
+ * (properties.rights) and listing description when the creator states
+ * none: the token changes hands, the artwork rights do not.
+ */
+export const DEFAULT_NFT_RIGHTS =
+  "Token ownership only: buying or holding this NFT transfers ownership of the token itself, not copyright or commercial rights in the artwork, which remain with the creator unless the creator states otherwise.";
+
+/** Creator-stated rights, trimmed — or the default statement when omitted/blank. */
+export function resolveNftRights(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return text || DEFAULT_NFT_RIGHTS;
+}
 
 /* ------------------------------------------------------------------ */
 /* Shared: identity + guards                                           */
@@ -395,6 +410,12 @@ export interface PrepareNftMintArgs {
   name: string;
   /** Optional description, ≤1000 chars — goes in the metadata JSON. */
   description?: string;
+  /**
+   * Optional collection-level rights/usage terms, ≤500 chars — written to
+   * the metadata JSON as properties.rights. Omitted = token-ownership-only
+   * default (artwork rights stay with the creator).
+   */
+  rights?: string;
   /** Already-pinned IPFS CID of the artwork (Qm… or baf…). Preferred: pin it yourself, $0 platform cost. */
   image_cid?: string;
   /** ALTERNATIVE to image_cid: base64 artwork bytes (image only, ≤10 MB) — pinned via the platform pin quota. */
@@ -440,6 +461,8 @@ export function buildHip412Metadata(input: {
   collectionName: string;
   tokenId: string;
   serialHint?: string;
+  /** Rights/usage terms; omitted/blank writes DEFAULT_NFT_RIGHTS. */
+  rights?: string;
 }): Record<string, unknown> {
   return {
     name: input.name,
@@ -452,6 +475,7 @@ export function buildHip412Metadata(input: {
       collection: input.collectionName,
       token_id: input.tokenId,
       artist: input.creator,
+      rights: resolveNftRights(input.rights),
     },
   };
 }
@@ -479,6 +503,15 @@ export function validateHip412Metadata(obj: unknown): string[] {
   }
   if (o.format !== HIP412_FORMAT) {
     errors.push(`format must be "${HIP412_FORMAT}"`);
+  }
+  // properties.rights is optional (metadata minted before rights existed
+  // has none and stays valid); when present it must be a short statement.
+  const props = o.properties;
+  if (props && typeof props === "object" && !Array.isArray(props)) {
+    const rights = (props as Record<string, unknown>).rights;
+    if (rights !== undefined && (typeof rights !== "string" || !rights.trim() || rights.length > MAX_NFT_RIGHTS)) {
+      errors.push(`properties.rights must be a non-empty string of at most ${MAX_NFT_RIGHTS} characters when present`);
+    }
   }
   return errors;
 }
@@ -649,6 +682,8 @@ export interface PinNftMetadataArgs {
   creator: string;
   collectionName: string;
   tokenId: string;
+  /** Rights/usage terms; omitted/blank writes DEFAULT_NFT_RIGHTS. */
+  rights?: string;
   /** Page owner's wallet (lowercase 0x) — the pin-quota subject. */
   wallet: string;
 }
@@ -676,6 +711,7 @@ export async function pinNftMetadata(
     creator: args.creator,
     collectionName: args.collectionName,
     tokenId: args.tokenId,
+    rights: args.rights,
   });
   const schemaErrors = validateHip412Metadata(metadataJson);
   if (schemaErrors.length > 0) {
@@ -778,7 +814,11 @@ export async function prepareNftMint(
   // schema always validates even when the minter skips it.
   const nftDescription =
     rawDescription || `${nftName} — an NFT from ${identity.username}'s collection on Voicescape`;
-  for (const [label, text] of [["NFT name", nftName], ["NFT description", nftDescription]] as const) {
+  const rawRights = (args.rights ?? "").toString().trim();
+  if (rawRights.length > MAX_NFT_RIGHTS) {
+    return { error: `rights must be ≤${MAX_NFT_RIGHTS} characters` };
+  }
+  for (const [label, text] of [["NFT name", nftName], ["NFT description", nftDescription], ["NFT rights", rawRights]] as const) {
     if (!text) continue;
     const gate = checkContent(text, label);
     if (!gate.allowed) return { error: gate.reason ?? `${label} blocked by safety filter` };
@@ -802,6 +842,7 @@ export async function prepareNftMint(
       creator: identity.username,
       collectionName: token.name,
       tokenId,
+      rights: rawRights || undefined,
       wallet: identity.wallet,
     },
     quotaStore,
