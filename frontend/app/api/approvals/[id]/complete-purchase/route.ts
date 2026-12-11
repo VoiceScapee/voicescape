@@ -10,10 +10,12 @@
  * human who issued the agent's capability token); anything else is
  * rejected.
  *
- * The server never sees or validates the purchase itself here: the Tips
- * contract enforced the 98/2 split atomically on-chain, and the response
- * hands back the HashScan link so the human verifies it themselves.
- * Rate-limited per IP. Never touches keys; never signs.
+ * The purchase is verified on the mirror node before the approval clears:
+ * payer = approval owner, target = the approved Tips contract, and the
+ * PurchaseCompleted log must name the approved seller, listing, and exact
+ * amount. An unverified tx_id never clears the approval (409 — retry the
+ * same tx_id once the mirror sees it; never pay again). Rate-limited per
+ * IP. Never touches keys; never signs.
  */
 export const runtime = "nodejs";
 
@@ -23,6 +25,7 @@ import {
   clearPendingAction,
 } from "@/lib/server/pending-actions";
 import { toMirrorTxId } from "@/lib/prepared-tx";
+import { verifyApprovalPurchase } from "@/lib/server/verify-approval-purchase";
 import { ipGate } from "@/lib/server/rate-limit";
 
 const PROPOSAL_MAX_AGE_MS = 24 * 3_600_000;
@@ -80,10 +83,33 @@ export async function POST(
     );
   }
 
+  const verdict = await verifyApprovalPurchase(txId, {
+    ownerAccountId: action.ownerAccountId,
+    contractId: action.purchase.contractId,
+    sellerEvm: action.purchase.sellerEvm,
+    listingId: action.purchase.listingId,
+    valueTinybar: action.purchase.valueTinybar,
+  });
+  if (!verdict.ok) {
+    return NextResponse.json(
+      {
+        error:
+          verdict.reason === "failed"
+            ? "that transaction failed on-chain — the approval is still open and no purchase was made"
+            : "purchase not verified on-chain yet — the approval stays open; retry with the same transaction id in a minute, do not pay again",
+        verified: false,
+        reason: verdict.reason,
+        hashscan_url: `https://hashscan.io/mainnet/transaction/${toMirrorTxId(txId)}`,
+      },
+      { status: 409 },
+    );
+  }
+
   await clearPendingAction(action.ownerAccountId, action.id);
 
   return NextResponse.json({
     ok: true,
+    verified: true,
     tx_id: txId,
     hashscan_url: `https://hashscan.io/mainnet/transaction/${toMirrorTxId(txId)}`,
   });

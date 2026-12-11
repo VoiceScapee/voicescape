@@ -6,7 +6,7 @@ import {
   isMirrorBeyondTxWindow,
   MIRROR_CATCHUP_MARGIN_MS,
 } from "./tx-confirm";
-import { STALE_CONNECTION_COPY } from "./wallet";
+import { WalletTimeoutError } from "./wallet-timeout";
 import { fetchWithTimeout } from "./fetch-timeout";
 import { isWalletRejection, isWalletSessionAlive } from "./wallet-guards";
 import {
@@ -243,7 +243,7 @@ export async function submitHcsViaWallet(
       ]);
     } catch (e) {
       if (e instanceof Error && e.message === "WALLET_TIMEOUT" && !walletResponded) {
-        const landed = await checkHcsTxLandedBounded(txId, signer.network);
+        const landed = await checkHcsLandedStatus(txId);
         if (landed === "success") {
           removePendingIntent(txId);
           return { transactionId: txId };
@@ -252,11 +252,22 @@ export async function submitHcsViaWallet(
           removePendingIntent(txId);
           throw new Error("The transaction failed on-chain. No message was posted.");
         }
-        // Not on-chain after 30s of wallet silence: the prompt never appeared
-        // (stale WalletConnect session). Tell the user how to fix it. The
-        // intent stays stored — the next submit reconciles it instead of
-        // silently posting (and charging for) a duplicate.
-        throw new Error(STALE_CONNECTION_COPY);
+        if (landed === "expired") {
+          // Mirror indexed past the validity window without seeing it: it
+          // can never land, nothing was posted, retry is safe.
+          removePendingIntent(txId);
+          throw new Error(
+            "The transaction never reached the Hedera network — nothing was sent and it's safe to retry.",
+          );
+        }
+        // Outcome unknown after 30s of wallet silence: the prompt may never
+        // have appeared (stale WalletConnect session) OR the message was
+        // submitted and the response was lost. Never claim failure — throw
+        // the typed timeout carrying our tx id so callers show a
+        // submitted/confirming state, not "try again". The intent stays
+        // stored — the next submit reconciles it instead of silently
+        // posting (and charging for) a duplicate.
+        throw new WalletTimeoutError(txId);
       }
       // A rejected signature is never broadcast — clear the intent so a
       // routine "decline" doesn't block later submits (same as tx.ts H1).

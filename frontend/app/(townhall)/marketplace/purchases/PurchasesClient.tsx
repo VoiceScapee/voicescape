@@ -90,7 +90,11 @@ function PurchaseCard({
             purchase.note || "Purchase"
           )}
         </h3>
-        <span className="th-badge is-sold">paid</span>
+        {purchase.status === "submitted" ? (
+          <span className="th-badge">submitted — confirming</span>
+        ) : (
+          <span className="th-badge is-sold">paid</span>
+        )}
       </div>
       <p className="th-muted">
         {purchase.amountHbar} · {timeAgo(purchase.boughtAt)}
@@ -107,8 +111,9 @@ function PurchaseCard({
         </a>
       </p>
       <p className="th-muted" style={{ fontSize: 12 }}>
-        Seller paid directly — 98% to the seller, 2% to the treasury, in one
-        transaction. No funds were held in escrow.
+        {purchase.status === "submitted"
+          ? "Submitted from this device but not yet confirmed on-chain — check the transaction before paying again. It will read “paid” here once the chain proves it."
+          : "Seller paid directly — 98% to the seller, 2% to the treasury, in one transaction. No funds were held in escrow."}
       </p>
       <div className="th-row" style={{ marginTop: 8 }}>
         {downloadable && <DownloadButton listingRef={chain!.listingRef} wallet={wallet!} />}
@@ -128,6 +133,7 @@ function toLocalPurchase(c: ChainPurchase): Purchase {
     amountHbar: "",
     seller: "",
     boughtAt: c.timestamp ? Math.floor(Number(c.timestamp.split(".")[0]) * 1000) : Date.now(),
+    status: "confirmed",
   };
 }
 

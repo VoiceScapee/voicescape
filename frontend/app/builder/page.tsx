@@ -109,6 +109,7 @@ import {
   createWalletHederaSigner,
   formatUsdCents,
   getX402VibecodeUrl,
+  isX402SettlementProven,
   payX402,
   probeX402,
   type X402Rail,
@@ -2292,7 +2293,7 @@ function VibecodeChat({
       });
       setX402Note({ kind: "info", text: `Paying ${x402Rail.amountDisplay} — approve the transfer in your wallet…` });
       tlog(`Paying ${x402Rail.amountDisplay} — approve in your wallet, then the AI drafts…`);
-      const { response, settleTxId } = await payX402(
+      const { response, settleTxId, settleReceipt } = await payX402(
         x402Url,
         {
           method: "POST",
@@ -2303,22 +2304,55 @@ function VibecodeChat({
         signer,
       );
       const text = await response.text();
+      const proven = isX402SettlementProven(settleReceipt, settleTxId);
+      const settleLink = settleTxId
+        ? { href: `${getActiveChain().blockExplorer}/transaction/${settleTxId}`, label: `${proven ? "settled" : "settle tx"} ${settleTxId.slice(0, 20)}…` }
+        : undefined;
       if (!response.ok) {
+        if (settleTxId && proven) {
+          // Paid, but the service failed — never invite a second payment
+          // for the same edit.
+          const msg = `Your payment settled on-chain, but the vibecode service returned ${response.status}. Do not pay again for this edit — keep the settle transaction as proof. ${text.slice(0, 200)}`;
+          tlog(msg, "err", settleLink);
+          setX402Note({ kind: "err", text: msg });
+          setX402Pending(null); // paid already — a re-tap must not pay twice
+          return;
+        }
+        if (settleTxId) {
+          const msg = `The vibecode service returned ${response.status} and settlement is unproven. Check the transaction on HashScan before paying again. ${text.slice(0, 200)}`;
+          tlog(msg, "err", settleLink);
+          setX402Note({ kind: "err", text: msg });
+          return;
+        }
         throw new Error(`Vibecode service returned ${response.status}: ${text.slice(0, 300)}`);
       }
       const data = JSON.parse(text) as { pageJson?: unknown; error?: string };
       tlog("Draft received — validating…");
       if (data.error || !isValidPage(data.pageJson)) {
+        if (settleTxId && proven) {
+          const msg = `Your payment settled on-chain, but the service returned an invalid draft. Do not pay again for this edit — keep the settle transaction as proof.`;
+          tlog(msg, "err", settleLink);
+          setX402Note({ kind: "err", text: msg });
+          setX402Pending(null); // paid already — a re-tap must not pay twice
+          return;
+        }
         throw new Error(data.error ?? "The service returned an invalid blockpage.");
+      }
+      if (!proven) {
+        tlog(
+          "Service responded — settlement unproven (no successful settle receipt). Check HashScan before paying again.",
+          "err",
+          settleLink,
+        );
       }
       const summary = summarizeChanges(page, data.pageJson);
       onDraftChange({ page: data.pageJson, summary, instruction: x402Pending });
       tlog(
-        `Draft ready — ${data.pageJson.blocks.length} blocks. Review it below.`,
+        proven
+          ? `Draft ready — ${data.pageJson.blocks.length} blocks. Review it below.`
+          : `Draft ready — ${data.pageJson.blocks.length} blocks (settlement unproven). Review it below.`,
         "ok",
-        settleTxId
-          ? { href: `${getActiveChain().blockExplorer}/transaction/${settleTxId}`, label: `settled ${settleTxId.slice(0, 20)}…` }
-          : undefined,
+        settleLink,
       );
       setX402Pending(null);
       setX402Rails(null);

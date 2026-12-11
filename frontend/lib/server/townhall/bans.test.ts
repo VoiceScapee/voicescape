@@ -426,6 +426,25 @@ describe("warn/timeout/ban write-path enforcement", () => {
     expect(noAuth.status).toBe(401);
   });
 
+  it("claimed mod/owner username + unrelated wallet is rejected (ownership-checked)", async () => {
+    const deps = makeDeps();
+    // TOWNHALL_MODS=brandon, and "user-10424063" is the hardcoded owner
+    // username — both are public names. Alice's session claiming either
+    // must not pass the enforcement gate: she doesn't own those pages.
+    for (const claimed of ["brandon", "user-10424063"]) {
+      const r = await banUser(deps, {
+        username: claimed, auth: testCred("alice"), wallet: OWNERS.bob,
+        reason: "impersonating a moderator", ...fee(),
+      });
+      expect(r.status).toBe(403);
+    }
+    const list = await listBans(deps, { username: "brandon", auth: testCred("alice") });
+    expect(list.status).toBe(403);
+    // The legit mod (owns the claimed page) still passes.
+    const okList = await listBans(deps, { ...MOD });
+    expect(okList.status).toBe(200);
+  });
+
   it("double-ban is rejected with 409", async () => {
     const deps = makeDeps();
     expect((await banUser(deps, { ...MOD, wallet: OWNERS.alice, reason: "first ban reason", ...fee() })).status).toBe(201);

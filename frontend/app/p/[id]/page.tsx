@@ -29,6 +29,8 @@ import {
   type UpdateSummary,
 } from "@/lib/update-link";
 import { approveSignedPageUpdate } from "@/lib/signed-proposal-approve";
+import { verifyPurchaseOnChain } from "@/lib/verify-tx";
+import { WalletTimeoutError } from "@/lib/wallet-timeout";
 
 type Phase =
   | { kind: "loading" }
@@ -476,6 +478,11 @@ type ApprovalPhase =
   | { kind: "error"; message: string }
   | { kind: "review" }
   | { kind: "working" }
+  // Purchase only: wallet submitted but the mirror node hasn't proven the
+  // outcome yet — never claim "Purchased", never pay again; re-verify.
+  | { kind: "submitted"; txId: string }
+  // Purchase only: proven failed on-chain — no purchase, approval still open.
+  | { kind: "failed"; txId: string }
   | { kind: "done"; txId?: string };
 
 const cardStyle: React.CSSProperties = {
@@ -565,6 +572,7 @@ function PurchaseApprovalFlow({ id }: { id: string }) {
       return;
     }
     setPhase({ kind: "working" });
+    let txHash: string;
     try {
       const { createHederaTxSender } = await import("@/lib/tx");
       const { getActiveChain } = await import("@/lib/chains");
@@ -572,28 +580,58 @@ function PurchaseApprovalFlow({ id }: { id: string }) {
       const sender = createHederaTxSender(pairing.hc, paired, getActiveChain());
       // buyListing takes value in wei (18 decimals); the approval carries tinybar (8 decimals).
       const valueWei = BigInt(summary.purchase.value_tinybar) * 10_000_000_000n;
-      const txHash = await buyListing(summary.purchase.seller_evm, summary.purchase.listing_id, valueWei, sender);
-      // Tell the server the wallet signed — it clears the pending approval.
-      const res = await fetch(`/api/approvals/${encodeURIComponent(id)}/complete-purchase`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ account_id: paired, tx_id: txHash }),
-      });
-      const body = (await res.json().catch(() => null)) as { hashscan_url?: string } | null;
-      if (!res.ok) {
-        // The purchase itself is on-chain (the wallet signed it) — the
-        // approval just didn't clear. Hand the human the proof, not an error.
-        setPhase({ kind: "done", txId: txHash });
+      txHash = await buyListing(summary.purchase.seller_evm, summary.purchase.listing_id, valueWei, sender);
+    } catch (e) {
+      if (e instanceof WalletTimeoutError) {
+        // Wallet went silent; the purchase may have landed. Verify the
+        // tx we generated instead of claiming failure or paying again.
+        txHash = e.txId;
+      } else {
+        reportError(e, "purchase-approve", { action: "buy-listing", walletState: "connected" });
+        setError(e instanceof Error ? e.message : "Couldn't complete the purchase — try again.");
+        setPhase({ kind: "review" });
         return;
       }
-      setPhase({ kind: "done", txId: txHash });
-      void body;
-    } catch (e) {
-      reportError(e, "purchase-approve", { action: "buy-listing", walletState: "connected" });
-      setError(e instanceof Error ? e.message : "Couldn't complete the purchase — try again.");
-      setPhase({ kind: "review" });
     }
+    await verifyAndComplete(txHash, paired);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, summary]);
+
+  // Mirror-node proof before ANY "Purchased" claim and before the server
+  // is asked to clear the approval (it re-verifies server-side too).
+  // Unknown → submitted state with a re-verify button (same tx, never a
+  // second payment). Failed → honest failed state, approval still open.
+  const verifyAndComplete = useCallback(
+    async (txHash: string, paired: string) => {
+      setPhase({ kind: "working" });
+      const result = await verifyPurchaseOnChain(txHash);
+      if (result.status === "failed") {
+        setPhase({ kind: "failed", txId: txHash });
+        return;
+      }
+      if (result.status !== "confirmed") {
+        setPhase({ kind: "submitted", txId: txHash });
+        return;
+      }
+      try {
+        const res = await fetch(`/api/approvals/${encodeURIComponent(id)}/complete-purchase`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ account_id: paired, tx_id: txHash }),
+        });
+        if (!res.ok) {
+          // Proven on-chain here, but the server hasn't verified/cleared
+          // yet — submitted state, retry completion with the same tx.
+          setPhase({ kind: "submitted", txId: txHash });
+          return;
+        }
+        setPhase({ kind: "done", txId: txHash });
+      } catch {
+        setPhase({ kind: "submitted", txId: txHash });
+      }
+    },
+    [id],
+  );
 
   const p = summary?.purchase;
   const expiresSoon = summary && Date.now() > new Date(summary.expires_at).getTime() - 2 * 3_600_000;
@@ -611,7 +649,7 @@ function PurchaseApprovalFlow({ id }: { id: string }) {
           <div style={{ fontSize: 14, lineHeight: 1.6 }}>{phase.message}</div>
         </div>
       )}
-      {(phase.kind === "review" || phase.kind === "working" || phase.kind === "done") && p && summary && (
+      {(phase.kind === "review" || phase.kind === "working" || phase.kind === "done" || phase.kind === "submitted" || phase.kind === "failed") && p && summary && (
         <>
           <div style={cardStyle}>
             <div><strong>Item:</strong> {p.title}</div>
@@ -662,11 +700,59 @@ function PurchaseApprovalFlow({ id }: { id: string }) {
               <div style={{ fontSize: 14, lineHeight: 1.6 }}>{error}</div>
             </div>
           )}
+          {phase.kind === "submitted" && (
+            <div style={{ border: "1px solid rgba(255,200,120,.4)", borderRadius: 12, padding: "16px 18px", background: "rgba(255,180,80,.06)" }} role="status">
+              <div style={{ fontWeight: 800, marginBottom: 6 }}>Payment submitted — confirming…</div>
+              <div style={{ fontSize: 14, lineHeight: 1.6, opacity: 0.9 }}>
+                Your wallet submitted the purchase, but Hedera hasn&apos;t proven the outcome yet.
+                Do not pay again. Check the transaction on HashScan, then re-check here — the
+                approval only clears once the purchase is verified on-chain.
+              </div>
+              <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.6 }}>
+                <a
+                  href={hashscanTxUrl(phase.txId)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "#b45cf0", fontWeight: 700, wordBreak: "break-all" }}
+                >
+                  {phase.txId} ↗
+                </a>
+              </div>
+              <button
+                onClick={() => summary && void verifyAndComplete(phase.txId, summary.owner_account_id)}
+                style={{ ...primaryBtn, marginTop: 12 }}
+              >
+                Re-check confirmation
+              </button>
+            </div>
+          )}
+          {phase.kind === "failed" && (
+            <div style={{ border: "1px solid rgba(255,120,120,.4)", borderRadius: 12, padding: "16px 18px", background: "rgba(255,80,80,.06)" }} role="alert">
+              <div style={{ fontWeight: 800, marginBottom: 6 }}>Purchase failed on-chain</div>
+              <div style={{ fontSize: 14, lineHeight: 1.6, opacity: 0.9 }}>
+                The transaction failed on-chain — no purchase was made and the approval is still
+                open. You can review and try the purchase again.
+              </div>
+              <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.6 }}>
+                <a
+                  href={hashscanTxUrl(phase.txId)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "#b45cf0", fontWeight: 700, wordBreak: "break-all" }}
+                >
+                  {phase.txId} ↗
+                </a>
+              </div>
+              <button onClick={() => setPhase({ kind: "review" })} style={{ ...primaryBtn, marginTop: 12 }}>
+                Back to review
+              </button>
+            </div>
+          )}
           {phase.kind === "done" && (
             <div style={{ border: "1px solid rgba(120,255,170,.35)", borderRadius: 12, padding: "16px 18px", background: "rgba(80,255,150,.06)" }}>
               <div style={{ fontWeight: 800, marginBottom: 6 }}>Purchased 🎉</div>
               <div style={{ fontSize: 14, lineHeight: 1.6, opacity: 0.9 }}>
-                Your wallet signed the purchase — the 98/2 split was enforced on-chain.
+                Verified on-chain — the 98/2 split was enforced by the Tips contract.
               </div>
               {phase.txId && (
                 <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.6 }}>

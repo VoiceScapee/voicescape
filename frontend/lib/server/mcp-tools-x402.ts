@@ -40,7 +40,7 @@ import {
 } from "@hiero-ledger/sdk";
 import type { ClientHederaSigner } from "@x402/hedera";
 import { isHbarAsset } from "@x402/hedera";
-import { probeX402, payX402, type X402Rail } from "../x402-core";
+import { isX402SettlementProven, probeX402, payX402, type X402Rail } from "../x402-core";
 import { HASHSCAN_TX_BASE } from "../tx-proof";
 import { evaluateX402 } from "./spending-policy";
 
@@ -513,9 +513,18 @@ export async function completeX402PaymentTool(
       note:
         "Payment completed with YOUR signature — the server only relayed your signed bytes. " +
         "The settle receipt is the on-chain proof of payment; keep settle_tx_id for reviews. " +
-        (paid.response.status === 200
-          ? ""
-          : `The service returned HTTP ${paid.response.status} AFTER payment — the payment still settled; contact the service operator about the response.`),
+        // Never assert settlement from the HTTP status alone: a 402 means
+        // settlement FAILED (payment not accepted); other non-200s only
+        // prove payment when the settle receipt says success with a tx id.
+        (paid.response.status === 402
+          ? "The service returned HTTP 402 — settlement failed and the payment was not accepted; no funds settled. Fix the payment terms before retrying."
+          : isX402SettlementProven(paid.settleReceipt, paid.settleTxId)
+            ? paid.response.status === 200
+              ? ""
+              : `The service returned HTTP ${paid.response.status} after a proven settlement — do not pay again; contact the service operator with settle_tx_id.`
+            : paid.settleTxId
+              ? `Settlement is unproven (no successful settle receipt) — check settle_tx_id on HashScan before paying again.`
+              : "Settlement is unproven (no settle receipt or tx id came back) — check your account on HashScan before paying again."),
     };
   } catch (e) {
     const msg = (e as Error).message ?? String(e);

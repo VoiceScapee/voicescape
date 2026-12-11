@@ -321,6 +321,21 @@ export interface PaidCallResult {
 }
 
 /**
+ * Is settlement actually proven? Only a settle receipt reporting success
+ * WITH its transaction id proves money moved. An HTTP 200 alone does not
+ * (a service can respond without the facilitator settling), and a tx id
+ * with success !== true is a failed/unproven settlement — surfaces must
+ * say "settlement unproven", never "Payment settled", and must still
+ * surface the tx id so the buyer can check HashScan before paying again.
+ */
+export function isX402SettlementProven(
+  settleReceipt: PaidCallResult["settleReceipt"],
+  settleTxId: string | null | undefined,
+): boolean {
+  return settleReceipt?.success === true && typeof settleTxId === "string" && settleTxId.length > 0;
+}
+
+/**
  * Pay for ONE call on the buyer's chosen rail and return the response.
  * The selector pins the payment to `rail` — the buyer already chose it in
  * the UI — and spend controls whitelist only that asset as a second guard.

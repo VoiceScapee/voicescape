@@ -19,7 +19,8 @@ import { checkPayoutBelongsToOwner, isBuyBlocked, mirrorBaseFor } from "@/lib/ma
 import { longZeroToAccountId } from "@/lib/session-message";
 import { getHbarUsdPrice } from "@/lib/x402";
 import { createWalletHederaSigner } from "@/lib/x402";
-import { payX402, probeX402 } from "@/lib/x402-core";
+import { isX402SettlementProven, payX402, probeX402 } from "@/lib/x402-core";
+import { WalletTimeoutError } from "@/lib/wallet-timeout";
 import { usdToWei } from "@/lib/tokens";
 import TaxNotice from "@/components/TaxNotice";
 import {
@@ -39,7 +40,10 @@ type BuyPhase =
   | { kind: "confirming"; tx: string }
   | { kind: "done"; tx: string }
   | { kind: "submitted"; tx: string }
-  | { kind: "error"; message: string };
+  // tx/paidButFailed: the payment settled but the service failed — the
+  // buyer must see the settle tx and a do-not-pay-again warning, never a
+  // bare "failed — try again" that invites a duplicate payment.
+  | { kind: "error"; message: string; title?: string; tx?: string; paidButFailed?: boolean };
 
 /** Normalize "0.0.x", long-zero 0x…, or alias 0x… to a canonical "0.0.x" id when
  *  derivable locally. Alias-form addresses need the mirror node and return
@@ -342,6 +346,7 @@ export default function ListingDetailClient({ id }: { id: string }) {
           tx,
           amountHbar: usdToHbarDisplay(usd, hbarPrice),
           seller: sellerAddress,
+          status: "confirmed",
         });
         recordConversionEvent("purchase_confirmed");
         setBuy({ kind: "done", tx });
@@ -357,10 +362,27 @@ export default function ListingDetailClient({ id }: { id: string }) {
           tx,
           amountHbar: usdToHbarDisplay(usd, hbarPrice),
           seller: sellerAddress,
+          status: "submitted",
         });
         setBuy({ kind: "submitted", tx });
       }
     } catch (e) {
+      if (e instanceof WalletTimeoutError) {
+        // Wallet went silent and the mirror can't yet prove the outcome —
+        // the payment may have landed. Submitted/confirming with the tx id,
+        // never "failed — try again" (that invites a duplicate payment).
+        setBuyApprovedAt(Date.now());
+        recordPurchase({
+          listingId: listing.id,
+          note: listing.title,
+          tx: e.txId,
+          amountHbar: usdToHbarDisplay(usd, hbarPrice),
+          seller: sellerAddress,
+          status: "submitted",
+        });
+        setBuy({ kind: "submitted", tx: e.txId });
+        return;
+      }
       // Report the reason (not just the count) and use plain-words copy —
       // this is a money path; raw wallet-library text erodes trust.
       reportError(e, "marketplace-buy", { action: "buy", walletState: account ? "connected" : "disconnected" });
@@ -425,7 +447,7 @@ export default function ListingDetailClient({ id }: { id: string }) {
         }
         throw new Error("Wallet did not return a signed transaction.");
       });
-      const { response, settleTxId } = await payX402(
+      const { response, settleTxId, settleReceipt } = await payX402(
         url,
         { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
         rail,
@@ -433,6 +455,36 @@ export default function ListingDetailClient({ id }: { id: string }) {
       );
       const text = await response.text();
       if (!response.ok) {
+        if (settleTxId && isX402SettlementProven(settleReceipt, settleTxId)) {
+          // Paid, but the service failed: surface the settle tx and stop
+          // the buyer paying again for the same listing.
+          recordPurchase({
+            listingId: listing.id,
+            note: listing.title,
+            tx: settleTxId,
+            amountHbar: usdToHbarDisplay(usd, hbarPrice),
+            seller: sellerAddress,
+            status: "confirmed",
+          });
+          setBuy({
+            kind: "error",
+            title: "Paid — but the service failed",
+            message: `Your payment settled on-chain, but the service returned ${response.status}. Do not pay again — show the seller this transaction instead. ${text.slice(0, 200)}`,
+            tx: settleTxId,
+            paidButFailed: true,
+          });
+          return;
+        }
+        if (settleTxId) {
+          setBuy({
+            kind: "error",
+            title: "Settlement unproven",
+            message: `The service returned ${response.status} and settlement is unproven. Check this transaction on HashScan before paying again. ${text.slice(0, 200)}`,
+            tx: settleTxId,
+            paidButFailed: true,
+          });
+          return;
+        }
         throw new Error(`Payment failed (${response.status}): ${text.slice(0, 300)}`);
       }
       let settled: {
@@ -447,11 +499,33 @@ export default function ListingDetailClient({ id }: { id: string }) {
         // keep the settlement tx id from the facilitator as the receipt
       }
       const tx = settled.settlementTx ?? settleTxId;
-      if (!tx) {
-        // The facilitator settled the payment but returned no tx id to
-        // anchor the receipt on — refuse to show a "done" state with
-        // nothing verifiable behind it.
-        throw new Error("Payment settled but no settlement transaction id was returned.");
+      // A 200 alone doesn't prove settlement: proven means a successful
+      // settle receipt with its tx id, or the route's own settlementTx
+      // (the listing route only returns it after facilitator success).
+      const proven = isX402SettlementProven(settleReceipt, settleTxId) || !!settled.settlementTx;
+      if (!tx || !proven) {
+        // Service responded, settlement unproven — never claim "settled"
+        // or "done" with nothing verifiable behind it.
+        if (tx) {
+          recordPurchase({
+            listingId: listing.id,
+            note: listing.title,
+            tx,
+            amountHbar: usdToHbarDisplay(usd, hbarPrice),
+            seller: sellerAddress,
+            status: "submitted",
+          });
+          setBuy({ kind: "submitted", tx });
+        } else {
+          setBuy({
+            kind: "error",
+            title: "Settlement unproven",
+            message:
+              "The service responded, but no settlement proof came back — settlement is unproven. Check your wallet activity on HashScan before paying again.",
+            paidButFailed: true,
+          });
+        }
+        return;
       }
       const amountTiny = settled.amountTinybars ? BigInt(settled.amountTinybars) : null;
       const hbarAmt = amountTiny !== null ? Number(amountTiny) / 1e8 : null;
@@ -479,6 +553,7 @@ export default function ListingDetailClient({ id }: { id: string }) {
         tx,
         amountHbar: hbarAmt !== null ? hbarAmt.toFixed(4) : usdToHbarDisplay(usd, hbarPrice),
         seller: sellerAddress,
+        status: "confirmed",
       });
       recordConversionEvent("purchase_confirmed");
       setBuy({ kind: "done", tx });
@@ -664,8 +739,16 @@ export default function ListingDetailClient({ id }: { id: string }) {
               <div className="th-dust-title">Payment sent — confirming…</div>
               <p>
                 Your payment (tx <span className="vs-mono">{buy.tx.slice(0, 24)}…</span>) was
-                submitted and is being confirmed on-chain. Check the explorer in a minute
-                to see it land.{" "}
+                submitted and is being confirmed on-chain. Do not pay again — check{" "}
+                <a
+                  href={`${getActiveChain().blockExplorer}/transaction/${buy.tx}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="th-identity-link"
+                >
+                  this transaction on HashScan
+                </a>{" "}
+                in a minute to see it land.{" "}
                 {listing.goodsType === "digital" && listing.ipfsHash
                   ? "Your file will be ready to download from My purchases once the payment confirms."
                   : "Arrange delivery with the seller directly."}
@@ -717,8 +800,21 @@ export default function ListingDetailClient({ id }: { id: string }) {
 
           {buy.kind === "error" && (
             <div className="th-dust is-error" role="alert">
-              <div className="th-dust-title">Purchase failed</div>
+              <div className="th-dust-title">{buy.title ?? "Purchase failed"}</div>
               <p>{buy.message}</p>
+              {buy.tx && (
+                <p>
+                  <a
+                    href={`${getActiveChain().blockExplorer}/transaction/${buy.tx}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="th-identity-link vs-mono"
+                    style={{ overflowWrap: "anywhere" }}
+                  >
+                    {buy.tx} ↗ HashScan
+                  </a>
+                </p>
+              )}
               {isStaleConnectionError(buy.message) && (
                 <button
                   type="button"
@@ -730,9 +826,11 @@ export default function ListingDetailClient({ id }: { id: string }) {
                   {repairing ? "Repairing…" : "🔧 Repair connection"}
                 </button>
               )}
-              <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setBuy({ kind: "idle" })}>
-                Try again
-              </button>
+              {!buy.paidButFailed && (
+                <button type="button" className="vs-btn vs-btn-ghost th-btn-sm" onClick={() => setBuy({ kind: "idle" })}>
+                  Try again
+                </button>
+              )}
             </div>
           )}
 

@@ -2005,6 +2005,12 @@ describe("safety reports", () => {
     // Non-mod is rejected.
     const denied = await queryReports(deps, { auth: testCred("bob"), username: "bob" });
     expect(denied.status).toBe(403);
+    // Claiming a mod's (or the owner's public) username with an unrelated
+    // wallet is rejected — the name is ownership-checked, never trusted.
+    for (const claimed of ["brandon", "user-10424063"]) {
+      const impersonated = await queryReports(deps, { auth: testCred("bob"), username: claimed });
+      expect(impersonated.status).toBe(403);
+    }
     // TOWNHALL_MODS=brandon in the test env.
     const q = await queryReports(deps, { auth: testCred("brandon"), username: "brandon" });
     expect(q.status).toBe(200);

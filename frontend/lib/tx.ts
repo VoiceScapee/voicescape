@@ -27,7 +27,6 @@ import {
 import type { DAppConnector } from "@hashgraph/hedera-wallet-connect";
 import type { ChainConfig } from "./chains";
 import { toMirrorTxId } from "./tx-confirm";
-import { STALE_CONNECTION_COPY } from "./wallet";
 import {
   type LandedStatus,
   reconcileAndGate,
@@ -35,6 +34,7 @@ import {
   savePendingIntent,
 } from "./pending-intents";
 import { isWalletRejection, isWalletSessionAlive } from "./wallet-guards";
+import { WalletTimeoutError } from "./wallet-timeout";
 import {
   MIRROR_CATCHUP_MARGIN_MS,
   getMirrorHeadTimestampMs,
@@ -78,21 +78,11 @@ export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 /**
  * Thrown when the wallet goes silent after the user approved (the 30s
- * timeout). Carries the transaction id we generated ourselves, so the UI
- * can switch to a live on-chain "confirming…" state instead of an error —
- * the transaction may well have executed.
+ * timeout) and the mirror node can't yet prove the outcome. Defined in
+ * lib/wallet-timeout.ts (dependency-free, so lib/hcs-wallet.ts can throw
+ * it too); re-exported here for existing callers.
  */
-export class WalletTimeoutError extends Error {
-  readonly txId: string;
-  constructor(txId: string) {
-    super(
-      "Your wallet didn't respond in time. The transaction may still have gone through — " +
-        "we're checking on-chain now instead of guessing.",
-    );
-    this.name = "WalletTimeoutError";
-    this.txId = txId;
-  }
-}
+export { WalletTimeoutError } from "./wallet-timeout";
 
 /**
  * Thrown when the Hedera mirror node can't be reached (transport failure),
@@ -426,10 +416,14 @@ export function createHederaTxSender(
             "The transaction never reached the Hedera network — nothing was sent and it's safe to retry.",
           );
         }
-        // Not on-chain after 30s of wallet silence: the prompt never appeared
-        // (stale WalletConnect session, HashPack #291). Don't leave the user
-        // hanging — tell them exactly how to fix it.
-        throw new Error(STALE_CONNECTION_COPY);
+        // Outcome unknown after 30s of wallet silence: the prompt may never
+        // have appeared (stale WalletConnect session, HashPack #291) OR the
+        // user approved and the response was lost. We cannot tell which, so
+        // never claim failure — throw the typed timeout carrying our tx id.
+        // Callers switch to on-chain confirming (TipModal/BlockpageClient/
+        // BuddyPayButton/ListingDetail) instead of inviting a duplicate
+        // payment; the pending intent stays stored for reconciliation.
+        throw new WalletTimeoutError(txId);
       }
       // A rejected signature is never broadcast, so it can never land.
       // Clear the intent BEFORE rethrowing: otherwise the stale intent sits

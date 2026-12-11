@@ -67,6 +67,7 @@ import {
   createWalletHederaSigner,
   formatUsdCents,
   getHbarUsdPrice,
+  isX402SettlementProven,
   payX402,
   probeX402,
   type X402Rail,
@@ -289,6 +290,19 @@ function TipBox({
         kind: "error",
         title: "Tip failed on-chain",
         sub: "No tip was sent.",
+      });
+    } else if (confirmStatus === "expired") {
+      // The mirror has indexed past this transaction's validity window
+      // without seeing it: it can never land, no tip was sent, and retrying
+      // with a fresh transaction is safe.
+      setError(
+        "The transaction never reached the Hedera network — no tip was sent and it's safe to retry.",
+      );
+      recordConversionEvent("tip_failed", "blockpage");
+      pushToast({
+        kind: "error",
+        title: "Tip never reached Hedera",
+        sub: "No tip was sent — it's safe to retry.",
       });
     } else if (confirmStatus === "timeout") {
       // Submitted but not yet visible (mirror lag). Money may have moved —
@@ -1109,8 +1123,12 @@ type PayPhase =
   | { kind: "probing" }
   | { kind: "choose"; rails: X402Rail[]; description?: string }
   | { kind: "paying" }
-  | { kind: "done"; body: string; settleTxId: string | null }
-  | { kind: "error"; message: string };
+  // proven=false: the service responded but settlement is unproven (no
+  // successful settle receipt + tx) — never claim "Payment settled".
+  | { kind: "done"; body: string; settleTxId: string | null; proven: boolean }
+  // settleTxId on error: paid-but-service-failed (or unproven) — surface
+  // the tx with a do-not-pay-again warning instead of discarding it.
+  | { kind: "error"; message: string; settleTxId?: string | null; proven?: boolean };
 
 function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: () => void }) {
   const dialogRef = useDialogA11y(onClose);
@@ -1166,7 +1184,7 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
         }
         throw new Error("Wallet did not return a signed transaction.");
       });
-      const { response, settleTxId } = await payX402(
+      const { response, settleTxId, settleReceipt } = await payX402(
         service.endpoint,
         {
           method: "POST",
@@ -1177,7 +1195,26 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
         signer,
       );
       const text = await response.text();
+      const proven = isX402SettlementProven(settleReceipt, settleTxId);
       if (!response.ok) {
+        if (settleTxId && proven) {
+          setPhase({
+            kind: "error",
+            message: `Your payment settled on-chain, but the service returned ${response.status}. Do not pay again — show the service operator this transaction instead. ${text.slice(0, 200)}`,
+            settleTxId,
+            proven: true,
+          });
+          return;
+        }
+        if (settleTxId) {
+          setPhase({
+            kind: "error",
+            message: `The service returned ${response.status} and settlement is unproven. Check this transaction on HashScan before paying again. ${text.slice(0, 200)}`,
+            settleTxId,
+            proven: false,
+          });
+          return;
+        }
         throw new Error(`Service returned ${response.status}: ${text.slice(0, 300)}`);
       }
       let pretty = text;
@@ -1186,7 +1223,7 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
       } catch {
         // keep raw text
       }
-      setPhase({ kind: "done", body: pretty, settleTxId });
+      setPhase({ kind: "done", body: pretty, settleTxId, proven });
     } catch (e) {
       setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -1276,7 +1313,17 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
 
         {phase.kind === "done" && (
           <div className="pv-pay-result">
-            <div className="pv-pay-status is-ok">✅ Payment settled — service responded:</div>
+            {phase.proven ? (
+              <div className="pv-pay-status is-ok">✅ Payment settled — service responded:</div>
+            ) : (
+              <div className="pv-pay-status">
+                Service responded — settlement unproven. No successful settle receipt came back, so
+                we can&apos;t claim the payment settled.{" "}
+                {phase.settleTxId
+                  ? "Check the transaction on HashScan before paying again."
+                  : "Check your wallet activity on HashScan before paying again."}
+              </div>
+            )}
             {phase.settleTxId && (
               <a
                 className="pv-review-tx vs-mono"
@@ -1292,7 +1339,22 @@ function ServicePayModal({ service, onClose }: { service: ServiceItem; onClose: 
         )}
 
         {phase.kind === "error" && (
-          <div className="pv-pay-status is-err">❌ {phase.message}</div>
+          <div className="pv-pay-status is-err" role="alert">
+            ❌ {phase.message}
+            {phase.settleTxId && (
+              <>
+                {" "}
+                <a
+                  className="pv-review-tx vs-mono"
+                  href={`${chain.blockExplorer}/transaction/${phase.settleTxId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <IconExternal size={13} /> settle tx {phase.settleTxId.slice(0, 24)}… on HashScan
+                </a>
+              </>
+            )}
+          </div>
         )}
       </div>
     </div>

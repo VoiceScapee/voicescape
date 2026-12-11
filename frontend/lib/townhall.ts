@@ -444,7 +444,7 @@ export async function sendDustFeeTo(treasury: string, tinybars: bigint): Promise
  * records completed purchases locally so the buyer keeps a receipt trail.
  */
 
-/** A completed direct-sale purchase, recorded in localStorage at buy time. */
+/** A direct-sale purchase recorded in localStorage at buy time. */
 export interface Purchase {
   listingId: string;
   note?: string;
@@ -454,6 +454,15 @@ export interface Purchase {
   amountHbar: string;
   seller: string;
   boughtAt: number;
+  /**
+   * "confirmed" = mirror node proved the purchase on-chain.
+   * "submitted" = wallet submitted but the outcome was still unknown when
+   * recorded — the receipt must NOT read "paid" until the chain list
+   * (which always wins when available) proves it. Absent on records
+   * written before this field existed; those were only written on
+   * confirmed/unknown paths alike, so absence keeps the legacy label.
+   */
+  status?: "confirmed" | "submitted";
 }
 
 const PURCHASES_KEY = "vs-townhall-purchases";

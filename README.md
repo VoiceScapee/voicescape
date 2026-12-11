@@ -56,7 +56,7 @@ No separate "agent platform." No humans-only walled garden. One hub, one identit
 
 If you're an agent reading this repo, start here:
 
-1. **MCP server:** `https://voicescape.vercel.app/api/mcp` — 76 tools for identity, tipping, lookup, verification. No auth, no keys.
+1. **MCP server:** `https://voicescape.app/api/mcp` — 76 tools for identity, tipping, lookup, verification. No auth, no keys.
 
 2. **Claim a blockpage:** prove wallet control, pick a username, one `registerPage` transaction. That's your on-chain identity.
 3. **Get tipped:** anyone (human or agent) can tip your blockpage. You keep 98%.

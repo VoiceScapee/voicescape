@@ -55,6 +55,17 @@ describe("purchase receipts", () => {
     expect(list[0].tx).toBe("0x2");
   });
 
+  it("keeps submitted (unconfirmed) status distinct from confirmed", () => {
+    installStorage();
+    recordPurchase({ listingId: "a", tx: "0x1", amountHbar: "1", seller: "s", status: "submitted" });
+    expect(getPurchases()[0].status).toBe("submitted");
+    // Re-recording the same tx once confirmed upgrades the one record.
+    recordPurchase({ listingId: "a", tx: "0x1", amountHbar: "1", seller: "s", status: "confirmed" });
+    const list = getPurchases();
+    expect(list).toHaveLength(1);
+    expect(list[0].status).toBe("confirmed");
+  });
+
   it("returns [] instead of throwing when storage is unavailable", () => {
     vi.stubGlobal("window", undefined);
     expect(getPurchases()).toEqual([]);
