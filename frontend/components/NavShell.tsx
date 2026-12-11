@@ -129,6 +129,46 @@ function MoreIcon() {
   );
 }
 
+function FeedIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <line x1="8" y1="6" x2="20" y2="6" /><line x1="8" y1="12" x2="20" y2="12" /><line x1="8" y1="18" x2="20" y2="18" />
+      <circle cx="4" cy="6" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="18" r="1.4" fill="currentColor" stroke="none" />
+      {filled && <circle cx="4" cy="12" r="2.4" />}
+    </svg>
+  );
+}
+
+function OfficeIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" />
+      <path d="M16 9h3a1 1 0 0 1 1 1v11" />
+      <path d="M2 21h20" />
+      <path d="M8 7h2M8 11h2M8 15h2M12 7h0M12 11h0" stroke={filled ? "var(--vs-bg)" : "currentColor"} />
+    </svg>
+  );
+}
+
+function MessagesIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a8 8 0 0 1-8 8H4l-1 1V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z" transform="translate(0.5 0)" />
+    </svg>
+  );
+}
+
+function ProfileIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="4" fill={filled ? "currentColor" : "none"} />
+      <path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" />
+    </svg>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Sheets                                                              */
 /* ------------------------------------------------------------------ */
@@ -360,8 +400,23 @@ export default function NavShell() {
 
   const showBar = shouldShowBottomBar(pathname);
   const showTop = shouldShowTopBar(pathname);
-  const active = destinationFor(pathname);
   const isHome = pathname === "/";
+  // Feed/Office are homepage anchors: the hash decides which of
+  // Home/Feed/Office reads active while on "/".
+  const [hash, setHash] = useState("");
+  useEffect(() => {
+    const read = () => setHash(window.location.hash);
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, [pathname]);
+  const active: NavDestinationId | null =
+    isHome && hash === "#office"
+      ? "office"
+      : isHome && hash === "#feed"
+        ? "feed"
+        : destinationFor(pathname);
+  const profileHref = signedInName ? `/${signedInName}` : "/account";
 
   // Body classes drive the content offsets (bottom padding on mobile
   // while the bar shows; left rail offset on desktop) — only on routes
@@ -559,6 +614,18 @@ export default function NavShell() {
                 <Logo size={44} fluid />
               </Link>
             )}
+            {/* MAINNET pill (Phase 3, mockup v8) — desktop/tablet;
+                phones keep the 375px row for pulse + beta + avatar. */}
+            <span className="vs-mainnet-pill" aria-label="Hedera mainnet">MAINNET</span>
+            {/* Desktop top nav (Phase 3): Explore/Agents/Create stay
+                one tap away now that the bottom bar is social-first. */}
+            <span className="vs-topnav-links">
+              <Link href="/explore" className="vs-topnav-link"><T k="nav.explore" /></Link>
+              <Link href="/agents" className="vs-topnav-link"><T k="nav.agents" /></Link>
+              <button type="button" className="vs-topnav-link" onClick={() => tapDestination("create")}>
+                <T k="nav.create" />
+              </button>
+            </span>
             <span
               className="vs-pulse-badge-wrap"
               style={{
@@ -613,6 +680,20 @@ export default function NavShell() {
               {isAuthenticated && (
                 <SignedInBadge username={signedInName} account={account} />
               )}
+              {/* More stays reachable (Phase 3): notifications, phone
+                  wallet/sign-in, Town Hall, language, install. The
+                  unread dot is notifications — honest, never on
+                  Messages. */}
+              <button
+                type="button"
+                className="vs-topbar-more"
+                aria-label={unread > 0 ? `More, ${unread} unread notifications` : "More"}
+                aria-expanded={sheet === "more"}
+                onClick={() => tapDestination("more")}
+              >
+                <MoreIcon />
+                {unread > 0 && <span className="vs-dest-dot" aria-hidden="true" />}
+              </button>
               <AvatarEntry account={account} compact />
             </span>
           </nav>
@@ -627,19 +708,23 @@ export default function NavShell() {
             aria-label="Primary"
           >
             {destButton("home", "/", <T k="nav.home" />, <HomeIcon filled={active === "home"} />)}
-            {destButton("explore", "/explore", <T k="nav.explore" />, <ExploreIcon filled={active === "explore"} />)}
-            {destButton("create", null, <T k="nav.create" />, <CreateIcon />, { center: true })}
-            {destButton("agents", "/agents", <T k="nav.agents" />, <AgentsIcon filled={active === "agents"} />)}
-            {destButton("more", null, <T k="nav.more" />, <MoreIcon />, { badge: true })}
+            {destButton("feed", "/#feed", <T k="nav.feed" />, <FeedIcon filled={active === "feed"} />)}
+            {destButton("office", "/#office", <T k="nav.office" />, <OfficeIcon filled={active === "office"} />, { center: true })}
+            {destButton("messages", "/messages", <T k="nav.messages" />, <MessagesIcon filled={active === "messages"} />)}
+            {destButton("profile", profileHref, <T k="nav.profile" />, <ProfileIcon filled={active === "profile"} />)}
           </nav>
 
           {/* Desktop rail — mirrors the bar exactly (C2). */}
           <nav className="vs-rail" aria-label="Primary">
             <div className="vs-rail-dests">
               {destButton("home", "/", <T k="nav.home" />, <HomeIcon filled={active === "home"} />)}
+              {destButton("feed", "/#feed", <T k="nav.feed" />, <FeedIcon filled={active === "feed"} />)}
+              {destButton("office", "/#office", <T k="nav.office" />, <OfficeIcon filled={active === "office"} />, { center: true })}
+              {destButton("messages", "/messages", <T k="nav.messages" />, <MessagesIcon filled={active === "messages"} />)}
+              {destButton("profile", profileHref, <T k="nav.profile" />, <ProfileIcon filled={active === "profile"} />)}
               {destButton("explore", "/explore", <T k="nav.explore" />, <ExploreIcon filled={active === "explore"} />)}
-              {destButton("create", null, <T k="nav.create" />, <CreateIcon />, { center: true })}
               {destButton("agents", "/agents", <T k="nav.agents" />, <AgentsIcon filled={active === "agents"} />)}
+              {destButton("create", null, <T k="nav.create" />, <CreateIcon />)}
               {destButton("more", null, <T k="nav.more" />, <MoreIcon />, { badge: true })}
             </div>
             <div className="vs-rail-foot">

@@ -1,7 +1,8 @@
 /**
  * nav-destinations — unit tests (nav simplification, Dec 5 2026).
  *
- * C1: the bar shows on the 5 destinations + Town Hall roots only, and
+ * C1: the bar shows on the destination roots + Town Hall roots only, and
+ * Phase 3 (Dec 11 2026): bottom bar Home/Feed/Office/Messages/Profile.
  * never on immersive detail views. C2: bar ↔ rail mirror (same
  * predicate). C4: the top bar shows everywhere the chrome shows.
  */
@@ -17,7 +18,7 @@ import {
 } from "./nav-destinations";
 
 describe("nav-destinations", () => {
-  it("shows the bar on the 5 destinations", () => {
+  it("shows the bar on the destination roots", () => {
     for (const p of ["/", "/explore", "/agents"]) {
       expect(shouldShowBottomBar(p)).toBe(true);
       expect(shouldShowRail(p)).toBe(true);
@@ -68,8 +69,14 @@ describe("nav-destinations", () => {
     expect(shouldShowTopBar("/console")).toBe(true);
   });
 
+  it("Phase 3: bar shows on Messages/Profile/Following roots too", () => {
+    for (const p of ["/messages", "/account", "/following"]) {
+      expect(shouldShowBottomBar(p)).toBe(true);
+    }
+  });
+
   it("hides the bar on secondary routes but keeps the top bar", () => {
-    for (const p of ["/messages", "/following", "/console", "/intros", "/terms", "/agents/hire"]) {
+    for (const p of ["/console", "/intros", "/terms", "/agents/hire"]) {
       expect(shouldShowBottomBar(p)).toBe(false);
       expect(shouldShowTopBar(p)).toBe(true);
     }
@@ -84,7 +91,9 @@ describe("nav-destinations", () => {
     // Create sheet is how you get there.
     expect(destinationFor("/builder")).toBeNull();
     expect(destinationFor("/forum")).toBe("more");
-    expect(destinationFor("/messages")).toBe("more");
+    expect(destinationFor("/messages")).toBe("messages");
+    expect(destinationFor("/account")).toBe("profile");
+    expect(destinationFor("/following")).toBe("feed");
     expect(destinationFor("/terms")).toBe("more");
     expect(destinationFor("/user-10424063")).toBeNull();
   });

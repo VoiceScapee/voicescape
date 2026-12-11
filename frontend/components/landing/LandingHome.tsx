@@ -184,8 +184,11 @@ export default function LandingHome() {
             </section>
 
 
-            {/* The public feed leads the homepage (D1′). */}
-            <EveryoneFeed />
+            {/* The public feed leads the homepage (D1′). id=feed is
+                the bottom-bar Feed destination (Phase 3). */}
+            <div id="feed">
+              <EveryoneFeed />
+            </div>
 
           </>
 

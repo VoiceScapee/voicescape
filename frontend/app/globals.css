@@ -1111,7 +1111,7 @@ a {
    between the pulse chip, badge, and burger. At the very top of the page
    the floating look is unchanged. */
 .vs-nav-scrolled {
-  background: rgba(247, 239, 221, 0.88);
+  background: rgba(17, 21, 29, 0.88);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--vs-border);
@@ -2522,6 +2522,7 @@ body > dialog button + button { margin-left: 8px; }
 
 /* One destination button, shared by bar and rail (C2 mirror). */
 .vs-dest {
+  min-height: 56px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2623,7 +2624,7 @@ body > dialog button + button { margin-left: 8px; }
     bottom: 0;
     z-index: 50;
     padding-bottom: env(safe-area-inset-bottom);
-    background: rgba(247, 239, 221, 0.94);
+    background: rgba(17, 21, 29, 0.94);
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     border-top: 1px solid var(--vs-border);
@@ -2678,6 +2679,74 @@ body > dialog button + button { margin-left: 8px; }
     padding-top: 12px;
     border-top: 1px solid var(--vs-border);
   }
+}
+
+
+/* Phase 3 chrome (Dec 11 2026): MAINNET pill, desktop top links,
+   top-bar More, anchor scroll margins. 44px targets throughout. */
+.vs-mainnet-pill {
+  display: none;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(124, 252, 154, 0.5);
+  color: var(--vs-live-ok);
+  background: rgba(124, 252, 154, 0.08);
+  font-family: var(--vs-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  flex-shrink: 0;
+}
+@media (min-width: 768px) {
+  .vs-mainnet-pill { display: inline-flex; }
+}
+.vs-topnav-links { display: none; }
+@media (min-width: 1024px) {
+  .vs-topnav-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+.vs-topnav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--vs-muted);
+  font-family: var(--vs-font);
+  font-size: 14.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.vs-topnav-link:hover { color: var(--vs-text); background: var(--vs-accent-soft); }
+.vs-topbar-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--vs-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vs-topbar-more:hover { color: var(--vs-text); background: var(--vs-accent-soft); }
+#feed, #office, #lab { scroll-margin-top: 84px; }
+@media (max-width: 767px) {
+  .vs-bottombar { min-height: 56px; }
+  .vs-dest { min-width: 0; }
+  .vs-dest-label { white-space: nowrap; }
 }
 
 /* Bottom sheets (More / Create). */

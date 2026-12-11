@@ -221,7 +221,7 @@
 .vb-tab.is-active {
   background: linear-gradient(135deg, var(--vs-violet), var(--vs-cyan));
   color: #fff;
-  box-shadow: 0 4px 18px rgba(23, 114, 69, 0.35);
+  box-shadow: 0 4px 18px rgba(130, 89, 239, 0.35);
 }
 
 /* ------------------------------------------------------------------ */
@@ -253,14 +253,14 @@
 .vb-template-card:hover,
 .vb-template-card:focus-visible {
   transform: translateY(-2px);
-  border-color: rgba(23, 114, 69, 0.55);
+  border-color: rgba(130, 89, 239, 0.55);
 }
 
 .vb-template-card.is-selected {
   border-color: var(--vb-accent, var(--vs-violet));
   box-shadow:
     0 0 0 1px var(--vb-accent, var(--vs-violet)),
-    0 0 26px rgba(23, 114, 69, 0.35);
+    0 0 26px rgba(130, 89, 239, 0.35);
 }
 
 .vb-template-swatch {
@@ -563,8 +563,8 @@ select.vs-input option {
   padding: 7px 12px;
   min-height: 44px; /* phone thumb target */
   border-radius: 999px;
-  border: 1px solid rgba(23, 114, 69, 0.45);
-  background: rgba(23, 114, 69, 0.1);
+  border: 1px solid rgba(130, 89, 239, 0.45);
+  background: rgba(130, 89, 239, 0.1);
   color: #cfc2ff;
   font-family: var(--vs-font);
   font-size: 12.5px;
@@ -574,7 +574,7 @@ select.vs-input option {
 
 .vb-chip-btn:hover:not(:disabled),
 .vb-chip-btn:focus-visible:not(:disabled) {
-  background: rgba(23, 114, 69, 0.22);
+  background: rgba(130, 89, 239, 0.22);
   border-color: var(--vs-soft-link);
   transform: translateY(-1px);
 }
@@ -860,8 +860,8 @@ select.vs-input option {
 }
 
 .vb-status.is-ok {
-  border-color: rgba(23, 114, 69, 0.5);
-  background: rgba(23, 114, 69, 0.08);
+  border-color: rgba(130, 89, 239, 0.5);
+  background: rgba(130, 89, 239, 0.08);
   color: var(--vs-live-ok);
 }
 
@@ -1023,7 +1023,7 @@ select.vs-input option {
 }
 
 .vb-chip-btn.is-active {
-  background: rgba(23, 114, 69, 0.32);
+  background: rgba(130, 89, 239, 0.32);
   border-color: var(--vs-violet, #8259ef);
   color: #cfc2ff;
   font-weight: 700;
@@ -1666,7 +1666,7 @@ select.vs-input option {
   align-items: center;
   text-align: center;
   background:
-    radial-gradient(60% 90% at 50% 0%, rgba(23, 114, 69, 0.12), transparent 70%),
+    radial-gradient(60% 90% at 50% 0%, rgba(130, 89, 239, 0.12), transparent 70%),
     var(--vs-bg);
   border-bottom: 1px solid var(--vs-border);
 }
@@ -1708,8 +1708,8 @@ select.vs-input option {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  border: 1px solid rgba(23, 114, 69, 0.55);
-  background: linear-gradient(135deg, rgba(23, 114, 69, 0.25), rgba(140, 36, 52, 0.12));
+  border: 1px solid rgba(130, 89, 239, 0.55);
+  background: linear-gradient(135deg, rgba(130, 89, 239, 0.25), rgba(130, 89, 239, 0.12));
   color: #cfc2ff;
   cursor: pointer;
   display: inline-flex;

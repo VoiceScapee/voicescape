@@ -19,12 +19,23 @@
  * restriction: it shows on every dapp surface that isn't immersive.
  */
 
-export type NavDestinationId = "home" | "explore" | "create" | "agents" | "more";
+export type NavDestinationId =
+  | "home"
+  | "feed"
+  | "office"
+  | "messages"
+  | "profile"
+  | "explore"
+  | "create"
+  | "agents"
+  | "more";
 
 /** First path segment of every static route in app/ (Dec 5 2026). A
  *  single-segment path whose first segment is NOT in this set is a
  *  blockpage username (app/[username]) — an immersive detail view. */
 export const STATIC_FIRST_SEGMENTS: ReadonlySet<string> = new Set([
+  "account",
+  "ask",
   "agents",
   "ai-agent",
   "alexa-demo",
@@ -81,9 +92,20 @@ export const TOWNHALL_ROOTS: readonly string[] = [
   "/leaderboard",
 ];
 
-/** The 5 destinations' root routes — the only routes where the bottom
- *  bar / desktop rail render (plus TOWNHALL_ROOTS, via More). */
-const BAR_ROOTS = new Set(["/", "/explore", "/agents", ...TOWNHALL_ROOTS]);
+/** The destinations' root routes — the only routes where the bottom
+ *  bar / desktop rail render (plus TOWNHALL_ROOTS, via More).
+ *  Phase 3 (Dec 11 2026): bottom bar is Home / Feed / Office /
+ *  Messages / Profile (Office middle); Explore/Agents/Create/More stay
+ *  reachable from the top bar + rail foot, never stranded. */
+const BAR_ROOTS = new Set([
+  "/",
+  "/explore",
+  "/agents",
+  "/messages",
+  "/account",
+  "/following",
+  ...TOWNHALL_ROOTS,
+]);
 
 function firstSegment(pathname: string): string {
   return pathname.split("/").filter(Boolean)[0] ?? "";
@@ -130,6 +152,9 @@ export function shouldShowTopBar(pathname: string): boolean {
 export function destinationFor(pathname: string): NavDestinationId | null {
   if (isNoChromeRoute(pathname)) return null;
   if (pathname === "/") return "home";
+  if (pathname === "/following") return "feed";
+  if (pathname === "/messages" || pathname.startsWith("/messages/")) return "messages";
+  if (pathname === "/account") return "profile";
   if (pathname === "/explore" || pathname.startsWith("/explore/")) return "explore";
   if (pathname === "/agents" || pathname.startsWith("/agents/")) return "agents";
   return "more";

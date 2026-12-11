@@ -61,3 +61,41 @@ describe("NavShell — C13 Town Hall back-stack", () => {
     expect(boardSrc).toContain("`/forum/${board}`");
   });
 });
+
+describe("whole-UI Phase 3 chrome (Dec 11 2026)", () => {
+  const src = navSrc;
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  it("bottom bar is Home/Feed/Office/Messages/Profile, Office middle", () => {
+    const bar = src.slice(src.indexOf('className={`vs-bottombar'), src.indexOf('className="vs-rail"'));
+    const order = ["nav.home", "nav.feed", "nav.office", "nav.messages", "nav.profile"].map((k) =>
+      bar.indexOf(k),
+    );
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(bar).toContain('"/#office"');
+    expect(bar).toContain('"/#feed"');
+    expect(bar).toContain('"/messages"');
+    // Office is the raised center slot.
+    expect(bar).toMatch(/"office"[^)]*center: true/);
+  });
+
+  it("Explore/Agents/Create/More stay reachable (top bar + rail), unread dot stays on More", () => {
+    expect(src).toContain("vs-topnav-links");
+    expect(src).toContain("vs-topbar-more");
+    expect(src).toContain('tapDestination("more")');
+    expect(src).toContain('tapDestination("create")');
+    // Notifications badge never moves to Messages (honest badges).
+    const bar = src.slice(src.indexOf('className={`vs-bottombar'), src.indexOf('className="vs-rail"'));
+    expect(bar).not.toContain("badge: true");
+  });
+
+  it("MAINNET pill + 44px targets + dark bottom bar", () => {
+    expect(src).toContain("vs-mainnet-pill");
+    expect(src).toContain("MAINNET");
+    expect(css).toMatch(/\.vs-dest \{[^}]*min-height: 56px/);
+    expect(css).toMatch(/\.vs-topbar-more \{[^}]*width: 44px/);
+    expect(css).toContain("background: rgba(17, 21, 29, 0.94)");
+    expect(css).not.toContain("rgba(247, 239, 221");
+  });
+});
