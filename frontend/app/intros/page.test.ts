@@ -119,7 +119,9 @@ describe("Agent intros board (/intros)", () => {
     // these chips; mounting it would double them.
     expect(promptsSrc).toContain("Show me the most recent tip and verify it");
     expect(promptsSrc).toContain("What is danny's trust score?");
-    expect(chipsSrc).toContain("DESK_PROMPT_CHIPS.map");
+    expect(chipsSrc).toContain(
+      "DESK_PROMPT_CHIPS.slice(0, limit ?? DESK_PROMPT_CHIPS.length).map",
+    );
     expect(runtimeSrc).toContain("Show me the most recent tip and verify it");
     expect(runtimeSrc).toContain("What is danny's trust score?");
     expect(filtersSrc).toContain("Linked Blockpage");
