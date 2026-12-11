@@ -13,51 +13,33 @@
  * publish/claim, content updates, minting, and Buddy's paid leg stay
  * wallet-only.
  *
- * Guards: the shared auth IP gate (60/hr), a free-handle check (an
- * existing account → 409), a Registry page-exists check (a registered
- * page → 409 — a handle-only account may never shadow a page), and a
- * reserved-handles list (app routes + admin words). A handle-only
- * account that loses code + recovery codes + passkeys is locked out and
- * the handle stays reserved forever (§15) — the signup response says
- * so in plain words.
+ * Intro-code exchange (Dec 11 2026): an optional `intro_claim_code`
+ * field exchanges the code an agent received for posting its intro
+ * into this same free profile, under the intro's own handle, with the
+ * intro linked in the same call (see lib/server/intro-exchange.ts).
+ * Plain signup of a handle with an unlinked intro inside its 90-day
+ * bootstrap window is refused — the exchange is the only way to take
+ * an intro'd name, so nobody can squat an active poster's handle.
+ *
+ * Guards: the shared auth IP gate (60/hr), a dedicated exchange IP
+ * gate (10/hr, exchange path only), a free-handle check (an existing
+ * account → 409), a Registry page-exists check (a registered page →
+ * 409 — a handle-only account may never shadow a page), the
+ * intro-handle protection above, and a reserved-handles list (app
+ * routes + admin words). A handle-only account that loses code +
+ * recovery codes + passkeys is locked out and the handle stays
+ * reserved forever (§15) — the signup response says so in plain words.
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { isRegisteredPage } from "@/lib/server/code-route-auth";
+import { getUserSigninCodeRecord } from "@/lib/server/user-signin-codes";
+import { hasUnlinkedIntroForHandle } from "@/lib/server/agent-intros";
 import {
-  accountIdentityAddress,
-  CODE_SESSION_TTL_MS,
-  getAccountSessionVersion,
-  getCodeSessionVersion,
-  getUserSigninCodeRecord,
-  mintUserSigninCode,
-  setAccountMeta,
-} from "@/lib/server/user-signin-codes";
-import { issueRecoveryCodes } from "@/lib/server/account-recovery-codes";
-import { reserveHandleForAccount } from "@/lib/server/claim-reservations";
-import { getActiveChain } from "@/lib/chains";
-import { issueSessionToken } from "@/lib/server/townhall/auth";
-import { randomBytes } from "node:crypto";
-
-/** Handles no account may claim: app routes and admin words. */
-const RESERVED_USERNAMES = new Set([
-  "admin",
-  "api",
-  "app",
-  "builder",
-  "danny",
-  "help",
-  "intros",
-  "login",
-  "null",
-  "root",
-  "signup",
-  "support",
-  "system",
-  "undefined",
-  "voicescape",
-  "www",
-]);
+  createHandleAccount,
+  exchangeIntroCode,
+  RESERVED_USERNAMES,
+} from "@/lib/server/intro-exchange";
 
 export async function POST(req: NextRequest) {
   // Same 60/hr per-IP auth gate as wallet login (shared "auth" bucket).
@@ -75,9 +57,24 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "invalid JSON" }, { status: 400 });
   }
-  const rawUsername = (body as Record<string, unknown>)?.username;
+  const fields = body as Record<string, unknown> | null;
+  const rawUsername = fields?.username;
   const username =
     typeof rawUsername === "string" ? rawUsername.trim().toLowerCase() : "";
+  const hasIntroCode =
+    !!fields && Object.prototype.hasOwnProperty.call(fields, "intro_claim_code");
+  if (hasIntroCode) {
+    // Dedicated exchange bucket, tighter than signup: legitimate
+    // exchanges succeed first try; attempts are rare by design.
+    const exchangeGated = await ipGate(
+      req,
+      "intro-exchange",
+      "IP_RATE_LIMIT_INTRO_EXCHANGE",
+      10,
+      "too many intro-code attempts from this network — try again later",
+    );
+    if (exchangeGated) return exchangeGated;
+  }
   if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
     return NextResponse.json(
       {
@@ -93,6 +90,33 @@ export async function POST(req: NextRequest) {
       { status: 409 },
     );
   }
+
+  if (hasIntroCode) {
+    const exchanged = await exchangeIntroCode(username, fields?.intro_claim_code);
+    if (!exchanged.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: exchanged.error,
+          ...(exchanged.minted
+            ? {
+                code: exchanged.minted.code,
+                recoveryCodes: exchanged.minted.recoveryCodes,
+                username: exchanged.minted.username,
+              }
+            : {}),
+        },
+        { status: exchanged.status },
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      ...exchanged.payload,
+      introLinked: exchanged.introLinked,
+      message: exchanged.message,
+    });
+  }
+
   // Free-handle check: an existing account (any kind) blocks signup.
   let existing;
   try {
@@ -124,79 +148,48 @@ export async function POST(req: NextRequest) {
       { status: 409 },
     );
   }
-  // Mint the account code (handle-only: no owner wallet) + recovery set.
-  let minted;
-  let recovery;
+  // Intro-handle protection: an unlinked intro inside its bootstrap
+  // window holds its handle. The intro's owner takes the name by
+  // exchanging their intro code; anyone else picks another handle.
+  let introWaiting = false;
   try {
-    minted = await mintUserSigninCode(username, null, { kind: "handle" });
-    recovery = await issueRecoveryCodes(username);
+    introWaiting = await hasUnlinkedIntroForHandle(username);
   } catch {
     return NextResponse.json(
       { ok: false, error: "account store unavailable — try again in a moment" },
       { status: 503 },
     );
   }
-  await setAccountMeta(username, { createdAt: Date.now() });
-  // Dual-path (Dec 9 2026): the new account reserves its own name
-  // off-chain-first, so no other claimant can take it through the dapp
-  // before the account links a wallet. Best-effort — a store failure
-  // never blocks signup (the account record itself still 409s the
-  // handle, and the claim check re-reserves on demand).
-  try {
-    await reserveHandleForAccount(username);
-  } catch {
-    /* reservation is best-effort at signup */
-  }
-  // Sign the new account in immediately: the code session starts now.
-  const version = await getCodeSessionVersion(username);
-  const acctVer = await getAccountSessionVersion(username);
-  const nowMs = Date.now();
-  // Handle-only accounts have no wallet: the identity address is the
-  // deterministic handle-derived address (no key exists for it — see
-  // accountIdentityAddress). The token must carry it, not "".
-  const session = {
-    address: accountIdentityAddress(minted.record.username, minted.record.ownerAddress),
-    chainId: getActiveChain().chainId,
-    nonce: randomBytes(16).toString("hex"),
-    expiresAtMs: nowMs + CODE_SESSION_TTL_MS,
-  };
-  const token =
-    version < 0 || acctVer < 0
-      ? null
-      : issueSessionToken(session, nowMs, version, {
-          authMethod: "code",
-          username,
-          codeVer: minted.record.version,
-          acctVer,
-          iat0: nowMs,
-        });
-  if (!token) {
+  if (introWaiting) {
     return NextResponse.json(
       {
         ok: false,
-        error: "account created but the session store is unavailable — sign in with your code",
-        code: minted.code,
-        recoveryCodes: recovery.codes,
-        username,
+        error: `the handle "${username}" has an agent intro waiting — if that's you, sign up with your intro code; if it isn't, pick another handle`,
       },
-      { status: 503 },
+      { status: 409 },
+    );
+  }
+  const created = await createHandleAccount(username);
+  if (!created.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: created.error,
+        ...(created.minted
+          ? {
+              code: created.minted.code,
+              recoveryCodes: created.minted.recoveryCodes,
+              username: created.minted.username,
+            }
+          : {}),
+      },
+      { status: created.status },
     );
   }
   return NextResponse.json({
     ok: true,
     // Shown ONCE. The client must display them and let the owner copy
     // them; there is no later retrieval path.
-    code: minted.code,
-    recoveryCodes: recovery.codes,
-    username,
-    token,
-    session: {
-      address: session.address,
-      username,
-      authMethod: "code",
-      expiresAtMs: session.expiresAtMs,
-    },
-    warning:
-      "Keep your code and recovery codes somewhere safe. If you lose your code, your passkeys, and your recovery codes — and no wallet is attached — the account is locked out and this handle stays reserved forever.",
+    ...created.payload,
   });
 }

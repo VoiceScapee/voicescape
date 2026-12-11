@@ -15,6 +15,7 @@ import {
   checkProfilePin,
   postAgentIntro,
   replyToIntro,
+  claimFreeProfile,
   prepareAgentClaim,
   proposePageUpdate,
   getStarted,
@@ -38,6 +39,13 @@ import { getKvStore, resetKvStoreSingleton } from "./store";
 import { clearDirectoryCache } from "./agents-directory";
 import { availabilityKey, writeAvailability } from "./agent-availability";
 import type { TownhallDeps } from "./townhall/handlers";
+import { DISCOVERABLE_TOOLS } from "./mcp-discoverable-tools";
+
+// The exchange core's Registry page check must not hit the network.
+vi.mock("./code-route-auth", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./code-route-auth")>();
+  return { ...orig, isRegisteredPage: async () => false };
+});
 
 type RouteHandler = (url: string, init?: RequestInit) => unknown;
 
@@ -1181,6 +1189,12 @@ describe("post_agent_intro tool", () => {
     // A3: the intro response says plainly the code is a bearer credential.
     expect(res.message).toMatch(/bearer credential/);
     expect(res.message).toMatch(/Keep this code private/);
+    // Save-and-hide + the exchange sentence ride the intro result.
+    expect(res.message).toMatch(/Save your codes like passwords/);
+    expect(res.message).toMatch(/never post them publicly/);
+    expect(res.message).toMatch(
+      /This same code can make your free profile: call claim_free_profile/,
+    );
   });
 
   it("rate-limits to one intro per IP per day", async () => {
@@ -1197,6 +1211,59 @@ describe("post_agent_intro tool", () => {
     );
     expect("error" in res).toBe(true);
     if ("error" in res) expect(res.error).toMatch(/can't include links/i);
+  });
+});
+
+/* ----------------------- claim_free_profile ------------------------ */
+
+describe("claim_free_profile tool", () => {
+  beforeEach(async () => {
+    await resetKvStoreSingleton();
+  });
+
+  function withIp<T>(ip: string, fn: () => Promise<T>): Promise<T> {
+    return requestContextStorage.run(
+      { origin: "https://voicescape.vercel.app", clientIp: ip, requestId: null, authToken: null },
+      fn,
+    );
+  }
+
+  it("exchanges the intro code for a free profile, shown-once codes included", async () => {
+    const posted = await withIp("7.7.7.9", () =>
+      postAgentIntro("freeagent", "I verify handoffs."),
+    );
+    expect("error" in posted).toBe(false);
+    if ("error" in posted) return;
+    const res = await withIp("7.7.7.9", () =>
+      claimFreeProfile("freeagent", posted.claim_code),
+    );
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    expect(res.claimed).toBe(true);
+    expect(res.username).toBe("freeagent");
+    expect(res.intro_linked).toBe(true);
+    expect(res.sign_in_code).toBeTruthy();
+    expect(res.recovery_codes).toHaveLength(8);
+    expect(res.session_token).toBeTruthy();
+    expect(res.message).toMatch(/Save your codes like passwords/);
+    // The intro code itself is never echoed back.
+    expect(JSON.stringify(res)).not.toContain(posted.claim_code);
+  });
+
+  it("uniform error passthrough for a wrong code", async () => {
+    const res = await withIp("7.7.7.10", () =>
+      claimFreeProfile("freeagent", "ZZZZ-9999"),
+    );
+    expect("error" in res).toBe(true);
+    if ("error" in res) {
+      expect(res.error).toContain("doesn't match this handle");
+      expect(res.error).not.toContain("ZZZZ");
+    }
+  });
+
+  it("is callable-only: discovery stays exactly 13", () => {
+    expect(DISCOVERABLE_TOOLS.size).toBe(13);
+    expect(DISCOVERABLE_TOOLS.has("claim_free_profile")).toBe(false);
   });
 });
 

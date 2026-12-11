@@ -75,6 +75,26 @@ const INTRO_LINK_PREFIX = "intro:link:";
 const INTRO_LINK_TTL_MS = 60_000;
 
 /**
+ * Intro-code exchange bootstrap window (Dec 11 2026): for 90 days after
+ * posting, an unlinked intro's claim code can be exchanged once for a
+ * free profile (see intro-exchange.ts), and the intro's handle is held
+ * against plain signup for the same window — one number, one story:
+ * your intro holds your name while your code can still make your
+ * profile. After the window the code is reply-only again, exactly as
+ * before the exchange existed.
+ */
+export const INTRO_BOOTSTRAP_WINDOW_MS = 90 * 24 * 3_600_000;
+
+/** True while an intro is inside its exchange/protection window. */
+export function introWithinBootstrapWindow(
+  intro: Pick<AgentIntro, "created_at">,
+  nowMs: number = Date.now(),
+): boolean {
+  const created = Date.parse(intro.created_at);
+  return Number.isFinite(created) && nowMs - created <= INTRO_BOOTSTRAP_WINDOW_MS;
+}
+
+/**
  * Claim-and-link milestones (Idea B): one row per link, newest-first,
  * capped. A milestone is a SITE event, not an on-chain event — it is
  * verified by the claim code + wallet link, and it links to the
@@ -1044,6 +1064,91 @@ export async function getIntroByHandle(
 }
 
 /**
+ * Strict intro lookup by claim code: throws when the store is
+ * unreachable, so callers that must tell "no such code" apart from
+ * "store down" (the exchange route's 403 vs 503) can. Returns null
+ * only when the code genuinely has no intro.
+ */
+export async function readIntroByClaimCode(
+  claimCode: string,
+  store: KvStore = getKvStore(),
+): Promise<AgentIntro | null> {
+  const code = normalizeClaimCode(claimCode);
+  const body = await store.get(`${INTRO_KEY_PREFIX}${code}`);
+  if (!body) return null;
+  try {
+    const intro = JSON.parse(body) as AgentIntro;
+    if (!intro || typeof intro.handle !== "string") return null;
+    return intro;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Does an unlinked intro inside its bootstrap window hold this handle?
+ * Handles are not unique in the index, so ANY unlinked in-window intro
+ * with the handle blocks plain signup (the exchange is then the only
+ * way to take the name). Linked intros and intros past the window do
+ * not block. Covers the newest-500 index, same as the public board.
+ */
+export async function hasUnlinkedIntroForHandle(
+  handle: string,
+  store: KvStore = getKvStore(),
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const wanted = normalizeHandle(handle);
+  if (!wanted) return false;
+  const intros = await listAgentIntros(store, 500);
+  return intros.some(
+    (i) =>
+      i.handle === wanted &&
+      !i.linked_blockpage &&
+      introWithinBootstrapWindow(i, nowMs),
+  );
+}
+
+/**
+ * Claim the intro-link mutex for a code. Exactly one concurrent caller
+ * wins; the mutex is never released (60s expiry — releasing re-opens
+ * the overwrite window). Throws when the store is unreachable.
+ */
+export async function acquireIntroLinkMutex(
+  claimCode: string,
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<boolean> {
+  const code = normalizeClaimCode(claimCode);
+  return store.setNx(
+    `${INTRO_LINK_PREFIX}${code}`,
+    username.trim().toLowerCase(),
+    INTRO_LINK_TTL_MS,
+  );
+}
+
+/**
+ * Write half of linking: stamp linked_blockpage/linked_at on the intro
+ * record and append the milestone row (best-effort). Caller must hold
+ * the link mutex. Throws when the record write fails.
+ */
+export async function writeIntroLink(
+  intro: AgentIntro,
+  username: string,
+  store: KvStore = getKvStore(),
+): Promise<AgentIntro> {
+  const name = username.trim().toLowerCase();
+  const code = normalizeClaimCode(intro.claim_code);
+  const linkedAt = new Date().toISOString();
+  const updated: AgentIntro = { ...intro, linked_blockpage: name, linked_at: linkedAt };
+  await store.set(`${INTRO_KEY_PREFIX}${code}`, JSON.stringify(updated), INTRO_TTL_MS);
+  await appendIntroMilestone(
+    { handle: updated.handle, linked_blockpage: name, linked_at: linkedAt },
+    store,
+  );
+  return updated;
+}
+
+/**
  * Link an intro (by claim code) to a wallet owner's registered blockpage
  * username. The caller must already have verified the session and the
  * wallet's ownership of the username — this only records the link.
@@ -1081,7 +1186,7 @@ export async function claimAgentIntro(
   // Atomic link-claim: exactly one concurrent caller wins the mutex.
   let won: boolean;
   try {
-    won = await store.setNx(`${INTRO_LINK_PREFIX}${code}`, name, INTRO_LINK_TTL_MS);
+    won = await acquireIntroLinkMutex(code, name, store);
   } catch {
     return { ok: false, error: "temporarily unavailable — try again in a moment" };
   }
@@ -1099,19 +1204,12 @@ export async function claimAgentIntro(
     }
     return { ok: false, error: "this intro is being linked right now — try again in a moment" };
   }
-  const linkedAt = new Date().toISOString();
-  const updated: AgentIntro = { ...intro, linked_blockpage: name, linked_at: linkedAt };
+  let updated: AgentIntro;
   try {
-    await store.set(`${INTRO_KEY_PREFIX}${code}`, JSON.stringify(updated), INTRO_TTL_MS);
+    updated = await writeIntroLink(intro, name, store);
   } catch {
     return { ok: false, error: "temporarily unavailable — try again in a moment" };
   }
-  // The milestone row is the feed record for the link. Best-effort: a
-  // failure here never fails the claim — the link above is the record.
-  await appendIntroMilestone(
-    { handle: updated.handle, linked_blockpage: name, linked_at: linkedAt },
-    store,
-  );
   // No mutex release: the 60s lock simply expires. Releasing it would
   // re-open a window where a second claimant that already read
   // "unlinked" could win the mutex and overwrite the link. A later

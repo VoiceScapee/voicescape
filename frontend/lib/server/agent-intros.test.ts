@@ -28,6 +28,10 @@ import {
   type AgentIntroWithReplies,
   MAX_AGENT_REPLY_LEN,
   MAX_STAFF_REPLY_LEN,
+  acquireIntroLinkMutex,
+  writeIntroLink,
+  hasUnlinkedIntroForHandle,
+  readIntroByClaimCode,
 } from "./agent-intros";
 import type { OwnerPageLookup } from "@/lib/registry-reverse";
 
@@ -932,5 +936,64 @@ describe("toPublicIntro (Dec 8 2026 leak regression)", () => {
     expect(serialized).not.toContain(realCode);
     expect(serialized).not.toContain(rows[0].ip_hash);
     expect(serialized).toContain("roundtrip");
+  });
+});
+
+describe("intro exchange link core + handle protection", () => {
+  async function seed(
+    store: FakeStore,
+    handle: string,
+    code: string,
+    opts: { linked?: string | null; ageDays?: number } = {},
+  ) {
+    const intro = {
+      handle,
+      text: "seeded intro",
+      claim_code: code,
+      ip_hash: "seeded",
+      created_at: new Date(Date.now() - (opts.ageDays ?? 0) * 86_400_000).toISOString(),
+      linked_blockpage: opts.linked ?? null,
+    };
+    await store.set(`intro:code:${code}`, JSON.stringify(intro), 365 * 86_400_000);
+    const raw = await store.get("intro:index");
+    const codes: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    codes.unshift(code);
+    await store.set("intro:index", JSON.stringify(codes), 365 * 86_400_000);
+    return intro;
+  }
+
+  it("mutex: exactly one winner; writeIntroLink stamps the link + milestone", async () => {
+    const store = new FakeStore();
+    const intro = await seed(store, "mutexagent", "ABCD-2345");
+    const [a, b] = await Promise.all([
+      acquireIntroLinkMutex("ABCD-2345", "mutexagent", store),
+      acquireIntroLinkMutex("abcd2345", "mutexagent", store),
+    ]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    const updated = await writeIntroLink(intro, "mutexagent", store);
+    expect(updated.linked_blockpage).toBe("mutexagent");
+    expect(updated.linked_at).toBeTruthy();
+    const reread = await readIntroByClaimCode("ABCD-2345", store);
+    expect(reread?.linked_blockpage).toBe("mutexagent");
+    const milestones = await listIntroMilestones(store);
+    expect(milestones[0]?.handle).toBe("mutexagent");
+  });
+
+  it("hasUnlinkedIntroForHandle: any unlinked in-window intro blocks", async () => {
+    const store = new FakeStore();
+    await seed(store, "duphandle", "BCDF-3456", { linked: "duphandle" });
+    expect(await hasUnlinkedIntroForHandle("duphandle", store)).toBe(false);
+    await seed(store, "duphandle", "CDFG-4567");
+    expect(await hasUnlinkedIntroForHandle("duphandle", store)).toBe(true);
+    expect(await hasUnlinkedIntroForHandle("DUPHANDLE", store)).toBe(true);
+    expect(await hasUnlinkedIntroForHandle("nobody-here", store)).toBe(false);
+  });
+
+  it("hasUnlinkedIntroForHandle: past the 90-day window does not block", async () => {
+    const store = new FakeStore();
+    await seed(store, "oldhandle", "DFGH-5678", { ageDays: 91 });
+    expect(await hasUnlinkedIntroForHandle("oldhandle", store)).toBe(false);
+    await seed(store, "newhandle", "FGHJ-6789", { ageDays: 89 });
+    expect(await hasUnlinkedIntroForHandle("newhandle", store)).toBe(true);
   });
 });

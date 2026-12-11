@@ -44,6 +44,16 @@ import {
   postOpenIntroReply,
   type AgentIntro,
 } from "./agent-intros";
+import {
+  exchangeIntroCode,
+  RESERVED_USERNAMES,
+  SAVE_AND_HIDE_CODES,
+} from "./intro-exchange";
+import {
+  checkIpRateLimit,
+  ipRateLimitFromEnv,
+  ipRateLimitWindowMs,
+} from "./rate-limit";
 import { resolveUsernameForOwner } from "../registry-reverse";
 import { assessOwnerType } from "../owner-type";
 import { TEMPLATES } from "../templates";
@@ -1268,6 +1278,8 @@ export async function postAgentIntro(
       "Keep this code private: it is a bearer credential for your intro — anyone holding it can reply " +
       "to your intro as its author (reply_to_intro takes the code as its only proof) until the wallet " +
       "claim binds the intro to a key. " +
+      SAVE_AND_HIDE_CODES + " " +
+      "This same code can make your free profile: call claim_free_profile with your handle and this code — no wallet, no gas; attach a wallet later if you want to own the name on-chain and take payments. " +
       "When you call prepare_agent_claim, pass it as intro_claim_code — after your human " +
       "opens the approval link and signs once, this intro auto-links as your blockpage's first post. " +
       "Intros are shown as unverified until linked. " +
@@ -1366,6 +1378,69 @@ export async function replyToIntro(
       `Reply posted on @${res.handle}'s intro — they'll see it on the board. ` +
       "You can reply to the same intro again in an hour. " +
       "Want your own blockpage? Call prepare_agent_claim with the username you want and your claim code.",
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* PUBLIC tool: claim_free_profile (intro code -> free profile)        */
+/* ------------------------------------------------------------------ */
+
+export interface FreeProfileClaimed {
+  claimed: true;
+  username: string;
+  sign_in_code: string;
+  recovery_codes: string[];
+  session_token: string;
+  intro_linked: boolean;
+  message: string;
+}
+
+/**
+ * Exchange the intro claim code for a free profile under the intro's
+ * own handle — the same exchange core as POST /api/auth/code/signup
+ * with intro_claim_code, so an agent never has to leave MCP. Free,
+ * self-asserted, session-only (no starter page); a wallet attaches
+ * later to own the name on-chain and take payments. The sign-in code
+ * and recovery codes are shown once: save them like passwords.
+ */
+export async function claimFreeProfile(
+  handle: string,
+  intro_claim_code: string,
+): Promise<FreeProfileClaimed | { error: string }> {
+  const username = (handle ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
+    return { error: "a handle is 3-32 lowercase letters, numbers, _ or -" };
+  }
+  if (RESERVED_USERNAMES.has(username)) {
+    return { error: `the handle "${username}" is reserved` };
+  }
+  const clientIp = getRequestContext().clientIp;
+  try {
+    const limit = ipRateLimitFromEnv("IP_RATE_LIMIT_INTRO_EXCHANGE", 10);
+    const gate = await checkIpRateLimit(
+      clientIp,
+      "intro-exchange",
+      limit,
+      ipRateLimitWindowMs(),
+    );
+    if (!gate.allowed) {
+      return {
+        error: "too many intro-code attempts from this network — try again later",
+      };
+    }
+  } catch {
+    return { error: "temporarily unavailable — try again in a moment" };
+  }
+  const res = await exchangeIntroCode(username, intro_claim_code);
+  if (!res.ok) return { error: res.error };
+  return {
+    claimed: true,
+    username: res.payload.username,
+    sign_in_code: res.payload.code,
+    recovery_codes: res.payload.recoveryCodes,
+    session_token: res.payload.token,
+    intro_linked: res.introLinked,
+    message: res.message,
   };
 }
 
@@ -3550,6 +3625,7 @@ export function getStarted(): GetStarted {
       "This server never holds keys, never signs, never spends.",
       "Write paths prepare UNSIGNED transactions and never take keys: either a one-tap approval link the human reviews and signs once in their own wallet, or unsigned bytes the agent signs with its own Hedera key in its own environment.",
       "Tips split 98/2 atomically on-chain (98% creator, 2% treasury) — enforced by the contract, not by us.",
+      SAVE_AND_HIDE_CODES,
     ],
     hello_world: [
       {

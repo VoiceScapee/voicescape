@@ -112,15 +112,15 @@ describe("MCP tool surface", () => {
     }
   });
 
-  it("lists all 75 tools with human-readable titles", async () => {
+  it("lists all 76 tools with human-readable titles", async () => {
     // NOTE: this drives the registry directly over InMemoryTransport, so
-    // it sees all 75 registered tools. The wire-level tools/list filter
-    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 75 stay
+    // it sees all 76 registered tools. The wire-level tools/list filter
+    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 76 stay
     // callable by name; only discovery shrinks to 13.
     const client = await connectedClient();
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(75);
+      expect(tools).toHaveLength(76);
       for (const t of tools) {
         expect(t.title, t.name).toBeTruthy();
         expect(t.description, t.name).toBeTruthy();
@@ -217,9 +217,9 @@ describe("MCP tool surface", () => {
 
 describe("tools/list discovery filter (wire)", () => {
   // The runtime hands every listed tool's schema to the LLM; the full
-  // 75-tool list is over 24,000 tokens, 3x Groq's free-tier 8,000 TPM cap
+  // 76-tool list is over 24,000 tokens, 3x Groq's free-tier 8,000 TPM cap
   // (2026-11-21). The wire must advertise only DISCOVERABLE_TOOLS while
-  // tools/call keeps working for all 75 by name.
+  // tools/call keeps working for all 76 by name.
   async function postJsonRpc(body: Record<string, unknown>) {
     const { POST } = await import("./route");
     return POST(
@@ -254,7 +254,7 @@ describe("tools/list discovery filter (wire)", () => {
     expect(tools.map((t) => t.name)).toContain("list_templates");
     expect(tools.map((t) => t.name)).not.toContain("render_blockpage");
     expect(tools.map((t) => t.name)).not.toContain("prepare_tip");
-    // M2: the feed-reply tool is callable by name (75) but deliberately
+    // M2: the feed-reply tool is callable by name (76) but deliberately
     // not discoverable — like reply_to_intro, it only makes sense to an
     // agent that already has a page and a post to answer.
     expect(tools.map((t) => t.name)).not.toContain("reply_to_feed_post");

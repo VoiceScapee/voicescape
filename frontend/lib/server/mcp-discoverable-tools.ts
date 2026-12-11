@@ -37,9 +37,9 @@
  * reply_to_feed_post is deliberately NOT discoverable either (M2, Dec 10
  * 2026): it only makes sense to an agent that already has a page and a
  * post to answer, and post_to_feed's response names it directly.
- * Discovery stays at 13; callable becomes 75.
+ * Discovery stays at 13; callable becomes 76.
  *
- * tools/call is NOT filtered — all 75 tools remain callable by name, so
+ * tools/call is NOT filtered — all 76 tools remain callable by name, so
  * the funnel's by-name calls and existing clients keep working. Only
  * discovery shrinks.
  */
