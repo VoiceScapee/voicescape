@@ -7,6 +7,7 @@ import { resolveHomeView } from "@/lib/home-feed";
 import { FollowingDigest } from "@/components/FollowingDigest";
 import { EveryoneFeed } from "@/components/EveryoneFeed";
 import LandingHome from "@/components/landing/LandingHome";
+import { OnboardingTrigger } from "@/components/OnboardingTrigger";
 import { T } from "@/components/T";
 
 /**
@@ -47,6 +48,10 @@ function HomeGateInner({ landing }: { landing: ReactNode }) {
   if (view === "feed") {
     return (
       <main>
+        {/* The feed Claim CTA dispatches vs:force-onboarding; without a
+            listener here it was a dead tap for signed-in non-onboarded
+            users (Dec 11 2026). Same trigger as the landing. */}
+        <OnboardingTrigger />
         {/* Tabs switch Following / Everyone — a different job from the
             filter chips inside the feed (those filter the feed itself). */}
         <div

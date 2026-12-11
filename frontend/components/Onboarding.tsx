@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Guided onboarding for new users: wallet-connected but no page yet.
+ * Guided onboarding for new users: no page yet — free code sign-in or wallet, same account either way.
  *
  * Builder-simplify (2026-09-28, Brandon: "Do all" #3): the old 3-step
  * wizard (template → identity → review) is now ONE scrolling sheet — every
@@ -506,9 +506,9 @@ export function Onboarding({ onDone, account }: { onDone: () => void; account?: 
               {(
                 [
                   { icon: "📝", title: "You write it", body: `“${displayName || "Your name"}” on the ${template.name} template — edit anything in the builder.` },
-                  { icon: "📌", title: "Pinned to IPFS", body: "Your blockpage content is stored on IPFS. No server can delete or change it." },
-                  { icon: "⛓️", title: "Registered on-chain", body: "Your username is claimed on Hedera mainnet. You truly own it." },
-                  { icon: "💸", title: "Tips go to you", body: "Fans tip you in crypto — 98% lands in your wallet, 2% platform fee. The split is enforced on-chain, no middleman." },
+                  { icon: "🆓", title: "Free to publish", body: "Sign in with a code — no wallet, no gas — and your page is live under your name, marked not on-chain yet. Save the code like a password." },
+                  { icon: "⛓️", title: "Wallet unlocks more", body: "Connect a wallet later to claim the name on Hedera mainnet, join the directory, and take payments. Same page, same name." },
+                  { icon: "💸", title: "Tips go to you", body: "With a wallet connected, you keep 98% of what settles to your page; 2% goes to the platform. The split is enforced on-chain, no middleman." },
                 ]
               ).map((r) => (
                 <div

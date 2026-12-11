@@ -18,7 +18,7 @@ const globals = readFileSync(join(here, "..", "app", "globals.css"), "utf8");
 
 describe("NavShell — persistent signed-in indicator", () => {
   it("reads the session (wallet, code, or passkey) from useSession", () => {
-    expect(navSrc).toContain('import { useSession } from "@/lib/session"');
+    expect(navSrc).toContain('import { SignInButton, useSession } from "@/lib/session"');
     expect(navSrc).toContain("isAuthenticated, codeUsername, passkeyUsername");
   });
 

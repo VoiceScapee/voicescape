@@ -17,6 +17,8 @@ import { resolvePageForOwnerDetailed } from "@/lib/registry-reverse";
 import { assessOwnerType } from "@/lib/owner-type";
 import { mirrorContractCall, MirrorUnreachable } from "@/lib/tx";
 import { CHAINS } from "@/lib/chains";
+import { checkNameHold } from "@/lib/server/name-availability";
+import { isValidUsername } from "@/lib/identity";
 
 const REGISTRY_ABI = [
   "function resolvePage(string username) view returns (address owner, string ipfsHash, uint8 ownerType, address operator, string purpose)",
@@ -98,9 +100,21 @@ export async function GET(req: NextRequest) {
         { status: 503 },
       );
     }
-    // Contract reverts when username is not registered
+    // Contract reverts when username is not registered on-chain. That
+    // is not the same as available: a free code account, a free page,
+    // or an agent intro may hold the name off-chain (Dec 11 2026
+    // unified name check — the builder used to promise "available"
+    // here and 409 at publish). Report the hold so callers can say so
+    // plainly. Existence only, nothing private.
+    const candidate = username.trim().toLowerCase();
+    const heldBy = isValidUsername(candidate) ? await checkNameHold(candidate) : null;
     return NextResponse.json(
-      { error: "not registered", detail: err instanceof Error ? err.message : "unknown" },
+      {
+        error: "not registered",
+        detail: err instanceof Error ? err.message : "unknown",
+        available: heldBy === null,
+        held_by: heldBy,
+      },
       { status: 404 }
     );
   }

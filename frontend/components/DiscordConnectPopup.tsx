@@ -106,10 +106,28 @@ export function shouldShowDiscordInvite(opts: {
   dismissed: boolean;
   linked: boolean;
   serverDismissed: boolean;
+  /** Dec 11 2026: the plain invite waits until the human has signed
+   *  in or published — first visit is splash → front door, not a
+   *  popup stack. Callback states and the corner button bypass. */
+  signedInOrPublished: boolean;
 }): boolean {
   return (
-    opts.splashGone && !opts.dismissed && !opts.linked && !opts.serverDismissed
+    opts.splashGone &&
+    opts.signedInOrPublished &&
+    !opts.dismissed &&
+    !opts.linked &&
+    !opts.serverDismissed
   );
+}
+
+export const PUBLISHED_USERNAME_KEY = "vs_published_username";
+
+function readPublished(): boolean {
+  try {
+    return !!localStorage.getItem(PUBLISHED_USERNAME_KEY);
+  } catch {
+    return false;
+  }
 }
 
 function readDismissed(): boolean {
@@ -472,11 +490,12 @@ export default function DiscordConnectPopup() {
         dismissed,
         linked: serverState.linked,
         serverDismissed: serverState.dismissed,
+        signedInOrPublished: isAuthenticated || readPublished(),
       })
     ) {
       setVisible(true);
     }
-  }, [splashGone, popupState, dismissed, serverState]);
+  }, [splashGone, popupState, dismissed, serverState, isAuthenticated]);
 
   // Tell the corner button when the popup opens / closes.
   useEffect(() => {

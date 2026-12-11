@@ -2141,7 +2141,12 @@ function SignInWaitGuidance({
  * (The header/nav `WalletConnect` in components/WalletConnect.tsx is the
  * same flow with full connection-state chrome.)
  */
-export function SignInButton() {
+export function SignInButton({ variant = "wallet" }: { variant?: "wallet" | "free" } = {}) {
+  // Free variant (human onboarding, Dec 11 2026): the navbar door for
+  // people without a wallet. Same forms, same session — only the label
+  // and menu order change: code account first (username-first, the
+  // Lucia/Auth.js signup pattern), wallet as the unlock below.
+  const freeFirst = variant === "free";
   const {
     signIn,
     signInWithCode,
@@ -2280,9 +2285,11 @@ export function SignInButton() {
         onClick={() => setShowOptions((s) => !s)}
         disabled={busy}
         className="vs-btn vs-btn-primary"
-        style={{ padding: "10px 26px", fontSize: 15 }}
+        style={{ padding: "10px 26px", fontSize: 15, minHeight: 44 }}
+        aria-haspopup="menu"
+        aria-expanded={showOptions}
       >
-        {busy ? "Waiting for approval…" : "Sign in with wallet"}
+        {busy ? "Waiting for approval…" : freeFirst ? "Sign in free" : "Sign in with wallet"}
       </button>
       {busy && (
         <SignInWaitGuidance
@@ -2333,8 +2340,22 @@ export function SignInButton() {
             border: "1px solid var(--vs-border)",
             borderRadius: "var(--vs-radius)",
             boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+            display: "flex",
+            flexDirection: "column",
           }}
         >
+          {freeFirst && (
+            <div style={{ padding: "8px 12px 4px", fontSize: 12.5, color: "var(--vs-muted)", lineHeight: 1.5 }}>
+              Free account — pick a name, get a sign-in code. No wallet, no gas.
+              Save the code like a password; it is shown once.
+            </div>
+          )}
+          <div style={{ order: freeFirst ? 1 : 0 }}>
+          {freeFirst && (
+            <div style={{ padding: "8px 12px 2px", fontSize: 12.5, color: "var(--vs-muted)" }}>
+              Or sign in with a wallet — it unlocks earning:
+            </div>
+          )}
           {options.map((o) => (
             <button
               key={o.id}
@@ -2365,6 +2386,7 @@ export function SignInButton() {
               borderTop: "1px solid var(--vs-border)",
             }}
           />
+          </div>
           <button
             onClick={() => openForm("code")}
             style={{

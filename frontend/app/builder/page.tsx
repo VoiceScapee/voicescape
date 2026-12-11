@@ -1430,7 +1430,7 @@ function ThemeEditor({
 /* wallet connects. Inline availability via /api/resolve, debounced.    */
 /* ---------------------------------------------------------------- */
 
-type NameAvailability = "idle" | "checking" | "available" | "taken" | "mine" | "error";
+type NameAvailability = "idle" | "checking" | "available" | "taken" | "held" | "mine" | "error";
 
 /**
  * Debounced on-chain availability for a candidate blockpage name.
@@ -1442,7 +1442,11 @@ type NameAvailability = "idle" | "checking" | "available" | "taken" | "mine" | "
  * matches ED25519 owners. Without the alias, an ECDSA owner sees their
  * own page as "taken" and can never update it from the builder.
  */
-function useUsernameAvailability(name: string, account: string | null): NameAvailability {
+function useUsernameAvailability(
+  name: string,
+  account: string | null,
+  sessionUsername: string | null = null,
+): NameAvailability {
   const [state, setState] = useState<NameAvailability>("idle");
   useEffect(() => {
     const candidate = name.trim().toLowerCase();
@@ -1458,10 +1462,21 @@ function useUsernameAvailability(name: string, account: string | null): NameAvai
           cache: "no-store",
         });
         if (cancelled) return;
-        // 404 = name not registered = available. Any other non-OK is a
-        // failed check, never "available".
+        // 404 = not registered on-chain. Unified check (Dec 11 2026):
+        // the route also reports off-chain holds (free account / free
+        // page / agent intro) so "available" stops lying. My own free
+        // handle reads as "mine". Any other non-OK is a failed check,
+        // never "available".
         if (res.status === 404) {
-          setState("available");
+          const data = (await res.json().catch(() => null)) as {
+            available?: boolean;
+            held_by?: string | null;
+          } | null;
+          if (data?.held_by) {
+            setState(sessionUsername === candidate ? "mine" : "held");
+          } else {
+            setState("available");
+          }
           return;
         }
         if (!res.ok) {
@@ -1491,7 +1506,7 @@ function useUsernameAvailability(name: string, account: string | null): NameAvai
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [name, account]);
+  }, [name, account, sessionUsername]);
   return state;
 }
 
@@ -1524,7 +1539,7 @@ function UsernameField({
           className="vs-input vs-mono"
           value={username}
           onChange={(e) =>
-            onChange(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24))
+            onChange(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32))
           }
           placeholder="your-name"
           // 16px minimum — iOS Safari auto-zooms on smaller inputs.
@@ -1538,14 +1553,14 @@ function UsernameField({
             ? "…"
             : availability === "available" || availability === "mine"
               ? "✅"
-              : availability === "taken"
+              : availability === "taken" || availability === "held"
                 ? "❌"
                 : ""}
         </span>
       </div>
       {hint && <div className="vb-info-hint">{hint}</div>}
       {!valid && username.length > 0 && (
-        <div className="vb-username-hint">Use 3–24 lowercase letters, numbers, or hyphens.</div>
+        <div className="vb-username-hint">Use 3–32 lowercase letters, numbers, hyphens, or underscores.</div>
       )}
       {/* aria-live: the emoji status is aria-hidden; announce checking as text. */}
       <div
@@ -1574,6 +1589,12 @@ function UsernameField({
       {valid && availability === "taken" && (
         <div className="vb-username-hint" style={{ color: "var(--vs-err, #f87171)" }}>
           That name is taken — try another.
+        </div>
+      )}
+      {valid && availability === "held" && (
+        <div className="vb-username-hint" style={{ color: "var(--vs-err, #f87171)" }}>
+          That name is held by a free account or intro — if it&apos;s yours,
+          sign in with your code; otherwise try another.
         </div>
       )}
       {valid && availability === "error" && (
@@ -2843,11 +2864,11 @@ function PublishPanel({
       return;
     }
     if (!usernameValid) {
-      setStatus({ kind: "err", text: "Username must be 3–24 chars: lowercase letters, numbers, hyphens." });
+      setStatus({ kind: "err", text: "Username must be 3–32 chars: lowercase letters, numbers, hyphens, underscores." });
       return;
     }
-    if (availability === "taken") {
-      setStatus({ kind: "err", text: "That name is taken — pick another one." });
+    if (availability === "taken" || availability === "held") {
+      setStatus({ kind: "err", text: "That name is taken or held — pick another one, or sign in with its code if it is yours." });
       return;
     }
     // Dual-path (Dec 9 2026): reservation preflight — don't let the user
@@ -3378,8 +3399,8 @@ function PublishPanel({
       setStatus({ kind: "err", text: "Choose a username for your blockpage." });
       return;
     }
-    if (availability === "taken") {
-      setStatus({ kind: "err", text: "That name is taken — pick another one." });
+    if (availability === "taken" || availability === "held") {
+      setStatus({ kind: "err", text: "That name is taken or held — pick another one, or sign in with its code if it is yours." });
       return;
     }
     setBusy(true);
@@ -3437,7 +3458,8 @@ function PublishPanel({
     !!freeSession &&
     freeSession.username === usernameTrimmed &&
     usernameValid &&
-    availability !== "taken";
+    availability !== "taken" &&
+    availability !== "held";
 
   return (
     <div className="vb-pub vs-card">
@@ -3481,7 +3503,7 @@ function PublishPanel({
         account={account}
         availability={availability}
         label="Your blockpage URL"
-        hint="Your wallet is your identity — no sign-up needed. The name is yours when you publish."
+        hint="The name is yours when you publish — free with a sign-in code, or claimed on-chain with your wallet."
       />
       {account && (
         <HashpackProfileImport
@@ -3787,7 +3809,7 @@ const SELF_STEP_LABELS: Record<SelfStep, string> = {
   template: "Pick a template",
   customize: "Make it yours",
   preview: "Preview",
-  wallet: "Connect wallet",
+  wallet: "Keep your name",
   publish: "Publish",
 };
 const AI_STEP_LABELS: Record<AiStep, string> = {
@@ -3806,13 +3828,14 @@ function PathChoice({ onPick }: { onPick: (p: BuilderPath) => void }) {
     <div className="vb-pathchoice">
       <h1 className="vb-pathchoice-title">How do you want to build?</h1>
       <p className="vb-pathchoice-lede">
-        Two ways in — same finish line: a blockpage that&apos;s yours on-chain.
+        Two ways to build — same finish line: a blockpage that&apos;s yours.
       </p>
       <p className="vb-pathchoice-cost">
-        Building is free — your draft saves on this device as you go, no
-        wallet needed. Publishing registers <code>/your-name</code> on Hedera:
-        your wallet approves one transaction and only the tiny Hedera network
-        fee (a few cents of HBAR) applies. No platform fee.
+        Building is free — your draft saves on this device as you go.
+        Publishing is free too: sign in with a code (no wallet, no gas) and
+        <code>/your-name</code> is yours, marked not on-chain yet. Connect a
+        wallet when you want the unlock — name claimed on Hedera, directory
+        listing, and earning (you keep 98% of what settles to your page).
       </p>
       <div className="vb-path-cards">
         <button type="button" className="vb-path-card" onClick={() => onPick("self")}>
@@ -3913,40 +3936,56 @@ function StepNav({
   );
 }
 
-/** Wallet step: claim-your-name gating before publish. */
+/** Sign-in step (renamed/ungated Dec 11 2026): keep your name before
+    publish. Free code sign-in is first-class; a wallet is the unlock
+    (directory + payments), never the gate. Continue is never disabled
+    here — PublishPanel states plainly what each path needs. */
 function WalletStep({
   account,
+  freeUsername,
   onBack,
   onNext,
 }: {
   account: string | null | undefined;
+  freeUsername: string | null;
   onBack: () => void;
   onNext: () => void;
 }) {
   return (
     <div className="vb-step">
       <div className="vb-step-head">
-        <h2 className="vb-step-title">Connect your wallet</h2>
+        <h2 className="vb-step-title">Keep your name</h2>
         <p className="vb-step-lede">
-          Your wallet claims your blockpage name on-chain and pays the tiny Hedera network fee at
-          publish. Nothing else moves without your signature.
+          Sign in so the name is yours when you publish. Free account first:
+          pick a name, get a sign-in code, no wallet and no gas — your page
+          publishes free, marked not on-chain yet. A wallet is the unlock:
+          it claims the name on Hedera (tiny network fee, well under a
+          dollar), puts you in the directory, and lets you earn — you keep
+          98% of what settles to your page.
         </p>
       </div>
       <div className="vb-wallet-card vs-card">
-        {account ? (
+        {freeUsername ? (
           <p className="vb-wallet-ok">
-            <span aria-hidden="true">✅</span> Connected: <code>{account}</code>
+            <span aria-hidden="true">✅</span> Signed in free as{" "}
+            <code>/{freeUsername}</code> — publish free on the next step, or
+            connect a wallet there to claim on-chain.
+          </p>
+        ) : account ? (
+          <p className="vb-wallet-ok">
+            <span aria-hidden="true">✅</span> Wallet connected: <code>{account}</code>
           </p>
         ) : (
           <>
-            <SignInButton />
+            <SignInButton variant="free" />
             <p className="vs-hint">
+              Save your sign-in code like a password — it is shown once.
               New to crypto? <a href="/new-to-web3">Start here →</a>
             </p>
           </>
         )}
       </div>
-      <StepNav onBack={onBack} onNext={onNext} nextLabel="Continue" nextDisabled={!account} />
+      <StepNav onBack={onBack} onNext={onNext} nextLabel="Continue to publish" />
     </div>
   );
 }
@@ -3958,7 +3997,7 @@ function BuilderInner() {
   const { t } = useLanguage();
   // No wallet session required to design: preview mode lets anyone build and
   // preview. The publish flow asks for the wallet signature when it matters.
-  const { isAuthenticated, token } = useSession();
+  const { isAuthenticated, token, codeUsername, passkeyUsername } = useSession();
   const [templateId, setTemplateId] = useState<string>(
     () => readBuilderAutosave()?.templateId ?? TEMPLATES[0].id,
   );
@@ -4058,7 +4097,7 @@ function BuilderInner() {
   }, []);
   const usernameTrimmed = username.trim().toLowerCase();
   const usernameValid = isValidUsername(usernameTrimmed);
-  const nameAvailability = useUsernameAvailability(usernameTrimmed, account);
+  const nameAvailability = useUsernameAvailability(usernameTrimmed, account, codeUsername ?? passkeyUsername);
 
   // Human-first claim flow (Brandon 2026-09-27): no-wallet visitors get a
   // 3-step tutorial; the wallet connect is framed as "make it yours".
@@ -4930,6 +4969,7 @@ function BuilderInner() {
             {selfStep === "wallet" && (
               <WalletStep
                 account={account}
+                freeUsername={codeUsername ?? passkeyUsername}
                 onBack={() => setSelfStep("preview")}
                 onNext={() => setSelfStep("publish")}
               />

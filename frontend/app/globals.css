@@ -2251,6 +2251,7 @@ body > dialog button + button { margin-left: 8px; }
 .vs-topbar-wallet {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
 }
 
 /* Avatar entry to Your page (C4): a circular initial, gradient like

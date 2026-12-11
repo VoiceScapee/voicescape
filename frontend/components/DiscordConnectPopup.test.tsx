@@ -67,8 +67,9 @@ describe("shouldShowDiscordInvite — once per visitor", () => {
     dismissed: false,
     linked: false,
     serverDismissed: false,
+    signedInOrPublished: true,
   };
-  it("shows after the splash is gone, first visit", () => {
+  it("shows after the splash is gone once signed in or published", () => {
     expect(shouldShowDiscordInvite(base)).toBe(true);
   });
   it("never shows before the splash is gone", () => {
@@ -77,6 +78,9 @@ describe("shouldShowDiscordInvite — once per visitor", () => {
   it("never shows again once dismissed (local or server)", () => {
     expect(shouldShowDiscordInvite({ ...base, dismissed: true })).toBe(false);
     expect(shouldShowDiscordInvite({ ...base, serverDismissed: true })).toBe(false);
+  });
+  it("waits until sign-in or first publish (Dec 11 2026 deferral)", () => {
+    expect(shouldShowDiscordInvite({ ...base, signedInOrPublished: false })).toBe(false);
   });
   it("never shows when already Discord-linked", () => {
     expect(shouldShowDiscordInvite({ ...base, linked: true })).toBe(false);

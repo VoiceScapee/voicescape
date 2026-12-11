@@ -43,7 +43,7 @@ import { T } from "./T";
 import NetworkPulse from "./NetworkPulse";
 import { WalletConnect } from "./WalletConnect";
 import { useWallet } from "@/lib/wallet";
-import { useSession } from "@/lib/session";
+import { SignInButton, useSession } from "@/lib/session";
 import { deriveUsername, getVanityName } from "@/lib/identity";
 import { useUnreadNotifications } from "@/lib/useUnreadNotifications";
 import { readLastTownhallLocation } from "@/lib/townhall-backstack";
@@ -601,6 +601,11 @@ export default function NavShell() {
                   dropdown under the account pill instead of stretching
                   the header over the hero (Dec 7 2026 phone test). */}
               <span className="vs-topbar-wallet">
+                {/* Free door first (Dec 11 2026): code sign-in was hidden
+                    behind the wallet-only navbar. Same session forms,
+                    surfaced next to wallet connect; phones get it in
+                    the More sheet below. */}
+                {!isAuthenticated && <SignInButton variant="free" />}
                 <WalletConnect popover />
               </span>
               {isAuthenticated && (
@@ -727,6 +732,7 @@ export default function NavShell() {
             {/* Phones: the wallet lives here (the top-bar wallet hides
                 <768px). Desktop hides this row — the top bar has it. */}
             <div className="vs-sheet-wallet">
+              {!isAuthenticated && <SignInButton variant="free" />}
               <WalletConnect />
             </div>
             <InstallAppButton />

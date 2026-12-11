@@ -61,9 +61,11 @@ describe("builder stepped flow", () => {
     expect(builderSrc).toContain("Apply & continue");
   });
 
-  it("gates the wallet step on a connected wallet", () => {
+  it("step 4 is Keep your name — free sign-in first, never wallet-gated (Dec 11 2026)", () => {
     expect(builderSrc).toContain("WalletStep");
-    expect(builderSrc).toContain("nextDisabled={!account}");
+    expect(builderSrc).toContain('wallet: "Keep your name"');
+    expect(builderSrc).not.toContain("nextDisabled={!account}");
+    expect(builderSrc).toContain('nextLabel="Continue to publish"');
   });
 
   it("offers a free instant variant re-roll in customize", () => {
