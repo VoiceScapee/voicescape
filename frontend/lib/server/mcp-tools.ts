@@ -22,6 +22,7 @@ import {
 } from "@hiero-ledger/sdk";
 import {
   fetchTipProof,
+  normalizeTxId,
   tinybarToHbar,
   HASHSCAN_TX_BASE,
   TIPS_CONTRACT_ID,
@@ -759,11 +760,45 @@ const PROOF_ERROR_MESSAGES: Record<ProofErrorKind, string> = {
   decode: "the chain answered but the tip data was unreadable",
 };
 
+/**
+ * Machine-readable verify_tip outcome (2026-12-11, Hedera Playground
+ * review). Success keeps the historical status "SUCCESS" and its exact
+ * shape; failures carry one of these statuses so agents can branch
+ * without parsing the human `reason`:
+ * - "pending": not on the mirror node yet, but the tx id's validStart
+ *   is <120s old (or in the future — clock skew). NOT a failure: wait
+ *   retry_after_seconds and verify again; do NOT re-pay.
+ * - "not_found": not on the mirror node and >=120s old (or an EVM hash,
+ *   which carries no validStart to age) — probably never submitted.
+ * - "mirror_unreachable": mirror node 5xx/timeout. Never a failed tip;
+ *   wait retry_after_seconds and verify again.
+ * - "not_a_tip" / "reverted" / "malformed" / "decode_error":
+ *   definitive, retrying the same id will not change the answer.
+ * `code` mirrors `status` on failures (stable machine code; kept as a
+ * separate field so either can evolve without breaking the other).
+ * `retry_after_seconds` is null when no retry is advised.
+ */
+export type TipVerificationStatus =
+  | "SUCCESS"
+  | "pending"
+  | "not_found"
+  | "not_a_tip"
+  | "reverted"
+  | "mirror_unreachable"
+  | "malformed"
+  | "decode_error";
+
 export interface TipVerification {
   is_tip: boolean;
   reason?: string;
+  /** Failures only: stable machine code, mirrors `status`. */
+  code?: Exclude<TipVerificationStatus, "SUCCESS">;
+  /** Failures only: seconds to wait before re-verifying, null = don't retry. */
+  retry_after_seconds?: number | null;
+  /** Failures only: what the calling agent should do next. */
+  hint?: string;
   transaction_id?: string;
-  status?: string;
+  status?: TipVerificationStatus;
   sender_evm?: string;
   /** Resolved 0.0.x account for the sender (best-effort; null when unresolvable). Lets reviewers compare payers across tools on one identifier — EVM addresses can appear in alias vs long-zero form for the same account. */
   sender_account?: string | null;
@@ -799,20 +834,110 @@ export async function evmToAccountId(
   return null;
 }
 
+/** How long a mirror-node 404 still reads as "pending", not "not_found". */
+const VERIFY_TIP_PENDING_WINDOW_MS = 120_000;
+
+/**
+ * Classify a proof failure into the agent-facing status/code/retry shape.
+ * The tx age comes from the validStart embedded in an SDK tx id
+ * (0.0.x-seconds-nanos after normalization); EVM hashes carry no
+ * timestamp, so their 404s are "not_found" (age unknowable). A future
+ * validStart (clock skew) counts as pending, never as not_found.
+ */
+function classifyTipFailure(
+  error: ProofErrorKind,
+  transactionId: string,
+  now: () => number,
+): TipVerification {
+  const norm = normalizeTxId(transactionId);
+  const base: TipVerification = {
+    is_tip: false,
+    reason: PROOF_ERROR_MESSAGES[error],
+    ...(norm.ok ? { transaction_id: norm.txId } : {}),
+  };
+  switch (error) {
+    case "not-found": {
+      const m = norm.ok ? /^0\.0\.\d+-(\d+)-(\d+)$/.exec(norm.txId) : null;
+      const validStartMs = m
+        ? Number(m[1]) * 1000 + Math.floor(Number(m[2]) / 1_000_000)
+        : null;
+      if (validStartMs !== null && now() - validStartMs < VERIFY_TIP_PENDING_WINDOW_MS) {
+        return {
+          ...base,
+          status: "pending",
+          code: "pending",
+          retry_after_seconds: 5,
+          hint: "Not visible on the mirror node yet — consensus/propagation may still be in flight. Do NOT re-pay; wait retry_after_seconds and call verify_tip again with the same transaction_id.",
+        };
+      }
+      return {
+        ...base,
+        status: "not_found",
+        code: "not_found",
+        retry_after_seconds: null,
+        hint: "No such transaction on the mirror node and it is past the pending window — it was probably never submitted or was rejected before consensus. Check the payer wallet's history before paying again.",
+      };
+    }
+    case "network":
+      return {
+        ...base,
+        status: "mirror_unreachable",
+        code: "mirror_unreachable",
+        retry_after_seconds: 10,
+        hint: "The mirror node could not be reached — this says nothing about whether the tip settled. Never treat it as a failed tip; wait retry_after_seconds and call verify_tip again.",
+      };
+    case "malformed":
+      return {
+        ...base,
+        status: "malformed",
+        code: "malformed",
+        retry_after_seconds: null,
+        hint: "Pass a Hedera transaction id (0.0.x@seconds.nanos or 0.0.x-seconds-nanos) or a 0x EVM transaction hash.",
+      };
+    case "not-a-tip":
+      return {
+        ...base,
+        status: "not_a_tip",
+        code: "not_a_tip",
+        retry_after_seconds: null,
+        hint: "The transaction exists but is not a successful tipPage call to the Tips contract (a marketplace purchase reads this way — use verify_purchase for those). Retrying will not change this.",
+      };
+    case "reverted":
+      return {
+        ...base,
+        status: "reverted",
+        code: "reverted",
+        retry_after_seconds: null,
+        hint: "The Tips-contract call reverted on-chain — the tip definitively did not settle. Do not retry verification; a new payment is a new transaction.",
+      };
+    case "decode":
+      return {
+        ...base,
+        status: "decode_error",
+        code: "decode_error",
+        retry_after_seconds: null,
+        hint: "The chain answered but the tip event data was unreadable, so no split can be verified from this transaction.",
+      };
+  }
+}
+
 /**
  * Verify a transaction id against the Tips contract: confirms the call
  * target, consensus success, and decodes the on-chain TipSent event into
  * the exact 98/2 split. Accepts both SDK id forms. Never invents a split —
  * a Tips-contract call without a TipSent event (e.g. a marketplace
- * purchase) is honestly reported as not-a-tip.
+ * purchase) is honestly reported as not-a-tip. Failures carry a
+ * machine-readable status/code plus retry guidance (see
+ * TipVerificationStatus); `now` is injectable for tests.
  */
 export async function verifyTip(
   transactionId: string,
   fetchFn: FetchFn = fetch,
+  now: () => number = Date.now,
 ): Promise<TipVerification> {
   const result = await fetchTipProof(transactionId, fetchFn);
   if (!result.ok) {
-    return { is_tip: false, reason: PROOF_ERROR_MESSAGES[result.error] };
+    return classifyTipFailure(result.error, transactionId, now);
   }
   const p = result.proof;
   // Resolve the sender to its 0.0.x account so reviewers can compare payers

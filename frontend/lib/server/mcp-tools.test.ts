@@ -470,6 +470,101 @@ describe("verify_tip", () => {
     ]);
     const r = await verifyTip(TIP_TX, fetchFn);
     expect(r.is_tip).toBe(false);
+    expect(r.status).toBe("not_a_tip");
+    expect(r.code).toBe("not_a_tip");
+    expect(r.retry_after_seconds).toBeNull();
+    expect(r.transaction_id).toBe(TIP_TX);
+  });
+
+  /* ---- status/code/retry classification (2026-12-11) ---- */
+
+  // TIP_TX validStart: 1790769243.014218142
+  const TIP_TX_START_MS = 1790769243_014;
+  const mirror404 = () => mockFetch([[/\/transactions\//, () => notFound]]);
+
+  it("classifies a fresh mirror 404 as pending with retry guidance", async () => {
+    const r = await verifyTip(TIP_TX, mirror404(), () => TIP_TX_START_MS + 30_000);
+    expect(r.is_tip).toBe(false);
+    expect(r.status).toBe("pending");
+    expect(r.code).toBe("pending");
+    expect(r.retry_after_seconds).toBe(5);
+    expect(r.hint).toContain("Do NOT re-pay");
+    expect(r.reason).toContain("not found on the mirror node");
+    expect(r.transaction_id).toBe(TIP_TX);
+  });
+
+  it("classifies an old mirror 404 as not_found with no retry", async () => {
+    const r = await verifyTip(TIP_TX, mirror404(), () => TIP_TX_START_MS + 121_000);
+    expect(r.status).toBe("not_found");
+    expect(r.code).toBe("not_found");
+    expect(r.retry_after_seconds).toBeNull();
+    expect(r.transaction_id).toBe(TIP_TX);
+  });
+
+  it("treats a future validStart (clock skew) as pending", async () => {
+    const r = await verifyTip(
+      "0.0.10424063@1790769243.014218142",
+      mirror404(),
+      () => TIP_TX_START_MS - 60_000,
+    );
+    expect(r.status).toBe("pending");
+    expect(r.retry_after_seconds).toBe(5);
+    // @-form input echoes back normalized to the dash form.
+    expect(r.transaction_id).toBe(TIP_TX);
+  });
+
+  it("classifies an EVM-hash 404 as not_found (no validStart to age)", async () => {
+    const hash = "0x" + "ab".repeat(32);
+    const fetchFn = mockFetch([[/contracts\/results\//, () => notFound]]);
+    const r = await verifyTip(hash, fetchFn, () => TIP_TX_START_MS);
+    expect(r.status).toBe("not_found");
+    expect(r.retry_after_seconds).toBeNull();
+    expect(r.transaction_id).toBe(hash);
+  });
+
+  it("classifies mirror 5xx as mirror_unreachable with retry, never a failed tip", async () => {
+    const fetchFn = mockFetch([[/\/transactions\//, () => ({ status: 503, body: null })]]);
+    const r = await verifyTip(TIP_TX, fetchFn, () => TIP_TX_START_MS + 30_000);
+    expect(r.is_tip).toBe(false);
+    expect(r.status).toBe("mirror_unreachable");
+    expect(r.code).toBe("mirror_unreachable");
+    expect(r.retry_after_seconds).toBe(10);
+    expect(r.hint).toContain("Never treat it as a failed tip");
+  });
+
+  it("classifies malformed ids with no transaction_id echo and no retry", async () => {
+    const r = await verifyTip("not-a-tx", mockFetch([]));
+    expect(r.status).toBe("malformed");
+    expect(r.code).toBe("malformed");
+    expect(r.retry_after_seconds).toBeNull();
+    expect(r.transaction_id).toBeUndefined();
+  });
+
+  it("classifies a reverted Tips call as definitive failure", async () => {
+    const fetchFn = mockFetch([
+      [/\/transactions\//, () =>
+        ok({
+          transactions: [
+            { entity_id: "0.0.10854060", result: "CONTRACT_REVERT_EXECUTED" },
+          ],
+        })],
+    ]);
+    const r = await verifyTip(TIP_TX, fetchFn, () => TIP_TX_START_MS + 30_000);
+    expect(r.is_tip).toBe(false);
+    expect(r.status).toBe("reverted");
+    expect(r.code).toBe("reverted");
+    expect(r.retry_after_seconds).toBeNull();
+    expect(r.hint).toContain("definitively did not settle");
+  });
+
+  it("leaves the success shape untouched (no code/retry/hint fields)", async () => {
+    const r = await verifyTip(TIP_TX, tipFetch());
+    expect(r.is_tip).toBe(true);
+    expect(r.status).toBe("SUCCESS");
+    expect(r.code).toBeUndefined();
+    expect(r.retry_after_seconds).toBeUndefined();
+    expect(r.hint).toBeUndefined();
+    expect(r.reason).toBeUndefined();
   });
 });
 
