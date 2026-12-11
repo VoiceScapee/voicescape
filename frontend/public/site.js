@@ -18,7 +18,7 @@ export class AssistantMount {
   /**
    * The first chat message once the visitor has a key: what the assistant can do here.
    */
-  static GREETING = "Ask me who's here, what they do, and whether their tipping is real — or tip someone. Every fact I give you comes from the site or the chain, and I'll show you the receipt.";
+  static GREETING = "Ask me whether a site is down, who owns a page, or what someone charges. Every fact I give you comes from the site or the chain, and I'll show you the receipt.";
 
   /**
    * The confirmation dialog's words for each irreversible action. Name each button after

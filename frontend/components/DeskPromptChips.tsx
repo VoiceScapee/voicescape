@@ -39,7 +39,7 @@ const HINT: React.CSSProperties = {
   margin: "8px 0 0",
 };
 
-export default function DeskPromptChips() {
+export default function DeskPromptChips({ limit }: { limit?: number } = {}) {
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
 
@@ -57,7 +57,7 @@ export default function DeskPromptChips() {
   return (
     <div>
       <div style={ROW} role="group" aria-label="Example questions">
-        {DESK_PROMPT_CHIPS.map((question) => (
+        {DESK_PROMPT_CHIPS.slice(0, limit ?? DESK_PROMPT_CHIPS.length).map((question) => (
           <button
             key={question}
             type="button"

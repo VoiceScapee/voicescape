@@ -15,7 +15,7 @@ vi.mock("@/components/AssistantWalletBridge", () => ({
 /**
  * The Help Desk Hall: the desk as its own named section on /intros —
  * terminal title bar with a live pill, the Ask Voicescape lede and
- * "How the assistant works" (copy unchanged), the composed desk app
+ * "How this works", the composed desk app
  * mounts in their old order, the desk floor below the chat, and a status
  * bar with the last hand-off receipt, the re-check promise, and the 15s
  * timeout. Rendered to static markup: no browser, no fetch, no storage.
@@ -43,7 +43,7 @@ describe("HelpDeskHall", () => {
     const html = render();
     expect(html).toContain("Ask Voicescape");
     expect(html).toContain("Every fact comes from the site or the chain");
-    expect(html).toContain("How the assistant works");
+    expect(html).toContain("How this works");
     expect(html).toContain("never sent to Voicescape");
     expect(html).toContain("/intros/api/a2a");
   });
@@ -203,5 +203,35 @@ describe("/intros tabs order around the Hall", () => {
     // Deep link: opening /intros#help-desk selects the Help Desk tab.
     expect(src).toContain('window.location.hash === HELP_DESK_HASH');
     expect(src).toContain('window.addEventListener("hashchange"');
+  });
+});
+
+describe("HelpDeskHall — stranger door variant (/ask)", () => {
+  const doorHtml = renderToStaticMarkup(<HelpDeskHall variant="door" />);
+
+  it("leads with the ask, the no-key line, and example questions", () => {
+    expect(doorHtml).toContain("Ask the desk");
+    expect(doorHtml).toContain("answers without a key");
+    expect(doorHtml).toContain("Example questions");
+    expect(doorHtml.indexOf("Example questions")).toBeLessThan(
+      doorHtml.indexOf('data-ns-slot="chat"'),
+    );
+  });
+
+  it("collapses the console behind How this works and Advanced", () => {
+    expect(doorHtml).toContain("How this works");
+    expect(doorHtml).toContain("Advanced");
+    // agents + settings slots live inside the Advanced disclosure,
+    // after the chat slot — never before the ask box.
+    expect(doorHtml.indexOf('data-ns-slot="agents"')).toBeGreaterThan(
+      doorHtml.indexOf('data-ns-slot="chat"'),
+    );
+    expect(doorHtml.indexOf('data-ns-slot="settings"')).toBeGreaterThan(
+      doorHtml.indexOf('data-ns-slot="chat"'),
+    );
+  });
+
+  it("never leads with the glossary question", () => {
+    expect(doorHtml).not.toContain("tipping is");
   });
 });

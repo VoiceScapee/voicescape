@@ -152,28 +152,36 @@ export function PaymentRailsStats() {
         </div>
 
         <dl style={{ margin: "0 0 12px", display: "grid", gap: 6, fontSize: "0.92rem" }}>
-          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
-            <dt style={{ margin: 0, opacity: 0.88 }}>
-              <T k="landing.railsX402" />
-            </dt>
-            <dd
-              className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
-              style={{ margin: 0, fontWeight: 600 }}
+          {(
+            [
+              ["everyone.railsTips", stats?.tips ?? null],
+              ["everyone.railsPurchases", stats?.purchases ?? null],
+              // The gateway sale labelled as the x402 one specifically,
+              // not folded into a total (Dec 11 2026, Boardy read): it
+              // is the only receipt that proves that rail.
+              ["landing.railsX402", stats?.x402 ?? null],
+            ] as const
+          ).map(([labelKey, lane]) => (
+            <div
+              key={labelKey}
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
             >
-              {value(stats?.x402 ?? null)}
-            </dd>
-          </div>
-          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
-            <dt style={{ margin: 0, opacity: 0.88 }}>
-              <T k="landing.railsDirect" />
-            </dt>
-            <dd
-              className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
-              style={{ margin: 0, fontWeight: 600 }}
-            >
-              {value(direct)}
-            </dd>
-          </div>
+              <dt style={{ margin: 0, opacity: 0.88 }}>
+                <T k={labelKey} />
+              </dt>
+              <dd
+                className={`vs-mono${loading ? " vs-anim-shimmer" : ""}`}
+                style={{ margin: 0, fontWeight: 600 }}
+              >
+                {value(lane)}
+              </dd>
+            </div>
+          ))}
         </dl>
 
         <p style={{ margin: 0, fontSize: "0.78rem", lineHeight: 1.45, opacity: 0.78 }}>

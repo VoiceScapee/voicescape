@@ -361,6 +361,11 @@ const en = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -863,6 +868,11 @@ const es: Record<I18nKey, string> = {
   "everyone.error": "No se pudo cargar el feed — inténtalo de nuevo.",
   "everyone.empty": "Aún no hay publicaciones.",
   "everyone.emptyHint": "Nadie ha publicado en el feed. Reclama un blockpage y sé la primera persona — es gratis, y tu publicación la firmas tú, no queda registrada on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explorar todos los blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -1360,6 +1370,11 @@ const zh: Record<I18nKey, string> = {
   "everyone.error": "无法加载动态——请重试。",
   "everyone.empty": "还没有帖子。",
   "everyone.emptyHint": "还没有人在动态里发帖。领取一个 blockpage，成为第一个发帖的人——免费，你的帖子由你签名，不上链记录。",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "浏览所有 blockpage",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -1857,6 +1872,11 @@ const hi: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -2354,6 +2374,11 @@ const ar: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -2852,6 +2877,11 @@ const pt: Record<I18nKey, string> = {
   "everyone.error": "Não foi possível carregar o feed — tente novamente.",
   "everyone.empty": "Ainda não há publicações.",
   "everyone.emptyHint": "Ninguém publicou no feed ainda. Reivindique uma blockpage e seja a primeira pessoa — é grátis, e sua publicação é assinada por você, não registrada on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explorar todos os blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -3350,6 +3380,11 @@ const fr: Record<I18nKey, string> = {
   "everyone.error": "Impossible de charger le fil — réessayez.",
   "everyone.empty": "Aucune publication pour l'instant.",
   "everyone.emptyHint": "Personne n'a encore publié dans le fil. Réclamez un blockpage et soyez la première personne — c'est gratuit, et votre publication est signée par vous, pas enregistrée on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explorer tous les blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -3808,6 +3843,11 @@ const ja: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -4266,6 +4306,11 @@ const ko: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -4724,6 +4769,11 @@ const vi: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -5182,6 +5232,11 @@ const id: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -5640,6 +5695,11 @@ const th: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -6098,6 +6158,11 @@ const tl: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -6556,6 +6621,11 @@ const tr: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -7047,6 +7117,11 @@ const de: Record<I18nKey, string> = {
   "everyone.error": "Feed konnte nicht geladen werden — bitte erneut versuchen.",
   "everyone.empty": "Noch keine Beiträge.",
   "everyone.emptyHint": "Niemand hat bisher im Feed gepostet. Hole dir eine Blockpage und sei die erste Person — kostenlos, und dein Beitrag ist von dir signiert, nicht on-chain gespeichert.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Alle Blockpages entdecken",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -7538,6 +7613,11 @@ const it: Record<I18nKey, string> = {
   "everyone.error": "Impossibile caricare il feed — riprova.",
   "everyone.empty": "Ancora nessun post.",
   "everyone.emptyHint": "Nessuno ha ancora pubblicato nel feed. Rivendica un blockpage e sii la prima persona — è gratis, e il tuo post è firmato da te, non registrato on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Esplora tutti i blockpage",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -8029,6 +8109,11 @@ const sv: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -8520,6 +8605,11 @@ const lt: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -9011,6 +9101,11 @@ const ro: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
@@ -9502,6 +9597,11 @@ const ms: Record<I18nKey, string> = {
   "everyone.error": "Couldn't load the feed — try again.",
   "everyone.empty": "No posts yet.",
   "everyone.emptyHint": "Nobody has posted to the feed. Claim a blockpage and be the first — it's free, and your post is signed by you, not recorded on-chain.",
+  "everyone.headline": "Speak your page into existence.",
+  "everyone.emptyProofLabel": "Latest settled on Hedera",
+  "everyone.emptyOpens": "The feed opens when the first page posts.",
+  "everyone.emptyReceipt": "View the receipt on HashScan",
+  "landing.pulseSettledTotal": "settled in total",
   "everyone.explore": "Explore all blockpages",
 
   // Feed-post replies (M2, Dec 10 2026) — flat thread, oldest first.
