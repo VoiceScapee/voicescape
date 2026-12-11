@@ -1775,17 +1775,39 @@ export interface QueryReportsBody extends AuthBody {
  * chat, and market topics, newest first. Mod-only — requires a global
  * moderator (TOWNHALL_MODS username or TOWNHALL_MOD_WALLETS wallet).
  */
-export async function queryReports(deps: TownhallDeps, body: QueryReportsBody): Promise<HandlerResult> {
-  // Ownership first: the claimed username is caller-supplied and the owner
-  // username is public, so isGlobalMod(username, …) alone would let any
-  // wallet session claim a mod's name. requireModActor proves the session
-  // owns the claimed page (or is itself a mod wallet) before the mod check
-  // runs on the VERIFIED name — same pattern as getModStatus/createEvent.
-  const actor = await requireModActor(deps, body, body.username, "username");
-  if (!actor.ok) return actor.result;
-  if (!isGlobalMod(actor.name, actor.session.address)) {
-    return err(403, "moderator access required");
+/**
+ * Verified global-mod gate shared by the report queue and enforcement
+ * writes. Ownership first: the claimed username is caller-supplied and
+ * the owner username is public, so isGlobalMod(username, …) alone would
+ * let any wallet session claim a mod's name. requireModActor proves the
+ * session owns the claimed page (or is itself a mod wallet) before the
+ * mod check runs on the VERIFIED name — same pattern as
+ * getModStatus/createEvent. No username claimed + not a mod wallet keeps
+ * the historical 403 (not requirePageOwner's 400).
+ */
+async function requireVerifiedGlobalMod(
+  deps: TownhallDeps,
+  body: AuthBody & { username?: unknown },
+): Promise<{ ok: true; name: string; session: VerifiedSession } | { ok: false; result: HandlerResult }> {
+  const claimed = typeof body.username === "string" ? body.username.trim() : "";
+  if (!claimed) {
+    const s = await requireSession(deps, body);
+    if (!s.ok) return s;
+    if (s.session.agent || !isModWallet(s.session.address)) {
+      return { ok: false, result: err(403, "moderator access required") };
+    }
   }
+  const actor = await requireModActor(deps, body, body.username, "username");
+  if (!actor.ok) return actor;
+  if (!isGlobalMod(actor.name, actor.session.address)) {
+    return { ok: false, result: err(403, "moderator access required") };
+  }
+  return { ok: true, name: actor.name, session: actor.session };
+}
+
+export async function queryReports(deps: TownhallDeps, body: QueryReportsBody): Promise<HandlerResult> {
+  const actor = await requireVerifiedGlobalMod(deps, body);
+  if (!actor.ok) return actor.result;
   const out: ReportView[] = [];
   for (const domain of ["forum", "chat", "market"] as TopicDomain[]) {
     const topic = getTopicId(domain);
@@ -1822,16 +1844,11 @@ async function requireBanMod(
   deps: TownhallDeps,
   body: AuthBody & { username?: unknown },
 ): Promise<{ ok: true; name: string; session: VerifiedSession } | { ok: false; result: HandlerResult }> {
-  // Ownership first (see queryReports): never trust the caller-supplied
-  // username for the mod check — a claimed mod name + an unrelated wallet
-  // must not pass enforcement writes. The acting name is the verified page
-  // name, or the wallet address for a mod wallet with no page.
-  const actor = await requireModActor(deps, body, body.username, "username");
-  if (!actor.ok) return actor;
-  if (!isGlobalMod(actor.name, actor.session.address)) {
-    return { ok: false, result: err(403, "moderator access required") };
-  }
-  return { ok: true, name: actor.name, session: actor.session };
+  // Ownership-checked global-mod gate (see requireVerifiedGlobalMod):
+  // a claimed mod name + an unrelated wallet must not pass enforcement
+  // writes. The acting name is the verified page name, or the wallet
+  // address for a mod wallet with no page.
+  return requireVerifiedGlobalMod(deps, body);
 }
 
 export interface BanUserBody extends AuthBody {

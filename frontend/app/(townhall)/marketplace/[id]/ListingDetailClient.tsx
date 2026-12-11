@@ -372,14 +372,16 @@ export default function ListingDetailClient({ id }: { id: string }) {
         // the payment may have landed. Submitted/confirming with the tx id,
         // never "failed — try again" (that invites a duplicate payment).
         setBuyApprovedAt(Date.now());
-        recordPurchase({
-          listingId: listing.id,
-          note: listing.title,
-          tx: e.txId,
-          amountHbar: usdToHbarDisplay(usd, hbarPrice),
-          seller: sellerAddress,
-          status: "submitted",
-        });
+        if (listing && sellerAddress) {
+          recordPurchase({
+            listingId: listing.id,
+            note: listing.title,
+            tx: e.txId,
+            amountHbar: usdToHbarDisplay(usd, hbarPrice),
+            seller: sellerAddress,
+            status: "submitted",
+          });
+        }
         setBuy({ kind: "submitted", tx: e.txId });
         return;
       }
