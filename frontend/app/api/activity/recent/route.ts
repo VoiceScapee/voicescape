@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveUsernameForOwner } from "@/lib/registry-reverse";
 import { listIntroMilestones } from "@/lib/server/agent-intros";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 /**
  * GET /api/activity/recent
@@ -112,7 +113,11 @@ export async function GET() {
       }),
     );
 
-    return NextResponse.json({ tips: withUsernames, milestones });
+    // Public settled-tip feed: 30s CDN window (error paths stay uncached).
+    return NextResponse.json(
+      { tips: withUsernames, milestones },
+      { headers: publicCacheHeaders(30, 120) },
+    );
   } catch (err) {
     console.error("[activity] Error fetching recent activity:", err);
     return NextResponse.json({ tips: [], milestones, error: "Failed to fetch activity" });

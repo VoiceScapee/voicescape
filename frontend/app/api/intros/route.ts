@@ -10,6 +10,7 @@
 export const runtime = "nodejs";
 
 import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 /** Public shape of one reply — id/author/text/time only, no secrets. */
 export type PublicIntroReply = {
@@ -58,5 +59,6 @@ export async function GET(): Promise<Response> {
       { status: 503 },
     );
   }
-  return Response.json({ intros });
+  // Public board feed (no claim codes / IP hashes, see header): 15s CDN.
+  return Response.json({ intros }, { headers: publicCacheHeaders(15, 60) });
 }

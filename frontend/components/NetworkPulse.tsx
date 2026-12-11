@@ -15,7 +15,7 @@
  * "#100458020". No message content, no tracking, just the explainer.
  *
  * Polls the public mirror node directly from the browser
- * (GET /api/v1/blocks, ~8s while visible) — a few hundred bytes per call,
+ * (GET /api/v1/blocks, ~30s while visible) — a few hundred bytes per call,
  * far under the mirror's per-IP limit. Pauses when the tab is hidden and
  * resyncs on return.
  *

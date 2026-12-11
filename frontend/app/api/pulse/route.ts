@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkIpRateLimit, clientIpFromHeaders, ipRateLimitFromEnv } from "@/lib/server/rate-limit";
 import { parseRssItems, type PulseItem } from "@/lib/server/rss";
 import { CURATED_VIDEOS } from "@/lib/landing/videos";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -138,10 +139,14 @@ export async function GET(req: NextRequest) {
       3_600_000,
     );
     if (!res.allowed) {
-      return NextResponse.json({
-        updatedAt: cache.at ? new Date(cache.at).toISOString() : null,
-        items: cache.items,
-      });
+      return NextResponse.json(
+        {
+          updatedAt: cache.at ? new Date(cache.at).toISOString() : null,
+          items: cache.items,
+        },
+        // Public headlines, hourly server cache: CDN may hold 5 min.
+        { headers: publicCacheHeaders(300, 3600) },
+      );
     }
   } catch {
     /* store unreachable — serve cache below (best-effort) */
@@ -157,8 +162,11 @@ export async function GET(req: NextRequest) {
       void refreshCache();
     }
   }
-  return NextResponse.json({
-    updatedAt: cache.at ? new Date(cache.at).toISOString() : null,
-    items: cache.items,
-  });
+  return NextResponse.json(
+    {
+      updatedAt: cache.at ? new Date(cache.at).toISOString() : null,
+      items: cache.items,
+    },
+    { headers: publicCacheHeaders(300, 3600) },
+  );
 }

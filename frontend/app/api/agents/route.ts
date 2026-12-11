@@ -7,6 +7,7 @@ import {
   type DirectoryResponse,
 } from "@/lib/server/agents-directory";
 import { buildSearchIndex, searchAgents } from "@/lib/server/agent-search";
+import { publicCacheControl } from "@/lib/server/public-cache";
 
 /**
  * GET /api/agents — the machine-readable Voicescape agent directory
@@ -146,11 +147,11 @@ export async function GET(req: NextRequest) {
   // build; `extra` carries stale/partial flags when serving one.
   const respondFromDir = (dir: DirectoryResponse, extra: Record<string, unknown> = {}) => {
     // A fresh answer is never edge-cached: the next fresh caller must
-    // get its own live build, not this one. Plain reads keep the
-    // 60-second public cache.
+    // get its own live build, not this one. Plain reads get a 30s CDN
+    // window (Dec 11 2026 cost diet; was max-age=60).
     const cacheControl = fresh
       ? "no-cache, no-store, must-revalidate"
-      : "public, max-age=60";
+      : publicCacheControl(30, 120);
     if (!q) {
       const filtered = applyFilters(dir.agents, { capability, maxPriceUsdCents, limit, available });
       return NextResponse.json(

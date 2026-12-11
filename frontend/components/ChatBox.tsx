@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSessionOptional } from "@/lib/session";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import { SESSION_HEADER } from "@/lib/session-message";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import type { I18nKey } from "@/lib/i18n/dictionaries";
@@ -32,7 +33,7 @@ interface ModState {
 
 type Role = "owner" | "mod" | "viewer";
 
-const POLL_MS = 3500;
+const POLL_MS = 10_000; // Dec 11 2026 cost diet (was 3.5s)
 const NAME_KEY = "pagechat:name";
 
 function shortAddr(a: string): string {
@@ -128,9 +129,8 @@ export default function ChatBox({
     sinceRef.current = 0;
     setMessages([]);
     setSince(0);
-    poll();
-    const id = setInterval(poll, POLL_MS);
-    return () => clearInterval(id);
+    // Visible-only: no polling from a hidden tab, refresh on return.
+    return startVisiblePoll(poll, POLL_MS, { immediate: true });
   }, [room, preview, poll]);
 
   // Who am I in this room? (owner/mod get the mod panel state)

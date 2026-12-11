@@ -12,18 +12,23 @@ export const runtime = "nodejs";
 import { NextResponse } from "next/server";
 import { getMcpUsageStats } from "@/lib/server/mcp-usage-stats";
 import { listAgentIntros } from "@/lib/server/agent-intros";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export async function GET(): Promise<Response> {
   const [usage, intros] = await Promise.all([
     getMcpUsageStats(),
     listAgentIntros().catch(() => []),
   ]);
-  return NextResponse.json({
-    window_days: 30,
-    tool_calls_total: usage.total,
-    tool_calls_by_tool: usage.byTool,
-    tool_calls_by_day: usage.byDay,
-    introductions_total: intros.length,
-    updated_at: new Date().toISOString(),
-  });
+  // Anonymous aggregates only: 60s CDN window.
+  return NextResponse.json(
+    {
+      window_days: 30,
+      tool_calls_total: usage.total,
+      tool_calls_by_tool: usage.byTool,
+      tool_calls_by_day: usage.byDay,
+      introductions_total: intros.length,
+      updated_at: new Date().toISOString(),
+    },
+    { headers: publicCacheHeaders(60, 300) },
+  );
 }

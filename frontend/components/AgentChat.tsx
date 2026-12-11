@@ -170,6 +170,7 @@ import BuddyDashboard from "./BuddyDashboard";
 import { submitPreparedTx, type SubmitPreparedTxResult } from "@/lib/prepared-tx";
 import { recordUsageEvent } from "@/lib/usage";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import { finalizeClaimPackage, ClaimLinkError } from "@/lib/claim-link";
 import { finalizePageUpdate, PageUpdateError } from "@/lib/page-updates";
 import { approveSignedPageUpdate } from "@/lib/signed-proposal-approve";
@@ -726,14 +727,14 @@ export default function AgentChat() {
         /* dashboard is a courtesy */
       }
     };
-    void pollProposals();
-    void pollOverview();
-    const t1 = setInterval(pollProposals, 15_000);
-    const t2 = setInterval(pollOverview, 60_000);
+    // Visible tab only (Dec 11 2026 cost diet): a hidden tab must not
+    // keep invoking the proposals/overview routes.
+    const stopProposals = startVisiblePoll(pollProposals, 15_000, { immediate: true });
+    const stopOverview = startVisiblePoll(pollOverview, 60_000, { immediate: true });
     return () => {
       stop = true;
-      clearInterval(t1);
-      clearInterval(t2);
+      stopProposals();
+      stopOverview();
     };
   }, []);
 

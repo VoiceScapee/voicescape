@@ -45,8 +45,10 @@ describe("planBlockPulses", () => {
   });
 
   it("resyncs silently past the catch-up cap (slept tab / long outage)", () => {
-    expect(planBlockPulses(100, 100 + 8)).toEqual({ pulses: 8, resync: false });
-    expect(planBlockPulses(100, 100 + 9)).toEqual({ pulses: 0, resync: true });
+    // Cap is 20 since the Dec 11 2026 cost diet: a normal 30s poll
+    // sees ~15 blocks and must pulse for them, not resync silently.
+    expect(planBlockPulses(100, 100 + 20)).toEqual({ pulses: 20, resync: false });
+    expect(planBlockPulses(100, 100 + 21)).toEqual({ pulses: 0, resync: true });
     expect(planBlockPulses(100, 999_999)).toEqual({ pulses: 0, resync: true });
   });
 

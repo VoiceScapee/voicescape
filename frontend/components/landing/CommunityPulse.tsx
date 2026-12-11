@@ -8,6 +8,7 @@
  * Hedera headlines from /api/pulse. Expired drops never show as claimable.
  */
 import { useEffect, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import ExternalLink from "@/components/ExternalLink";
 import { T } from "@/components/T";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
@@ -52,11 +53,10 @@ export function CommunityPulse() {
         /* headlines stay hidden — the free shelf still shows */
       }
     };
-    void load();
-    const id = setInterval(load, 15 * 60_000);
+    const stop = startVisiblePoll(load, 15 * 60_000, { immediate: true });
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

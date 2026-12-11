@@ -4,7 +4,6 @@ import "./globals.css";
 import "./(townhall)/townhall.css";
 import "./seasons/christmas.css";
 import { RootProviders } from "./providers";
-import { Analytics } from "@vercel/analytics/next";
 import { siteUrl } from "@/lib/seo";
 import AgentChat from "@/components/AgentChat";
 import NavShell from "@/components/NavShell";
@@ -144,7 +143,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <AgentChat />
           </div>
         </RootProviders>
-        <Analytics />
         <Toasts />
       </body>
     </html>

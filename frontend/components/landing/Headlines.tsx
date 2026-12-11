@@ -13,6 +13,7 @@
  * pulse surface). Hides entirely when the feed yields nothing.
  */
 import { useEffect, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 import ExternalLink from "@/components/ExternalLink";
 import { T } from "@/components/T";
 import type { PulseItem } from "@/lib/server/rss";
@@ -63,11 +64,10 @@ export function Headlines() {
         /* section stays hidden when the feed is unreachable */
       }
     };
-    void load();
-    const id = setInterval(load, 15 * 60_000);
+    const stop = startVisiblePoll(load, 15 * 60_000, { immediate: true });
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

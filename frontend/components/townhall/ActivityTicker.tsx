@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getJson } from "@/lib/townhall";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 export interface ActivityItem {
   kind: "post" | "chat" | "proposal" | "vote" | "listing";
@@ -20,11 +21,11 @@ const KIND_LABEL: Record<ActivityItem["kind"], string> = {
   listing: "🛒",
 };
 
-const POLL_MS = 20_000;
+const POLL_MS = 45_000; // Dec 11 2026 cost diet (was 20s)
 
 /**
  * ActivityTicker — the "living block" strip. Polls the cross-domain
- * activity feed every 20s and shows the latest happenings. Renders nothing
+ * activity feed every 45s (visible tab only) and shows the latest happenings. Renders nothing
  * until the first successful load (and stays hidden if the feed is empty).
  */
 export default function ActivityTicker() {
@@ -40,11 +41,10 @@ export default function ActivityTicker() {
         // Best-effort; the ticker just stays as-is on failure.
       }
     };
-    load();
-    const t = setInterval(load, POLL_MS);
+    const stop = startVisiblePoll(load, POLL_MS, { immediate: true });
     return () => {
       cancelled = true;
-      clearInterval(t);
+      stop();
     };
   }, []);
 

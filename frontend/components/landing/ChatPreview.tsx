@@ -13,6 +13,7 @@
 import { useEffect, useState } from "react";
 import { T } from "@/components/T";
 import { isLobbyTestMessage } from "./lobbyTestFilter";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 interface ChatMsg {
   seq: number;
@@ -50,11 +51,11 @@ export function ChatPreview() {
         if (alive) setFailed(true);
       }
     };
-    void load();
-    const id = setInterval(load, 30_000);
+    // 60s, visible tab only (Dec 11 2026 cost diet, was 30s).
+    const stop = startVisiblePoll(load, 60_000, { immediate: true });
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

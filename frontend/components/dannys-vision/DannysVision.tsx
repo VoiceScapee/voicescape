@@ -1,5 +1,6 @@
 "use client";
 
+import { startVisiblePoll } from "@/lib/visible-poll";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   MIRROR_BLOCKS_URL,
@@ -81,7 +82,7 @@ const cityId = (city: string) =>
 /** Gossip-layer palette: hero ripples render near-white so they read
  *  as light, distinct from every node color. */
 const RIPPLE = "#f4feff";
-const GOSSIP_POLL_MS = 3_000;
+const GOSSIP_POLL_MS = 15_000; // Dec 11 2026 cost diet (was 3s)
 const GOSSIP_LIMIT = 100;
 const HERO_TX_CAP = 4;
 const MAX_RIPPLES = 4;
@@ -241,7 +242,7 @@ const BORN_TX_URL = (type: string, hourAgoSec: number) =>
 const TREASURY_TXS_URL =
   "https://mainnet.mirrornode.hedera.com/api/v1/transactions?account.id=0.0.10424063&limit=10&order=desc";
 const SOCIAL_URL = "/api/social/activity";
-const BLOCK_POLL_MS = 8_000;
+const BLOCK_POLL_MS = 20_000; // Dec 11 2026 cost diet (was 8s)
 const SLOW_POLL_MS = 60_000;
 
 /**
@@ -1156,10 +1157,13 @@ export function DannysVision({
     };
     prime();
 
-    const b = setInterval(() => {
+    // Visible-only polling (Dec 11 2026 cost diet): ticks pause in a
+    // hidden tab and refresh on return. The pollers' own hidden()
+    // checks stay as a second guard.
+    const stopBlocks = startVisiblePoll(() => {
       void guard("blocks", pollBlocks);
     }, BLOCK_POLL_MS);
-    const s = setInterval(() => {
+    const stopSlow = startVisiblePoll(() => {
       void guard("tips", pollTips);
       void guard("registry", pollRegistry);
       void guard("sales", pollSales);
@@ -1167,14 +1171,14 @@ export function DannysVision({
       void guard("social", pollSocial);
       void guard("vitals", pollVitals);
     }, SLOW_POLL_MS);
-    const g = setInterval(() => {
+    const stopGossip = startVisiblePoll(() => {
       void guard("gossip", pollGossip);
     }, GOSSIP_POLL_MS);
     return () => {
       alive = false;
-      clearInterval(b);
-      clearInterval(s);
-      clearInterval(g);
+      stopBlocks();
+      stopSlow();
+      stopGossip();
     };
   }, [agent]);
 

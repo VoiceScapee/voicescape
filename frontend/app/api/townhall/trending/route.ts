@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { defaultDeps, getTrending } from "@/lib/server/townhall/handlers";
 import { siteUrl } from "@/lib/seo";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -27,5 +28,8 @@ export async function GET(req: NextRequest) {
   );
   if (gated) return gated;
   const { status, json } = await getTrending(defaultDeps(), siteUrl());
-  return NextResponse.json(json, { status });
+  return NextResponse.json(json, {
+    status,
+    ...(status === 200 ? { headers: publicCacheHeaders(60, 300) } : {}),
+  });
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchHeartbeat } from "@/lib/server/heartbeat";
 import { ipGate } from "@/lib/server/rate-limit";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
  * GET /api/heartbeat?wallet=<0.0.x | 0x…>
  *
  * The Blockchain Heartbeat's server endpoint (builder module #14). The
- * browser NEVER queries the mirror node directly — it polls here (~10s
+ * browser NEVER queries the mirror node directly — it polls here (~15s
  * while the heartbeat is visible), and this route reads the Tips
  * contract's TipSent logs from the official Hedera mirror node.
  *
@@ -40,5 +41,7 @@ export async function GET(req: NextRequest) {
       { status: 400 },
     );
   }
-  return NextResponse.json(result);
+  // Public settled-tip events for one wallet; client dedupes by event
+  // id, so a 10s shared window across viewers is safe.
+  return NextResponse.json(result, { headers: publicCacheHeaders(10, 30) });
 }

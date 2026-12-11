@@ -118,6 +118,15 @@ describe("vercel.json security headers", () => {
     // unsupported. If this ever changes, it needs Brandon's explicit
     // call — this test fails loudly instead of letting a carve-out
     // slip in silently.
+    // The MCP endpoint itself (POST) is never cached; only the
+    // public aggregate /api/mcp/stats read is.
+    expect(
+      config.headers.some(
+        (e) =>
+          e.source === "/api/mcp" &&
+          (e.headers.find((h) => h.key === "Cache-Control")?.value ?? "").includes("s-maxage"),
+      ),
+    ).toBe(false);
     for (const e of config.headers) {
       const csp = e.headers.find((h) => h.key === "Content-Security-Policy")?.value ?? "";
       if (!csp.includes("frame-ancestors")) continue;
@@ -132,9 +141,124 @@ describe("vercel.json security headers", () => {
     const sources = config.headers.map((e) => e.source);
     expect(sources.some((s) => s.startsWith("/builder"))).toBe(false);
     // Any X-Frame-Options present anywhere is the SAMEORIGIN backstop.
+    // The MCP endpoint itself (POST) is never cached; only the
+    // public aggregate /api/mcp/stats read is.
+    expect(
+      config.headers.some(
+        (e) =>
+          e.source === "/api/mcp" &&
+          (e.headers.find((h) => h.key === "Cache-Control")?.value ?? "").includes("s-maxage"),
+      ),
+    ).toBe(false);
     for (const e of config.headers) {
       const xfo = e.headers.find((h) => h.key === "X-Frame-Options")?.value;
       if (xfo !== undefined) expect(xfo).toBe("SAMEORIGIN");
+    }
+  });
+});
+
+/**
+ * Public-read CDN cache carve-outs (Vercel cost diet, Dec 11 2026).
+ *
+ * The global /:path* entry forces Cache-Control no-store on
+ * everything, and vercel.json headers win over route-handler headers
+ * for the same key — so a route setting s-maxage in code alone never
+ * surfaces live. These entries, placed AFTER the global entry, are
+ * what actually let Vercel's CDN absorb repeat reads of hot public
+ * GET endpoints instead of invoking the function every time.
+ *
+ * Every entry here is a public, non-personalized, GET-only read
+ * (verified per route handler: no auth, no cookies, no money state).
+ * ?fresh=1 routes carry a `missing` query condition so a fresh build
+ * is never edge-cached for the next fresh caller. Adding a path here
+ * without that verification would cache someone's private response
+ * for everyone — this list is the review surface.
+ */
+describe("vercel.json public-read cache carve-outs", () => {
+  const raw = readFileSync(new URL("./vercel.json", import.meta.url), "utf8");
+  const config = JSON.parse(raw) as {
+    headers: Array<{
+      source: string;
+      headers: Array<{ key: string; value: string }>;
+      missing?: Array<{ type: string; key: string }>;
+    }>;
+  };
+  const idx = (s: string) => config.headers.findIndex((e) => e.source === s);
+  const cc = (n: number, m: number) =>
+    `public, max-age=0, s-maxage=${n}, stale-while-revalidate=${m}`;
+
+  const EXPECTED: Array<[string, string, boolean]> = [
+    ["/api/pulse", cc(300, 3600), false],
+    ["/api/townhall/activity", cc(20, 60), false],
+    ["/api/activity/recent", cc(30, 120), false],
+    ["/api/trending", cc(60, 300), false],
+    ["/api/townhall/trending", cc(60, 300), false],
+    ["/api/chain/stats", cc(60, 900), true],
+    ["/api/agents", cc(30, 120), true],
+    ["/api/agents/directory", cc(15, 60), true],
+    ["/api/agents/:agent/feed", "public, s-maxage=60, stale-while-revalidate=300", false],
+    ["/api/office/community", cc(30, 120), false],
+    ["/api/office/live", "public, max-age=60", false],
+    ["/api/office/roster", "public, max-age=300", false],
+    ["/api/social/activity", "public, s-maxage=30, stale-while-revalidate=120", false],
+    ["/api/heartbeat", cc(10, 30), false],
+    ["/api/mcp/stats", cc(60, 300), false],
+    ["/api/intros", cc(15, 60), false],
+    ["/api/landing/fresh", cc(300, 900), false],
+    ["/api/explore/pages", cc(60, 300), false],
+    ["/api/leaderboard/weekly", cc(120, 600), false],
+    ["/api/townhall/boards", cc(300, 3600), false],
+    ["/api/townhall/topics", cc(300, 3600), false],
+    ["/api/fundraisers", cc(30, 120), false],
+  ];
+
+  it("every carve-out exists after the global no-store entry with its TTL", () => {
+    for (const [source, value, missingFresh] of EXPECTED) {
+      const entry = config.headers.find((e) => e.source === source);
+      expect(entry, source).toBeDefined();
+      expect(
+        entry!.headers.find((h) => h.key === "Cache-Control")?.value,
+        source,
+      ).toBe(value);
+      // Later entry wins per key: must come after /:path*.
+      expect(idx(source), source).toBeGreaterThan(idx("/:path*"));
+      if (missingFresh) {
+        expect(entry!.missing, source).toEqual([
+          { type: "query", key: "fresh" },
+        ]);
+      }
+    }
+  });
+
+  it("no carve-out touches authed, personalized, money, or MCP paths", () => {
+    const forbidden = [
+      "/api/dms",
+      "/api/notifications",
+      "/api/earnings",
+      "/api/goals",
+      "/api/feed/everyone",
+      "/api/pagechat",
+      "/api/townhall/chat",
+      "/api/auth",
+      "/api/analytics/stats",
+      "/api/resolve",
+    ];
+    // The MCP endpoint itself (POST) is never cached; only the
+    // public aggregate /api/mcp/stats read is.
+    expect(
+      config.headers.some(
+        (e) =>
+          e.source === "/api/mcp" &&
+          (e.headers.find((h) => h.key === "Cache-Control")?.value ?? "").includes("s-maxage"),
+      ),
+    ).toBe(false);
+    for (const e of config.headers) {
+      const value = e.headers.find((h) => h.key === "Cache-Control")?.value ?? "";
+      if (!value.includes("s-maxage") && !value.startsWith("public, max-age=")) continue;
+      if (e.source === "/_next/static/:path*") continue;
+      for (const bad of forbidden) {
+        expect(e.source.startsWith(bad), `${e.source} vs ${bad}`).toBe(false);
+      }
     }
   });
 });

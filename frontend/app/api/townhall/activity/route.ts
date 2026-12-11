@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { defaultDeps } from "@/lib/server/townhall/handlers";
 import { getActivity } from "@/lib/server/townhall/activity";
 import { getKvStore } from "@/lib/server/store";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 export const runtime = "nodejs";
 
@@ -20,14 +21,17 @@ export async function GET() {
     const cached = await store.get(CACHE_KEY);
     if (cached) {
       try {
-        return NextResponse.json({ items: JSON.parse(cached) });
+        return NextResponse.json(
+          { items: JSON.parse(cached) },
+          { headers: publicCacheHeaders(20, 60) },
+        );
       } catch {
         /* corrupt cache — recompute below */
       }
     }
     const items = await getActivity(defaultDeps());
     await store.set(CACHE_KEY, JSON.stringify(items), CACHE_TTL_MS).catch(() => {});
-    return NextResponse.json({ items });
+    return NextResponse.json({ items }, { headers: publicCacheHeaders(20, 60) });
   } catch {
     return NextResponse.json({ items: [] });
   }

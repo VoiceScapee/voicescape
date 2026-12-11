@@ -19,6 +19,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 export type UnreadNotification = {
   type?: string;
@@ -116,11 +117,11 @@ export function useUnreadNotifications(address: string | null | undefined): {
         // Keep the previous count — a failed poll is not zero unread.
       }
     };
-    fetchNotifs();
-    const interval = setInterval(fetchNotifs, 60000);
+    // 60s cadence kept; paused while hidden (Dec 11 2026 cost diet).
+    const stop = startVisiblePoll(fetchNotifs, 60_000, { immediate: true });
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      stop();
     };
   }, [evmAddress]);
 

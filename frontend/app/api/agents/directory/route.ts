@@ -17,6 +17,7 @@ import {
 } from "@/lib/server/directory-cache";
 import { refreshHolidayRegistrationIndex } from "@/lib/server/holiday-registration-index";
 import { getRegistryAddress } from "@/lib/contracts";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 
 /**
  * GET /api/agents/directory
@@ -125,9 +126,9 @@ export async function GET(req: NextRequest) {
    * the in-process build cache, and never fail-stale to a retained
    * build. A complete fresh build is still written into the shared
    * cache, so the next plain read benefits. The desk's GET endpoint
-   * passes this through on its self-fetch (2026-12-09). Responses
-   * carry no cacheable header in code (vercel.json no-store applies),
-   * so no header change is needed here.
+   * passes this through on its self-fetch (2026-12-09). Plain reads
+   * carry a 15s public CDN window (Dec 11 2026 cost diet, with the
+   * matching vercel.json carve-out); fresh answers never do.
    */
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const host = req.headers.get("host") ?? "localhost:3000";
@@ -154,11 +155,15 @@ export async function GET(req: NextRequest) {
   if (cacheFresh && cached) {
     const agents = await attachAvailability(cached.dir.agents, store);
     const filtered = applyFilters(agents, filters);
-    return NextResponse.json({
-      agents: filtered.map(projectAgent),
-      count: filtered.length,
-      honesty: cached.dir.honesty,
-    });
+    return NextResponse.json(
+      {
+        agents: filtered.map(projectAgent),
+        count: filtered.length,
+        honesty: cached.dir.honesty,
+      },
+      // Public directory; 15s CDN window (availability may lag ≤15s).
+      { headers: publicCacheHeaders(15, 60) },
+    );
   }
 
   // Cold build (or stale cache): the canonical builder, bounded at 15 s.
@@ -232,11 +237,15 @@ export async function GET(req: NextRequest) {
     }
 
     const filtered = applyFilters(dir.agents, filters);
-    return NextResponse.json({
-      agents: filtered.map(projectAgent),
-      count: filtered.length,
-      honesty: dir.honesty,
-    });
+    return NextResponse.json(
+      {
+        agents: filtered.map(projectAgent),
+        count: filtered.length,
+        honesty: dir.honesty,
+      },
+      // A ?fresh=1 build must not be edge-cached for the next caller.
+      fresh ? undefined : { headers: publicCacheHeaders(15, 60) },
+    );
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
 

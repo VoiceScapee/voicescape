@@ -15,6 +15,7 @@
  * land. Copy must never claim on-chain enforcement.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 // Funding-goal live updates:
 // - polls every 30s while a goal is active and unreached
@@ -167,14 +168,12 @@ export function useFundingGoal(
     return () => window.removeEventListener(TIP_CONFIRMED_EVENT, onTip);
   }, [refresh]);
 
-  // Poll while a goal is live and unreached so the bar moves without refresh.
+  // Poll while a goal is live and unreached so the bar moves without
+  // refresh — visible tab only (Dec 11 2026 cost diet).
   const reached = isFundingGoalReached(goal, raised);
   useEffect(() => {
     if (!goal || reached) return;
-    const id = window.setInterval(() => {
-      void refresh();
-    }, POLL_MS);
-    return () => window.clearInterval(id);
+    return startVisiblePoll(() => void refresh(), POLL_MS);
   }, [goal, reached, refresh]);
 
   return { goal, raised, reached, loading, raisedUnreadable, raisedTruncated, goalUnreadable, refresh };

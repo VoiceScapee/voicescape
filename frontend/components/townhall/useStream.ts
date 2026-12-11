@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { startVisiblePoll } from "@/lib/visible-poll";
 
 export type StreamConn = "connecting" | "live" | "polling" | "error";
 
@@ -27,7 +28,8 @@ export function parseSseLines<T>(text: string, isValid: (m: unknown) => m is T):
  * useStreamEvents — live SSE subscription with a polling fallback.
  *
  * Mirrors the proven ChatRoomClient pattern: EventSource first, short-lived
- * fetch against the same endpoint every 5s when EventSource fails, plus a
+ * fetch against the same endpoint every 15s when EventSource fails
+ * (Dec 11 2026 cost diet, was 5s; paused while the tab is hidden), plus a
  * 6s watchdog that switches to polling if the stream never opens.
  *
  * `onEvents` receives each parsed batch; the caller merges/dedupes.
@@ -55,7 +57,7 @@ export function useStreamEvents<T>(
       return;
     }
     let es: EventSource | null = null;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let stopPolling: (() => void) | null = null;
     let cancelled = false;
     let connState: StreamConn = "connecting";
     const set = (c: StreamConn) => {
@@ -91,10 +93,9 @@ export function useStreamEvents<T>(
     };
 
     const startPolling = () => {
-      if (cancelled || pollTimer) return;
+      if (cancelled || stopPolling) return;
       set("polling");
-      pollOnce();
-      pollTimer = setInterval(pollOnce, 5000);
+      stopPolling = startVisiblePoll(pollOnce, 15_000, { immediate: true });
     };
 
     try {
@@ -132,7 +133,7 @@ export function useStreamEvents<T>(
       cancelled = true;
       clearTimeout(watchdog);
       es?.close();
-      if (pollTimer) clearInterval(pollTimer);
+      stopPolling?.();
     };
     // The callbacks are mirrored into refs; only the URL re-subscribes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
