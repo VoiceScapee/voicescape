@@ -86,3 +86,13 @@ export function useLanguage(): LanguageContextValue {
   if (!ctx) throw new Error("useLanguage must be used inside LanguageProvider");
   return ctx;
 }
+
+/**
+ * Non-throwing variant for components that also render outside the
+ * provider (standalone embeds, server-rendered tests). Returns null
+ * there; callers fall back to the English dictionary, matching the
+ * untranslated-locale behaviour.
+ */
+export function useLanguageOptional(): LanguageContextValue | null {
+  return useContext(LanguageContext);
+}

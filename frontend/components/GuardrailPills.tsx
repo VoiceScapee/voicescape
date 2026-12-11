@@ -17,7 +17,8 @@
  */
 
 import { useEffect, useState } from "react";
-import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { useLanguageOptional } from "@/lib/i18n/LanguageContext";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import type { I18nKey } from "@/lib/i18n/dictionaries";
 import {
   guardrailPillIds,
@@ -53,8 +54,8 @@ const PILL_STYLE: React.CSSProperties = {
   lineHeight: 1.4,
   padding: "3px 10px",
   borderRadius: 999,
-  // Tier V solid fill — self-described (Tier S) pills, when they
-  // exist, will be outline-only and labelled as such.
+  // Tier V solid fill — Tier S pills, when they exist, will be
+  // outline-only and labelled as such.
   background: "var(--vs-verified)",
   color: "#fff",
   border: "1px solid var(--vs-verified)",
@@ -71,7 +72,10 @@ export function GuardrailPills({
   max?: number;
   style?: React.CSSProperties;
 }) {
-  const { t } = useLanguage();
+  // Desk hall also renders outside LanguageProvider (standalone
+  // embeds/tests) — fall back to English there, never throw.
+  const lang = useLanguageOptional();
+  const t = lang?.t ?? ((k: I18nKey) => dictionaries.en[k] ?? k);
   const ids = guardrailPillIds(input);
   const shown = typeof max === "number" ? ids.slice(0, max) : ids;
   if (shown.length === 0) return null;
