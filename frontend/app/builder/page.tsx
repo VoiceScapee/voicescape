@@ -56,6 +56,7 @@ import {
 } from "@/lib/quickbuild";
 import { TEMPLATES, isTemplateVisible, type Template } from "@/lib/templates";
 import { createThemeVariant, getTemplateDesign } from "@/lib/template-variants";
+import FundingPanel from "@/components/FundingPanel";
 import { friendlyWalletError, getHederaPairing, isStaleConnectionError, repairStaleConnection, requestWalletConnectUI, rewakeHederaPairing, useWallet, WALLET_ADAPTERS } from "@/lib/wallet";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { sanitizeDraftName, draftFileUrl } from "@/lib/drafts";
@@ -3647,6 +3648,10 @@ function PublishPanel({
           phrase to write down — then come back and publish.
         </div>
       )}
+      {/* Funding route at the wallet step (Phase 2): crypto on another
+          network tops up your own Hedera wallet first — display/link
+          only, separated from the claim/publish payment. */}
+      <FundingPanel collapsible />
 
       <div className="vb-pub-actions">
         <p className="vb-info-hint" style={{ marginBottom: 8 }}>

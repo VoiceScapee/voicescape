@@ -271,6 +271,295 @@ a {
   }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Whole-UI Phase 2 (Dec 11 2026, mockup v8): 98/2 centerpiece,      */
+/* three steps, Agent Lab showcase, beta-tester pill, Squid funding   */
+/* panel. Dark identity tokens only; 375px-safe (no fixed widths,     */
+/* wrap everywhere, 44px targets on every interactive element).       */
+/* ------------------------------------------------------------------ */
+
+.vs-split-hero {
+  max-width: 640px;
+  margin: 18px auto 4px;
+  padding: 20px 22px;
+  border: 1px solid var(--vs-border);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(130, 89, 239, 0.14), var(--panel) 62%);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.vs-split-big {
+  margin: 0 0 12px;
+  font-family: var(--vs-mono);
+  font-size: clamp(22px, 6vw, 34px);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.vs-split-you { color: #ffffff; }
+.vs-split-plat { color: var(--vs-muted); }
+.vs-split-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--vs-border);
+}
+.vs-split-bar-you { width: 98%; background: var(--vs-gradient); }
+.vs-split-bar-plat { width: 2%; min-width: 6px; background: var(--vs-amber); }
+.vs-split-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--vs-muted);
+}
+
+.vs-steps {
+  display: grid;
+  gap: 12px;
+  max-width: 860px;
+  margin: 18px auto 4px;
+  text-align: left;
+}
+@media (min-width: 640px) {
+  .vs-steps { grid-template-columns: repeat(3, 1fr); }
+}
+.vs-step {
+  position: relative;
+  border: 1px solid var(--vs-border);
+  border-radius: 16px;
+  background: var(--panel);
+  padding: 16px;
+}
+.vs-step-free {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  font-family: var(--vs-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vs-live-ok);
+  border: 1px solid rgba(124, 252, 154, 0.45);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+.vs-step-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--vs-gradient);
+  color: #fff;
+  font-family: var(--vs-mono);
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 9px;
+}
+.vs-step-title { margin: 0 0 5px; font-size: 16px; }
+.vs-step p { margin: 0; color: var(--vs-muted); font-size: 14px; line-height: 1.55; }
+
+/* Agent Lab showcase — lower homepage band; beta pill jumps here. */
+.vs-lab {
+  max-width: var(--vs-reading);
+  margin: 28px auto 8px;
+  padding: 0 24px;
+  scroll-margin-top: 96px;
+}
+.vs-lab-in {
+  border: 1px solid rgba(130, 89, 239, 0.45);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(130, 89, 239, 0.16), var(--panel) 60%);
+  box-shadow: var(--shadow);
+  padding: 26px 24px;
+}
+.vs-lab-accent {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffca72, #8259ef, #2d84eb);
+  margin: 0 24px -3px;
+  position: relative;
+  z-index: 1;
+}
+.vs-lab-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.vs-lab-b1, .vs-lab-b2 {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-family: var(--vs-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+.vs-lab-b1 { border: 1.5px solid var(--vs-violet); color: #cfc2ff; background: rgba(130, 89, 239, 0.14); }
+.vs-lab-b2 { border: 1.5px solid var(--vs-amber); color: var(--vs-amber); background: rgba(255, 202, 114, 0.1); }
+.vs-lab-title { margin: 0 0 10px; font-size: clamp(24px, 5vw, 36px); }
+.vs-lab-body { margin: 0; color: var(--vs-muted); font-size: 15.5px; line-height: 1.65; max-width: 46em; }
+.vs-lab-proof { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.vs-lab-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--vs-border);
+  background: var(--panel2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.vs-lab-ctas { display: flex; flex-wrap: wrap; gap: 10px; }
+.vs-lab-cta { min-height: 44px; align-items: center; }
+.vs-lab-fine { margin: 16px 0 0; color: var(--vs-muted); font-size: 12.5px; line-height: 1.55; }
+
+/* Beta-tester pill (top bar, replaces the Town Hall link slot;
+   Town Hall stays in the More sheet + footer). */
+.vs-beta-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(118deg, rgba(130, 89, 239, 0.38), rgba(79, 70, 229, 0.3) 52%, rgba(45, 132, 235, 0.34));
+  border: 1.5px solid var(--vs-violet);
+  box-shadow: 0 0 0 1px rgba(45, 132, 235, 0.35), 0 0 14px rgba(130, 89, 239, 0.45);
+  animation: vsBetaGlow 3.2s ease-in-out infinite alternate;
+  flex-shrink: 0;
+}
+.vs-beta-badge:hover { border-color: var(--vs-blue); color: #fff; }
+.vs-beta-star { color: var(--vs-amber); font-size: 13px; line-height: 1; }
+.vs-beta-long { display: none; }
+@keyframes vsBetaGlow {
+  from { box-shadow: 0 0 0 1px rgba(45, 132, 235, 0.3), 0 0 8px rgba(130, 89, 239, 0.35); }
+  to { box-shadow: 0 0 0 1px rgba(45, 132, 235, 0.55), 0 0 18px rgba(130, 89, 239, 0.65); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vs-beta-badge { animation: none; }
+}
+@media (min-width: 1280px) {
+  .vs-beta-long { display: inline; }
+  .vs-beta-long::before { content: "· "; }
+}
+/* Phones: the pill earns its row only on home (where it replaces the
+   Atlas badge); elsewhere the 375px row stays logo + pulse + avatar. */
+@media (max-width: 767px) {
+  .vs-beta-badge { display: none; }
+  .vs-beta-badge-home { display: inline-flex; }
+}
+
+/* Squid funding panel — cobalt = funding route, visually separated
+   from the violet 98/2 settlement surfaces. */
+.vs-fund {
+  border: 1.5px solid var(--vs-blue);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(45, 132, 235, 0.12), var(--panel) 58%);
+  padding: 18px;
+  margin: 14px 0;
+  text-align: left;
+}
+.vs-fund-collapsible { padding: 0; }
+.vs-fund-entry {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14.5px;
+  color: #bcd9ff;
+  list-style: none;
+}
+.vs-fund-entry::-webkit-details-marker { display: none; }
+.vs-fund-collapsible .vs-fund-body { padding: 0 18px 18px; }
+.vs-fund-kicker { margin: 0 0 10px; }
+.vs-fund-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--vs-blue);
+  color: #bcd9ff;
+  background: rgba(45, 132, 235, 0.14);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.vs-fund-title { margin: 0 0 6px; font-size: 17px; }
+.vs-fund-intro { margin: 0; color: var(--vs-muted); font-size: 14px; line-height: 1.6; }
+.vs-fund-steps { display: grid; gap: 10px; margin: 14px 0; }
+@media (min-width: 640px) {
+  .vs-fund-steps { grid-template-columns: repeat(3, 1fr); }
+}
+.vs-fund-step {
+  border: 1px solid var(--vs-border);
+  border-radius: 12px;
+  background: rgba(9, 11, 18, 0.45);
+  padding: 14px;
+}
+.vs-fund-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--vs-blue);
+  color: #fff;
+  font-family: var(--vs-mono);
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.vs-fund-step strong { display: block; margin-bottom: 3px; font-size: 14.5px; }
+.vs-fund-step p { margin: 0; color: var(--vs-muted); font-size: 13.5px; line-height: 1.55; }
+.vs-fund-fee {
+  border: 1px dashed var(--vs-amber);
+  border-radius: 12px;
+  background: rgba(255, 202, 114, 0.07);
+  padding: 13px 15px;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 12px 0;
+}
+.vs-fund-next {
+  border-left: 4px solid var(--vs-blue);
+  background: rgba(45, 132, 235, 0.1);
+  border-radius: 0 12px 12px 0;
+  padding: 12px 14px;
+  margin: 12px 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.vs-fund-cta { min-height: 44px; align-items: center; }
+
+/* Footer brand line — focal point (mockup v8 footer). */
+.vs-footer-brand {
+  margin: 0 0 6px;
+  font-size: clamp(18px, 4.5vw, 26px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--vs-text);
+  line-height: 1.25;
+}
+.vs-footer-sub { margin: 0 0 18px; color: var(--vs-muted); font-size: 13px; }
+
 /* ------------------------------------------------------------------ */
 /* Utility classes                                                     */
 /* ------------------------------------------------------------------ */

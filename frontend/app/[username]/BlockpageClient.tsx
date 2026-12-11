@@ -45,7 +45,7 @@ import {
 } from "@/lib/tx-proof";
 import { WalletConnect } from "@/components/WalletConnect";
 import SigninCodeCard from "@/components/SigninCodeCard";
-import BringCryptoChecklist from "@/components/BringCryptoChecklist";
+import FundingPanel from "@/components/FundingPanel";
 import CommentWall from "@/components/townhall/CommentWall";
 import { FeedPostList } from "@/components/FeedPostList";
 import DannyAgentCard from "@/components/DannyAgentCard";
@@ -964,7 +964,7 @@ function TipBox({
                     <p className="th-muted" style={{ lineHeight: 1.6 }}>
                       No tokens in this wallet yet.
                     </p>
-                    <BringCryptoChecklist />
+                    <FundingPanel />
                     <p className="th-muted" style={{ fontSize: "0.85rem", lineHeight: 1.6 }}>
                       Already have HBAR? Switch to the HBAR tab above to tip
                       directly.
@@ -1014,6 +1014,10 @@ function TipBox({
                     .replace("{name}", username)
                     .replace("{fee}", fmtHbarShort(treasuryAmt ?? 0))}
                 </p>
+                {/* Funding route, separated from settlement (Phase 2):
+                    short on HBAR? Top up your own wallet first, then
+                    this payment settles 98/2. Display/link only. */}
+                <FundingPanel collapsible />
                 <details className="pv-tip-how">
                   <summary>How the 98/2 split works</summary>
                   <p>

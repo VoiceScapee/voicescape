@@ -574,23 +574,25 @@ export default function NavShell() {
               }}
             >
               <NetworkPulse />
-              {isHome ? (
-                <a
-                  href="https://commonworld.one/atlas/platforms/voicescape/"
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Commonworld Atlas: Verified"
-                  className="vs-atlas-badge"
-                  style={{ display: "inline-flex", flexShrink: 0, padding: "12px 0" }}
-                >
-                  <img
-                    src="https://commonworld.one/atlas/badge/voicescape-dark.svg"
-                    alt="Commonworld Atlas: Verified"
-                    height="20"
-                    style={{ display: "block" }}
-                  />
-                </a>
-              ) : null}
+              {/* Beta-tester pill (Dec 11 2026 Phase 2, mockup v8):
+                  replaces the Town Hall link slot in the top bar —
+                  Town Hall stays reachable in the More sheet and the
+                  homepage footer. Independent builder, early access,
+                  not affiliation. Jumps to the lab showcase. On
+                  phones it shows on home only (375px row budget);
+                  the Atlas badge it displaces lives in the footer. */}
+              <Link
+                href="/#lab"
+                className={`vs-beta-badge${isHome ? " vs-beta-badge-home" : ""}`}
+                aria-label="Beta tester — early access to Hedera Studio and Agent Lab. Jump to the lab showcase"
+                title="Independent builder · early access, not affiliation or endorsement"
+              >
+                <span className="vs-beta-star" aria-hidden="true">✦</span>
+                <T k="nav.betaTester" />
+                <span className="vs-beta-long">
+                  <T k="nav.betaLong" />
+                </span>
+              </Link>
             </span>
             <span className="vs-topbar-right" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               {/* Wallet (with its notification bell) lives in the top bar

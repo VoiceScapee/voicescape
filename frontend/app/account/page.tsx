@@ -23,6 +23,7 @@ import { useState } from "react";
 import { RequireSession, useSession } from "@/lib/session";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import PasskeyManager from "@/components/PasskeyManager";
+import FundingPanel from "@/components/FundingPanel";
 
 function AccountContent() {
   const { codeUsername, passkeyUsername, session } = useSession();
@@ -124,6 +125,10 @@ function AccountContent() {
           <PasskeyManager username={handle} />
         </>
       )}
+
+      {/* Funding route in settings (Phase 2): top up your own Hedera
+          wallet from another network — display/link only. */}
+      <FundingPanel />
     </main>
   );
 }

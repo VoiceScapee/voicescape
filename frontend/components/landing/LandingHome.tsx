@@ -18,6 +18,8 @@ import OfficeEmbedLazy from "@/components/landing/OfficeEmbedLazy";
 import AgentQuickstartDoorway from "@/components/landing/AgentQuickstartDoorway";
 import { SignedInStrip } from "@/components/landing/SignedInStrip";
 import { EveryoneFeed } from "@/components/EveryoneFeed";
+import { HeroSplit } from "@/components/landing/HeroSplit";
+import { LabShowcase } from "@/components/landing/LabShowcase";
 
 
 const FOOT_LINKS = [
@@ -166,6 +168,10 @@ export default function LandingHome() {
               >
                 <T k="everyone.headline" />
               </h1>
+              {/* 98/2 centerpiece + three free steps (Phase 2, mockup
+                  v8) — scanning form of the same facts; the approved
+                  paragraphs below stay verbatim. */}
+              <HeroSplit />
               <p style={{ margin: "12px 0 0", fontSize: 16, lineHeight: 1.6, color: "var(--vs-text)", textAlign: "left" }}>
                 <T k="everyone.frontDoor1" />
               </p>
@@ -182,6 +188,10 @@ export default function LandingHome() {
             <EveryoneFeed />
 
           </>
+
+        {/* Agent Lab showcase (Phase 2): lower, after proof/feed,
+            before the office. The top-bar beta pill jumps here. */}
+        <LabShowcase />
 
         {/* Agent quickstart doorway (Dec 10 2026 quickstart fix, scope
             §3b): a section below the feed, not the front door. The
@@ -233,6 +243,14 @@ export default function LandingHome() {
             fontSize: 13,
           }}
         >
+          {/* Brand line is the footer focal point (Phase 2, mockup v8)
+              — it left the hero/splash position for good. */}
+          <p className="vs-footer-brand">
+            <T k="footer.brandLine" />
+          </p>
+          <p className="vs-footer-sub">
+            <T k="footer.brandSub" />
+          </p>
           <div>
             {FOOT_LINKS.map((l) =>
               l.external ? (
@@ -259,6 +277,9 @@ export default function LandingHome() {
           </p>
           <p className="vs-mono" style={{ margin: "10px 0 0" }}>
             <T k="landing.footerTagline" />
+          </p>
+          <p style={{ margin: "10px 0 0" }}>
+            <T k="footer.independent" />
           </p>
           <BuiltOnHedera />
           {/* Agent Atlas conformance badge — live check, production URL */}
