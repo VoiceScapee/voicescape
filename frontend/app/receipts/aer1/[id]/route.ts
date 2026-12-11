@@ -50,7 +50,7 @@ function esc(s: string): string {
 }
 
 /** "20929697" → "20,929,697"; "20929697" → "0.20929697" HBAR. */
-export function formatTinybars(amountTinybars: string): { withCommas: string; hbar: string } {
+function formatTinybars(amountTinybars: string): { withCommas: string; hbar: string } {
   const digits = amountTinybars.replace(/[^0-9]/g, "") || "0";
   const withCommas = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const padded = digits.padStart(9, "0");
@@ -63,14 +63,14 @@ export function formatTinybars(amountTinybars: string): { withCommas: string; hb
  * is the listing price; the settled amount is what it is. The receipt
  * attests the settled amount, not the FX conversion.
  */
-export function priceCopyLine(priceUsdCents: number, amountTinybars: string): string {
+function priceCopyLine(priceUsdCents: number, amountTinybars: string): string {
   const { withCommas, hbar } = formatTinybars(amountTinybars);
   const cents = priceUsdCents === 1 ? "1 cent" : `${priceUsdCents} cents`;
   return `${cents} is the listing price; ${withCommas} tinybars (${hbar} HBAR) is the settled amount. The receipt attests the settled amount, not the FX conversion.`;
 }
 
 /** The superseded-by banner (Gap B, Dec 10): a frozen record that has a correction points at it. */
-export function supersededBannerHtml(supersededById: string, baseUrl: string): string {
+function supersededBannerHtml(supersededById: string, baseUrl: string): string {
   const url = `${baseUrl}/receipts/aer1/${supersededById}`;
   return `<p class="banner">Superseded by <a href="${esc(url)}">${esc(supersededById)}</a> — this record is frozen; the correction is at <a href="${esc(url)}">${esc(url)}</a>.</p>`;
 }
@@ -80,7 +80,7 @@ export function supersededBannerHtml(supersededById: string, baseUrl: string): s
  * ours; the WhiteMagic run is the independent check, shown with its
  * actual verdict — or honestly "not yet run" until a run is recorded.
  */
-export function independentCheckHtml(
+function independentCheckHtml(
   receipt: Awaited<ReturnType<typeof getAer1Receipt>> & {},
   attachments: Awaited<ReturnType<typeof getAer1Attachments>>,
   validatorUrl: string,
@@ -107,7 +107,7 @@ export function independentCheckHtml(
  * anchor message carries this receipt's output hash, so its digest
  * cannot be inside the bytes it witnesses.
  */
-export function sourcesSectionHtml(
+function sourcesSectionHtml(
   payload: Record<string, unknown>,
   attachments: Awaited<ReturnType<typeof getAer1Attachments>>,
 ): string {
