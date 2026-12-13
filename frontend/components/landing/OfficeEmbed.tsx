@@ -80,6 +80,14 @@ import {
   type OfficeCommunityFeed,
 } from "./office/office-data";
 import type { OfficeScene, OfficeSelection } from "./office/OfficeScene";
+import {
+  agentIntent,
+  dailyRitual,
+  dayPhase,
+  happeningNow,
+  spectatorCameras,
+  type DayPhaseInfo,
+} from "./office/office-spectator";
 
 function fmtTime(iso: string): string {
   try {
@@ -116,11 +124,14 @@ function OfficeCard({
   onClose,
   clearedAgents,
   latestBook,
+  onEyes,
 }: {
   selection: OfficeSelection;
   onClose: () => void;
   clearedAgents: ReadonlySet<string>;
   latestBook: { title: string; owner: string } | null;
+  /** Spectator layer: ride the follow cam with this figure. */
+  onEyes?: (agentId: string) => void;
 }) {
   let title = "";
   let body = "";
@@ -140,7 +151,8 @@ function OfficeCard({
     const agent = OFFICE_AGENTS.find((a) => a.id === selection.agentId);
     if (!agent) return null;
     title = agent.name;
-    body = `${agent.title} — working on now: ${agent.bubble}.`;
+    const intent = agentIntent(agent);
+    body = `${agent.title} — ${intent.presence.toLowerCase()} now: ${intent.doingNow}. At ${intent.destination}. ${intent.finishedWork} finished ${intent.finishedWork === 1 ? "piece" : "pieces"} on the shelf.`;
     const cleared = clearedAgents.has(agent.id);
     // Hidden completely (Dec 9 2026, Brandon): the wait shows, the
     // funding mechanics never do — no funding note, no needs line.
@@ -267,6 +279,27 @@ function OfficeCard({
             </span>
           </>
         )}
+        {selection.kind === "agent" && onEyes && (
+          <button
+            type="button"
+            onClick={() => onEyes(selection.agentId)}
+            style={{
+              display: "block",
+              marginTop: 10,
+              minHeight: 44,
+              padding: "10px 16px",
+              borderRadius: 999,
+              border: "1px solid #5d4037",
+              background: "#3e2723",
+              color: "#f5efe0",
+              fontSize: 14,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            See through {title}&rsquo;s eyes
+          </button>
+        )}
       </div>
       <button
         type="button"
@@ -324,6 +357,22 @@ export default function OfficeEmbed() {
     "Thirteen agents in the office. Working 11, waiting 2 — counted Dec 7, 2026.",
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
+  /** Spectator layer (Jan 2027, AgentCity steal-list): follow-cam
+   * figure ("through their eyes"), the visitor-clock day phase and
+   * today's ritual. Phase/ritual resolve after mount only — they
+   * depend on the visitor's clock, so SSR must not guess them. */
+  const [followId, setFollowId] = useState<string | null>(null);
+  const [phase, setPhase] = useState<DayPhaseInfo | null>(null);
+  const [ritual, setRitual] = useState<ReturnType<typeof dailyRitual> | null>(null);
+  useEffect(() => {
+    const tick = () => {
+      setPhase(dayPhase(new Date()));
+      setRitual(dailyRitual(new Date()));
+    };
+    tick();
+    const id = setInterval(tick, 60_000);
+    return () => clearInterval(id);
+  }, []);
   // Danny's trust score for his mini-blockpage in the canvas (live
   // data, not a picture — the block carries his name + trust mark).
   const dannyTrustRef = useRef<string | null>(null);
@@ -374,6 +423,7 @@ export default function OfficeEmbed() {
       // Tap → card: the scene reports what was tapped; this state
       // renders the info card below the stage. A bookshelf tap also
       // captures the latest finished book for the card.
+      officeScene.onFollowChange = (agentId) => setFollowId(agentId);
       officeScene.onSelect = (sel) => {
         setSelection(sel);
         if (sel && sel.kind === "object" && sel.objectId === "bookshelf") {
@@ -978,6 +1028,79 @@ export default function OfficeEmbed() {
               </button>
             </div>
           )}
+          {/* Spectator overlays (Jan 2027): day-phase tint from the
+              visitor's own clock, and the through-their-eyes
+              vignette + HUD while the follow cam rides a figure.
+              Pointer-events none — watching never blocks exploring. */}
+          {phase && phase.tintAlpha > 0 && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 1,
+                pointerEvents: "none",
+                background: phase.tint,
+                opacity: phase.tintAlpha,
+                mixBlendMode: "multiply",
+              }}
+            />
+          )}
+          {followId && (
+            <>
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  zIndex: 1,
+                  pointerEvents: "none",
+                  background:
+                    "radial-gradient(ellipse at center, transparent 52%, rgba(30,20,14,0.55) 100%)",
+                }}
+              />
+              <div
+                role="status"
+                style={{
+                  position: "absolute",
+                  left: 10,
+                  top: 10,
+                  zIndex: 2,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "6px 8px 6px 12px",
+                  borderRadius: 999,
+                  background: "rgba(62,39,35,0.92)",
+                  color: "#f5efe0",
+                  fontSize: 13,
+                  fontWeight: 700,
+                }}
+              >
+                <span>
+                  Through {OFFICE_AGENTS.find((a) => a.id === followId)?.name ?? "their"}&rsquo;s eyes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => scene()?.followAgent(null)}
+                  style={{
+                    minHeight: 44,
+                    minWidth: 44,
+                    padding: "8px 12px",
+                    borderRadius: 999,
+                    border: "1px solid rgba(245,239,224,0.6)",
+                    background: "transparent",
+                    color: "#f5efe0",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Step back
+                </button>
+              </div>
+            </>
+          )}
           {/* Touch scroll hint (Dec 9 2026 human polish): the stage is a
               touch-action:none drag zone, so a touch user swiping here
               pans the office and can get stuck — the page only scrolls
@@ -1008,12 +1131,14 @@ export default function OfficeEmbed() {
           </div>
         </div>
 
-        {/* Room-jump pills (Dec 8 2026 office build, Step 5): quick
-            navigation between rooms without scrolling. ≥44px targets;
-            a pill frames its room in the stage. */}
+        {/* CCTV camera wall (Jan 2027 spectator layer, AgentCity
+            steal-list): the room-jump pills become security cameras
+            — CAM number, room, occupancy from the Dec 7 record.
+            A tap frames that room; occupancy is the record, dated
+            in the status bar, never a live headcount. */}
         <div
           role="group"
-          aria-label="Jump to a room"
+          aria-label="Office cameras — jump to a room"
           style={{
             display: "flex",
             gap: 8,
@@ -1023,11 +1148,12 @@ export default function OfficeEmbed() {
             background: "#6d4c41",
           }}
         >
-          {OFFICE_ROOMS.map((room) => (
+          {spectatorCameras().map((cam) => (
             <button
-              key={room.id}
+              key={cam.roomId}
               type="button"
-              onClick={() => scene()?.focusRoom(room.id)}
+              onClick={() => scene()?.focusRoom(cam.roomId)}
+              aria-label={`${cam.cam}, ${cam.roomName} — ${cam.occupancy} at their desks: ${cam.purpose}`}
               style={{
                 flexShrink: 0,
                 minHeight: 44,
@@ -1042,15 +1168,140 @@ export default function OfficeEmbed() {
                 whiteSpace: "nowrap",
               }}
             >
-              {room.name}
+              {cam.cam} · {cam.roomName} · {cam.occupancy}
             </button>
           ))}
         </div>
 
         {/* Info card for the visitor's tap — every card links somewhere real. */}
         {selection && (
-          <OfficeCard selection={selection} onClose={() => setSelection(null)} clearedAgents={clearedAgents} latestBook={latestBook} />
+          <OfficeCard
+            selection={selection}
+            onClose={() => setSelection(null)}
+            clearedAgents={clearedAgents}
+            latestBook={latestBook}
+            onEyes={(agentId) => {
+              scene()?.followAgent(agentId);
+              stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          />
         )}
+
+        {/* Spectator bar (Jan 2027, AgentCity steal-list): watch
+            through a figure's eyes without hunting for the tap,
+            the visitor-clock day phase, and today's ritual. The
+            default eyes are Danny's; tap any figure to ride with
+            them instead. */}
+        <div
+          role="group"
+          aria-label="Watch the office"
+          style={{
+            display: "flex",
+            gap: 8,
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "10px 14px",
+            background: "#f5efe0",
+            color: "#3e2723",
+            borderTop: "1px solid rgba(93, 64, 55, 0.35)",
+          }}
+        >
+          {followId ? (
+            <button
+              type="button"
+              onClick={() => scene()?.followAgent(null)}
+              style={{
+                minHeight: 44,
+                padding: "10px 16px",
+                borderRadius: 999,
+                border: "1px solid #5d4037",
+                background: "#3e2723",
+                color: "#f5efe0",
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Step back from {OFFICE_AGENTS.find((a) => a.id === followId)?.name ?? "their"}&rsquo;s eyes
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => scene()?.followAgent("danny")}
+              style={{
+                minHeight: 44,
+                padding: "10px 16px",
+                borderRadius: 999,
+                border: "1px solid #5d4037",
+                background: "#3e2723",
+                color: "#f5efe0",
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              See through Danny&rsquo;s eyes
+            </button>
+          )}
+          {phase && (
+            <span style={{ fontSize: 13, fontWeight: 700 }}>
+              {phase.label} <span style={{ fontWeight: 400 }}>(your clock)</span>
+            </span>
+          )}
+          {ritual && (
+            <span style={{ fontSize: 13 }}>
+              Today: <strong>{ritual.title}</strong> — {ritual.blurb}{" "}
+              <Link href={ritual.href} style={{ fontWeight: 700, color: "#5d4037" }}>
+                {ritual.cta} →
+              </Link>
+            </span>
+          )}
+        </div>
+
+        {/* Happening now (Jan 2027 spectator layer): AgentCity's
+            live-activity panel, honest version — the Dec 7 record's
+            discussion + in-flight work, every item dated, a tap
+            jumps its camera. Real live events still arrive via the
+            Hedera poll above; this strip never claims to be live. */}
+        <div
+          role="group"
+          aria-label={`Happening in the office — record of ${OFFICE_SNAPSHOT_DATE}`}
+          style={{ background: "#efe6d0", borderTop: "1px solid rgba(93, 64, 55, 0.35)", padding: "10px 14px" }}
+        >
+          <p style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 700, color: "#3e2723" }}>
+            Happening in the office{" "}
+            <span style={{ fontWeight: 400, color: "#6d4c41" }}>· record of {OFFICE_SNAPSHOT_DATE} · tap an item for its camera</span>
+          </p>
+          <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+            {happeningNow().map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={!item.roomId}
+                onClick={() => item.roomId && scene()?.focusRoom(item.roomId)}
+                style={{
+                  flexShrink: 0,
+                  width: 240,
+                  minHeight: 44,
+                  textAlign: "left",
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: "1px solid rgba(93, 64, 55, 0.4)",
+                  background: "#f5efe0",
+                  color: "#3e2723",
+                  fontSize: 13,
+                  lineHeight: 1.45,
+                  cursor: item.roomId ? "pointer" : "default",
+                }}
+              >
+                <strong>{item.who}</strong>{" "}
+                <span style={{ color: "#6d4c41" }}>· {item.when}</span>
+                <span style={{ display: "block", marginTop: 4 }}>{item.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* Hint bar — how to explore the office. */}
         <div
@@ -1062,7 +1313,7 @@ export default function OfficeEmbed() {
             textAlign: "center",
           }}
         >
-          Drag to explore · pinch or scroll to zoom · tap a figure to meet them, a room to visit it
+          Drag to explore · pinch or scroll to zoom · tap a figure to meet them — or see through their eyes
         </div>
 
         {/* Status bar — live receipts, text links only, nothing to press.

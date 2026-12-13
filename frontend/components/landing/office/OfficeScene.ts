@@ -347,6 +347,20 @@ export class OfficeScene extends Phaser.Scene {
    * it never fights their hands. Reset view hands it back. */
   private tourPaused = false;
 
+  /**
+   * Spectator follow / "through their eyes" (Jan 2027 branch,
+   * AgentCity steal-list): when set, the camera rides with this
+   * figure as they wander/walk — the visitor watches the office
+   * from over their shoulder instead of from the tour. The host
+   * renders the eyes vignette + name HUD; the scene owns the ring
+   * under the followed figure and the camera lerp. A drag/pinch/
+   * wheel takeover exits follow (hands win); onFollowChange keeps
+   * the host's button state honest when that happens.
+   */
+  private followId: string | null = null;
+  private followRing: Phaser.GameObjects.Ellipse | null = null;
+  public onFollowChange: ((agentId: string | null) => void) | null = null;
+
   /** Drag/pinch state for the interactive camera (Phaser's own
    * pointer events — no new dependency). */
   private dragStart: { x: number; y: number } | null = null;
@@ -1669,9 +1683,66 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   update(): void {
+    this.followStep();
     this.clampScroll();
     this.clampLabels();
     this.updateOverviewMode();
+  }
+
+  /**
+   * One follow frame: ease the camera centre toward the followed
+   * figure (slightly above them, so their bubble stays in frame)
+   * and keep the ring under their feet. Reduced motion snaps
+   * instead of easing — the view still tracks, nothing glides.
+   */
+  private followStep(): void {
+    if (!this.followId) return;
+    const s = this.sprites.find((sp) => sp.agent.id === this.followId);
+    if (!s) return;
+    const cam = this.cameras.main;
+    const tx = s.container.x;
+    const ty = s.container.y - 30;
+    const cx = cam.scrollX + cam.width / 2;
+    const cy = cam.scrollY + cam.height / 2;
+    const k = this.prefersReducedMotion() ? 1 : 0.08;
+    this.centerOnWorld(cx + (tx - cx) * k, cy + (ty - cy) * k);
+    if (this.followRing) this.followRing.setPosition(s.container.x, s.container.y + 58);
+  }
+
+  /**
+   * Host: watch through this figure's eyes (follow cam). Zooms to
+   * a close-up, shows only their labels, stops the tour. Null
+   * exits follow and leaves the camera where it is.
+   */
+  public followAgent(agentId: string | null): void {
+    if (agentId === null) {
+      this.followId = null;
+      this.followRing?.setVisible(false);
+      this.onFollowChange?.(null);
+      return;
+    }
+    const s = this.sprites.find((sp) => sp.agent.id === agentId);
+    if (!s) return;
+    this.userTakeover();
+    this.followId = agentId;
+    this.currentFocus = [agentId];
+    this.setStopFocus([agentId]);
+    if (!this.followRing) {
+      this.followRing = this.add
+        .ellipse(s.container.x, s.container.y + 58, 92, 26)
+        .setStrokeStyle(4, 0xf5efe0, 0.95)
+        .setDepth(5);
+    }
+    const color = Phaser.Display.Color.HexStringToColor(s.agent.color).color;
+    this.followRing.setStrokeStyle(4, color, 0.95).setVisible(true);
+    const cam = this.cameras.main;
+    cam.zoomTo(Math.max(this.closeZoom(), this.fitZoom() * 1.7), 600);
+    this.onFollowChange?.(agentId);
+  }
+
+  /** Which figure the follow cam is riding, if any (host/tests). */
+  public followedAgent(): string | null {
+    return this.followId;
   }
 
   /** The visitor asked for less motion — the scene's ambient motion
@@ -2013,6 +2084,13 @@ export class OfficeScene extends Phaser.Scene {
   /** The visitor took over: stop the auto-play camera so it never
    * fights their hands. Reset view hands it back. */
   private userTakeover(): void {
+    // Hands win over the follow cam too (Jan 2027 spectator layer):
+    // a drag/pinch/wheel/room-jump exits "through their eyes".
+    if (this.followId) {
+      this.followId = null;
+      this.followRing?.setVisible(false);
+      this.onFollowChange?.(null);
+    }
     if (this.tourPaused) return;
     this.tourPaused = true;
     this.autoplayTimer?.remove(false);
@@ -2021,6 +2099,7 @@ export class OfficeScene extends Phaser.Scene {
 
   /** Host reset: back to the default framing, tour running again. */
   public resetView(): void {
+    this.followAgent(null);
     this.autoplayTimer?.remove(false);
     this.autoplayTimer = null;
     this.tourPaused = false;

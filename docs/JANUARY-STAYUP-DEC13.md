@@ -122,3 +122,24 @@ bypass (server/indexer enforcement); bundle/memo leak audit; mirror lag max
 + failover/backoff; hydration/API outage fallback <5s.
 Also: Claude Connectors Directory submission after MCP restored;
 OpenRouter structured outputs for Buddy/blockpage JSON.
+
+## Office spectator layer (AgentCity dig, Dec 13 — LANDED on this branch)
+Steal watching, not listing. Built: office-spectator.ts (pure, tested)
++ OfficeScene.followAgent + embed UI. (1) Through-their-eyes follow
+cam: camera rides the figure as they wander, agent-color ring,
+vignette + name HUD, Step back; drag/pinch/wheel/room-jump exits
+(hands win), reduced-motion snaps. Default Danny, any tapped figure
+from its card. (2) CCTV wall: room pills -> CAM 01-09 + occupancy
+from Dec 7 record (dated, never live headcount). (3) Happening-now
+strip: discussion + in-flight tasks, every item dated, tap jumps its
+camera; real live events still via Hedera poll/announce only.
+(4) Intent cards: presence/doing/destination/finished-work/tip.
+(5) Day phase dawn/day/dusk/night tint from visitor clock, labeled
+"your clock". (6) Daily ritual rotating by date onto real surfaces
+(Town Hall/intros/directory/builder), no fake winners/tokens.
+NOT built (scoped, January+): live district occupancy/presence
+(needs real presence source + public/private consent), listen-in
+voice stages, billboards/notice sponsorship w/ ad disclosure,
+daily games w/ cosmetic leaderboard, rotate camera (2D floor),
+search/following in activity feed. Skip forever: token economy,
+wallet gate, map-only nav, public-by-default conversations.
