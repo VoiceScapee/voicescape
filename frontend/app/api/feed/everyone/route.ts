@@ -29,6 +29,7 @@ import { defaultRegistryPort } from "@/lib/server/townhall/registry-check";
 import { assessOwnerType } from "@/lib/owner-type";
 import { getKvStore } from "@/lib/server/store";
 import { ipGate } from "@/lib/server/rate-limit";
+import { SnapshotCache, degradedHeaders } from "@/lib/server/stayup";
 import {
   listFeedPostRecordsMany,
   readFeedPostsIndex,
@@ -47,6 +48,11 @@ export const dynamic = "force-dynamic";
 const WINDOW = 60;
 /** Index refs walked to fill the window — headroom for dangling refs. */
 const REF_SCAN = 120;
+/* Last-good public snapshot (likedByMe stripped — never cache session
+ * data). Served degraded when KV is down so the feed stays up. */
+const feedSnapshot = new SnapshotCache<{ items: EveryoneFeedPost[]; nextCursor: string | null }>(
+  (v) => v.items.length === 0,
+);
 
 export async function GET(req: NextRequest) {
   const gated = await ipGate(
@@ -55,6 +61,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_FEED_EVERYONE",
     60,
     "too many feed requests from this network — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
   const params = req.nextUrl.searchParams;
@@ -184,9 +191,25 @@ export async function GET(req: NextRequest) {
       const ot = ownerTypes.get(record.username) ?? { ownerType: "human" as const };
       items.push({ ...pub, ownerType: ot.ownerType, ownerTypeVerified: ot.ownerTypeVerified });
     }
+    if (!cursor) {
+      feedSnapshot.put({
+        items: items.map((i) => ({ ...i, likedByMe: false })),
+        nextCursor,
+      });
+    }
     return NextResponse.json({ items, nextCursor });
   } catch (err) {
     console.error("[feed/everyone] failed:", err instanceof Error ? err.message : String(err));
-    return NextResponse.json({ error: "could not load the feed right now" }, { status: 503 });
+    const snap = cursor ? null : feedSnapshot.peek();
+    if (snap) {
+      return NextResponse.json(
+        { ...snap.value, degraded: true },
+        { headers: degradedHeaders("degraded", snap.snapshotAtMs) },
+      );
+    }
+    return NextResponse.json(
+      { error: "could not load the feed right now", degraded: true },
+      { status: 503, headers: degradedHeaders("fallback") },
+    );
   }
 }

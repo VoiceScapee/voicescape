@@ -26,7 +26,7 @@ import {
 import { DISCOVERABLE_TOOLS } from "@/lib/server/mcp-discoverable-tools";
 import { withUtf8Charset } from "@/lib/server/http-charset";
 import { createMcpHandler } from "mcp-handler";
-import { checkIpRateLimit, clientIpFromHeaders } from "@/lib/server/rate-limit";
+import { checkIpRateLimit, checkIpRateLimitFailOpenRead, clientIpFromHeaders } from "@/lib/server/rate-limit";
 import { getKvStore } from "@/lib/server/store";
 import { recordClientError } from "@/lib/server/client-errors";
 import { requestContextStorage } from "@/lib/server/mcp-tools";
@@ -152,12 +152,11 @@ async function handle(req: Request): Promise<Response> {
   const bucket = tier.bucket;
   let rl;
   try {
-    rl = await checkIpRateLimit(
-      clientIpFromHeaders(req.headers),
-      bucket,
-      limit,
-      MCP_IP_WINDOW_MS,
-    );
+    // January stay-up: read-tier MCP fails open (in-memory bound) when
+    // KV is down; write tier keeps failing closed.
+    rl = isReadonly
+      ? (await checkIpRateLimitFailOpenRead(clientIpFromHeaders(req.headers), bucket, limit, MCP_IP_WINDOW_MS)).result
+      : await checkIpRateLimit(clientIpFromHeaders(req.headers), bucket, limit, MCP_IP_WINDOW_MS);
   } catch {
     return withUtf8Charset(Response.json(
       { error: "temporarily unavailable — please retry in a moment" },

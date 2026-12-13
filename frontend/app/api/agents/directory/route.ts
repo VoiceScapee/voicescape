@@ -128,6 +128,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_AGENTS_DIRECTORY",
     60,
     "too many directory requests from this network — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
 

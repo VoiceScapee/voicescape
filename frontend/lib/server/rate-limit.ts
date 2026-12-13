@@ -126,6 +126,34 @@ export function ipRateLimitBody(result: IpRateLimitResult, message: string): Rec
   };
 }
 
+/* January stay-up: public reads fail open when KV is down (quota
+ * exhaustion must not take read doors offline), bounded by a coarse
+ * per-instance in-memory limiter. Writes/payments never use this —
+ * they keep failing closed. */
+const memBuckets = new Map<string, { count: number; windowEpoch: number }>();
+export function checkIpRateLimitMemory(
+  ip: string, bucket: string, limit: number, windowMs: number,
+  nowMs: number = Date.now(),
+): IpRateLimitResult {
+  const windowEpoch = Math.floor(nowMs / windowMs);
+  const key = `${bucket}:${sanitizeIp(ip)}`;
+  const cur = memBuckets.get(key);
+  const count = cur && cur.windowEpoch === windowEpoch ? cur.count + 1 : 1;
+  if (memBuckets.size > 10_000) memBuckets.clear();
+  memBuckets.set(key, { count, windowEpoch });
+  return { allowed: count <= limit, used: count, limit,
+    retryAfterMs: Math.max(0, (windowEpoch + 1) * windowMs - nowMs) };
+}
+export async function checkIpRateLimitFailOpenRead(
+  ip: string, bucket: string, limit: number, windowMs: number,
+): Promise<{ result: IpRateLimitResult; degraded: boolean }> {
+  try {
+    return { result: await checkIpRateLimit(ip, bucket, limit, windowMs), degraded: false };
+  } catch {
+    return { result: checkIpRateLimitMemory(ip, bucket, limit, windowMs), degraded: true };
+  }
+}
+
 /**
  * Route-level IP gate: returns a 429 NextResponse when the caller's IP
  * exhausted its window, a 503 when the store is unreachable (fail
@@ -138,6 +166,7 @@ export async function ipGate(
   envName: string,
   defaultLimit: number,
   message: string,
+  opts?: { failOpenRead?: boolean },
 ): Promise<NextResponse | null> {
   const limit = ipRateLimitFromEnv(envName, defaultLimit);
   const windowMs = ipRateLimitWindowMs();
@@ -145,6 +174,11 @@ export async function ipGate(
   try {
     res = await checkIpRateLimit(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
   } catch (e) {
+    if (opts?.failOpenRead) {
+      const mem = checkIpRateLimitMemory(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
+      if (!mem.allowed) return NextResponse.json(ipRateLimitBody(mem, message), { status: 429 });
+      return null;
+    }
     console.error(`[rate-limit] store unreachable: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json(
       { error: "temporarily unavailable — please retry in a moment" },

@@ -110,3 +110,14 @@ describe("checkIpRateLimit", () => {
     expect(ipRateLimitWindowMs()).toBe(3_600_000);
   });
 });
+
+import { checkIpRateLimitMemory } from "./rate-limit";
+describe("checkIpRateLimitMemory (fail-open read bound)", () => {
+  it("allows up to limit then 429s, per bucket/IP", () => {
+    const t0 = 1_700_100_000_000;
+    expect(checkIpRateLimitMemory("9.9.9.9", "feed-everyone", 2, WINDOW, t0).allowed).toBe(true);
+    expect(checkIpRateLimitMemory("9.9.9.9", "feed-everyone", 2, WINDOW, t0).allowed).toBe(true);
+    expect(checkIpRateLimitMemory("9.9.9.9", "feed-everyone", 2, WINDOW, t0).allowed).toBe(false);
+    expect(checkIpRateLimitMemory("9.9.9.9", "other", 2, WINDOW, t0).allowed).toBe(true);
+  });
+});
