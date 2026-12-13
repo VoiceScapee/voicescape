@@ -226,3 +226,26 @@ describe("MemoryHcsClient", () => {
     expect(result).toBeNull();
   });
 });
+
+describe("RealHcsClient retry/dedupe (Jan chaos)", () => {
+  it("retries 503 then succeeds; duplicate seq deduped", async () => {
+    const payload = { v: 1, kind: "post", author: "a", ts: "2026-09-10T00:00:00Z" };
+    const b64 = Buffer.from(JSON.stringify(payload)).toString("base64");
+    const msg = { consensus_timestamp: "1789900000.1", sequence_number: 7, message: b64 };
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls++;
+      if (calls === 1) return new Response("down", { status: 503 });
+      return new Response(JSON.stringify({ messages: [msg, msg] }), { headers: { "content-type": "application/json" } });
+    });
+    const page = await new RealHcsClient(1).query("0.0.1");
+    expect(calls).toBe(2);
+    expect(page).toHaveLength(1);
+  });
+  it("terminal 503 still throws loud after retries", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => { calls++; return new Response("down", { status: 503 }); });
+    await expect(new RealHcsClient(1).query("0.0.1")).rejects.toThrow(/503/);
+    expect(calls).toBe(3);
+  });
+});

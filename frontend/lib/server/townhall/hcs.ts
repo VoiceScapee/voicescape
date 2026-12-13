@@ -14,6 +14,7 @@ import type { StoredMessage, TownhallMessage } from "./types";
 import { globalHcsCache, type HcsCache } from "./hcs-cache";
 import { verifyHcsTransaction, type VerifiedHcsTx } from "./hcs-verify";
 import { getAttestations, hashMessageContent, type Attestation } from "./attestations";
+import { fetchMirrorWithRetry } from "../fetch-mirror";
 
 export interface QueryOpts {
   /** Only messages with seq greater than this. */
@@ -128,6 +129,8 @@ async function attachAttestations<T>(items: { stored: StoredMessage<T>; raw: str
 }
 
 export class RealHcsClient implements HcsPort {
+  constructor(private readonly retryBaseDelayMs = 300) {}
+
   async verifyTx(
     txId: string,
     expectedTopicId: string,
@@ -141,17 +144,26 @@ export class RealHcsClient implements HcsPort {
     const params = new URLSearchParams({ order: "asc", limit: String(limit) });
     if (opts.afterSeq !== undefined) params.set("sequencenumber", `gt:${opts.afterSeq}`);
     const url = `${mirrorBaseUrl()}/api/v1/topics/${topicId}/messages?${params}`;
-    // Bounded (10 s): this read runs sequentially before the directory
-    // resolve batch, so a stalled mirror page must fail loud instead of
-    // eating the whole 15 s build budget (directory-build-timeout fix,
-    // 2026-11-29). Callers degrade to a null vote set on failure.
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    // Idempotent GET retry (Jan chaos fix): 429/5xx/network retry with
+    // capped backoff+jitter, 5 s per attempt, 2 retries — a transient
+    // mirror blip no longer fails the read; terminal failure still
+    // throws loud, never an empty list. Retrying a read cannot
+    // duplicate receipts; seq dedupe below guards replayed pages.
+    const res = await fetchMirrorWithRetry(url, {
+      maxRetries: 2,
+      baseDelayMs: this.retryBaseDelayMs,
+      retryStatuses: [500, 502, 503, 504],
+      timeoutMs: 5_000,
+    });
     if (!res.ok) {
       throw new Error(`Mirror node query failed (${res.status}) for topic ${topicId}`);
     }
     const data = (await res.json()) as MirrorMessagesResponse;
     const decoded: { stored: StoredMessage<T>; raw: string }[] = [];
+    const seenSeq = new Set<number>();
     for (const m of data.messages ?? []) {
+      if (seenSeq.has(m.sequence_number)) continue; // replay/dupe guard
+      seenSeq.add(m.sequence_number);
       const d = decodeMirrorMessage(topicId, m);
       if (d) decoded.push(d as { stored: StoredMessage<T>; raw: string });
     }

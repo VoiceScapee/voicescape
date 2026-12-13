@@ -78,7 +78,9 @@ export const PINATA_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 export const MAX_IPFS_PAGE_JSON_BYTES = 1 * 1024 * 1024;
 
 /** Per-gateway timeout: a stalled gateway must never hang the caller. */
-export const IPFS_FETCH_TIMEOUT_MS = 15_000;
+export const IPFS_FETCH_TIMEOUT_MS = 10_000;
+/** Hedged race stagger: next gateway starts after 1.5 s unanswered. */
+export const IPFS_HEDGE_MS = 1_500;
 
 /**
  * KV key for a cached page JSON. Keyed by CID only — the bytes for a
@@ -364,93 +366,73 @@ export async function fetchPageJsonFromIpfs(
       ].filter((g, i, arr) => arr.indexOf(g) === i)
     : ipfsGateways();
 
-  const attempts: IpfsFetchAttempt[] = [];
-  let lastError: Error | null = null;
-  for (const gw of gateways) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Hedged parallel race (Jan chaos fix): gateways stagger in every
+  // 1.5 s instead of sequential 15 s waits; first valid CID-checked
+  // answer wins, losers abort. Attempts keep gateway order.
+  type Win = { data: unknown; gateway: string; verified: boolean };
+  const attemptByGw = new Map<string, IpfsFetchAttempt>();
+  const tryGateway = async (gw: string, ctrl: AbortController): Promise<Win> => {
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
     try {
-      const res = await fetch(`${gw}${cid}`, {
-        signal: ctrl.signal,
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) {
-        lastError = new Error(`IPFS fetch failed (HTTP ${res.status}) for ${cid} via ${gw}`);
-        attempts.push({ gateway: gw, ok: false, error: lastError.message });
-        continue;
-      }
-      // Bounded read: an oversize body is skipped like any other gateway
-      // failure; the next gateway is tried.
+      const res = await fetch(`${gw}${cid}`, { signal: ctrl.signal, headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`IPFS fetch failed (HTTP ${res.status}) for ${cid} via ${gw}`);
       const { text, raw } = await readCappedText(res, cid, maxBytes);
-      // An empty body is not a page — skip the gateway like any other
-      // failure (a consumed/empty stream must never be served as JSON).
-      if (!text.trim()) {
-        lastError = new Error(`IPFS gateway returned an empty body for ${cid} via ${gw}`);
-        attempts.push({ gateway: gw, ok: false, error: lastError.message });
-        continue;
-      }
-      // Gateway returned HTML (error page) instead of JSON — try next.
-      if (text.trimStart().startsWith("<")) {
-        lastError = new Error(`IPFS gateway returned HTML for ${cid} via ${gw}`);
-        attempts.push({ gateway: gw, ok: false, error: lastError.message });
-        continue;
-      }
+      if (!text.trim()) throw new Error(`IPFS gateway returned an empty body for ${cid} via ${gw}`);
+      if (text.trimStart().startsWith("<")) throw new Error(`IPFS gateway returned HTML for ${cid} via ${gw}`);
       let data: unknown;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        lastError = new Error(`IPFS gateway returned invalid JSON for ${cid} via ${gw}`);
-        attempts.push({ gateway: gw, ok: false, error: lastError.message });
-        continue;
-      }
-      // CID verification (audit M10/G1): the served bytes must re-derive
-      // to the requested CID before they are trusted or cached. A
-      // mismatch is a failed gateway — try the next one, never serve or
-      // cache these bytes as this CID's page. Unverifiable bytes (no raw
-      // body, unparseable CID, unsupported hash, multi-chunk file) are
-      // still served for availability but never cached.
+      try { data = JSON.parse(text); } catch { throw new Error(`IPFS gateway returned invalid JSON for ${cid} via ${gw}`); }
       let verified = false;
       if (raw) {
         const check = await verifyCidBytes(cid, new TextEncoder().encode(text));
-        if (check.status === "mismatch") {
-          lastError = new Error(
-            `IPFS gateway served bytes that do not match CID ${cid} via ${gw} (bytes re-derive to ${check.actual})`,
-          );
-          attempts.push({ gateway: gw, ok: false, error: lastError.message });
-          continue;
-        }
+        if (check.status === "mismatch") throw new Error(`IPFS gateway served bytes that do not match CID ${cid} via ${gw} (bytes re-derive to ${check.actual})`);
         verified = check.status === "verified";
       }
-      attempts.push({ gateway: gw, ok: true });
-      // Best-effort cache write — but ONLY for verified bytes. The next
-      // read of this CID skips the gateways. The write happens even when
-      // the caller raced away (a timed-out caller still primes the cache
-      // for the next build). Unverified bytes are never cached: a
-      // well-formed wrong page must not become a 7-day KV entry.
-      if (verified) {
-        try {
-          await getKvStore().set(
-            pageJsonCacheKey(cid),
-            JSON.stringify(data),
-            PAGE_JSON_CACHE_TTL_MS,
-          );
-        } catch {
-          /* a missed cache write is not an error */
-        }
-      }
-      return { data, gateway: gw, attempts, verified };
+      return { data, gateway: gw, verified };
     } catch (e) {
-      lastError =
-        e instanceof DOMException && e.name === "AbortError"
-          ? new Error(`IPFS gateway timed out after ${timeoutMs / 1000}s for ${cid} via ${gw}`)
-          : e instanceof Error
-            ? e
-            : new Error(String(e));
-      attempts.push({ gateway: gw, ok: false, error: lastError.message });
-    } finally {
-      clearTimeout(timer);
+      if (timedOut) throw new Error(`IPFS gateway timed out after ${timeoutMs / 1000}s for ${cid} via ${gw}`);
+      throw e instanceof Error ? e : new Error(String(e));
+    } finally { clearTimeout(timer); }
+  };
+  const winner = await new Promise<Win | null>((resolve) => {
+    let launched = 0, failed = 0, done = false;
+    const ctrls: AbortController[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const launch = () => {
+      if (done || launched >= gateways.length) return;
+      const gw = gateways[launched++];
+      const ctrl = new AbortController();
+      ctrls.push(ctrl);
+      if (launched < gateways.length) timers.push(setTimeout(launch, IPFS_HEDGE_MS));
+      tryGateway(gw, ctrl).then(
+        (win) => {
+          if (done) return;
+          done = true;
+          timers.forEach(clearTimeout);
+          ctrls.forEach((c) => { if (c !== ctrl) c.abort(); });
+          attemptByGw.set(gw, { gateway: gw, ok: true });
+          resolve(win);
+        },
+        (e: Error) => {
+          if (done) return;
+          failed++;
+          if (e.name !== "AbortError") attemptByGw.set(gw, { gateway: gw, ok: false, error: e.message });
+          if (failed >= gateways.length) { done = true; timers.forEach(clearTimeout); resolve(null); }
+          else if (launched === failed) launch();
+        },
+      );
+    };
+    launch();
+  });
+  const attempts = gateways.filter((g) => attemptByGw.has(g)).map((g) => attemptByGw.get(g)!);
+  if (winner) {
+    if (winner.verified) {
+      try { await getKvStore().set(pageJsonCacheKey(cid), JSON.stringify(winner.data), PAGE_JSON_CACHE_TTL_MS); }
+      catch { /* missed cache write is not an error */ }
     }
+    return { data: winner.data, gateway: winner.gateway, attempts, verified: winner.verified };
   }
+  const lastError = attempts.length ? new Error(attempts[attempts.length - 1].error ?? `IPFS fetch failed for ${cid}`) : null;
   // Every gateway failed: remember the failure for ~5 minutes (audit
   // G10) so the next request for this CID fails fast instead of
   // re-paying the fan-out, then throw the last gateway's error.

@@ -35,6 +35,10 @@ export interface FetchRetryOptions {
   indexingWaitDelayMs?: number;
   /** Injectable fetch for tests; defaults to the global fetch. */
   fetchImpl?: typeof fetch;
+  /** Extra statuses to retry (e.g. [500,502,503,504] for idempotent GETs). Default: 429 only. */
+  retryStatuses?: number[];
+  /** Per-attempt abort timeout in ms. Default: none. */
+  timeoutMs?: number;
 }
 
 /**
@@ -63,14 +67,16 @@ export async function fetchMirrorWithRetry(
   while (true) {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = opts.timeoutMs
+        ? await doFetch(url, { signal: AbortSignal.timeout(opts.timeoutMs) })
+        : await doFetch(url);
     } catch (e) {
       if (attempt >= maxRetries) throw e;
       await sleep(backoffDelayMs(attempt, baseDelayMs));
       attempt++;
       continue;
     }
-    if (res.status === 429 && attempt < maxRetries) {
+    if ((res.status === 429 || (opts.retryStatuses ?? []).includes(res.status)) && attempt < maxRetries) {
       await sleep(backoffDelayMs(attempt, baseDelayMs));
       attempt++;
       continue;
@@ -84,6 +90,8 @@ export async function fetchMirrorWithRetry(
           maxRetries,
           baseDelayMs,
           fetchImpl: opts.fetchImpl,
+          retryStatuses: opts.retryStatuses,
+          timeoutMs: opts.timeoutMs,
         });
         if (retryRes.status !== 404) return retryRes;
       }

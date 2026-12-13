@@ -41,8 +41,8 @@ describe("fetchPageJson gateway timeout", () => {
       .mockImplementationOnce(hangingFetch)
       .mockImplementationOnce(okFetch('{"theme":{}}'));
     const pending = fetchPageJson("QmTestStalled");
-    // Let the first gateway's 15s timeout fire, then settle.
-    await vi.advanceTimersByTimeAsync(16_000);
+    // Hedged race: second gateway starts after the 1.5s stagger.
+    await vi.advanceTimersByTimeAsync(2_000);
     const text = await pending;
     expect(text).toBe('{"theme":{}}');
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -52,8 +52,8 @@ describe("fetchPageJson gateway timeout", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(hangingFetch);
     const pending = fetchPageJson("QmTestAllStalled");
     const assertion = expect(pending).rejects.toThrow(/timed out/);
-    // 3 gateways × 15s timeout.
-    await vi.advanceTimersByTimeAsync(50_000);
+    // Hedged: all launched by 3s, each times out at 10s.
+    await vi.advanceTimersByTimeAsync(20_000);
     await assertion;
   });
 
