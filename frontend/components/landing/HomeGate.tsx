@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { useSessionOptional } from "@/lib/session";
 import { resolveHomeView } from "@/lib/home-feed";
 import { FollowingDigest } from "@/components/FollowingDigest";
@@ -16,11 +16,9 @@ import { T } from "@/components/T";
  * their Following digest and gain an Everyone tab. The rule itself is
  * the pure `resolveHomeView` helper.
  *
- * While the session is restoring, a neutral loading line — never the
- * homepage flashed at a signed-in user, never the feed flashed at a
- * visitor.
+ * While session restores, SSR firstScreen shell — no signed-in content.
  */
-function HomeGateInner() {
+function HomeGateInner({ firstScreen }: { firstScreen: ReactNode }) {
   const session = useSessionOptional();
   const [tab, setTab] = useState<"following" | "everyone">("following");
   const view = resolveHomeView({
@@ -29,13 +27,7 @@ function HomeGateInner() {
   });
 
   if (view === "loading") {
-    return (
-      <main aria-busy="true">
-        <p className="th-muted" style={{ textAlign: "center", padding: "72px 18px" }}>
-          Loading…
-        </p>
-      </main>
-    );
+    return <main aria-busy="true">{firstScreen}</main>;
   }
 
   if (view === "feed") {
@@ -108,18 +100,16 @@ function HomeGateInner() {
   return <LandingHome />;
 }
 
-export function HomeGate() {
+export function HomeGate({ firstScreen }: { firstScreen: ReactNode }) {
   return (
     <Suspense
       fallback={
-        <main aria-busy="true">
-          <p className="th-muted" style={{ textAlign: "center", padding: "72px 18px" }}>
-            Loading…
-          </p>
-        </main>
+        <main aria-busy="true">{firstScreen}</main>
       }
     >
-      <HomeGateInner />
+ * While session restores, SSR firstScreen shell — no signed-in content.
+ */
+function HomeGateInner({ firstScreen }: { firstScreen: ReactNode }) {
     </Suspense>
   );
 }

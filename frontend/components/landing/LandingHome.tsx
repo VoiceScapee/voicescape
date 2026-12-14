@@ -8,6 +8,7 @@ import { OnboardingTrigger } from "@/components/OnboardingTrigger";
 import DiscordConnectPopup from "@/components/DiscordConnectPopup";
 import DiscordCornerButton from "@/components/DiscordCornerButton";
 import { DateStrip } from "@/components/landing/DateStrip";
+import { HomeIntroStrip } from "@/components/landing/HomeIntroStrip";
 import { ChainPulseStats } from "@/components/landing/ChainPulseStats";
 import { PaymentRailsStats } from "@/components/landing/PaymentRailsStats";
 import { Headlines } from "@/components/landing/Headlines";

@@ -1,14 +1,14 @@
 import { HomeGate } from "@/components/landing/HomeGate";
+import { HomeFirstScreen } from "@/components/landing/HomeFirstScreen";
+import { readChainStats } from "@/lib/server/chain-stats-read";
 
 /**
- * "/" — the homepage IS the landing (D1′, Brandon Dec 10 2026):
- * signed-out visitors land on the feed-leading homepage (the public
- * feed first, the intelligent UI below it); signed-in users keep
- * their Following digest and gain an Everyone tab. The classic
- * ?view=landing welcome page retired Dec 11 2026 (whole-UI Phase 1).
- * The landing itself lives in components/landing/LandingHome.tsx;
- * the gate lives in components/landing/HomeGate.tsx.
+ * "/" — feed-leading homepage; classic ?view=landing retired Dec 11.
+ * SSR first screen (G3) shown while session restores; ISR 900s.
  */
-export default function HomePage() {
-  return <HomeGate />;
+export const revalidate = 900;
+
+export default async function HomePage() {
+  const stats = await readChainStats();
+  return <HomeGate firstScreen={<HomeFirstScreen stats={stats} />} />;
 }
