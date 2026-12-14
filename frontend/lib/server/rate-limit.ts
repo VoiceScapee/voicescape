@@ -23,6 +23,7 @@
 import { NextResponse } from "next/server";
 import { getKvStore } from "./store";
 import { quotaLimitFromEnv } from "./quota";
+import { rateLimitHeaders, rateLimitedBody } from "../rate-db-gaps";
 
 export interface IpRateLimitResult {
   allowed: boolean;
@@ -119,11 +120,7 @@ export async function checkIpRateLimit(
 
 /** 429 JSON body for IP rate-limit hits. */
 export function ipRateLimitBody(result: IpRateLimitResult, message: string): Record<string, unknown> {
-  return {
-    error: message,
-    limit: result.limit,
-    retryAfterMs: result.retryAfterMs,
-  };
+  return rateLimitedBody(result, message);
 }
 
 /* January stay-up: public reads fail open when KV is down (quota
@@ -176,7 +173,7 @@ export async function ipGate(
   } catch (e) {
     if (opts?.failOpenRead) {
       const mem = checkIpRateLimitMemory(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
-      if (!mem.allowed) return NextResponse.json(ipRateLimitBody(mem, message), { status: 429 });
+      if (!mem.allowed) return NextResponse.json(ipRateLimitBody(mem, message), { status: 429, headers: rateLimitHeaders(mem, windowMs) });
       return null;
     }
     console.error(`[rate-limit] store unreachable: ${e instanceof Error ? e.message : String(e)}`);
@@ -186,7 +183,7 @@ export async function ipGate(
     );
   }
   if (!res.allowed) {
-    return NextResponse.json(ipRateLimitBody(res, message), { status: 429 });
+    return NextResponse.json(ipRateLimitBody(res, message), { status: 429, headers: rateLimitHeaders(res, windowMs) });
   }
   return null;
 }
