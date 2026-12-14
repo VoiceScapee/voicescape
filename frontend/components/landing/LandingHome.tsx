@@ -20,6 +20,7 @@ import { SignedInStrip } from "@/components/landing/SignedInStrip";
 import { EveryoneFeed } from "@/components/EveryoneFeed";
 import { HeroSplit } from "@/components/landing/HeroSplit";
 import { LabShowcase } from "@/components/landing/LabShowcase";
+import { PAUSED_FRONT_DOOR_LINE } from "@/lib/trust-receipt";
 
 
 const FOOT_LINKS = [
@@ -172,6 +173,7 @@ export default function LandingHome() {
                   v8) — scanning form of the same facts; the approved
                   paragraphs below stay verbatim. */}
               <HeroSplit />
+              <p role="status" style={{ margin: "10px 0 0", fontSize: 13, color: "var(--vs-muted)" }}>{PAUSED_FRONT_DOOR_LINE}</p>
               <p style={{ margin: "12px 0 0", fontSize: 16, lineHeight: 1.6, color: "var(--vs-text)", textAlign: "left" }}>
                 <T k="everyone.frontDoor1" />
               </p>
