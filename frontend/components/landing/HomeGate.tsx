@@ -107,9 +107,7 @@ export function HomeGate({ firstScreen }: { firstScreen: ReactNode }) {
         <main aria-busy="true">{firstScreen}</main>
       }
     >
- * While session restores, SSR firstScreen shell — no signed-in content.
- */
-function HomeGateInner({ firstScreen }: { firstScreen: ReactNode }) {
+      <HomeGateInner firstScreen={firstScreen} />
     </Suspense>
   );
 }
