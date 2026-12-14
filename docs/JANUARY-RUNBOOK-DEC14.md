@@ -1,0 +1,56 @@
+# Voicescape January runbook (Dec 14, 2026)
+
+Branch-only until freeze lifts Jan 5, 2027. One integration branch
+(`danny/january-integration-dec14`) = one production deploy. No merge/deploy
+without Brandon's explicit go. Helpers in `frontend/lib/lab-polish.ts`,
+`rate-db-gaps.ts`, `lab-final-gaps.ts` are pure; wiring into routes is a
+January gate with live proof.
+
+## Modes (hysteresis, no flapping)
+- normal: live reads, writes open.
+- degraded (enter ≥75% quota usage, exit <60% after 60s dwell):
+  stale-labelled cache reads, critical writes only, banner shown.
+- fallback (enter ≥95%, exit <85% after dwell): dated snapshot reads,
+  writes frozen fail-closed, paused banner. Never present snapshot as live.
+
+## Shed order
+Crawler/telemetry (50%) → polling (75%) → public reads/writes (90%) →
+onboarding/payment-verify last (95%). Reserve 5–10% for onboarding/payments.
+429/503 always carry Retry-After; retries count against quota; clients jitter.
+
+## Queues and fairness
+Priority critical > normal > background, with aging so background cannot
+starve (bounded wait). Last 10% of queue reserved for critical. Per-tenant
+fair share capped (default 40% of slots); whale tenants shed first.
+
+## Payments
+States: pending → unknown/settled/failed/policy_refused/cancelled.
+Unknown (lost wallet response, deadline passed) is verified on mirror node
+before any retry; never auto-resend. Policy-refused never retries.
+Settled returns cached receipt. Idempotency key required for any retry.
+98/2 direct, no custody, no escrow, no server key.
+
+## Limiter/database outage
+Public reads fail-open to stale-labelled cache. Writes/onboarding get a
+small local conservative allowance, then stop with Retry-After — never
+unlimited. Payment-verify fails closed. KV target 5–8K commands/day;
+Turso dual-write with KV source of truth + reconciliation before cutover.
+
+## Reloadable dials
+Version must increase; values bounded (poll interval floor 15s protects KV
+quota). Invalid patch keeps last-known-good whole; never partial-apply.
+Record version + reason in audit log on every change.
+
+## Incident steps
+1. Check mode + quota usage % + top bucket (attribution), not just errors.
+2. If fallback: confirm banner + snapshot date visible; writes frozen is correct.
+3. Do not raise dials to "fix" quota burn; shed background first.
+4. Payment unknown: verify tx on mirror node; do not resend.
+5. Recovery: single-flight refresh, jittered clients, watch hysteresis exit.
+6. After: export counts (attempted/failed/refunded, coverage) for trust receipt.
+
+## January gates before deploy
+Full vitest + prod build on final head, Brandon 375px phone proof, live
+Turso smoke + backfill after KV reset (export first-five post IDs/signatures,
+verify count=5 before any clear), failed + policy-refused proof receipts,
+wire helpers into routes with KV-cost check.
