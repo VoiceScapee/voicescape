@@ -61,6 +61,28 @@ async function seedStoreAndMint(): Promise<void> {
       resolveBuyerPage: async () => "danny",
       uuid: () => RECEIPT_ID,
       nowMs: () => Date.parse("2026-12-10T14:00:00.000Z"),
+      // The minter hashes its sources at mint time; stub the fetches
+      // so this leak check stays hermetic (no live mirror/HCS reads).
+      fetchJson: async () => ({
+        transactions: [
+          {
+            transaction_id: "0.0.10857765@1765365600.000000000",
+            result: "SUCCESS",
+            consensus_timestamp: "1765365600.000000000",
+          },
+        ],
+      }),
+      computeAwardBadges: async () => ({
+        badges: [
+          {
+            id: "bacon-badge",
+            name: "Bacon Badge",
+            description: "Bought the official Bacon the Dino badge from his blockpage store — a real on-chain purchase.",
+            icon: "🦕",
+            category: "special" as const,
+          },
+        ],
+      }),
     },
   );
   if (!result.ok) throw new Error(`mint failed: ${result.reason}`);
@@ -104,8 +126,18 @@ describe("GET /receipts/aer1/:id — seeded leak surface", () => {
       Record<string, unknown>
     >;
     expect(Object.keys(payload).sort()).toEqual(
-      ["inputs", "issuer_claims", "outputs", "payment", "receipt_schema_version", "tool"].sort(),
+      ["inputs", "issuer_claims", "outputs", "payment", "receipt_schema_version", "sources", "tool"].sort(),
     );
+    // The sources member (Dec 10 superseding receipt) carries only
+    // public facts — a URL and a hash per source — no page content,
+    // no claim code, no salt. Named in the allowlist deliberately.
+    const sources = payload.sources as Record<string, Record<string, unknown>>;
+    expect(Object.keys(sources).sort()).toEqual(["awardCheck", "hcsAnchor", "mirrorTx"].sort());
+    expect(Object.keys(sources.mirrorTx).sort()).toEqual(["sha256", "url"].sort());
+    expect(Object.keys(sources.awardCheck).sort()).toEqual(["sha256", "url"].sort());
+    expect(typeof sources.mirrorTx.sha256).toBe("string");
+    expect(typeof sources.awardCheck.sha256).toBe("string");
+    expect(sources.hcsAnchor.sha256).toBeNull();
     // Inner commitments (core rule 9): version + provenance bound inside.
     expect(payload.receipt_schema_version).toBe("0.4");
     expect(payload.issuer_claims).toEqual({ provenance_class: "OBSERVED VIA GATEWAY" });

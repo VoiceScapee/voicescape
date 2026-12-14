@@ -59,6 +59,8 @@ import { verifyX402ListingPayment, type ListingPaymentVerification } from "./x40
 import { lookupBlockpage } from "./mcp-tools";
 import { longZeroToAccountId } from "../session-message";
 import { resolveUsernameForOwner } from "../registry-reverse";
+import { computeBadges, defaultDepsForBadges, type Badge } from "./townhall/badges";
+import { siteUrl } from "../seo";
 
 export const AER1_RECEIPT_SCHEMA_VERSION = "0.4";
 export const AER1_RECEIPT_PROVENANCE = "OBSERVED VIA GATEWAY";
@@ -75,6 +77,8 @@ export const AER1_RECEIPT_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 const RECEIPT_KEY = (id: string) => `aer1-receipt:${id}`;
 const RECEIPT_BY_SALE_KEY = (saleTx: string) => `aer1-receipt-by-sale:${saleTx}`;
 const ATTACHMENTS_KEY = (id: string) => `aer1-receipt-attachments:${id}`;
+/** Reverse link: old receipt id → the receipt that supersedes it (Gap B, Dec 10). */
+const SUPERSEDED_BY_KEY = (id: string) => `aer1-receipt-superseded-by:${id}`;
 const SIGN_NONCE_KEY = (username: string) => `aer1-receipt-sign-nonce:${username}`;
 const SIGN_NONCE_CLAIM_KEY = (username: string, nonce: number) =>
   `aer1-receipt-sign-nonce-claim:${username}:${nonce}`;
@@ -92,6 +96,35 @@ export const AER1_ANCHOR_KIND = "aer1_anchor";
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
 /* ------------------------------------------------------------------ */
+
+/** One source, with its own hash next to its link (Brennan's third commitment, Dec 10). */
+export interface Aer1SourceHash {
+  /** Where to fetch the source bytes (a stranger re-fetches this URL and re-hashes). */
+  url: string;
+  /** `sha256:<hex>` of the source bytes as defined in the method descriptor — null when the hash could not be committed (see note). */
+  sha256: string | null;
+  /** Why the hash is null, when it is — never a silent gap. */
+  note?: string;
+}
+
+/**
+ * Per-source hashes, committed inside the canonical bytes (Dec 10
+ * superseding receipt). Two of the three are knowable at mint time:
+ * mirrorTx (the settled transaction record) and awardCheck (the badge
+ * entry as returned at mint time). The third — hcsAnchor — CANNOT be
+ * committed: the anchor message carries this receipt's output_hash, so
+ * its digest cannot be inside the bytes it witnesses (a hash of bytes
+ * that contain the output hash would be a fixed point no minter can
+ * compute). Its sha256 is therefore null in the bytes, with the rule
+ * stated in the note, and the message hash is recorded with the anchor
+ * record instead (Aer1Anchor.message_sha256), where it reproduces
+ * cold from the linked message.
+ */
+export interface Aer1Sources {
+  mirrorTx: Aer1SourceHash;
+  hcsAnchor: Aer1SourceHash & { topic: string };
+  awardCheck: Aer1SourceHash;
+}
 
 /** The committed payload: payment facts + award fact, inside the hashed bytes. */
 export interface Aer1ListingPayload {
@@ -143,6 +176,8 @@ export interface Aer1ListingPayload {
      */
     buyerPage: string | null;
   };
+  /** Per-source hashes (Dec 10 superseding receipt — absent on first mints). */
+  sources: Aer1Sources;
 }
 
 /** The receipt itself (what the public URL serves). */
@@ -157,7 +192,22 @@ export interface Aer1Receipt {
   metadata_hash: string;
   input_hash: string;
   verification_status: "verified" | "unverified";
-  execution_context: { payment: { method: string; reference: string } };
+  execution_context: {
+    payment: { method: string; reference: string };
+    /**
+     * Derived FX note (Dec 10 superseding receipt — unauthenticated
+     * metadata, NOT in the hashed bytes). The implied HBAR/USD rate
+     * from the listing price and the settled amount: arithmetic only,
+     * never presented as the gateway's rate — the gateway's rate
+     * source at sale time was not recorded.
+     */
+    fx?: {
+      usdPerHbar: number;
+      derivedFrom: string;
+      source: string;
+      note: string;
+    };
+  };
   method_descriptor: { method: string; argument_encoding: string; decode: string };
   negative_record: { not_run: string[] };
   field_provenance: { inputs: string; outputs: string; payment: string };
@@ -187,6 +237,26 @@ export interface Aer1Anchor {
   /** Mirror-node URL of the HCS message (for direct checking). */
   mirror_url: string;
   hcs_tx_id?: string;
+  /**
+   * `sha256:<hex>` of the decoded anchor message bytes (base64 message
+   * field → UTF-8), recorded at anchor time. The message carries this
+   * receipt's output hash, so its digest cannot be committed inside
+   * the receipt bytes — it lives here, alongside, and reproduces cold
+   * from the linked message.
+   */
+  message_sha256?: string;
+}
+
+/** A WhiteMagic independent-check run, recorded alongside the receipt (never inside it). */
+export interface Aer1WhiteMagicVerdict {
+  verified: boolean;
+  verdict: string;
+  structuralVerdict: string;
+  idVerdict: string;
+  /** The validator's anchor outcome ("absent" | "verified" | ...). */
+  anchorOutcome: string;
+  /** ISO timestamp of the run. */
+  ranAt: string;
 }
 
 /** Signature + anchors — published ALONGSIDE the receipt, never inside it. */
@@ -194,6 +264,7 @@ export interface Aer1Attachments {
   receiptId: string;
   signature?: Aer1ReceiptSignature;
   anchors?: Aer1Anchor[];
+  whiteMagic?: Aer1WhiteMagicVerdict;
 }
 
 /* ------------------------------------------------------------------ */
@@ -224,6 +295,7 @@ export function aer1ListingPayload(input: {
   payment: Aer1ListingPayload["payment"];
   inputs: Aer1ListingPayload["inputs"];
   outputs: Aer1ListingPayload["outputs"];
+  sources: Aer1ListingPayload["sources"];
 }): Aer1ListingPayload {
   return {
     // Inner commitments (core rule 9): the schema version and the
@@ -236,6 +308,7 @@ export function aer1ListingPayload(input: {
     payment: input.payment,
     inputs: input.inputs,
     outputs: input.outputs,
+    sources: input.sources,
   };
 }
 
@@ -361,6 +434,8 @@ export interface MintAer1ListingReceiptInput {
   priceUsdCents: number;
   /** Id of the receipt this one corrects (supersedes flow, §9). */
   supersedes?: string;
+  /** Site origin for the award-check link (defaults to the canonical site URL). */
+  origin?: string;
 }
 
 export interface MintAer1ReceiptDeps {
@@ -377,11 +452,15 @@ export interface MintAer1ReceiptDeps {
   uuid?: () => string;
   /** Test hook: override the clock (defaults to Date.now). */
   nowMs?: () => number;
+  /** Test hook: override the JSON fetch for the mirror-tx source hash (defaults to a live mirror read). */
+  fetchJson?: (url: string) => Promise<unknown | null>;
+  /** Test hook: override the award-badge lookup (defaults to computeBadges). */
+  computeAwardBadges?: (input: { username: string; wallet: string }) => Promise<{ badges: Badge[] }>;
 }
 
 export type MintAer1ListingReceiptResult =
   | { ok: true; receipt: Aer1Receipt; replayed: boolean }
-  | { ok: false; code: "payment-unverified" | "bad-input" | "receipt-not-found"; reason: string; retryable?: boolean };
+  | { ok: false; code: "payment-unverified" | "bad-input" | "receipt-not-found" | "bad-supersedes" | "source-unavailable"; reason: string; retryable?: boolean };
 
 const ACCOUNT_RE = /^0\.0\.\d+$/;
 const LISTING_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -399,7 +478,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * UNSIGNED; the signature and HCS anchor land afterwards, alongside.
  *
  * Idempotent on the sale tx: a second mint for the same tx returns the
- * first receipt (replayed: true).
+ * first receipt (replayed: true) — EXCEPT a mint WITH `supersedes`
+ * naming that first receipt, which mints a new receipt that corrects
+ * it (§9). A superseding mint for a receipt that already has a
+ * successor returns the existing successor as replayed, so the chain
+ * stays linear: each receipt points to its direct successor only.
  */
 export async function mintAer1ListingReceipt(
   input: MintAer1ListingReceiptInput,
@@ -432,11 +515,43 @@ export async function mintAer1ListingReceipt(
     return { ok: false, code: "bad-input", reason: "bad supersedes receipt id" };
   }
 
-  // Idempotency: one sale tx = one receipt.
-  const existingId = await store.get(RECEIPT_BY_SALE_KEY(tx.txId));
-  if (existingId) {
-    const existing = await getAer1Receipt(existingId, { store });
-    if (existing) return { ok: true, receipt: existing, replayed: true };
+  // Supersedes carve-out (Gap A, Dec 10): a mint WITH `supersedes`
+  // naming the receipt for THIS sale mints a new receipt instead of
+  // replaying the old one. Anything else about the named receipt is
+  // refused — a correction for a different sale, or for a receipt
+  // that does not exist, is a caller error, never a mint.
+  let supersededReceipt: Aer1Receipt | null = null;
+  if (input.supersedes) {
+    supersededReceipt = await getAer1Receipt(input.supersedes, { store });
+    if (!supersededReceipt) {
+      return { ok: false, code: "bad-supersedes", reason: `no such receipt: ${input.supersedes}` };
+    }
+    let oldPayload: Aer1ListingPayload | null = null;
+    try {
+      oldPayload = JSON.parse(Buffer.from(supersededReceipt.canonical_bytes, "base64").toString("utf8")) as Aer1ListingPayload;
+    } catch {
+      oldPayload = null;
+    }
+    if (!oldPayload || oldPayload.payment?.settlementTx !== canonicalTxId(tx.txId)) {
+      return { ok: false, code: "bad-supersedes", reason: "superseded receipt is for a different sale" };
+    }
+    // Already superseded: the chain stays linear — return the
+    // existing successor as replayed instead of forking it.
+    const successorId = await getSupersedingReceiptId(input.supersedes, { store });
+    if (successorId) {
+      const successor = await getAer1Receipt(successorId, { store });
+      if (successor) return { ok: true, receipt: successor, replayed: true };
+    }
+  }
+
+  // Idempotency: one sale tx = one receipt (skipped for a superseding
+  // mint — the carve-out above already validated the old receipt).
+  if (!input.supersedes) {
+    const existingId = await store.get(RECEIPT_BY_SALE_KEY(tx.txId));
+    if (existingId) {
+      const existing = await getAer1Receipt(existingId, { store });
+      if (existing) return { ok: true, receipt: existing, replayed: true };
+    }
   }
 
   // The payment is re-read from the mirror node at mint time.
@@ -462,6 +577,76 @@ export async function mintAer1ListingReceipt(
   // best-effort. A failed lookup is null, never a refusal — the award
   // stands on the verified payment either way.
   const buyerPage = await resolveBuyerPage(payment.payer).catch(() => null);
+  const origin = (input.origin ?? siteUrl()).replace(/\/+$/, "");
+  const anchorTopic = aer1AnchorTopic();
+
+  // Per-source hashes (Dec 10 superseding receipt — Brennan's third
+  // commitment: each source with its own hash next to the link). S1
+  // and S3 are computed here, at mint time, and committed in the
+  // canonical bytes. S2 cannot be: the anchor message carries this
+  // receipt's output hash, so its digest cannot be inside the bytes
+  // it witnesses — its hash is recorded with the anchor record
+  // instead (see submitAer1Anchor).
+  const fetchJson = deps.fetchJson ?? ((url: string) => mirrorGetJson(url, fetch));
+  const mirrorTxBody = await fetchJson(mirrorTxUrl).catch(() => null);
+  if (mirrorTxBody === null || mirrorTxBody === undefined) {
+    return {
+      ok: false,
+      code: "source-unavailable",
+      reason: "mirror transaction record did not answer — try again in a moment",
+      retryable: true,
+    };
+  }
+  const computeAwardBadges =
+    deps.computeAwardBadges ??
+    (async (args: { username: string; wallet: string }) =>
+      computeBadges(defaultDepsForBadges().hcs, { username: args.username, wallet: args.wallet }));
+  const awardCheckUrl =
+    typeof buyerPage === "string" && buyerPage
+      ? `${origin}/api/townhall/badges?username=${encodeURIComponent(buyerPage)}&wallet=${encodeURIComponent(payment.payer)}`
+      : `${origin}/api/townhall/badges?wallet=${encodeURIComponent(payment.payer)}`;
+  let awardCheckSha: string | null = null;
+  let awardCheckNote: string | undefined;
+  if (typeof buyerPage === "string" && buyerPage) {
+    const awardBadges = await computeAwardBadges({ username: buyerPage, wallet: payment.payer }).catch(() => null);
+    if (!awardBadges) {
+      return {
+        ok: false,
+        code: "source-unavailable",
+        reason: "award check did not answer — try again in a moment",
+        retryable: true,
+      };
+    }
+    const entry = (awardBadges.badges ?? []).find((b) => b.id === badgeId);
+    if (!entry) {
+      return {
+        ok: false,
+        code: "source-unavailable",
+        reason: `award check did not return the ${badgeId} entry — try again in a moment`,
+        retryable: true,
+      };
+    }
+    awardCheckSha = sha256Digest(canonicalJson(entry as unknown as CanonicalValue));
+  } else {
+    awardCheckNote = "no blockpage for the buyer — the award check needs the buyer's page username";
+  }
+  const sources: Aer1Sources = {
+    mirrorTx: {
+      url: mirrorTxUrl,
+      sha256: sha256Digest(canonicalJson(mirrorTxBody as unknown as CanonicalValue)),
+    },
+    hcsAnchor: {
+      topic: anchorTopic,
+      url: `${mirrorBaseUrl()}/api/v1/topics/${anchorTopic}/messages`,
+      sha256: null,
+      note: "The anchor message carries this receipt's output_hash, so its digest cannot be committed inside the bytes it witnesses. The message hash is recorded with the anchor record and reproduces cold from the linked message.",
+    },
+    awardCheck: {
+      url: awardCheckUrl,
+      sha256: awardCheckSha,
+      ...(awardCheckNote ? { note: awardCheckNote } : {}),
+    },
+  };
   const payload = aer1ListingPayload({
     payment: {
       method: "x402",
@@ -485,6 +670,7 @@ export async function mintAer1ListingReceipt(
       awardVerifiedAgainst: mirrorTxUrl,
       buyerPage: typeof buyerPage === "string" && buyerPage ? buyerPage : null,
     },
+    sources,
   });
   const canonicalBytes = aer1CanonicalBytes(payload);
   const outputHash = aer1OutputHash(canonicalBytes);
@@ -501,13 +687,19 @@ export async function mintAer1ListingReceipt(
     ),
     input_hash: aer1InputHash(payload.inputs),
     verification_status: "verified",
-    execution_context: { payment: { method: "x402", reference: canonicalTxId(tx.txId) } },
+    execution_context: {
+      payment: { method: "x402", reference: canonicalTxId(tx.txId) },
+      // Derived FX note (Dec 10): the implied rate from the listing
+      // price and the settled amount — arithmetic only, never the
+      // gateway's observed rate (its source was not recorded).
+      fx: aer1DerivedFx(input.priceUsdCents, amount.toString()),
+    },
     method_descriptor: {
       method: AER1_LISTING_PAY_METHOD,
       argument_encoding:
         "Canonical JSON of the inputs object: member names sorted by Unicode code point at every level, no whitespace outside strings, string escaping per AER-1 §7.1 (Python json.dumps ensure_ascii=True). Inputs object members, sorted: buyerWallet, listingId, priceUsdCents, sellerUsername.",
       decode:
-        "Canonical JSON of the committed payload object {inputs, issuer_claims, outputs, payment, receipt_schema_version, tool} under the same serialization. The payment facts (amount, asset, payer, payee, settlement transaction) and the award fact (badge awarded, badge id, purchase event, award verification reference) are inside the hashed bytes, as are the inner schema version (equal to the outer receipt_schema_version) and the bound provenance claim (issuer_claims.provenance_class, equal to the outer provenance_class).",
+        "Canonical JSON of the committed payload object {inputs, issuer_claims, outputs, payment, receipt_schema_version, sources, tool} under the same serialization. The payment facts (amount, asset, payer, payee, settlement transaction) and the award fact (badge awarded, badge id, purchase event, award verification reference) are inside the hashed bytes, as are the inner schema version (equal to the outer receipt_schema_version) and the bound provenance claim (issuer_claims.provenance_class, equal to the outer provenance_class). The sources member commits a hash of each source the receipt was checked against at mint time: mirrorTx is the SHA-256 of the canonical JSON of the mirror-node transaction record at awardVerifiedAgainst; awardCheck is the SHA-256 of the canonical JSON of the single badge entry for the buyer as returned by the badges endpoint at mint time (a mint-time snapshot — a later re-fetch may differ if more badges were awarded). hcsAnchor carries no hash inside the bytes because the anchor message commits this receipt's output hash — its digest cannot be inside the bytes it witnesses — so the message hash is recorded with the anchor record instead and reproduces cold from the linked message.",
     },
     negative_record: { not_run: ["agent-tool-execution", "model-inference"] },
     field_provenance: {
@@ -526,14 +718,28 @@ export async function mintAer1ListingReceipt(
     return { ok: false, code: "bad-input", reason: `receipt self-check failed: ${selfCheck.reason}` };
   }
 
-  // Claim the sale index first (atomic): the winner stores, a concurrent
-  // loser re-reads the winner's receipt and returns it as replayed.
-  const claimed = await store.setNx(RECEIPT_BY_SALE_KEY(tx.txId), id, AER1_RECEIPT_TTL_MS);
-  if (!claimed) {
-    const winnerId = await store.get(RECEIPT_BY_SALE_KEY(tx.txId));
-    if (winnerId) {
-      const winner = await getAer1Receipt(winnerId, { store });
-      if (winner) return { ok: true, receipt: winner, replayed: true };
+  // Claim first (atomic): the winner stores, a concurrent loser
+  // re-reads the winner's receipt and returns it as replayed. A
+  // superseding mint claims the superseded-by index of the OLD
+  // receipt — the by-sale index keeps pointing at the original, so a
+  // plain re-mint still returns it.
+  if (input.supersedes && supersededReceipt) {
+    const claimed = await store.setNx(SUPERSEDED_BY_KEY(input.supersedes), id, AER1_RECEIPT_TTL_MS);
+    if (!claimed) {
+      const winnerId = await getSupersedingReceiptId(input.supersedes, { store });
+      if (winnerId) {
+        const winner = await getAer1Receipt(winnerId, { store });
+        if (winner) return { ok: true, receipt: winner, replayed: true };
+      }
+    }
+  } else {
+    const claimed = await store.setNx(RECEIPT_BY_SALE_KEY(tx.txId), id, AER1_RECEIPT_TTL_MS);
+    if (!claimed) {
+      const winnerId = await store.get(RECEIPT_BY_SALE_KEY(tx.txId));
+      if (winnerId) {
+        const winner = await getAer1Receipt(winnerId, { store });
+        if (winner) return { ok: true, receipt: winner, replayed: true };
+      }
     }
   }
   await store.set(RECEIPT_KEY(id), JSON.stringify(receipt), AER1_RECEIPT_TTL_MS);
@@ -568,14 +774,95 @@ export async function getAer1Attachments(
   if (!raw) return { receiptId };
   try {
     const parsed = JSON.parse(raw) as Aer1Attachments;
-    return { receiptId, signature: parsed.signature, anchors: parsed.anchors };
+    return { receiptId, signature: parsed.signature, anchors: parsed.anchors, whiteMagic: parsed.whiteMagic };
   } catch {
     return { receiptId };
   }
 }
 
+/** The receipt that supersedes `receiptId`, if one has minted (direct successor only — the chain is walkable receipt to receipt). */
+export async function getSupersedingReceiptId(
+  receiptId: string,
+  deps: { store?: KvStore } = {},
+): Promise<string | null> {
+  const raw = await (deps.store ?? getKvStore()).get(SUPERSEDED_BY_KEY(receiptId));
+  return typeof raw === "string" && UUID_RE.test(raw) ? raw : null;
+}
+
+/** The implied HBAR/USD rate from the listing price and the settled amount — arithmetic only, never the gateway's observed rate. */
+export function aer1DerivedFx(priceUsdCents: number, amountTinybars: string): {
+  usdPerHbar: number;
+  derivedFrom: string;
+  source: string;
+  note: string;
+} {
+  const hbar = Number(amountTinybars) / 1e8;
+  const usdPerHbar = Math.round((priceUsdCents / 100 / hbar) * 1e6) / 1e6;
+  return {
+    usdPerHbar,
+    derivedFrom: `priceUsdCents ${priceUsdCents} and amountTinybars ${amountTinybars}`,
+    source: "derived — the gateway's rate source at sale time was not recorded",
+    note: "arithmetic only, not observed",
+  };
+}
+
 async function saveAttachments(receiptId: string, attachments: Aer1Attachments, store: KvStore): Promise<void> {
   await store.set(ATTACHMENTS_KEY(receiptId), JSON.stringify(attachments), AER1_RECEIPT_TTL_MS);
+}
+
+export interface RecordWhiteMagicVerdictInput {
+  receiptId: string;
+  /** The verbatim WhiteMagic verdict JSON for this receipt. */
+  verdict: unknown;
+}
+
+export type RecordWhiteMagicVerdictResult =
+  | { ok: true; whiteMagic: Aer1WhiteMagicVerdict }
+  | { ok: false; code: "receipt-not-found" | "verdict-mismatch"; reason: string };
+
+/**
+ * Record a WhiteMagic independent-check run alongside a receipt (never
+ * inside it). The verdict is accepted only when its id and output_hash
+ * match the stored receipt — a verdict for another receipt is refused,
+ * never stored. The receipt page renders the recorded run as the
+ * "Independent check" line; before any run it says "not yet run".
+ */
+export async function recordWhiteMagicVerdict(
+  input: RecordWhiteMagicVerdictInput,
+  deps: { store?: KvStore; nowMs?: () => number } = {},
+): Promise<RecordWhiteMagicVerdictResult> {
+  const store = deps.store ?? getKvStore();
+  const receipt = await getAer1Receipt(input.receiptId, { store });
+  if (!receipt) return { ok: false, code: "receipt-not-found", reason: "no such receipt" };
+  const v = (input.verdict ?? {}) as Record<string, unknown>;
+  if (
+    typeof v.verified !== "boolean" ||
+    typeof v.verdict !== "string" ||
+    typeof v.structural_verdict !== "string" ||
+    typeof v.id_verdict !== "string"
+  ) {
+    return { ok: false, code: "verdict-mismatch", reason: "verdict is missing its verdict fields" };
+  }
+  if (v.id !== receipt.id || v.output_hash !== receipt.output_hash) {
+    return { ok: false, code: "verdict-mismatch", reason: "verdict is for a different receipt (id / output_hash mismatch)" };
+  }
+  const anchorOutcome =
+    typeof v.anchor === "string"
+      ? v.anchor
+      : typeof v.anchor === "object" && v.anchor !== null && typeof (v.anchor as Record<string, unknown>).outcome === "string"
+        ? ((v.anchor as Record<string, unknown>).outcome as string)
+        : "unknown";
+  const whiteMagic: Aer1WhiteMagicVerdict = {
+    verified: v.verified,
+    verdict: v.verdict,
+    structuralVerdict: v.structural_verdict,
+    idVerdict: v.id_verdict,
+    anchorOutcome,
+    ranAt: new Date((deps.nowMs ?? Date.now)()).toISOString(),
+  };
+  const attachments = await getAer1Attachments(input.receiptId, { store });
+  await saveAttachments(input.receiptId, { ...attachments, whiteMagic }, store);
+  return { ok: true, whiteMagic };
 }
 
 /** Next nonce for a seller's receipt signature (starts at 1). */
@@ -833,8 +1120,10 @@ export async function submitAer1Anchor(
   const msg = parseHcsMessage(raw);
   if (!msg) return { ok: false, code: "anchor-not-found", reason: "no HCS message at that topic/sequence", retryable: true };
   let decoded: unknown;
+  let decodedText: string;
   try {
-    decoded = JSON.parse(Buffer.from(msg.message, "base64").toString("utf8"));
+    decodedText = Buffer.from(msg.message, "base64").toString("utf8");
+    decoded = JSON.parse(decodedText);
   } catch {
     return { ok: false, code: "anchor-mismatch", reason: "anchor message is not JSON" };
   }
@@ -864,6 +1153,11 @@ export async function submitAer1Anchor(
     record_url: input.receiptUrl,
     mirror_url: mirrorUrl,
     ...(input.hcsTxId ? { hcsTxId: input.hcsTxId } : {}),
+    // The message hash (Dec 10): the anchor message carries this
+    // receipt's output hash, so its digest cannot be committed inside
+    // the receipt bytes — it is recorded here, alongside, and
+    // reproduces cold from the linked message.
+    message_sha256: sha256Digest(decodedText),
   };
   const fresh = await getAer1Attachments(input.receiptId, { store });
   const anchors = [...(fresh.anchors ?? []), anchor];

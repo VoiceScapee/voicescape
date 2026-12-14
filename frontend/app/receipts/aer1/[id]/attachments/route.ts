@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAer1Attachments, getAer1Receipt } from "@/lib/server/aer1-receipts";
+import { getAer1Attachments, getAer1Receipt, getSupersedingReceiptId } from "@/lib/server/aer1-receipts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +12,9 @@ export const dynamic = "force-dynamic";
  * frozen; this is where the things that land after minting live, so a
  * verifier that fetches the receipt URL can discover them from the
  * Link header there (rel="aer1-attachments") or from this index.
+ * Also surfaces the WhiteMagic independent-check run, when one has
+ * been recorded, and the receipt that supersedes this one, when one
+ * has minted.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -29,10 +32,13 @@ export async function GET(
     return NextResponse.json({ error: "receipt not found" }, { status: 404 });
   }
   const attachments = await getAer1Attachments(id);
+  const supersededBy = await getSupersedingReceiptId(id);
   return NextResponse.json({
     receiptId: id,
     receiptUrl: `/receipts/aer1/${id}`,
     signature: attachments.signature ?? null,
     anchors: attachments.anchors ?? [],
+    whiteMagic: attachments.whiteMagic ?? null,
+    supersededBy,
   });
 }

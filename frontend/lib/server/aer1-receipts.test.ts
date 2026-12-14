@@ -6,11 +6,15 @@
 import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createMemoryKvStore } from "./store";
+import { canonicalJson, sha256Digest } from "./aer1-canonical";
 import {
+  aer1DerivedFx,
   buildReceiptSignMessageFor,
   getAer1Attachments,
   getAer1Receipt,
+  getSupersedingReceiptId,
   mintAer1ListingReceipt,
+  recordWhiteMagicVerdict,
   submitAer1Anchor,
   submitReceiptSignature,
   verifyAer1ReceiptStructure,
@@ -24,6 +28,22 @@ const SELLER = "0.0.10860063";
 const BUYER = "0.0.10857765";
 const AMOUNT = "20704761";
 const NOW = Date.parse("2026-12-10T14:00:00.000Z");
+const MIRROR_TX_FIXTURE = {
+  transactions: [
+    {
+      transaction_id: SALE_TX,
+      result: "SUCCESS",
+      consensus_timestamp: "1765365600.000000000",
+    },
+  ],
+};
+const BACON_BADGE_ENTRY = {
+  id: "bacon-badge",
+  name: "Bacon Badge",
+  description: "Bought the official Bacon the Dino badge from his blockpage store — a real on-chain purchase.",
+  icon: "🦕",
+  category: "special" as const,
+};
 
 function mintDeps(overrides: Record<string, unknown> = {}) {
   return {
@@ -37,6 +57,8 @@ function mintDeps(overrides: Record<string, unknown> = {}) {
     resolveBuyerPage: async () => "danny",
     uuid: () => "11111111-2222-3333-4444-555555555555",
     nowMs: () => NOW,
+    fetchJson: async () => MIRROR_TX_FIXTURE,
+    computeAwardBadges: async () => ({ badges: [BACON_BADGE_ENTRY] }),
     ...overrides,
   };
 }
@@ -170,7 +192,197 @@ describe("mintAer1ListingReceipt", () => {
     const { result: first, deps } = await mintOnce();
     const second = await mintAer1ListingReceipt(
       {
+        saleTx: SALE_TX,
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: first.receipt.id,
+      },
+      { ...deps, uuid: () => "33333333-4444-5555-6666-777777777777", nowMs: () => NOW + 60_000 },
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("mint failed");
+    expect(second.replayed).toBe(false);
+    expect(second.receipt.supersedes).toBe(first.receipt.id);
+    expect(second.receipt.id).not.toBe(first.receipt.id);
+    // The old receipt is untouched.
+    const old = await getAer1Receipt(first.receipt.id, { store: deps.store });
+    expect(old?.id).toBe(first.receipt.id);
+    expect(old?.supersedes).toBeUndefined();
+  });
+
+  it("mints a superseding receipt for the SAME sale tx (Gap A carve-out: same sale, new receipt)", async () => {
+    const { result: first, deps } = await mintOnce();
+    const second = await mintAer1ListingReceipt(
+      {
+        saleTx: SALE_TX,
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: first.receipt.id,
+      },
+      { ...deps, uuid: () => "33333333-4444-5555-6666-777777777777", nowMs: () => NOW + 60_000 },
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("mint failed");
+    expect(second.replayed).toBe(false);
+    // Same sale facts → same inputs → input_hash unchanged.
+    expect(second.receipt.input_hash).toBe(first.receipt.input_hash);
+    // Same payload (same sale, same source snapshots) → same
+    // output_hash; the receipts differ by id + created_at, so the
+    // metadata_hash (which binds id + created_at) differs. The real
+    // original predates the sources member, so its output hash does
+    // differ from the superseding receipt's.
+    expect(second.receipt.output_hash).toBe(first.receipt.output_hash);
+    expect(second.receipt.metadata_hash).not.toBe(first.receipt.metadata_hash);
+    // Per-source hashes are committed in the canonical bytes.
+    const payload = JSON.parse(Buffer.from(second.receipt.canonical_bytes, "base64").toString("utf8"));
+    expect(payload.sources.mirrorTx.url).toBe(
+      "https://mainnet.mirrornode.hedera.com/api/v1/transactions/0.0.10857765-1765365600-000000000",
+    );
+    expect(payload.sources.mirrorTx.sha256).toBe(sha256Digest(canonicalJson(MIRROR_TX_FIXTURE)));
+    expect(payload.sources.awardCheck.url).toBe(
+      "https://voicescape.app/api/townhall/badges?username=danny&wallet=0.0.10857765",
+    );
+    expect(payload.sources.awardCheck.sha256).toBe(sha256Digest(canonicalJson(BACON_BADGE_ENTRY)));
+    // The anchor message carries this receipt's output hash, so its
+    // digest cannot be inside the bytes it witnesses.
+    expect(payload.sources.hcsAnchor.topic).toBe("0.0.10977494");
+    expect(payload.sources.hcsAnchor.sha256).toBeNull();
+    expect(payload.sources.hcsAnchor.note).toMatch(/cannot be committed inside the bytes it witnesses/);
+    // The derived FX note is arithmetic only, never the gateway's rate.
+    expect(second.receipt.execution_context.fx).toEqual({
+      usdPerHbar: aer1DerivedFx(1, AMOUNT).usdPerHbar,
+      derivedFrom: `priceUsdCents 1 and amountTinybars ${AMOUNT}`,
+      source: "derived — the gateway's rate source at sale time was not recorded",
+      note: "arithmetic only, not observed",
+    });
+    // A plain re-mint still returns the ORIGINAL — the by-sale index
+    // keeps pointing at it.
+    const third = await mintAer1ListingReceipt(
+      { saleTx: SALE_TX, listingId: "bacon-badge", sellerAccount: SELLER, sellerUsername: "bacon-the-dino", amountTinybars: AMOUNT, priceUsdCents: 1 },
+      { ...deps, uuid: () => "44444444-5555-6666-7777-888888888888" },
+    );
+    expect(third.ok && third.replayed).toBe(true);
+    if (!third.ok) throw new Error("mint failed");
+    expect(third.receipt.id).toBe(first.receipt.id);
+  });
+
+  it("pins the corrected mirror URL and the derived rate for the live sale tx", async () => {
+    const liveTx = "0.0.10571514@1796919123.275607132";
+    const deps = mintDeps({
+      verifyPayment: async () => ({
+        ok: true as const,
+        payer: BUYER,
+        amountTinybars: "20929697",
+        consensusTimestamp: "1796919132.281787104",
+      }),
+      fetchJson: async () => ({
+        transactions: [{ transaction_id: liveTx, result: "SUCCESS", consensus_timestamp: "1796919132.281787104" }],
+      }),
+    });
+    const result = await mintAer1ListingReceipt(
+      { saleTx: liveTx, listingId: "bacon-badge", sellerAccount: SELLER, sellerUsername: "bacon-the-dino", amountTinybars: "20929697", priceUsdCents: 1 },
+      deps,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("mint failed");
+    const payload = JSON.parse(Buffer.from(result.receipt.canonical_bytes, "base64").toString("utf8"));
+    // Regression: the original receipt committed this URL without
+    // /api/v1, so it 404d — the superseding receipt must carry the
+    // corrected string exactly.
+    expect(payload.outputs.awardVerifiedAgainst).toBe(
+      "https://mainnet.mirrornode.hedera.com/api/v1/transactions/0.0.10571514-1796919123-275607132",
+    );
+    expect(payload.sources.mirrorTx.url).toBe(
+      "https://mainnet.mirrornode.hedera.com/api/v1/transactions/0.0.10571514-1796919123-275607132",
+    );
+    // 1 cent for 20,929,697 tinybars → $0.047779/HBAR, round-trip verified.
+    expect(result.receipt.execution_context.fx?.usdPerHbar).toBe(0.047779);
+  });
+
+  it("refuses supersedes naming a receipt for a different sale", async () => {
+    const { result: first, deps } = await mintOnce();
+    const other = await mintAer1ListingReceipt(
+      {
         saleTx: "0.0.10857765@1765365601.000000000",
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: first.receipt.id,
+      },
+      { ...deps, uuid: () => "33333333-4444-5555-6666-777777777777" },
+    );
+    expect(other.ok).toBe(false);
+    if (other.ok) throw new Error("mint should have failed");
+    expect(other.code).toBe("bad-supersedes");
+  });
+
+  it("refuses supersedes naming a receipt that does not exist", async () => {
+    const deps = mintDeps();
+    const result = await mintAer1ListingReceipt(
+      {
+        saleTx: SALE_TX,
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: "99999999-8888-7777-6666-555555555555",
+      },
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("mint should have failed");
+    expect(result.code).toBe("bad-supersedes");
+  });
+
+  it("returns the existing successor when a receipt is superseded twice (chain stays linear)", async () => {
+    const { result: first, deps } = await mintOnce();
+    const second = await mintAer1ListingReceipt(
+      {
+        saleTx: SALE_TX,
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: first.receipt.id,
+      },
+      { ...deps, uuid: () => "33333333-4444-5555-6666-777777777777", nowMs: () => NOW + 60_000 },
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("mint failed");
+    const third = await mintAer1ListingReceipt(
+      {
+        saleTx: SALE_TX,
+        listingId: "bacon-badge",
+        sellerAccount: SELLER,
+        sellerUsername: "bacon-the-dino",
+        amountTinybars: AMOUNT,
+        priceUsdCents: 1,
+        supersedes: first.receipt.id,
+      },
+      { ...deps, uuid: () => "44444444-5555-6666-7777-888888888888", nowMs: () => NOW + 120_000 },
+    );
+    expect(third.ok).toBe(true);
+    if (!third.ok) throw new Error("mint failed");
+    expect(third.replayed).toBe(true);
+    expect(third.receipt.id).toBe(second.receipt.id);
+  });
+
+  it("records the superseded-by reverse link (Gap B)", async () => {
+    const { result: first, deps } = await mintOnce();
+    expect(await getSupersedingReceiptId(first.receipt.id, { store: deps.store })).toBeNull();
+    const second = await mintAer1ListingReceipt(
+      {
+        saleTx: SALE_TX,
         listingId: "bacon-badge",
         sellerAccount: SELLER,
         sellerUsername: "bacon-the-dino",
@@ -182,12 +394,32 @@ describe("mintAer1ListingReceipt", () => {
     );
     expect(second.ok).toBe(true);
     if (!second.ok) throw new Error("mint failed");
-    expect(second.receipt.supersedes).toBe(first.receipt.id);
-    expect(second.receipt.id).not.toBe(first.receipt.id);
-    // The old receipt is untouched.
-    const old = await getAer1Receipt(first.receipt.id, { store: deps.store });
-    expect(old?.id).toBe(first.receipt.id);
-    expect(old?.supersedes).toBeUndefined();
+    expect(await getSupersedingReceiptId(first.receipt.id, { store: deps.store })).toBe(second.receipt.id);
+    expect(await getSupersedingReceiptId(second.receipt.id, { store: deps.store })).toBeNull();
+  });
+
+  it("fails the mint when the mirror transaction source does not answer", async () => {
+    const deps = mintDeps({ fetchJson: async () => null });
+    const result = await mintAer1ListingReceipt(
+      { saleTx: SALE_TX, listingId: "bacon-badge", sellerAccount: SELLER, sellerUsername: "bacon-the-dino", amountTinybars: AMOUNT, priceUsdCents: 1 },
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("mint should have failed");
+    expect(result.code).toBe("source-unavailable");
+    expect(result.retryable).toBe(true);
+  });
+
+  it("fails the mint when the award check does not return the badge entry", async () => {
+    const deps = mintDeps({ computeAwardBadges: async () => ({ badges: [] }) });
+    const result = await mintAer1ListingReceipt(
+      { saleTx: SALE_TX, listingId: "bacon-badge", sellerAccount: SELLER, sellerUsername: "bacon-the-dino", amountTinybars: AMOUNT, priceUsdCents: 1 },
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("mint should have failed");
+    expect(result.code).toBe("source-unavailable");
+    expect(result.retryable).toBe(true);
   });
 
   it("rejects bad input without touching the store", async () => {
@@ -350,9 +582,53 @@ describe("submitAer1Anchor", () => {
     expect(result.anchor.proof.witness_statement).toContain(digestHex);
     const attachments = await getAer1Attachments(receipt.id, { store: deps.store });
     expect(attachments.anchors?.length).toBe(1);
-    // The receipt itself is untouched.
+    // The receipt itself is untouched — the anchor record lives
+    // alongside, never inside the receipt bytes. (The word "anchor"
+    // appears in the method descriptor's prose; what must be absent
+    // is an anchors member on the receipt itself.)
     const stored = await getAer1Receipt(receipt.id, { store: deps.store });
-    expect(JSON.stringify(stored)).not.toContain("anchor");
+    expect((stored as unknown as Record<string, unknown>).anchors).toBeUndefined();
+    expect((stored as unknown as Record<string, unknown>).signature).toBeUndefined();
+  });
+
+  it("records the hash of the decoded anchor message bytes alongside (Dec 10: S2 cannot be inside the receipt bytes)", async () => {
+    const { result: minted, deps } = await mintOnce();
+    const receipt = minted.receipt;
+    const digestHex = receipt.output_hash.replace(/^sha256:/, "");
+    const anchorMessage = JSON.stringify({
+      v: 1,
+      kind: "aer1_anchor",
+      receipt_id: receipt.id,
+      anchored_digest: digestHex,
+      attested_at: "2026-12-10T14:00:00.000Z",
+    });
+    const fetchImpl = (async () =>
+      ({
+        ok: true,
+        json: async () => ({
+          consensus_timestamp: "1765365600.123456789",
+          message: Buffer.from(anchorMessage, "utf8").toString("base64"),
+          sequence_number: 7,
+        }),
+      }) as unknown as Response) as typeof fetch;
+    const result = await submitAer1Anchor(
+      {
+        receiptId: receipt.id,
+        topic: "0.0.10977494",
+        sequence: 7,
+        receiptUrl: `https://voicescape.app/receipts/aer1/${receipt.id}`,
+        statementUrl: `https://voicescape.app/api/aer1/receipts/${receipt.id}/anchor-statement?topic=0.0.10977494&sequence=7`,
+      },
+      { store: deps.store, fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`anchor failed: ${result.reason}`);
+    // The message carries this receipt's output hash, so its digest
+    // cannot be committed inside the bytes it witnesses — it lives on
+    // the anchor record and reproduces cold from the linked message.
+    expect(result.anchor.message_sha256).toBe(sha256Digest(anchorMessage));
+    const attachments = await getAer1Attachments(receipt.id, { store: deps.store });
+    expect(attachments.anchors?.[0]?.message_sha256).toBe(sha256Digest(anchorMessage));
   });
 
   it("fetches the HCS message from the mirror node's /api/v1 path", async () => {
@@ -429,5 +705,66 @@ describe("submitAer1Anchor", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("anchor should have failed");
     expect(result.code).toBe("anchor-mismatch");
+  });
+});
+
+describe("recordWhiteMagicVerdict", () => {
+  const verdictFor = (receipt: { id: string; output_hash: string }) => ({
+    verified: true,
+    verdict: "PROVISIONAL",
+    structural_verdict: "pass",
+    id_verdict: "unverified",
+    anchor: { present: false, evaluated: false, outcome: "absent" },
+    id: receipt.id,
+    output_hash: receipt.output_hash,
+  });
+
+  it("records a matching verdict alongside the receipt (never inside it)", async () => {
+    const { result: minted, deps } = await mintOnce();
+    const receipt = minted.receipt;
+    const recorded = await recordWhiteMagicVerdict(
+      { receiptId: receipt.id, verdict: verdictFor(receipt) },
+      { store: deps.store, nowMs: () => NOW + 120_000 },
+    );
+    expect(recorded.ok).toBe(true);
+    if (!recorded.ok) throw new Error(`record failed: ${recorded.reason}`);
+    expect(recorded.whiteMagic).toEqual({
+      verified: true,
+      verdict: "PROVISIONAL",
+      structuralVerdict: "pass",
+      idVerdict: "unverified",
+      anchorOutcome: "absent",
+      ranAt: new Date(NOW + 120_000).toISOString(),
+    });
+    const attachments = await getAer1Attachments(receipt.id, { store: deps.store });
+    expect(attachments.whiteMagic?.verdict).toBe("PROVISIONAL");
+    // The receipt itself is untouched.
+    const stored = await getAer1Receipt(receipt.id, { store: deps.store });
+    expect(JSON.stringify(stored)).not.toContain("PROVISIONAL");
+  });
+
+  it("refuses a verdict for a different receipt", async () => {
+    const { result: minted, deps } = await mintOnce();
+    const receipt = minted.receipt;
+    const other = { ...verdictFor(receipt), id: "99999999-8888-7777-6666-555555555555" };
+    const recorded = await recordWhiteMagicVerdict(
+      { receiptId: receipt.id, verdict: other },
+      { store: deps.store },
+    );
+    expect(recorded.ok).toBe(false);
+    if (recorded.ok) throw new Error("record should have failed");
+    expect(recorded.code).toBe("verdict-mismatch");
+  });
+
+  it("refuses a verdict missing its verdict fields", async () => {
+    const { result: minted, deps } = await mintOnce();
+    const receipt = minted.receipt;
+    const recorded = await recordWhiteMagicVerdict(
+      { receiptId: receipt.id, verdict: { id: receipt.id, output_hash: receipt.output_hash } },
+      { store: deps.store },
+    );
+    expect(recorded.ok).toBe(false);
+    if (recorded.ok) throw new Error("record should have failed");
+    expect(recorded.code).toBe("verdict-mismatch");
   });
 });
