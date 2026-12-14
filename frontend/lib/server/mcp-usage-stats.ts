@@ -97,6 +97,8 @@ export const KNOWN_MCP_TOOLS = [
   "post_to_feed",
   "reply_to_feed_post",
   "claim_free_profile",
+  "repost_feed_post",
+  "bookmark_post",
   "list_marketplace",
   "prepare_purchase",
   "prepare_tip",

@@ -118,6 +118,12 @@ describe("GET /api/feed/posts", () => {
       likeCount: 0,
       likedByMe: false,
       replyCount: 0,
+    kind: "post",
+      repostOf: null,
+      original: null,
+      repostCount: 0,
+      viewerReposted: false,
+      mentionLinks: [],
     });
     expect(json.nextNonce).toBe(2);
     const raw = JSON.stringify(json);

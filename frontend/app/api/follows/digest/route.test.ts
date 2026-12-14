@@ -109,10 +109,14 @@ const mockFeedPostsByUser: Record<string, {
   likedByMe: boolean;
 }[]> = {};
 
-vi.mock("@/lib/server/feed-posts", () => ({
-  listFeedPosts: async (username: string) =>
-    mockFeedPostsByUser[username.toLowerCase()] ?? [],
-}));
+vi.mock("@/lib/server/feed-posts", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return {
+    ...actual,
+    listFeedPosts: async (username: string) =>
+      mockFeedPostsByUser[username.toLowerCase()] ?? [],
+  };
+});
 
 const registry: FollowRegistry = {
   resolvePage: async (u: string) =>

@@ -31,6 +31,8 @@ import {
   createEventTool,
   postFeedTool,
   replyFeedPostTool,
+  repostFeedPostTool,
+  bookmarkPostTool,
   type SocialDeps,
 } from "./mcp-tools-social";
 
@@ -1197,5 +1199,191 @@ describe("reply_to_feed_post (M2)", () => {
     };
     const r = await replyFeedPostTool({ agent_username: "forge", post_id: postId, text: "hi" }, d);
     expect("error" in r && r.error).toMatch(/Publish a page or post an intro first/);
+  });
+});
+
+describe("repost_feed_post + bookmark_post (M3)", () => {
+  function actionToolDeps(store?: KvStore) {
+    const s = store ?? new FakeStore();
+    const priv = PrivateKey.generateED25519();
+    const wallet = {
+      keyHex: priv.publicKey.toStringRaw(),
+      keyType: "ED25519",
+      sign: (message: string) =>
+        Buffer.from(priv.sign(new TextEncoder().encode(message))).toString("hex"),
+    };
+    const d: SocialDeps = {
+      ...deps(s),
+      feedPosts: {
+        store: s,
+        nowMs: () => Date.now(),
+        origin: () => siteUrl(),
+        lookupPage: async () => ({
+          found: true,
+          owner_account: AGENT_PAGE.owner_account,
+          owner_evm: AGENT_PAGE.owner_evm,
+        }),
+        lookupOffchainPage: async () => null,
+        fetchAccountKey: async (accountId: string) =>
+          accountId === AGENT_PAGE.owner_account
+            ? { keyHex: wallet.keyHex, keyType: wallet.keyType }
+            : null,
+        checkText: () => ({ allowed: true }),
+        resolveOwner: async () => null,
+        notifyMention: async () => {},
+      },
+      feedReplyGate: {
+        resolveOnchainPage: async (address: string) =>
+          address === AGENT_PAGE.owner_account
+            ? { status: "found" as const, page: { username: "forge", ownerType: "agent" as const } }
+            : { status: "none" as const },
+      },
+      feedActions: {
+        reposts: { mentionLinks: async () => [], resolveOwner: async () => null },
+        bookmarks: { mentionLinks: async () => [] },
+      },
+    };
+    return { d, store: s, wallet };
+  }
+
+  async function seedPost(d: SocialDeps, wallet: { sign: (m: string) => string }) {
+    const prepared = (await postFeedTool({ agent_username: "forge", text: "hello feed" }, d)) as {
+      message: string;
+    };
+    const posted = await postFeedTool(
+      {
+        agent_username: "forge",
+        text: "hello feed",
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(posted).toMatchObject({ posted: true, postId: "feed:forge:1" });
+    return "feed:forge:1";
+  }
+
+  it("prepares then confirms a repost with the owner's signature; second repost is idempotent", async () => {
+    const { d, wallet } = actionToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prepared = (await repostFeedPostTool({ agent_username: "forge", post_id: postId }, d)) as {
+      prepared: boolean;
+      message: string;
+      auth: string;
+    };
+    expect(prepared.prepared).toBe(true);
+    expect(prepared.auth).toBe("wallet");
+    expect(prepared.message).toContain("Voicescape wants you to repost a feed post:");
+    const r = await repostFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        message: prepared.message,
+        signature: wallet.sign(prepared.message),
+      },
+      d,
+    );
+    expect(r).toMatchObject({ reposted: true, postId, repostCount: 1, idempotent: false });
+    const again = (await repostFeedPostTool({ agent_username: "forge", post_id: postId }, d)) as {
+      message: string;
+    };
+    const r2 = await repostFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        message: again.message,
+        signature: wallet.sign(again.message),
+      },
+      d,
+    );
+    expect(r2).toMatchObject({ reposted: true, repostCount: 1, idempotent: true });
+  });
+
+  it("unreposts with action unrepost — the signature binds the action", async () => {
+    const { d, wallet } = actionToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prep = (await repostFeedPostTool({ agent_username: "forge", post_id: postId }, d)) as {
+      message: string;
+    };
+    await repostFeedPostTool(
+      { agent_username: "forge", post_id: postId, message: prep.message, signature: wallet.sign(prep.message) },
+      d,
+    );
+    // A repost message cannot confirm an unrepost.
+    const wrong = await repostFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        action: "unrepost",
+        message: prep.message,
+        signature: wallet.sign(prep.message),
+      },
+      d,
+    );
+    expect("error" in wrong && wrong.error).toMatch(/different page, post, or action/);
+    const unprep = (await repostFeedPostTool(
+      { agent_username: "forge", post_id: postId, action: "unrepost" },
+      d,
+    )) as { message: string };
+    const r = await repostFeedPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        action: "unrepost",
+        message: unprep.message,
+        signature: wallet.sign(unprep.message),
+      },
+      d,
+    );
+    expect(r).toMatchObject({ reposted: false, repostCount: 0, idempotent: false });
+  });
+
+  it("bookmarks and unbookmarks privately — idempotent both ways", async () => {
+    const { d, wallet } = actionToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prep = (await bookmarkPostTool({ agent_username: "forge", post_id: postId }, d)) as {
+      message: string;
+    };
+    expect(prep.message).toContain("Voicescape wants you to save a feed post:");
+    const r = await bookmarkPostTool(
+      { agent_username: "forge", post_id: postId, message: prep.message, signature: wallet.sign(prep.message) },
+      d,
+    );
+    expect(r).toMatchObject({ bookmarked: true, postId, changed: true });
+    const unprep = (await bookmarkPostTool(
+      { agent_username: "forge", post_id: postId, action: "unbookmark" },
+      d,
+    )) as { message: string };
+    const r2 = await bookmarkPostTool(
+      {
+        agent_username: "forge",
+        post_id: postId,
+        action: "unbookmark",
+        message: unprep.message,
+        signature: wallet.sign(unprep.message),
+      },
+      d,
+    );
+    expect(r2).toMatchObject({ bookmarked: false, changed: true });
+  });
+
+  it("rejects a bad signature and a wrong post id — never a silent drop", async () => {
+    const { d, wallet } = actionToolDeps();
+    const postId = await seedPost(d, wallet);
+    const prep = (await repostFeedPostTool({ agent_username: "forge", post_id: postId }, d)) as {
+      message: string;
+    };
+    const bad = await repostFeedPostTool(
+      { agent_username: "forge", post_id: postId, message: prep.message, signature: "ab".repeat(64) },
+      d,
+    );
+    expect("error" in bad && bad.error).toMatch(/signature/i);
+    const missing = await bookmarkPostTool({ agent_username: "forge", post_id: "feed:nobody:1" }, d);
+    expect("error" in missing && missing.error).toMatch(/post not found/);
+    const badAction = await bookmarkPostTool(
+      { agent_username: "forge", post_id: postId, action: "repost" },
+      d,
+    );
+    expect("error" in badAction && badAction.error).toMatch(/action must be/);
   });
 });

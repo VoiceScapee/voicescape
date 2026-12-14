@@ -14,6 +14,8 @@
  * holds funds — following is free and moves no value.
  */
 
+import type { PublicFeedPost } from "./feed-posts";
+
 /** Minimal string store surface — KvStore satisfies this. */
 export interface FollowStore {
   get(key: string): Promise<string | null>;
@@ -289,6 +291,20 @@ export type DigestItem =
       likedByMe?: boolean;
       /** Reply count on this post (attached by the read path). */
       replyCount?: number;
+      /** M3: "repost" rows nest the original; absent reads as "post". */
+      postKind?: "post" | "repost";
+      /** M3: "<author>:<postId>" for repost rows, else null/absent. */
+      repostOf?: string | null;
+      /** M3: nested original projection; null = tombstone. */
+      original?: PublicFeedPost | null;
+      /** M3: repost count (attached by the read path). */
+      repostCount?: number;
+      /** M3: whether the calling reader reposted it. */
+      viewerReposted?: boolean;
+      /** M3: mentioned names in the body. */
+      mentions?: string[];
+      /** M3: mentioned names that resolve to a page/intro (linkable). */
+      mentionLinks?: string[];
     };
 
 /**

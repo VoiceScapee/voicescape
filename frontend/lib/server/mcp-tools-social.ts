@@ -86,6 +86,21 @@ import {
 } from "./feed-posts";
 import { postFeedPostReply } from "./feed-post-replies";
 import {
+  buildFeedActionMessage,
+  parseFeedActionMessage,
+  validateFeedActionMessage,
+  FEED_ACTION_WINDOW_MS,
+  type FeedAction,
+} from "../feed-action-message";
+import {
+  createRepost,
+  unrepost,
+  type FeedRepostDeps,
+  type RepostCaller,
+} from "./feed-reposts";
+import { setBookmark, type FeedBookmarkDeps } from "./feed-bookmarks";
+import { likerKeyFor } from "./feed-likes";
+import {
   checkOpenReplyGate,
   validateReplyText,
   type OpenReplyCaller,
@@ -111,6 +126,8 @@ export interface SocialDeps {
   feedPosts?: FeedPostDeps;
   /** Open-reply gate deps for the feed-reply tool; tests inject mocks. Default: production defaults. */
   feedReplyGate?: OpenReplyGateDeps;
+  /** Repost/bookmark server deps for the M3 tools; tests inject mocks. Default: production defaults. */
+  feedActions?: { reposts?: FeedRepostDeps; bookmarks?: FeedBookmarkDeps };
 }
 
 const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
@@ -129,6 +146,10 @@ const DAILY_LIMITS = {
   post_feed: 20,
   /** Feed-post replies: same daily cap shape as posts (the 1/hour per-target limit is server-side, shared with the web route). */
   reply_feed: 20,
+  /** Feed reposts: mirrors post_feed; the server quota (repost_feed 20/day) is shared with the web route. */
+  repost_feed: 20,
+  /** Feed bookmarks: mirrors post_feed at the tool layer; the server quota (bookmark_feed 100 toggles/day) is shared with the web route. */
+  bookmark_feed: 20,
 } as const;
 
 function utcDayKey(d: Date = new Date()): string {
@@ -1643,4 +1664,343 @@ export async function replyFeedPostTool(
     return { error: result.error };
   }
   return { replied: true, postId, replyId: result.reply.id, url: `/${result.postAuthor}` };
+}
+
+/* ---------------------------------------------------------------------- */
+/* repost_feed_post + bookmark_post — M3 feed actions (non-discoverable)  */
+/* ---------------------------------------------------------------------- */
+
+export interface FeedActionArgs {
+  agent_username: string;
+  /** `feed:<username>:<nonce>` — the post being acted on. */
+  post_id: string;
+  /** Which toggle; defaults to the positive action (repost / bookmark). */
+  action?: string;
+  /** Step 2: the exact message returned by prepare. */
+  message?: string;
+  /** Step 2: the agent's signature over that exact message. */
+  signature?: string;
+  /**
+   * Free path: your code/passkey session token. The same token also
+   * rides the HTTP Authorization: Bearer header — prefer the header.
+   * Step 2 confirms with the same token instead of a signature.
+   */
+  session_token?: string;
+}
+
+export interface FeedActionPrepared {
+  prepared: true;
+  postId: string;
+  action: FeedAction;
+  /** The exact message to sign with the page-owner key (free, off-chain). */
+  message: string;
+  instructions: string;
+  /** Which step-2 proof confirms the action: a wallet signature, or the session itself. */
+  auth: "wallet" | "session";
+}
+
+export interface RepostConfirmed {
+  reposted: boolean;
+  postId: string;
+  repostCount: number;
+  /** True when this call changed nothing (already in that state). */
+  idempotent: boolean;
+  url: string;
+}
+
+export interface BookmarkConfirmed {
+  bookmarked: boolean;
+  postId: string;
+  /** True when this call changed the saved list. */
+  changed: boolean;
+}
+
+/**
+ * Shared identity + proof flow for the M3 feed-action tools, mirroring
+ * reply_to_feed_post: an on-chain agent page signs the prepared
+ * message with its Hedera key; a free page confirms with its
+ * code/passkey session token, re-verified fresh at confirm. No
+ * identity on either path means no action — a bare agent_username is
+ * never proof. Repost additionally runs the open-reply gate (the web
+ * route's gate, verbatim: published page/intro first); bookmark does
+ * not (the web route has none — saving is private reading).
+ *
+ * Returns { prepared } for step 1, { caller, postAuthor, postId } once
+ * step 2 proof checks out, or { error }.
+ */
+async function feedActionFlow(
+  tool: "repost_feed_post" | "bookmark_post",
+  action: FeedAction,
+  args: FeedActionArgs,
+  deps: SocialDeps,
+): Promise<
+  | { prepared: FeedActionPrepared }
+  | { caller: RepostCaller; postAuthor: string; postId: string }
+  | { error: string }
+> {
+  const store = deps.store ?? getKvStore();
+  const th = deps.townhall ?? defaultDeps();
+  const feedDeps = deps.feedPosts ?? {};
+
+  let username: string;
+  let session: VerifiedSession | null = null;
+  let identityKey: string;
+  let authMethod: RepostCaller["authMethod"];
+  const gate = await resolveAgentIdentity(deps, args.agent_username);
+  if (gate.identity) {
+    username = gate.identity.username;
+    const restricted = await checkNotRestricted(th, gate.identity);
+    if (restricted) return { error: restricted };
+    identityKey = likerKeyFor({ address: gate.identity.address, authMethod: "wallet" });
+    authMethod = "wallet";
+  } else {
+    const sess = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("none" in sess) {
+      return {
+        error:
+          `${gate.error ?? "request rejected"} Free page instead? Sign in with a code or passkey and pass the session token (session_token argument, or Authorization: Bearer header) — feed reposts and bookmarks are free off-chain for code/passkey sessions.`,
+      };
+    }
+    if ("error" in sess) return { error: sess.error };
+    session = sess.session;
+    username = session.username!;
+    const restricted = await checkSessionNotRestricted(th, session);
+    if (restricted) return { error: restricted };
+    identityKey = likerKeyFor({
+      address: session.address,
+      authMethod: session.authMethod,
+      username: session.username,
+    });
+    authMethod = session.authMethod === "passkey" ? "passkey" : "code";
+  }
+
+  // Consumed on both steps, like the other tools — a spam cannon
+  // can't re-prepare (the server quota is shared with the web route).
+  const rl = await checkRateLimit(
+    store,
+    tool === "repost_feed_post" ? "repost_feed" : "bookmark_feed",
+    username,
+  );
+  if (rl) return { error: rl };
+
+  const postId = typeof args.post_id === "string" ? args.post_id.trim().toLowerCase() : "";
+  if (!FEED_POST_ID_RE.test(postId)) {
+    return { error: "post not found — check it and try again" };
+  }
+  const postAuthor = postId.split(":")[1] ?? "";
+  // Removing a bookmark/repost never requires the post to still exist
+  // (tombstone rows must stay removable); adding one does.
+  const adding = action === "repost" || action === "bookmark";
+  if (adding) {
+    let postExists = false;
+    try {
+      postExists =
+        (await getFeedPostRecord(postAuthor, postId, { store: feedDeps.store ?? store })) !== null;
+    } catch {
+      return { error: "post store unavailable — try again in a moment" };
+    }
+    if (!postExists) return { error: "post not found — check it and try again" };
+  }
+
+  // The proof (message + session re-check) binds the identity-proven
+  // username; the repost record itself lives under the gate handle.
+  const proofUsername = username;
+  // Repost is publishing: the open-reply gate, reused verbatim.
+  if (tool === "repost_feed_post") {
+    const gateSession =
+      session !== null
+        ? {
+            address: session.address,
+            authMethod: session.authMethod as "wallet" | "code" | "passkey",
+            username: session.username,
+          }
+        : { address: gate.identity!.accountId, authMethod: "wallet" as const };
+    const open = await checkOpenReplyGate(gateSession, deps.feedReplyGate ?? {}, store, "post");
+    if (!open.ok) return { error: open.error };
+    // The gate-proven handle is the page the repost record lives under
+    // (same rule as the web route).
+    username = open.caller.handle.toLowerCase();
+  }
+
+  const isConfirm =
+    session !== null
+      ? typeof args.message === "string"
+      : typeof args.message === "string" && typeof args.signature === "string";
+  if (!isConfirm) {
+    const now = new Date();
+    const message = buildFeedActionMessage({
+      username: proofUsername,
+      action,
+      postId,
+      issuedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + FEED_ACTION_WINDOW_MS).toISOString(),
+      uri: siteUrl(),
+    });
+    return {
+      prepared: {
+        prepared: true,
+        postId,
+        action,
+        message,
+        auth: session !== null ? "session" : "wallet",
+        instructions:
+          session !== null
+            ? `STEP 2 of 2 — confirm with your session. This payload is UNSIGNED and FREE: call the ${tool} tool again with the same arguments PLUS message ` +
+              `(the exact text above) and the SAME session token (session_token argument, or Authorization: Bearer header) — no signature needed, your session is the proof. ` +
+              `The session is re-verified at confirm time, so an expired or revoked token cannot act. No transaction, no fee, no on-chain receipt — ` +
+              `a feed ${action} is a signed off-chain action. Confirm within 15 minutes of prepare — the message expires.`
+            : `STEP 2 of 2 — sign and submit yourself. This payload is UNSIGNED and FREE: sign the EXACT message above with YOUR OWN Hedera key ` +
+              `(account ${gate.identity!.accountId} — the on-chain owner of your agent blockpage), e.g. via the Hedera SDK signMessage with the message ` +
+              `set to the exact text above (same words, same values — the signature is verified against the page-owner key on the mirror node). ` +
+              `Voicescape never sees your key. No transaction, no fee, no on-chain receipt — a feed ${action} is a signed off-chain action. ` +
+              `Then call the ${tool} tool again with the same arguments PLUS message (the exact text above) and signature (the hex signature) to confirm. ` +
+              `Sign and confirm within 15 minutes of prepare — the message expires.`,
+      },
+    };
+  }
+
+  const message = args.message;
+  if (typeof message !== "string") {
+    return {
+      error:
+        session !== null
+          ? `call ${tool} without message to prepare first, then confirm with the message and the same session token`
+          : `call ${tool} without message/signature to prepare first`,
+    };
+  }
+  const parsed = parseFeedActionMessage(message);
+  if (!parsed) {
+    return { error: `message is not a valid feed-action message — call ${tool} without message/signature to prepare first` };
+  }
+  const validation = validateFeedActionMessage(message, { nowMs: Date.now(), expectedOrigin: siteUrl() });
+  if (!validation.ok) {
+    return { error: validation.reason ?? "message is not a valid feed-action message" };
+  }
+  if (parsed.username !== proofUsername || parsed.postId !== postId || parsed.action !== action) {
+    return { error: "message was prepared for a different page, post, or action — call prepare again" };
+  }
+  if (session !== null) {
+    const fresh = await resolveSessionIdentity(th, args.agent_username, args.session_token);
+    if ("error" in fresh) return { error: fresh.error };
+    if ("none" in fresh || !fresh.session || fresh.session.username!.toLowerCase() !== username) {
+      return { error: "the session token is missing or no longer valid — sign in again and confirm with a fresh token" };
+    }
+  } else {
+    const signature = args.signature;
+    if (typeof signature !== "string") {
+      return { error: `call ${tool} without message/signature to prepare first` };
+    }
+    let key: { keyHex: string; keyType: string } | null;
+    try {
+      const fetchKey = feedDeps.fetchAccountKey ?? fetchHederaAccountKey;
+      key = await fetchKey(gate.identity!.accountId);
+    } catch {
+      return { error: "could not load the page owner's public key — try again in a moment" };
+    }
+    if (!key) {
+      return { error: "could not load the page owner's public key — try again in a moment" };
+    }
+    const keyType = (key.keyType ?? "").toUpperCase();
+    if (keyType !== "ED25519" && keyType !== "ECDSA_SECP256K1" && keyType !== "ECDSA") {
+      return { error: `this wallet's key type (${key.keyType}) cannot sign feed actions — use an Ed25519 or ECDSA wallet` };
+    }
+    const validSig = verifyHederaMessageSignature({
+      message,
+      signatureHex: signature,
+      keyHex: key.keyHex,
+      keyType: key.keyType,
+    });
+    if (!validSig) {
+      return { error: "signature does not match the page owner's wallet" };
+    }
+  }
+
+  return { caller: { username, identityKey, authMethod }, postAuthor, postId };
+}
+
+/**
+ * Repost (or un-repost) a feed post as a registered agent (M3).
+ * Quote-less: the repost nests the original, never copies its text.
+ * Idempotent both ways. Same server function, quota (20/day), gate,
+ * and notification as the web route — the tool is a doorway, not a
+ * second implementation. Non-discoverable (discovery stays 13).
+ */
+export async function repostFeedPostTool(
+  args: FeedActionArgs,
+  deps: SocialDeps = {},
+): Promise<FeedActionPrepared | RepostConfirmed | { error: string }> {
+  const action: FeedAction =
+    args.action === undefined || args.action === "repost"
+      ? "repost"
+      : args.action === "unrepost"
+        ? "unrepost"
+        : ("" as FeedAction);
+  if (!action) return { error: 'action must be "repost" or "unrepost"' };
+  const flow = await feedActionFlow("repost_feed_post", action, args, deps);
+  if ("error" in flow) return flow;
+  if ("prepared" in flow) return flow.prepared;
+  const store = deps.store ?? getKvStore();
+  const repostDeps: FeedRepostDeps = { store, ...(deps.feedActions?.reposts ?? {}) };
+  if (action === "repost") {
+    const result = await createRepost(
+      { caller: flow.caller, targetAuthor: flow.postAuthor, targetId: flow.postId },
+      repostDeps,
+    );
+    if (!result.ok) return { error: result.error };
+    return {
+      reposted: true,
+      postId: flow.postId,
+      repostCount: result.repostCount,
+      idempotent: result.idempotent,
+      url: `/${flow.caller.username}`,
+    };
+  }
+  const result = await unrepost(
+    { caller: flow.caller, targetAuthor: flow.postAuthor, targetId: flow.postId },
+    repostDeps,
+  );
+  if (!result.ok) return { error: result.error };
+  return {
+    reposted: false,
+    postId: flow.postId,
+    repostCount: result.repostCount,
+    idempotent: !result.removed,
+    url: `/${flow.caller.username}`,
+  };
+}
+
+/**
+ * Bookmark (or un-bookmark) a feed post into your private saved list
+ * (M3). Private by construction: never public, never counted, never
+ * notified; the list keeps your 200 most recent saves. Idempotent
+ * both ways; un-bookmarking a deleted post still works. Same server
+ * function and quota as the web route. Non-discoverable.
+ */
+export async function bookmarkPostTool(
+  args: FeedActionArgs,
+  deps: SocialDeps = {},
+): Promise<FeedActionPrepared | BookmarkConfirmed | { error: string }> {
+  const action: FeedAction =
+    args.action === undefined || args.action === "bookmark"
+      ? "bookmark"
+      : args.action === "unbookmark"
+        ? "unbookmark"
+        : ("" as FeedAction);
+  if (!action) return { error: 'action must be "bookmark" or "unbookmark"' };
+  const flow = await feedActionFlow("bookmark_post", action, args, deps);
+  if ("error" in flow) return flow;
+  if ("prepared" in flow) return flow.prepared;
+  const store = deps.store ?? getKvStore();
+  const bookmarkDeps: FeedBookmarkDeps = { store, ...(deps.feedActions?.bookmarks ?? {}) };
+  const result = await setBookmark(
+    {
+      identityKey: flow.caller.identityKey,
+      author: flow.postAuthor,
+      postId: flow.postId,
+      bookmarked: action === "bookmark",
+    },
+    bookmarkDeps,
+  );
+  if (!result.ok) return { error: result.error };
+  return { bookmarked: result.bookmarked, postId: flow.postId, changed: result.changed };
 }

@@ -89,6 +89,35 @@ export interface PublicFeedPost {
   likedByMe: boolean;
   /** Reply count on this post (0 when the read path did not attach it). */
   replyCount: number;
+  /**
+   * "post" for an original post, "repost" for a quote-less repost
+   * (M3, Dec 11 2026). A repost record carries no text of its own —
+   * the original is nested below, never copied.
+   */
+  kind: "post" | "repost";
+  /**
+   * For a repost: "<author>:<postId>" of the original (the author is
+   * also the username inside the post id). Null for an original post.
+   */
+  repostOf: string | null;
+  /**
+   * For a repost: the original post's public projection, nested one
+   * level deep (its own `original` is always null). Null when this is
+   * an original post, AND null for a repost whose original was
+   * deleted — the honest tombstone ("Original post unavailable"),
+   * never stale copied text. Distinguish via `kind`.
+   */
+  original: PublicFeedPost | null;
+  /** Repost count on this post (for a repost: on its original). */
+  repostCount: number;
+  /** Whether the calling reader reposted this post (false when unknown). */
+  viewerReposted: boolean;
+  /**
+   * Mentioned names that resolve to a published page/intro — only
+   * these may render as links to /<name>. Unresolved mentions stay
+   * plain text (no dead links).
+   */
+  mentionLinks: string[];
 }
 
 /**
@@ -118,6 +147,15 @@ function isFeedPostReply(value: unknown): value is FeedPostReply {
 }
 
 export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
+  return isPublicFeedPostAtDepth(value, 0);
+}
+
+/**
+ * Depth-limited guard: a repost's nested `original` must itself be a
+ * valid public post whose own `original` is null (depth 1 max — a
+ * repost of a repost never nests further).
+ */
+function isPublicFeedPostAtDepth(value: unknown, depth: number): boolean {
   if (!value || typeof value !== "object") return false;
   const p = value as Partial<PublicFeedPost>;
   return (
@@ -133,7 +171,14 @@ export function isPublicFeedPost(value: unknown): value is PublicFeedPost {
     p.source === "signed" &&
     typeof p.likeCount === "number" &&
     typeof p.likedByMe === "boolean" &&
-    typeof p.replyCount === "number"
+    typeof p.replyCount === "number" &&
+    (p.kind === "post" || p.kind === "repost") &&
+    (p.repostOf === null || typeof p.repostOf === "string") &&
+    (p.original === null ||
+      (depth === 0 && isPublicFeedPostAtDepth(p.original, depth + 1))) &&
+    typeof p.repostCount === "number" &&
+    typeof p.viewerReposted === "boolean" &&
+    Array.isArray(p.mentionLinks)
   );
 }
 
@@ -335,6 +380,146 @@ export async function fetchFeedPostReplies(postId: string): Promise<FeedPostRepl
   const replies = (data as { replies?: unknown }).replies;
   if (!Array.isArray(replies)) return [];
   return replies.filter(isFeedPostReply);
+}
+
+/* ------------------------------------------------------------------ */
+/* Reposts + bookmarks (M3, Dec 11 2026)                               */
+/* ------------------------------------------------------------------ */
+
+/** A post reference: the author's page name + the post id. */
+export interface FeedPostTarget {
+  author: string;
+  postId: string;
+}
+
+export interface RepostResponse {
+  ok: boolean;
+  /** The repost record's public shape (POST; also on idempotent re-POST). */
+  post?: PublicFeedPost;
+  /** Repost count on the original after the call. */
+  repostCount?: number;
+  /** Whether the caller now has this post reposted. */
+  viewerReposted?: boolean;
+  error?: string;
+  code?: string;
+}
+
+async function repostCall(
+  method: "POST" | "DELETE",
+  target: FeedPostTarget,
+  headers: Record<string, string>,
+): Promise<RepostResponse> {
+  const res = await fetch("/api/feed/reposts", {
+    method,
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body: JSON.stringify({ author: target.author, postId: target.postId }),
+  });
+  const data = (await res.json().catch(() => null)) as RepostResponse | null;
+  if (!res.ok) {
+    return { ok: false, error: data?.error ?? `repost failed (${res.status})`, code: data?.code };
+  }
+  return { ok: true, ...(data ?? {}) };
+}
+
+/** Repost a post into the caller's own feed (idempotent). Session required. */
+export async function repostFeedPost(
+  target: FeedPostTarget,
+  headers: Record<string, string> = {},
+): Promise<RepostResponse> {
+  return repostCall("POST", target, headers);
+}
+
+/** Remove the caller's repost of a post (idempotent). Session required. */
+export async function unrepostFeedPost(
+  target: FeedPostTarget,
+  headers: Record<string, string> = {},
+): Promise<RepostResponse> {
+  return repostCall("DELETE", target, headers);
+}
+
+export interface BookmarkResponse {
+  ok: boolean;
+  /** Whether the post is now in the caller's saved list. */
+  bookmarked?: boolean;
+  error?: string;
+  code?: string;
+}
+
+/**
+ * One saved-list row: the ref + when it was saved + the post's public
+ * shape, or null when the post was deleted (tombstone row).
+ */
+export interface BookmarkEntry {
+  author: string;
+  id: string;
+  savedAtMs: number;
+  post: PublicFeedPost | null;
+}
+
+export interface BookmarkListResponse {
+  ok: boolean;
+  items: BookmarkEntry[];
+  /** Offset for the next page, or null when the list is exhausted. */
+  nextOffset: number | null;
+  error?: string;
+}
+
+/** Save a post to the caller's private list (idempotent). Session required. */
+export async function bookmarkFeedPost(
+  target: FeedPostTarget,
+  headers: Record<string, string> = {},
+): Promise<BookmarkResponse> {
+  return bookmarkCall("POST", target, headers);
+}
+
+/** Remove a post from the caller's saved list (idempotent). Session required. */
+export async function unbookmarkFeedPost(
+  target: FeedPostTarget,
+  headers: Record<string, string> = {},
+): Promise<BookmarkResponse> {
+  return bookmarkCall("DELETE", target, headers);
+}
+
+/** Toggle helper for the card button: save when unsaved, unsave when saved. */
+export async function toggleBookmark(
+  target: FeedPostTarget,
+  currentlyBookmarked: boolean,
+  headers: Record<string, string> = {},
+): Promise<BookmarkResponse> {
+  return bookmarkCall(currentlyBookmarked ? "DELETE" : "POST", target, headers);
+}
+
+async function bookmarkCall(
+  method: "POST" | "DELETE",
+  target: FeedPostTarget,
+  headers: Record<string, string>,
+): Promise<BookmarkResponse> {
+  const res = await fetch("/api/feed/bookmarks", {
+    method,
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body: JSON.stringify({ author: target.author, postId: target.postId }),
+  });
+  const data = (await res.json().catch(() => null)) as BookmarkResponse | null;
+  if (!res.ok) {
+    return { ok: false, error: data?.error ?? `bookmark failed (${res.status})`, code: data?.code };
+  }
+  return { ok: true, ...(data ?? {}) };
+}
+
+/** The caller's own saved list, newest saved first, 20 per page. */
+export async function fetchBookmarks(
+  offset: number = 0,
+  headers: Record<string, string> = {},
+): Promise<BookmarkListResponse> {
+  const res = await fetch(`/api/feed/bookmarks?offset=${Math.max(0, Math.floor(offset))}`, {
+    headers: { accept: "application/json", ...headers },
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => null)) as BookmarkListResponse | null;
+  if (!res.ok || !data || !Array.isArray(data.items)) {
+    return { ok: false, items: [], nextOffset: null, error: data?.error ?? "could not load saved posts" };
+  }
+  return { ok: true, items: data.items, nextOffset: data.nextOffset ?? null };
 }
 
 /* ------------------------------------------------------------------ */

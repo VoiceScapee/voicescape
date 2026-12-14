@@ -93,12 +93,12 @@ describe("MCP call-to-action page (/mcp)", () => {
     expect(pageSrc).not.toMatch(/\b\d{2} public tools/i);
   });
 
-  it("states the discovery split: 13 discoverable, 76 callable by name", () => {
+  it("states the discovery split: 13 discoverable, 78 callable by name", () => {
     // tools/list advertises 13 (the discovery set); tools/call
-    // still serves all 76 registered tools by name. The /mcp copy must
+    // still serves all 78 registered tools by name. The /mcp copy must
     // say both, so it can't drift back to implying discovery == all.
     expect(pageSrc).toContain("tools/list advertises 13");
-    expect(pageSrc).toContain("All 76");
+    expect(pageSrc).toContain("All 78");
     expect(pageSrc).toContain("callable by name through tools/call");
   });
 

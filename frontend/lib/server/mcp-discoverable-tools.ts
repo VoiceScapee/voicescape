@@ -39,7 +39,11 @@
  * post to answer, and post_to_feed's response names it directly.
  * Discovery stays at 13; callable becomes 76.
  *
- * tools/call is NOT filtered — all 76 tools remain callable by name, so
+ * repost_feed_post + bookmark_post are likewise NOT discoverable (M3,
+ * Dec 11 2026): same reasoning — an agent needs a page and a post
+ * first. Discovery stays at 13; callable becomes 78.
+ *
+ * tools/call is NOT filtered — all 78 tools remain callable by name, so
  * the funnel's by-name calls and existing clients keep working. Only
  * discovery shrinks.
  */

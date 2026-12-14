@@ -48,6 +48,7 @@ import SigninCodeCard from "@/components/SigninCodeCard";
 import FundingPanel from "@/components/FundingPanel";
 import CommentWall from "@/components/townhall/CommentWall";
 import { FeedPostList } from "@/components/FeedPostList";
+import { SavedPosts } from "@/components/SavedPosts";
 import DannyAgentCard from "@/components/DannyAgentCard";
 import DannyLiaisonPanel from "@/components/DannyLiaisonPanel";
 import PageBadges from "@/components/townhall/PageBadges";
@@ -2304,6 +2305,8 @@ function PublicPageInner({
           ownerTypeVerified={state.meta.ownerTypeVerified}
         />
         </div>
+        {/* Saved posts (M3): owner's private bookmark list, session-scoped server-side. */}
+        {isOwner && <SavedPosts />}
         <CommentWall username={username} owner={state.meta.owner} readOnly={Boolean(state.oldVersion)} />
       </div>
     </>
