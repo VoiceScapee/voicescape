@@ -42,6 +42,7 @@
 
 import { createHash } from "crypto";
 import { getKvStore, type KvStore } from "./store";
+import { tursoDualWrite } from "./turso-feed";
 import {
   fetchHederaAccountKey,
   requireAppOrigin,
@@ -865,6 +866,7 @@ export async function submitFeedPost(
     }
     await writePostList(d.store, username, records);
     await d.store.set(feedPostNonceKey(username), String(input.nonce), NONCE_COUNTER_TTL_MS);
+    await tursoDualWrite(action, record); // env-flagged, fail-soft; KV stays source of truth
   } catch {
     return {
       ok: false,

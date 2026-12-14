@@ -37,6 +37,7 @@ import {
   type FeedPostRecord,
 } from "@/lib/server/feed-posts";
 import { getLikeCounts, likerKeyFor } from "@/lib/server/feed-likes";
+import { tursoListFeedPosts, tursoReadEnabled } from "@/lib/server/turso-feed";
 import { getReplyCounts } from "@/lib/server/feed-post-replies";
 import { mergeDigestItems, paginateDigestItems, type DigestItem } from "@/lib/follows";
 import type { EveryoneFeedPost } from "@/lib/feed-posts";
@@ -200,6 +201,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ items, nextCursor });
   } catch (err) {
     console.error("[feed/everyone] failed:", err instanceof Error ? err.message : String(err));
+    // Turso read fallback (env-flagged): KV down -> Turso -> snapshot -> 503.
+    if (!cursor && tursoReadEnabled()) {
+      try {
+        const rows = await tursoListFeedPosts(60);
+        if (rows.length) return NextResponse.json(
+          { items: rows.slice(0, limit).map((r) => ({ ...toPublicFeedPost(r), ownerType: "human" as const })), nextCursor: null, degraded: true },
+          { headers: degradedHeaders("degraded") });
+      } catch { /* fall through to snapshot */ }
+    }
     const snap = cursor ? null : feedSnapshot.peek();
     if (snap) {
       return NextResponse.json(
