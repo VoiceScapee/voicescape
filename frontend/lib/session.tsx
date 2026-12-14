@@ -38,7 +38,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { friendlyWalletError, getHederaPairing, isMobileUserAgent, isPairingCancelled, isStaleConnectionError, openWalletForSignRequest, PairingCancelledError, useWallet, WALLET_ADAPTERS, type WalletAdapterId } from "./wallet";
+import { friendlyWalletError, getHederaPairing, getWalletDeepLinkFailureReason, isMobileUserAgent, isPairingCancelled, isStaleConnectionError, openWalletForSignRequest, PairingCancelledError, rewakeHederaPairing, useWallet, WALLET_ADAPTERS, type WalletAdapterId } from "./wallet";
 import { getActiveChain } from "./chains";
 import { setAuthHeaderProvider } from "./auth-client";
 import { reportError } from "./report-error";
@@ -49,6 +49,17 @@ import { recordConversionEvent } from "./metrics";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import DisplayOnceCodes from "@/components/DisplayOnceCodes";
 import { bytesToHex, decodeSignatureMap, WALLET_SIGNIN_TIMEOUT_MS } from "./signed-page-updates";
+import {
+  clearPendingSignAttempt,
+  LOST_SIGN_GRACE_MS,
+  readPendingSignAttempt,
+  reportSignInOutcome,
+  REWAKE_MIN_INTERVAL_MS,
+  shouldDeclareSignLost,
+  SIGN_LOST_COPY,
+  writePendingSignAttempt,
+  type PendingSignAttempt,
+} from "./wallet-sign-recovery";
 import {
   SESSION_HEADER,
   SESSION_TTL_MS,
@@ -297,6 +308,38 @@ export interface SessionContextValue {
    */
   signInWaiting: boolean;
   /**
+   * True when the wallet response was declared lost (Dec 10 2026
+   * lost-response fix): N consecutive still-waiting re-checks found the
+   * same unsettled promise over a confirmed-live socket. The panel shows
+   * the lost copy and a one-tap fresh request instead of Check again —
+   * re-awaiting the dead promise is never offered.
+   */
+  signInLost: boolean;
+  /**
+   * Supersede a lost (or resumed) sign attempt with a fresh request —
+   * new message, new nonce, explicitly replacing the old one. The old
+   * wallet request is abandoned (its approval, if it ever arrives, does
+   * nothing — same as Cancel). Throws when no sign is in flight.
+   */
+  requestFreshSignIn: () => Promise<StoredSession>;
+  /**
+   * True when the automatic deep link into the wallet app failed on
+   * this attempt (Dec 10 2026 lost-response fix). The panel says so
+   * plainly instead of falling back to a silent wait; the reason goes
+   * to the outcome log, not the user.
+   */
+  deepLinkFailed: boolean;
+  /**
+   * A sign attempt persisted from a previous page load (Dec 10 2026
+   * lost-response fix). The in-memory promise is gone after a reload,
+   * so the old request can never complete — the panel says so and
+   * offers a fresh request instead of silently dropping it. Null when
+   * nothing was resumed.
+   */
+  resumedPendingSign: PendingSignAttempt | null;
+  /** Dismiss a resumed attempt (clears the persisted record too). */
+  dismissResumedPendingSign: () => void;
+  /**
    * Open the wallet app for a pending sign request (mobile only) — the
    * manual "Open wallet to approve" button while signing. No-op when no
    * live Hedera pairing exists or the platform isn't mobile. Never
@@ -475,6 +518,68 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    */
   const pendingWalletSignRef = useRef<PendingWalletSign | null>(null);
   /**
+   * Current status mirrored in a ref so the foreground listener reads
+   * it without stale closures. The listener must act while status is
+   * "signing" — both the first wait and the waiting state.
+   */
+  const statusRef = useRef<SessionStatus>("loading");
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+  /**
+   * Whether the wallet response was declared lost (Dec 10 2026
+   * lost-response fix). Mirrored in a ref so the re-check counter reads
+   * it without stale closures; the state drives the panel's fresh-request
+   * offer.
+   */
+  const [signInLost, setSignInLost] = useState(false);
+  const signInLostRef = useRef(false);
+  const setSignInLostBoth = useCallback((v: boolean) => {
+    signInLostRef.current = v;
+    setSignInLost(v);
+  }, []);
+  /**
+   * Whether the automatic deep link into the wallet app failed on this
+   * attempt. The panel shows the plain failure copy; the reason goes to
+   * the outcome log.
+   */
+  const [deepLinkFailed, setDeepLinkFailed] = useState(false);
+  /**
+   * A sign attempt resumed from storage after a reload (Dec 10 2026
+   * lost-response fix). Set once by the mount restore; cleared by a
+   * fresh sign, a dismiss, or a cancel.
+   */
+  const [resumedPendingSign, setResumedPendingSign] = useState<PendingSignAttempt | null>(null);
+  /**
+   * Consecutive still-waiting re-checks on the same unsettled promise
+   * (foreground returns and manual Check again taps share one counter).
+   * Reset on every fresh attempt, success, or cancel.
+   */
+  const lostRecheckCountRef = useRef(0);
+  /** Guard so overlapping foreground returns don't stack rewakes. */
+  const rewakeInFlightRef = useRef(false);
+  /** Last foreground rewake, so returns don't rebuild the relay twice. */
+  const lastRewakeAtRef = useRef(0);
+  /**
+   * Count one still-waiting re-check on the same unsettled promise, and
+   * declare the response lost at the limit (Dec 10 2026 lost-response
+   * fix). A lost response is a state, not a failure — the panel offers
+   * a fresh request instead of re-awaiting the dead promise. No-op when
+   * nothing is signing, when the response is already declared lost, or
+   * when the pending attempt is gone (cancelled, superseded, completed).
+   */
+  const noteStillWaitingRecheck = useCallback(() => {
+    if (statusRef.current !== "signing" || signInLostRef.current) return;
+    if (!pendingWalletSignRef.current) return;
+    lostRecheckCountRef.current += 1;
+    const count = lostRecheckCountRef.current;
+    reportSignInOutcome("recheck-still-waiting", { rechecks: count });
+    if (!shouldDeclareSignLost(count)) return;
+    setSignInLostBoth(true);
+    setError(SIGN_LOST_COPY);
+    reportSignInOutcome("response-lost", { rechecks: count });
+  }, [setSignInLostBoth]);
+  /**
    * Whether a wallet sign-in is in the waiting state. Mirrored in a ref
    * so callbacks and the foreground listener read it without stale
    * closures; the state drives the panel's Check again button.
@@ -486,6 +591,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setSignInWaiting(v);
   }, []);
   const cancelSignIn = useCallback(() => {
+    // A cancelled attempt is abandoned, not waiting: clear the persisted
+    // record too (Dec 10 2026 lost-response fix), so a later reload
+    // never re-offers it, and reset the lost-response counters.
+    clearPendingSignAttempt();
+    lostRecheckCountRef.current = 0;
+    setSignInLostBoth(false);
+    setDeepLinkFailed(false);
+    setResumedPendingSign(null);
     // Waiting state (Dec 7 2026 race fix): the sign-in already returned
     // with the soft timeout, so there is no live cancel race left —
     // clear the pending attempt and the waiting UI instead. The
@@ -501,18 +614,35 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     signInCancelRef.current?.();
-  }, [wallet.account, setSignInWaitingBoth]);
+  }, [wallet.account, setSignInWaitingBoth, setSignInLostBoth]);
   /**
    * Manual deep link for a pending sign request (the "Open wallet to
    * approve" button while signing). Same helper the sign flow fires
    * automatically on mobile — this one is the on-demand fallback when
    * the automatic open didn't land or the user dismissed the wallet.
-   * Never throws; a missing pairing just does nothing.
+   * Never throws; a missing pairing just does nothing. A failed deep
+   * link is surfaced plainly (Dec 10 2026 lost-response fix) instead of
+   * falling back to a silent wait — the reason goes to the outcome log
+   * so "request never surfaced" can be told apart from "response lost".
    */
   const openWalletApp = useCallback(() => {
     const pairing = getHederaPairing();
     if (!pairing) return;
-    openWalletForSignRequest(pairing.hc, pairing.accountId);
+    const opened = openWalletForSignRequest(pairing.hc, pairing.accountId);
+    if (opened) {
+      reportSignInOutcome("deep-link-fired", {});
+      return;
+    }
+    const reason = getWalletDeepLinkFailureReason(pairing.hc, pairing.accountId);
+    setDeepLinkFailed(true);
+    reportSignInOutcome("deep-link-failed", { reason: reason ?? "unavailable" });
+  }, []);
+
+  /** Dismiss a sign attempt resumed from storage after a reload. */
+  const dismissResumedPendingSign = useCallback(() => {
+    clearPendingSignAttempt();
+    setResumedPendingSign(null);
+    reportSignInOutcome("pending-discarded", {});
   }, []);
   /**
    * Fresh read of the session that never goes stale inside effects. The
@@ -626,6 +756,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     } else {
       if (storedPasskey) writeStoredPasskey(null); // stale: wrong chain or expired
       setPasskeySessionBoth(null);
+    }
+    // A sign attempt persisted from a previous page load (Dec 10 2026
+    // lost-response fix): the in-memory promise is gone after a reload,
+    // so the old request can never complete — but the user is told, and
+    // offered a fresh request, instead of silently dropping it. Only
+    // when no session was restored: an authenticated user has no
+    // outstanding sign-in, and the stale record is cleared quietly.
+    const persistedAttempt = readPendingSignAttempt();
+    if (persistedAttempt && !walletOk && !codeOk && !passkeyOk) {
+      setResumedPendingSign(persistedAttempt);
+      reportSignInOutcome("pending-resumed", {});
+    } else if (persistedAttempt) {
+      clearPendingSignAttempt();
     }
     setStatus(walletOk || codeOk || passkeyOk ? "authenticated" : account ? "connected" : "anonymous");
     restoredRef.current = true;
@@ -764,6 +907,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         throw new Error("This wallet can't approve a sign-in — update your wallet app and try again.");
       }
       const now = new Date();
+      const nonce = generateNonce();
       const message = buildSignInMessage({
         address: accountId,
         // Bind the signature to this deployment (EIP-4361 "uri"): a
@@ -771,7 +915,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         // credential the real server rejects.
         uri: window.location.origin,
         chainId: chain.chainId,
-        nonce: generateNonce(),
+        nonce,
         issuedAt: now.toISOString(),
         expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
       });
@@ -784,8 +928,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         // 2026). Fire-and-forget — the link never blocks or rejects
         // the sign. The navigation does not unload the page.
         const signPromise = connector.signMessage({ signerAccountId: `hedera:mainnet:${accountId}`, message });
+        // A failed deep link is surfaced, not swallowed (Dec 10 2026
+        // lost-response fix): a false return means the wallet app was
+        // never opened, so the user is told to open HashPack
+        // themselves — and the reason goes to the outcome log so
+        // "request never surfaced" can be told apart from "response
+        // lost". The request itself keeps waiting either way.
         if (isMobileUserAgent()) {
-          openWalletForSignRequest(pairing.hc, accountId);
+          const opened = openWalletForSignRequest(pairing.hc, accountId);
+          if (opened) {
+            reportSignInOutcome("deep-link-fired", {});
+          } else {
+            const reason = getWalletDeepLinkFailureReason(pairing.hc, accountId);
+            setDeepLinkFailed(true);
+            reportSignInOutcome("deep-link-failed", { reason: reason ?? "unavailable" });
+          }
         }
         // Record the attempt BEFORE racing it (Dec 7 2026 race fix):
         // if the first wait runs out, the request is still alive in
@@ -800,11 +957,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           settled: "pending",
         };
         pendingWalletSignRef.current = pending;
+        // Persist the attempt too (Dec 10 2026 lost-response fix): the
+        // in-memory record dies with the page, so a reload (Android
+        // discarding the backgrounded tab, chunk-error recovery) would
+        // orphan the request. The persisted record lets the next load
+        // say so and offer a fresh request instead of dropping it.
+        writePendingSignAttempt({ accountId, adapterId, message, nonce, startedAt: Date.now() });
+        lostRecheckCountRef.current = 0;
+        setSignInLostBoth(false);
+        reportSignInOutcome("request-sent", {});
         signPromise.then(
           (raw) => {
             try {
               pending.credential = extractSignCredential(raw, message);
               pending.settled = "ok";
+              reportSignInOutcome("response-received", {});
             } catch (e) {
               pending.settled = "error";
               pending.error =
@@ -836,10 +1003,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           onCancel,
         ])) as { kind: "signed"; raw: unknown } | { kind: "timeout" };
         if (outcome.kind === "timeout") {
+          reportSignInOutcome("first-wait-timeout", {});
           throw new WalletSignStillWaitingError();
         }
         // Settled in time: nothing left to re-check.
         pendingWalletSignRef.current = null;
+        clearPendingSignAttempt();
+        lostRecheckCountRef.current = 0;
+        setSignInLostBoth(false);
+        setDeepLinkFailed(false);
         return extractSignCredential(outcome.raw, message);
       } finally {
         if (timer) clearTimeout(timer);
@@ -970,14 +1142,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (signingRef.current) throw new Error("A sign-in request is already in progress.");
     signingRef.current = true;
     // Nudge the wallet app to the foreground on mobile (Dec 6 2026):
-    // the pending approval may be sitting there unnoticed.
+    // the pending approval may be sitting there unnoticed. A failed
+    // deep link is surfaced, not swallowed (Dec 10 2026 lost-response
+    // fix) — same plain copy as the sign step, same outcome log.
     if (isMobileUserAgent()) {
       const pairing = getHederaPairing();
-      if (pairing) openWalletForSignRequest(pairing.hc, pending.accountId);
+      if (pairing) {
+        const opened = openWalletForSignRequest(pairing.hc, pending.accountId);
+        if (opened) {
+          reportSignInOutcome("deep-link-fired", {});
+        } else {
+          const reason = getWalletDeepLinkFailureReason(pairing.hc, pending.accountId);
+          setDeepLinkFailed(true);
+          reportSignInOutcome("deep-link-failed", { reason: reason ?? "unavailable" });
+        }
+      }
     }
     const priorSession = sessionRef.current;
     const finishWaiting = () => {
       pendingWalletSignRef.current = null;
+      clearPendingSignAttempt();
+      lostRecheckCountRef.current = 0;
+      setSignInLostBoth(false);
+      setDeepLinkFailed(false);
       setSignInWaitingBoth(false);
       setSignInStartedAt(null);
     };
@@ -1014,8 +1201,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       if (e instanceof WalletSignStillWaitingError) {
         // Still waiting: keep the waiting state exactly as it is — the
-        // same pending attempt, the same truthful message.
-        setError(e.message);
+        // same pending attempt, the same truthful message. Count the
+        // re-check (Dec 10 2026 lost-response fix): N consecutive
+        // still-waiting re-checks declare the response lost and offer
+        // a fresh request instead of looping the dead promise forever.
+        noteStillWaitingRecheck();
+        setError(signInLostRef.current ? SIGN_LOST_COPY : e.message);
         throw e;
       }
       // A deliberate cancel — the pairing modal was dismissed, or the
@@ -1037,6 +1228,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // A real failure (rejection, bad signature, exchange failure):
       // end the wait, restore any prior session, surface the reason.
       pendingWalletSignRef.current = null;
+      clearPendingSignAttempt();
+      lostRecheckCountRef.current = 0;
+      setSignInLostBoth(false);
       setSignInWaitingBoth(false);
       setSignInStartedAt(null);
       const rejected = /user (rejected|denied)|rejected the request/i.test(msg);
@@ -1056,28 +1250,91 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       signingRef.current = false;
       signInCancelRef.current = null;
     }
-  }, [chain.chainId, account, exchangeWalletCredential, setSessionBoth, setSignInWaitingBoth]);
+  }, [chain.chainId, account, exchangeWalletCredential, setSessionBoth, setSignInWaitingBoth, setSignInLostBoth, noteStillWaitingRecheck]);
 
   /**
-   * Foreground re-check (Dec 7 2026 race fix): when the tab comes back
-   * to the foreground while a wallet sign is still waiting, a late
-   * approval that already landed completes the sign-in without another
-   * tap. Only acts when a pending attempt has settled — an unsettled
-   * attempt just keeps waiting (the next return or Check again catches
-   * it). The app-update banner's own visibilitychange handler is
-   * separate and untouched.
+   * Rewake the relay and re-check the pending sign on foreground return
+   * (Dec 10 2026 lost-response fix).
+   *
+   * When the tab was backgrounded for the wallet app-switch, the
+   * WalletConnect relay socket is often dead even though the session
+   * itself is persisted and healthy — the approval may have been
+   * produced in HashPack but have no live channel home. Rebuilding the
+   * connector (drop + restore, 12s bound) reconnects the relay; the
+   * recorded promise keeps its own client reference and can still
+   * settle if its socket resumes, so the grace below is that window.
+   * After the grace, a promise that is still unsettled over a
+   * confirmed-live socket counts toward "lost" — never re-awaited.
+   *
+   * Throttled: at most one rewake per 30s, and never two in flight, so
+   * rapid focus changes don't rebuild the relay in a loop.
+   */
+  const rewakeAndRecheck = useCallback(async (): Promise<void> => {
+    const pending = pendingWalletSignRef.current;
+    if (!pending || pending.settled !== "pending") return;
+    if (rewakeInFlightRef.current) return;
+    if (Date.now() - lastRewakeAtRef.current < REWAKE_MIN_INTERVAL_MS) return;
+    rewakeInFlightRef.current = true;
+    lastRewakeAtRef.current = Date.now();
+    try {
+      const rewoken = await rewakeHederaPairing();
+      reportSignInOutcome("rewake", { ok: rewoken !== null });
+      // Grace for the old socket to resume and the recorder to settle.
+      await new Promise((resolve) => setTimeout(resolve, LOST_SIGN_GRACE_MS));
+      // Settled during the grace, or the attempt went away meanwhile
+      // (cancel / fresh request / success): nothing to count.
+      if (pendingWalletSignRef.current !== pending || pending.settled !== "pending") {
+        if (pending.settled !== "pending" && signInWaitingRef.current) {
+          void checkSignInAgain().catch(() => {
+            // The error (if any) is already in session.error.
+          });
+        }
+        return;
+      }
+      // Still unsettled over a live socket: one more still-waiting
+      // re-check toward the lost declaration.
+      noteStillWaitingRecheck();
+    } finally {
+      rewakeInFlightRef.current = false;
+    }
+  }, [checkSignInAgain, noteStillWaitingRecheck]);
+
+  /**
+   * Foreground re-check (Dec 7 2026 race fix, extended Dec 10 2026):
+   * when the tab comes back to the foreground while a wallet sign is
+   * in flight, a late approval that already landed completes the
+   * sign-in without another tap — and a lost response is recovered
+   * instead of waited on forever.
+   *
+   * Waiting state: a settled attempt completes via checkSignInAgain;
+   * an unsettled one gets a relay rewake + grace, then counts toward
+   * the lost declaration. First wait: the live signIn await owns the
+   * request, so the same rewake runs — the recorded promise is the
+   * same one the await is racing, and the grace lets it settle if its
+   * socket resumes. The app-update banner's own visibilitychange
+   * handler is separate and untouched.
    */
   useEffect(() => {
-    const recheck = () => {
-      if (!signInWaitingRef.current) return;
+    const onForeground = () => {
+      if (document.hidden) return;
+      if (statusRef.current !== "signing") return;
       const pending = pendingWalletSignRef.current;
-      if (!pending || pending.settled === "pending") return;
-      void checkSignInAgain().catch(() => {
-        // The error (if any) is already in session.error.
-      });
+      if (!pending) return;
+      if (pending.settled !== "pending") {
+        // A late approval already landed: complete it. During the
+        // first wait the live await completes it instead, so only
+        // re-check from the waiting state.
+        if (signInWaitingRef.current) {
+          void checkSignInAgain().catch(() => {
+            // The error (if any) is already in session.error.
+          });
+        }
+        return;
+      }
+      void rewakeAndRecheck();
     };
     const onVisible = () => {
-      if (!document.hidden) recheck();
+      if (!document.hidden) onForeground();
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
@@ -1085,7 +1342,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [checkSignInAgain]);
+  }, [checkSignInAgain, rewakeAndRecheck]);
 
   const signIn = useCallback(
     async (targetAdapter?: WalletAdapterId): Promise<StoredSession> => {
@@ -1111,6 +1368,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setStatus("authenticated");
         return existing;
       }
+      // The response was declared lost (Dec 10 2026 lost-response fix):
+      // do NOT re-read the dead promise — supersede it with a fresh
+      // request (new message, new nonce). The old wallet request is
+      // abandoned, same as Cancel.
+      if (signInLostRef.current) {
+        pendingWalletSignRef.current = null;
+        clearPendingSignAttempt();
+        lostRecheckCountRef.current = 0;
+        setSignInLostBoth(false);
+        setDeepLinkFailed(false);
+      }
       // A wallet sign is still waiting on a late approval (Dec 7 2026
       // race fix): re-read the pending result instead of minting a new
       // request — a second request would put a second approval in
@@ -1120,6 +1388,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
       if (signingRef.current) throw new Error("A sign-in request is already in progress.");
       signingRef.current = true;
+      // A fresh sign supersedes any attempt resumed from storage after
+      // a reload (Dec 10 2026 lost-response fix).
+      setResumedPendingSign(null);
       // A failed or cancelled re-sign must not destroy the session the
       // user already had — the catch below restores it (Dec 6 2026 loop
       // fix: every failed sign wiped the session and re-armed the popup).
@@ -1193,7 +1464,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           credential = { message, signature };
         }
 
-        return await exchangeWalletCredential(credential, activeAdapter, activeAccount);
+        const completed = await exchangeWalletCredential(credential, activeAdapter, activeAccount);
+        // Signed in: nothing left to re-check or resume.
+        clearPendingSignAttempt();
+        lostRecheckCountRef.current = 0;
+        setSignInLostBoth(false);
+        setDeepLinkFailed(false);
+        return completed;
       } catch (e) {
         // Still waiting (Dec 7 2026 race fix): the first wait ran out
         // but the wallet request is still alive — a late approval
@@ -1264,8 +1541,31 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         if (!stillWaiting) setSignInStartedAt(null);
       }
     },
-    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginMessage, wallet, checkSignInAgain, exchangeWalletCredential],
+    [adapterId, account, chain.chainId, signEvmMessage, signHederaLoginMessage, wallet, checkSignInAgain, exchangeWalletCredential, setSignInLostBoth],
   );
+
+  /**
+   * One-tap fresh sign request after the response was declared lost (or
+   * an attempt was resumed from storage) — Dec 10 2026 lost-response
+   * fix. Supersedes the old attempt with a new message and nonce; the
+   * old wallet request is abandoned, same as Cancel.
+   *
+   * The cancelled attempt's finally runs in a microtask and clears the
+   * signing guard — the one-macrotask pause lets it land before the
+   * fresh signIn() claims the slot, so the old finally can never
+   * clobber the new attempt's guard.
+   */
+  const requestFreshSignIn = useCallback(async (): Promise<StoredSession> => {
+    cancelSignIn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    clearPendingSignAttempt();
+    lostRecheckCountRef.current = 0;
+    setSignInLostBoth(false);
+    setDeepLinkFailed(false);
+    setResumedPendingSign(null);
+    reportSignInOutcome("fresh-request", {});
+    return await signIn();
+  }, [cancelSignIn, signIn, setSignInLostBoth]);
 
   /**
    * Sign in with a per-page sign-in code — no wallet, no gas. The code is
@@ -1987,6 +2287,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       cancelSignIn,
       checkSignInAgain,
       signInWaiting,
+      signInLost,
+      requestFreshSignIn,
+      deepLinkFailed,
+      resumedPendingSign,
+      dismissResumedPendingSign,
       openWalletApp,
       signInStartedAt,
       signOut,
@@ -1994,7 +2299,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       token,
       requireSession,
     }),
-    [status, effectiveSession, codeSession, passkeySession, signer, account, error, signIn, signInWithCode, signInWithPasskey, signUpWithCode, recoverWithCode, enrollPasskey, listPasskeys, removePasskey, signOutPasskey, signOutEverywhere, attachWallet, refreshSession, signOutCode, cancelSignIn, checkSignInAgain, signInWaiting, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
+    [status, effectiveSession, codeSession, passkeySession, signer, account, error, signIn, signInWithCode, signInWithPasskey, signUpWithCode, recoverWithCode, enrollPasskey, listPasskeys, removePasskey, signOutPasskey, signOutEverywhere, attachWallet, refreshSession, signOutCode, cancelSignIn, checkSignInAgain, signInWaiting, signInLost, requestFreshSignIn, deepLinkFailed, resumedPendingSign, dismissResumedPendingSign, openWalletApp, signInStartedAt, signOut, authHeader, token, requireSession],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
