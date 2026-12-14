@@ -132,6 +132,7 @@ async function getEveryone(query = "") {
     items?: EveryoneFeedPost[];
     nextCursor?: string | null;
     error?: string;
+    snapshot?: { asOf: string; label: string };
   };
   return { res, json, raw: JSON.stringify(json) };
 }
@@ -205,10 +206,11 @@ describe("GET /api/feed/everyone", () => {
     expect(json.nextCursor).toBeNull();
   });
 
-  it("returns an empty feed when the index is empty", async () => {
+  it("serves dated first-posts snapshot when the index is empty", async () => {
     const { res, json } = await getEveryone();
     expect(res.status).toBe(200);
-    expect(json.items).toEqual([]);
+    expect(json.items).toHaveLength(5);
+    expect(json.snapshot?.asOf).toBe("2026-12-11");
     expect(json.nextCursor).toBeNull();
   });
 

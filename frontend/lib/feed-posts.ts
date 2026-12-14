@@ -199,6 +199,8 @@ export interface EveryoneFeedPost extends PublicFeedPost {
 
 export interface EveryoneFeedResponse {
   items: EveryoneFeedPost[];
+  degraded?: boolean;
+  snapshot?: { asOf: string; label: string };
   /** Opaque digest cursor (timestamp + stable id) — handed back verbatim. */
   nextCursor: string | null;
 }
@@ -218,7 +220,7 @@ export async function fetchEveryoneFeed(
   if (!res.ok || !data || !Array.isArray(data.items)) {
     throw new Error("could not load the feed");
   }
-  return { items: data.items.filter(isPublicFeedPost), nextCursor: data.nextCursor ?? null };
+  return { items: data.items.filter(isPublicFeedPost), nextCursor: data.nextCursor ?? null, degraded: data.degraded, snapshot: data.snapshot };
 }
 
 /* ------------------------------------------------------------------ */

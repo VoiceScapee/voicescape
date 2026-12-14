@@ -92,6 +92,7 @@ export function EveryoneFeed() {
   const { authHeader } = useSession();
   const bookmarkedIds = useBookmarkedIds();
   const [items, setItems] = useState<EveryoneFeedPost[]>([]);
+  const [snapshotLabel, setSnapshotLabel] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -118,6 +119,7 @@ export function EveryoneFeed() {
         if (!mounted.current) return;
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setNextCursor(res.nextCursor);
+        if (!append) setSnapshotLabel(res.snapshot?.label ?? null);
       } catch {
         if (mounted.current) setError(t("everyone.error"));
       } finally {
@@ -318,6 +320,9 @@ export function EveryoneFeed() {
           </button>
         </div>
 
+        {snapshotLabel && !loading && (
+          <p role="status" style={{ margin: "12px 0 0", fontSize: 13, color: "var(--vs-muted)" }}>{snapshotLabel}</p>
+        )}
         {loading && <FeedSkeleton />}
 
         {error && (

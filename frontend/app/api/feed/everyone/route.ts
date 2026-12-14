@@ -42,6 +42,7 @@ import { getReplyCounts } from "@/lib/server/feed-post-replies";
 import { enrichPublicPosts } from "@/lib/server/feed-reposts";
 import { mergeDigestItems, paginateDigestItems, type DigestItem } from "@/lib/follows";
 import type { EveryoneFeedPost } from "@/lib/feed-posts";
+import { FIRST_FEED_SNAPSHOT, firstFeedSnapshotPosts } from "@/lib/first-feed-snapshot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -204,6 +205,12 @@ export async function GET(req: NextRequest) {
         nextCursor,
       });
     }
+    if (!cursor && out.length === 0) {
+      return NextResponse.json(
+        { items: firstFeedSnapshotPosts(limit), nextCursor: null, degraded: true, snapshot: FIRST_FEED_SNAPSHOT },
+        { headers: degradedHeaders("fallback") },
+      );
+    }
     return NextResponse.json({ items: out, nextCursor });
   } catch (err) {
     console.error("[feed/everyone] failed:", err instanceof Error ? err.message : String(err));
@@ -221,6 +228,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         { ...snap.value, degraded: true },
         { headers: degradedHeaders("degraded", snap.snapshotAtMs) },
+      );
+    }
+    if (!cursor) {
+      return NextResponse.json(
+        { items: firstFeedSnapshotPosts(limit), nextCursor: null, degraded: true, snapshot: FIRST_FEED_SNAPSHOT },
+        { headers: degradedHeaders("fallback") },
       );
     }
     return NextResponse.json(
