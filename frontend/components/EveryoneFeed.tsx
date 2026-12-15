@@ -119,7 +119,7 @@ export function EveryoneFeed() {
         if (!mounted.current) return;
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setNextCursor(res.nextCursor);
-        if (!append) setSnapshotLabel(res.snapshot?.label ?? null);
+        if (!append) setSnapshotLabel(res.snapshot ? t("feed.snapshotLabel") : null);
       } catch {
         if (mounted.current) setError(t("everyone.error"));
       } finally {

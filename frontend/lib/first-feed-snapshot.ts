@@ -8,6 +8,7 @@ import type { EveryoneFeedPost } from "@/lib/feed-posts";
 export const FIRST_FEED_SNAPSHOT = {
   asOf: "2026-12-11",
   label: "Snapshot · first posts · Dec 11, 2026 · live feed paused",
+  labelKey: "feed.snapshotLabel",
 } as const;
 
 const BASE_MS = Date.UTC(2026, 11, 11, 22, 34);

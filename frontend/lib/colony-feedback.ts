@@ -7,6 +7,8 @@
  * KYC identity, secret canaries, escrow/custody/server key.
  * 47 settled does NOT prove 47 distinct — distinct needs participant refs.
  */
+import { parseSettlementRef } from "./byo-validation";
+
 export const COUNTING_RULES = {
   intro: "one posted introduction, counted once",
   settled: "one completed sale per transaction reference, not per party",
@@ -56,6 +58,9 @@ export function buildReceiptSheet(attempts: Attempt[]) {
     if (prior && prior.inputHash !== a.inputHash) { status = "rejected"; reason = "ATTEMPT_ID_PAYLOAD_MISMATCH"; }
     if (a.source === "page-discovered-external" && status === "accepted" && !a.settlementRef) {
       status = "rejected"; reason = "INPUT_SETTLEMENT_REF_MISSING";
+    }
+    if (a.source === "page-discovered-external" && status === "accepted" && a.settlementRef && !parseSettlementRef(a.settlementRef)) {
+      status = "rejected"; reason = "INPUT_SETTLEMENT_REF_INVALID";
     }
     const cls: AttemptClass = a.isCanary ? "canary"
       : status !== "accepted" ? "none"

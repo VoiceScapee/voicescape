@@ -199,7 +199,7 @@ export default function RefundPromiseEditor({
               rows={4}
               maxLength={2000}
               value={terms}
-              placeholder="e.g. If the call fails or returns an error after payment, message me within the window with your receipt and I refund the full amount to the paying account."
+              placeholder={t("refund.termsPlaceholder")}
               onChange={(e) => setTerms(e.target.value)}
             />
           </label>

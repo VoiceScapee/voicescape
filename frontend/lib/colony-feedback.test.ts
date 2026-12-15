@@ -8,7 +8,7 @@ describe("colony-feedback", () => {
       { attemptId:"2", participantRef:"A", listingRef:"L", inputHash:"y", status:"accepted", source:"hosted", amount:10 },
       { attemptId:"2", participantRef:"A", listingRef:"L", inputHash:"y", status:"accepted" },
       { attemptId:"2", participantRef:"A", listingRef:"L", inputHash:"z", status:"accepted" },
-      { attemptId:"3", participantRef:"A", listingRef:"L", inputHash:"w", status:"accepted", source:"page-discovered-external", settlementRef:"0xabc", amount:10 },
+      { attemptId:"3", participantRef:"A", listingRef:"L", inputHash:"w", status:"accepted", source:"page-discovered-external", settlementRef:`evm:8453:0x${"a".repeat(64)}:0`, amount:10 },
       { attemptId:"4", participantRef:"C", listingRef:"L", inputHash:"c", status:"accepted", isCanary:true },
       { attemptId:"5", participantRef:"B", listingRef:"L", inputHash:"b", status:"failed", reasonCode:"FAIL_DEPENDENCY_UNAVAILABLE" },
       { attemptId:"6", participantRef:"B", listingRef:"L", inputHash:"b2", status:"accepted", source:"self-sourced", amount:10 },
