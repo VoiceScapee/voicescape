@@ -88,6 +88,7 @@ import {
   spectatorCameras,
   type DayPhaseInfo,
 } from "./office/office-spectator";
+import Wordmark from "@/components/Wordmark";
 
 function fmtTime(iso: string): string {
   try {
@@ -914,7 +915,7 @@ export default function OfficeEmbed() {
             }}
           >
             <span style={{ lineHeight: 1.35 }}>
-              <span style={{ display: "block", fontWeight: 700, fontSize: 16 }}>Voicescape</span>
+              <Wordmark style={{ display: "block", fontSize: 16 }} />
               <span
                 className="vs-mono"
                 style={{ display: "block", fontSize: 11, color: "#e8dcc3", letterSpacing: "0.08em" }}

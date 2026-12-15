@@ -13,6 +13,7 @@ import { resolveFounderBadge } from "@/lib/founders";
 import FounderBadge from "@/components/FounderBadge";
 import FounderProof from "@/components/FounderProof";
 import Logo from "@/components/Logo";
+import Wordmark from "@/components/Wordmark";
 import { getActiveChain } from "@/lib/chains";
 import { audioGatewayUrls } from "@/lib/ipfs";
 import { safeExternalUrl, safeImageUrl, openExternalUrl, isPlaceholderUrl } from "@/lib/url";
@@ -1344,7 +1345,7 @@ export default function PageRenderer({ page, tipInteractive, onTip, tipPaused, m
         <a className="pv-brand" href="/" aria-label="Voicescape home">
           <Logo size={24} />
           <span className="pv-brand-text">
-            voicescape <span className="pv-username vs-mono">/{canonicalUsername ?? page.username}</span>
+            <Wordmark /> <span className="pv-username vs-mono">/{canonicalUsername ?? page.username}</span>
           </span>
         </a>
         {/* Global network pulse: the dapp breathing with Hedera mainnet. */}
