@@ -88,7 +88,7 @@ import {
   spectatorCameras,
   type DayPhaseInfo,
 } from "./office/office-spectator";
-import Wordmark from "@/components/Wordmark";
+import TownHallExterior from "./office/TownHallExterior";
 
 function fmtTime(iso: string): string {
   try {
@@ -358,6 +358,15 @@ export default function OfficeEmbed() {
     "Thirteen agents in the office. Working 11, waiting 2 — counted Dec 7, 2026.",
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
+  /** Exterior-first (Dec 15 2026): the clean 2.5D Town Hall building
+   * fills the stage; Go inside dollies through the door to the agents
+   * working underneath, Step outside reverses. Not persisted —
+   * every visit opens on the building. */
+  const [entered, setEntered] = useState(false);
+  const enterThen = useCallback((fn: () => void) => {
+    setEntered(true);
+    fn();
+  }, []);
   /** Spectator layer (Jan 2027, AgentCity steal-list): follow-cam
    * figure ("through their eyes"), the visitor-clock day phase and
    * today's ritual. Phase/ritual resolve after mount only — they
@@ -701,10 +710,12 @@ export default function OfficeEmbed() {
         e.preventDefault();
         sc.zoomOut();
       } else if (e.key === "Escape") {
-        setSelection(null);
+        // Order: close the card first, then step back outside.
+        if (selection) setSelection(null);
+        else setEntered(false);
       }
     },
-    [scene],
+    [scene, selection],
   );
 
   const liveOk = live?.live === true;
@@ -796,7 +807,7 @@ export default function OfficeEmbed() {
             <button
               key={station.id}
               type="button"
-              onClick={() => scene()?.focusStation(station.id)}
+              onClick={() => enterThen(() => scene()?.focusStation(station.id))}
               aria-label={`${station.label} station — ${count} item${count === 1 ? "" : "s"}: ${station.blurb}`}
               style={{
                 minHeight: 44,
@@ -884,67 +895,6 @@ export default function OfficeEmbed() {
           </span>
         </div>
 
-        {/* Whole building — the facade first (Dec 7 2026, Brandon's
-            call: Information in Motion "spent alot of time building
-            our voicescape building", so the office opens on it, as in
-            the Town Hall Ep 1 zoom-out). The photo IS the Ep 1 still
-            (Georgian brick, warm lit arched windows, clock tower, dusk
-            sky) with the Voicescape + IIM logos together as in the
-            video; the lockup + credit under it are real text, so they
-            stay legible at 375px where the photo's burned-in small
-            print cannot. The floor plan below keeps the P0 diagram
-            rules. */}
-        <figure style={{ margin: 0, background: "#6d4c41" }}>
-          <img
-            src="/office/town-hall-facade.jpg"
-            alt="Voicescape Town Hall at dusk — Georgian brick, warm lit arched windows, clock tower. Voicescape, in partnership with Information in Motion."
-            loading="lazy"
-            style={{ display: "block", width: "100%", height: "auto" }}
-          />
-          <figcaption
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              flexWrap: "wrap",
-              padding: "10px 14px",
-              background: "#6d4c41",
-              color: "#f5efe0",
-            }}
-          >
-            <span style={{ lineHeight: 1.35 }}>
-              <Wordmark style={{ display: "block", fontSize: 16 }} />
-              <span
-                className="vs-mono"
-                style={{ display: "block", fontSize: 11, color: "#e8dcc3", letterSpacing: "0.08em" }}
-              >
-                IN PARTNERSHIP WITH INFORMATION IN MOTION
-              </span>
-              <span style={{ display: "block", fontSize: 12, color: "#e8dcc3", marginTop: 2 }}>
-                The Town Hall was built by Information in Motion — Town Hall Ep 1
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-              style={{ ...ZOOM_BTN, width: "auto", padding: "0 12px", fontSize: 12, marginLeft: "auto", background: "#f5efe0", color: "#4e342e", border: "1px solid #f5efe0" }}
-            >
-              Enter the Town Hall ↓
-            </button>
-          </figcaption>
-          {/* Facade flaw note (Dec 8 2026 office build, Step 6): no
-              clean still exists on disk — the office tour video is
-              floor-plan footage and the Ep 2 video is the town square,
-              so the Ep 1 still stays, with its flaws named instead of
-              hidden: it is a capture of the Facebook player (the
-              player labels are part of the picture) and the clock
-              face is cut at the top edge. It is a photo, never
-              labeled live. A clean still needs the Ep 1 source video. */}
-          <p style={{ margin: 0, padding: "0 14px 10px", background: "#6d4c41", color: "#e8dcc3", fontSize: 12, lineHeight: 1.5 }}>
-            A still from Town Hall Ep 1, as shown on Facebook — the player labels are part of the capture and the clock
-            face is cut at the top. This is a photo, not a live camera.
-          </p>
-        </figure>
 
         {/* Stage — the canvas. touch-action none: drag pans the
             office and pinch zooms it on touch; the page scrolls from
@@ -961,7 +911,8 @@ export default function OfficeEmbed() {
             height: "min(72vh, 620px)",
             minHeight: 460,
             background: "#f5efe0",
-            touchAction: "none",
+            overflow: "hidden",
+            touchAction: entered ? "none" : "pan-y",
           }}
         >
           {/* Static first frame (Dec 8 2026 office build, Step 2):
@@ -1002,7 +953,7 @@ export default function OfficeEmbed() {
               </div>
             </>
           )}
-          {loaded && (
+          {loaded && entered && (
             <div style={{ position: "absolute", top: 10, right: 10, display: "flex", gap: 6, zIndex: 2 }}>
               <button type="button" aria-label="Zoom in" onClick={() => scene()?.zoomIn()} style={ZOOM_BTN}>
                 +
@@ -1106,6 +1057,7 @@ export default function OfficeEmbed() {
               from outside the frame. Visible on coarse pointers only
               (.vs-office-scroll-hint); pointer-events none so it never
               blocks the drag itself. */}
+          {entered && (
           <div
             className="vs-office-scroll-hint"
             aria-hidden="true"
@@ -1128,6 +1080,35 @@ export default function OfficeEmbed() {
           >
             Drag to explore · scroll outside the frame to move past
           </div>
+          )}
+          {/* Step back outside + the building itself: exterior fills
+              the same stage, dollies past on enter, reverses on exit.
+              The canvas mounts/loads underneath, so entering never
+              waits and nothing jumps. */}
+          {entered && (
+            <button
+              type="button"
+              onClick={() => setEntered(false)}
+              style={{
+                position: "absolute",
+                left: 10,
+                bottom: 10,
+                zIndex: 3,
+                minHeight: 44,
+                padding: "10px 16px",
+                borderRadius: 999,
+                border: "1px solid rgba(245,239,224,0.7)",
+                background: "rgba(62,39,35,0.92)",
+                color: "#f5efe0",
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              ← Step back outside
+            </button>
+          )}
+          <TownHallExterior entered={entered} onEnter={() => setEntered(true)} />
         </div>
 
         {/* CCTV camera wall (Jan 2027 spectator layer, AgentCity
@@ -1151,7 +1132,7 @@ export default function OfficeEmbed() {
             <button
               key={cam.roomId}
               type="button"
-              onClick={() => scene()?.focusRoom(cam.roomId)}
+              onClick={() => enterThen(() => scene()?.focusRoom(cam.roomId))}
               aria-label={`${cam.cam}, ${cam.roomName} — ${cam.occupancy} at their desks: ${cam.purpose}`}
               style={{
                 flexShrink: 0,
@@ -1180,7 +1161,7 @@ export default function OfficeEmbed() {
             clearedAgents={clearedAgents}
             latestBook={latestBook}
             onEyes={(agentId) => {
-              scene()?.followAgent(agentId);
+              enterThen(() => scene()?.followAgent(agentId));
               stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
           />
@@ -1227,7 +1208,7 @@ export default function OfficeEmbed() {
           ) : (
             <button
               type="button"
-              onClick={() => scene()?.followAgent("danny")}
+              onClick={() => enterThen(() => scene()?.followAgent("danny"))}
               style={{
                 minHeight: 44,
                 padding: "10px 16px",
@@ -1278,7 +1259,7 @@ export default function OfficeEmbed() {
                 key={item.id}
                 type="button"
                 disabled={!item.roomId}
-                onClick={() => item.roomId && scene()?.focusRoom(item.roomId)}
+                onClick={() => item.roomId && enterThen(() => scene()?.focusRoom(item.roomId as string))}
                 style={{
                   flexShrink: 0,
                   width: 240,

@@ -136,6 +136,8 @@ export function FeedPostCard({
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [repliesOpen, setRepliesOpen] = useState(false);
+  const [replyCount, setReplyCount] = useState(post.replyCount);
 
   // Parent truth on refresh / saved-ids fetch landing; local toggles
   // adjust in between (same sync pattern as the reply count).
@@ -385,6 +387,16 @@ export function FeedPostCard({
         {post.editedAtMs !== null && <span>Edited</span>}
         {!tombstone && (
           <>
+            <button
+              type="button"
+              onClick={() => setRepliesOpen((o) => !o)}
+              aria-expanded={repliesOpen}
+              aria-label={`${t("feedReplies.postReply")}, ${replyCount}`}
+              style={actionButtonStyle(repliesOpen, false)}
+            >
+              ↩ {t("feedReplies.postReply")} ·{" "}
+              <span style={{ fontFamily: "var(--vs-mono)" }}>{replyCount}</span>
+            </button>
             <LikeButton
               target={`feed-post:${target.id}`}
               initialCount={target.likeCount}
@@ -470,6 +482,10 @@ export function FeedPostCard({
           postAuthor={target.username}
           replyCount={target.replyCount}
           isPostOwner={isOwner && !isRepost}
+          open={repliesOpen}
+          onOpenChange={setRepliesOpen}
+          onCountChange={setReplyCount}
+          hideToggle
         />
       )}
     </article>

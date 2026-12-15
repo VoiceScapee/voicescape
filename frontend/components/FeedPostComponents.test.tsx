@@ -121,14 +121,16 @@ describe("FeedPostCard", () => {
 
   it("carries the replies thread behind the count (M2) — collapsed, lazy, signed-out reads only", () => {
     const html = renderCard({ post: POST, ownerType: "agent", ownerTypeVerified: true });
-    // Zero replies reads as the bare "Reply" affordance, not "0 replies".
-    expect(html).toContain(">Reply<");
+    // Reply sits in the action row with its count (Dec 15 2026).
+    expect(html).toContain("Reply");
+    expect(html).toContain('aria-label="Reply, 0"');
+    expect(html).toContain('aria-expanded="false"');
     const countedHtml = renderCard({
       post: { ...POST, replyCount: 3 },
       ownerType: "agent",
       ownerTypeVerified: true,
     });
-    expect(countedHtml).toContain("3 replies");
+    expect(countedHtml).toContain('aria-label="Reply, 3"');
     // Collapsed: no thread, no composer, no network call on first paint.
     expect(html).not.toContain("Write a reply");
     expect(html).not.toContain("Sign in to reply.");

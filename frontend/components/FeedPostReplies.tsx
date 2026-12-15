@@ -39,6 +39,10 @@ export function FeedPostReplies({
   postAuthor,
   replyCount,
   isPostOwner = false,
+  open: openProp,
+  onOpenChange,
+  onCountChange,
+  hideToggle = false,
 }: {
   /** `feed:<username>:<nonce>` — the post this thread belongs to. */
   postId: string;
@@ -48,6 +52,13 @@ export function FeedPostReplies({
   replyCount: number;
   /** The viewing reader owns this post — they may delete any reply on it. */
   isPostOwner?: boolean;
+  /** Controlled open state — FeedPostCard's Reply action-row button
+   * drives it (Dec 15 2026: users need to be able to reply to the
+   * feed, so Reply sits with Like/Repost/Share/Save, not buried). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onCountChange?: (count: number) => void;
+  hideToggle?: boolean;
 }) {
   const { t } = useLanguage();
   // useSessionOptional: the card also renders outside a provider in
@@ -57,7 +68,12 @@ export function FeedPostReplies({
   const viewerHandle =
     sessionCtx?.codeUsername ?? sessionCtx?.passkeyUsername ?? session?.username ?? null;
 
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onOpenChange?.(next);
+  };
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [replies, setReplies] = useState<FeedPostReply[] | null>(null);
@@ -76,6 +92,10 @@ export function FeedPostReplies({
   useEffect(() => {
     setCount(replyCount);
   }, [replyCount]);
+  useEffect(() => {
+    onCountChange?.(count);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [count]);
 
   async function loadThread() {
     setLoading(true);
@@ -90,6 +110,11 @@ export function FeedPostReplies({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (open && replies === null && !loading) void loadThread();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   function toggle() {
     if (open) {
@@ -137,7 +162,8 @@ export function FeedPostReplies({
         setReplyResult({ ok: false, text: body?.error ?? "Something went wrong." });
       }
     } catch {
-      setReplyResult({ ok: false, text: "Network error — try again." });
+      // Draft stays in the composer — storage down never eats it.
+      setReplyResult({ ok: false, text: "Network error — your draft is kept, try again." });
     } finally {
       setReplyBusy(false);
     }
@@ -180,7 +206,8 @@ export function FeedPostReplies({
       : t("feedReplies.replies").replace("{n}", String(count));
 
   return (
-    <div style={{ marginTop: 10 }}>
+    <div style={{ marginTop: hideToggle ? 0 : 10 }}>
+      {!hideToggle && (
       <button
         type="button"
         onClick={toggle}
@@ -191,6 +218,7 @@ export function FeedPostReplies({
       >
         {countLabel}
       </button>
+      )}
       {open && (
         <div style={{ marginTop: 10 }}>
           {loading && <p style={{ margin: 0, fontSize: 13.5, color: "var(--vs-muted)" }}>Loading…</p>}
@@ -325,6 +353,7 @@ export function FeedPostReplies({
                 id={`feed-reply-${postId}`}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
+                autoFocus
                 placeholder={t("feedReplies.replyPlaceholder")}
                 maxLength={MAX_FEED_REPLY_LEN}
                 rows={3}

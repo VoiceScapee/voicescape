@@ -165,22 +165,39 @@ describe("office tap → card wiring (Dec 7 2026 — pre-boot fix)", () => {
   });
 });
 
-describe("office facade-first — the Town Hall exterior leads (Dec 7 2026, Brandon's call)", () => {
-  it("shows the Ep 1 still above the floor-plan stage, with both logos together", () => {
-    expect(embed).toContain('src="/office/town-hall-facade.jpg"');
-    expect(embed).toContain("Voicescape Town Hall at dusk");
-    expect(embed).toContain("in partnership with Information in Motion");
-    // The facade figure sits before the stage in the same Town Hall
-    // frame, so "Whole building" leads with the building, not the plan.
-    // (Dec 8 2026: the stage is role=group now, so the anchor is the
-    // data-office-stage hook, not role=img.)
-    expect(embed.indexOf("town-hall-facade.jpg")).toBeLessThan(embed.indexOf("data-office-stage"));
+describe("office building-first — clean 2.5D exterior, go inside (Dec 15 2026, Brandon)", () => {
+  const exterior = readFileSync(join(here, "office", "TownHallExterior.tsx"), "utf8");
+  const globals = readFileSync(join(here, "..", "..", "app", "globals.css"), "utf8");
+
+  it("opens on the building in the same stage — no separate stacked image", () => {
+    expect(embed).toContain("<TownHallExterior entered={entered}");
+    expect(embed).not.toContain("town-hall-facade.jpg");
+    expect(embed).not.toContain("player labels are part of the capture");
+    // Exterior renders inside the stage, after the canvas still.
+    expect(embed.indexOf("data-office-stage")).toBeLessThan(embed.indexOf("<TownHallExterior"));
+    expect(exterior).toContain("data-townhall-exterior");
+    expect(exterior).toContain("Go inside");
+    expect(embed).toContain("Step back outside");
   });
 
-  it("credits Information in Motion visibly, in real text legible at 375px", () => {
-    expect(embed).toContain("IN PARTNERSHIP WITH INFORMATION IN MOTION");
-    expect(embed).toContain("The Town Hall was built by Information in Motion — Town Hall Ep 1");
-    expect(embed).toContain("Enter the Town Hall");
+  it("is clean — no broadcast tickers or player labels, IIM plaque kept", () => {
+    for (const junk of ["COMP", "EURC", "ON AIR", "CH 1", "S2 E14", "vercel.app"]) {
+      expect(exterior).not.toContain(junk);
+    }
+    expect(exterior).toContain("IN PARTNERSHIP WITH INFORMATION IN MOTION");
+    expect(exterior).toContain("The Town Hall was built by Information in Motion");
+    expect(exterior).toContain("not a live camera");
+    expect(exterior).toContain("<Wordmark");
+  });
+
+  it("dollies through the door, reverses, reduced-motion swaps instantly", () => {
+    expect(exterior).toContain('transformOrigin: "50% 82%"');
+    expect(exterior).toContain("scale(2.7)");
+    expect(globals).toContain(".vs-townhall-exterior");
+    expect(globals).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.vs-townhall-exterior \{\s*transition: none;/);
+    // Chips/cameras enter first, then focus — never dead outside.
+    expect(embed).toContain("enterThen(() => scene()?.focusStation(station.id))");
+    expect(embed).toContain("enterThen(() => scene()?.focusRoom(cam.roomId))");
   });
 });
 
