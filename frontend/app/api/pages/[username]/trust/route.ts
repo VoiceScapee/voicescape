@@ -12,6 +12,7 @@ import {
 import { aggregateRepVotes } from "@/lib/server/townhall/votes";
 import { getTopicId } from "@/lib/server/townhall/topics";
 import { defaultHcsPort } from "@/lib/server/townhall/hcs";
+import { COUNTING_RULES, WHO_PAYS_ORDERING } from "@/lib/colony-feedback";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -164,6 +165,8 @@ export async function GET(
       registeredAt: toIsoRegisteredAt(registeredAt ?? null),
       ...score,
       x402ForwardFlags,
+      countingRules: COUNTING_RULES,
+      whoPays: WHO_PAYS_ORDERING,
     });
   } catch {
     // A failed gather is "couldn't check", never a fabricated score.

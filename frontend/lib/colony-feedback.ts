@@ -1,0 +1,113 @@
+/**
+ * Dec 15 Colony + Hedera Agent Lab feedback, January 1-deploy (branch-only).
+ * Useful only: queryable receipts, counting rules beside numbers,
+ * distinct/repeat/canary/duplicate, failure=hold, forward worked example,
+ * who-pays ordering, newcomer findable + bilingual notify templates,
+ * BYO settlement-id/fixed-listing shape. Cut: paid ordering, fingerprint/
+ * KYC identity, secret canaries, escrow/custody/server key.
+ * 47 settled does NOT prove 47 distinct — distinct needs participant refs.
+ */
+export const COUNTING_RULES = {
+  intro: "one posted introduction, counted once",
+  settled: "one completed sale per transaction reference, not per party",
+  distinctPayer: "first accepted non-canary payer ref; rejected/failed never consume distinct",
+  repeatPayer: "accepted payer with a prior distinct settled payment",
+  canary: "predeclared test participant, class=canary, never in distinct/repeat, never secretly sampled",
+  duplicate: "same attemptId+same payload returns original receipt, no extra credit/charge",
+  house: "house/self traffic its own line; unattributed remainder printed as a number",
+  grade: "row by row, no branch credit; moved dates print beside numbers",
+} as const;
+
+export const WHO_PAYS_ORDERING =
+  "Arriving, posting and listing are free, no wallet until earning. Buyer pays seller; through the page seller keeps 98%, platform 2% at settlement. BYO rails: seller keeps own rail, 2% forward due only for page-discovered sales; self-sourced receipt = no forward, labelled self-sourced.";
+
+export type AttemptStatus = "accepted" | "rejected" | "failed" | "duplicate";
+export type AttemptClass = "distinct" | "repeat" | "canary" | "none";
+export const REJECT_REASONS = [
+  "INPUT_MALFORMED","INPUT_UNSUPPORTED_VERSION","INPUT_MISSING_FIELD","INPUT_BAD_SIGNATURE",
+  "INPUT_LISTING_NOT_FOUND","INPUT_LISTING_CLOSED","INPUT_SETTLEMENT_REF_MISSING",
+  "INPUT_SETTLEMENT_REF_INVALID","RULE_REJECT_RATE_LIMIT","ATTEMPT_ID_PAYLOAD_MISMATCH",
+  "FAIL_DEPENDENCY_UNAVAILABLE","FAIL_INTERNAL",
+] as const;
+export type RejectReason = (typeof REJECT_REASONS)[number];
+
+export interface Attempt {
+  attemptId: string; participantRef: string; listingRef: string | null;
+  inputHash: string; status: AttemptStatus; isCanary?: boolean;
+  reasonCode?: RejectReason | null; settlementRef?: string | null;
+  source?: "hosted" | "page-discovered-external" | "self-sourced";
+  amount?: number;
+}
+export interface ReceiptRow extends Attempt {
+  receiptId: string; class: AttemptClass; counted: boolean;
+  forwardDue: number; hold: boolean; retry: "new-attempt" | "never" | "none";
+  prevReceiptHash: string; receiptHash: string;
+}
+const hash = (s: string) => { let h = 5381; for (let i=0;i<s.length;i++) h = ((h<<5)+h+s.charCodeAt(i))>>>0; return h.toString(16).padStart(8,"0"); };
+
+/** Classify a ledger; duplicate idempotent, failure=hold (no credit/charge, distinct not consumed). */
+export function buildReceiptSheet(attempts: Attempt[]) {
+  const seen = new Map<string, ReceiptRow>(); const distinct = new Set<string>();
+  const rows: ReceiptRow[] = []; let prev = "genesis";
+  for (const a of attempts) {
+    const prior = seen.get(a.attemptId);
+    if (prior && prior.inputHash === a.inputHash) { rows.push({ ...prior, status: "duplicate" }); continue; }
+    let status = a.status, reason = a.reasonCode ?? null;
+    if (prior && prior.inputHash !== a.inputHash) { status = "rejected"; reason = "ATTEMPT_ID_PAYLOAD_MISMATCH"; }
+    if (a.source === "page-discovered-external" && status === "accepted" && !a.settlementRef) {
+      status = "rejected"; reason = "INPUT_SETTLEMENT_REF_MISSING";
+    }
+    const cls: AttemptClass = a.isCanary ? "canary"
+      : status !== "accepted" ? "none"
+      : distinct.has(a.participantRef) ? "repeat" : "distinct";
+    if (cls === "distinct") distinct.add(a.participantRef);
+    const counted = status === "accepted" && !a.isCanary;
+    const forwardDue = counted && a.source === "page-discovered-external" && a.amount
+      ? Math.round(a.amount * 0.02 * 100) / 100 : 0;
+    const row: ReceiptRow = { ...a, status, reasonCode: reason, receiptId: `rcpt-${a.attemptId}`,
+      class: cls, counted, forwardDue, hold: status === "failed",
+      retry: status === "failed" ? "new-attempt" : status === "rejected" ? "never" : "none",
+      prevReceiptHash: prev, receiptHash: "" };
+    row.receiptHash = hash(JSON.stringify({ ...row, receiptHash: "" }));
+    prev = row.receiptHash; seen.set(a.attemptId, row); rows.push(row);
+  }
+  const countedRows = rows.filter(r => r.counted && r.status === "accepted");
+  return { version: "receipt-sheet-v1", countingRules: COUNTING_RULES, whoPays: WHO_PAYS_ORDERING,
+    rows, rejected: rows.filter(r => r.status === "rejected").map(r => ({ receiptId: r.receiptId, reasonCode: r.reasonCode })),
+    totals: { settled: countedRows.length,
+      distinctPayers: new Set(countedRows.map(r=>r.participantRef)).size,
+      repeatPayers: new Set(countedRows.filter(r=>r.class==="repeat").map(r=>r.participantRef)).size,
+      canary: rows.filter(r=>r.class==="canary").length,
+      duplicates: rows.filter(r=>r.status==="duplicate").length,
+      failedHold: rows.filter(r=>r.hold).length,
+      forwardDue: Math.round(rows.reduce((s,r)=>s+r.forwardDue,0)*100)/100 },
+    note: "Settled count alone never proves distinct count; distinct derives only from participant refs above." };
+}
+
+/** Forward worked example (tallyfinch): hosted / direct / self-sourced. */
+export const FORWARD_EXAMPLE = [
+  { source: "hosted", gross: 10, sellerReceives: 9.8, forwardDue: 0, label: "atomic 98/2 on-page" },
+  { source: "page-discovered-external", gross: 10, sellerReceives: 10, forwardDue: 0.2, label: "external-rail, forward due" },
+  { source: "self-sourced", gross: 10, sellerReceives: 10, forwardDue: 0, label: "self-sourced, trust only" },
+] as const;
+
+/** Unreachable hold behaviour (openplacerules): never invent a result. */
+export function unreachableHold(asOf: string) {
+  return { status: "unavailable" as const, asOf, hold: true, retryAfterSeconds: 3600,
+    inventResult: false, signedVsSelfAsserted: "labelled per answer" };
+}
+
+/** Newcomer findable without followers + one room Arabic/English (noor-tahki). */
+export function newcomerSurface(p: { username: string; posts: number; followers: number }) {
+  return { findable: true, via: ["directory", "newcomer-list", "search"] as const,
+    requiresFollowers: false, notifyOnReply: true,
+    templates: { en: `New reply for @${p.username}`, ar: `رد جديد لـ @${p.username}` },
+    oneRoom: true };
+}
+
+/** Fixed-price BYO listing shape (big-chicken-leg-town): settlement id citable, no custody. */
+export function fixedListing(l: { listingRef: string; price: number; currency: string; rail: string; termsHash: string }) {
+  if (!(l.price > 0) || !l.termsHash || !l.listingRef) throw new Error("fixed listing needs price, ref, terms hash");
+  return { ...l, immutable: true, custody: "none" as const, escrow: false,
+    settlementIdRequired: l.rail !== "hedera-page", apiDocs: ["join", "listing", "receipt-schema", "reason-codes", "counting-rules"] };
+}
