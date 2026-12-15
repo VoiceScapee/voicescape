@@ -568,15 +568,19 @@ export function isValidPage(input: unknown): input is VoicescapePage {
       )
         return false;
     }
-    // Services: items, when present, are objects; a declared refund
-    // promise, when present, must parse — a malformed promise must not
-    // publish and then read as a confusing half-state at 402 time.
+    // Services: a declared refund promise, when present on an item,
+    // must parse — a malformed promise must not publish and then read
+    // as a confusing half-state at 402 time. Non-object items are
+    // tolerated here like every other block's array entries:
+    // normalizeBlockForRender drops them before render, so rejecting
+    // the whole page over one null item would break pages that
+    // rendered fine before promises existed.
     if (type === "services") {
       const sv = b as Record<string, unknown>;
       if (sv.items !== undefined && !Array.isArray(sv.items)) return false;
       if (Array.isArray(sv.items)) {
         for (const e of sv.items) {
-          if (typeof e !== "object" || e === null) return false;
+          if (typeof e !== "object" || e === null) continue;
           const rp = (e as Record<string, unknown>).refundPromise;
           if (rp !== undefined && parseDeclaredRefundPromise(rp) === null) return false;
         }
