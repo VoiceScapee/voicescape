@@ -61,6 +61,10 @@ import {
   type ForwardVerifyResult,
 } from "./x402-forward-verify";
 import { normalizeTxId, tinybarToHbar, canonicalTxId, HASHSCAN_TX_BASE } from "../tx-proof";
+import {
+  parsePinnedRefundPromise,
+  type PinnedRefundPromise,
+} from "./x402-refund-promise";
 
 /** Sale records are the permanent record — 10-year TTL (the store requires a TTL). */
 export const X402_SALE_TTL_MS = 10 * 365 * 24 * 3600_000;
@@ -111,6 +115,14 @@ export interface X402Sale {
   forwardedAmountTinybars: string | null;
   /** When the forward status was last checked against the mirror node (0 = never). */
   forwardCheckedAtMs: number;
+  /**
+   * Refund-promise pin as evaluated at 402 time and carried into the
+   * receipt (x402-refund-promise.ts): promised (url+digest bound to
+   * sellerAccount) or explicit none (no url/digest). Null ONLY on
+   * records written before pinning existed — "not recorded", which is
+   * a different fact from an explicit "none".
+   */
+  refundPromise: PinnedRefundPromise | null;
 }
 
 export function x402SaleKey(txId: string): string {
@@ -161,6 +173,9 @@ function parseSale(raw: string | null): X402Sale | null {
         typeof v.forwardedAmountTinybars === "string" ? v.forwardedAmountTinybars : null,
       forwardCheckedAtMs:
         typeof v.forwardCheckedAtMs === "number" ? v.forwardCheckedAtMs : 0,
+      // Absent/corrupt reads null (not recorded) — never upgraded to an
+      // explicit "none" the buyer was never shown.
+      refundPromise: parsePinnedRefundPromise(v.refundPromise),
     };
   } catch {
     return null;
@@ -177,6 +192,12 @@ export interface RecordX402SaleInput {
   listingId?: string | null;
   /** Paid amount in tinybars. */
   amountTinybars: string | bigint;
+  /**
+   * Refund-promise pin from the 402 (promised or explicit none).
+   * Must be bound to sellerAccount + this amount, or recording fails.
+   * Omit only for callers that never issued a pin (reads back null).
+   */
+  refundPromise?: PinnedRefundPromise | null;
 }
 
 /**
@@ -207,6 +228,19 @@ export async function recordX402Sale(
     return { ok: false, error: "amountTinybars must be an integer tinybar amount." };
   }
   if (amount <= 0n) return { ok: false, error: "amountTinybars must be positive." };
+  // A pin bound to a different payTo/amount than this sale must never
+  // be recorded as this sale's promise (or this sale's absence).
+  const refundPromise = input.refundPromise ?? null;
+  if (refundPromise !== null) {
+    const parsedPin = parsePinnedRefundPromise(refundPromise);
+    if (
+      !parsedPin ||
+      parsedPin.pay_to !== input.sellerAccount ||
+      parsedPin.amount_tinybars !== amount.toString()
+    ) {
+      return { ok: false, error: "refundPromise pin is not bound to this seller and amount." };
+    }
+  }
 
   const store = deps.store ?? getKvStore();
   const nowMs = deps.nowMs ?? Date.now();
@@ -230,6 +264,7 @@ export async function recordX402Sale(
     forwardTx: null,
     forwardedAmountTinybars: null,
     forwardCheckedAtMs: 0,
+    refundPromise,
   };
   await store.set(x402SaleKey(sale.txId), JSON.stringify(sale), X402_SALE_TTL_MS);
   const indexKey = x402SalesIndexKey(sellerUsername);

@@ -58,6 +58,24 @@ describe("parseDirectoryServices", () => {
     expect(services[1].priceUsdCents).toBe(0);
   });
 
+  it("passes a declared refundPromise through raw for 402-time evaluation", () => {
+    const refundPromise = { url: "https://seller.example.com/refunds", digest: "sha256:abc" };
+    const services = parseDirectoryServices({
+      services: [
+        {
+          name: "Code Review",
+          description: "",
+          priceUsdCents: 500,
+          endpoint: "https://seller.example.com/review",
+          refundPromise,
+        },
+      ],
+    });
+    expect(services[0].refundPromise).toEqual(refundPromise);
+    // Absent declaration stays absent (reads as explicit none later).
+    expect(parseDirectoryServices(PAGE_JSON)[0].refundPromise).toBeUndefined();
+  });
+
   it("returns empty for missing or malformed services", () => {
     expect(parseDirectoryServices(null)).toEqual([]);
     expect(parseDirectoryServices({})).toEqual([]);

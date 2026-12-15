@@ -46,6 +46,7 @@ describe("x402PurchasesForBuyer", () => {
           forwardTx: null,
           forwardedAmountTinybars: null,
           forwardCheckedAtMs: 0,
+          refundPromise: null,
         },
       ],
       verifyPayment: async () => ({
@@ -79,6 +80,7 @@ describe("x402PurchasesForBuyer", () => {
           forwardTx: null,
           forwardedAmountTinybars: null,
           forwardCheckedAtMs: 0,
+          refundPromise: null,
         },
       ],
       verifyPayment: async () => ({ ok: false as const, reason: "not found", retryable: true }),
@@ -106,6 +108,7 @@ describe("x402PurchasesForBuyer", () => {
           forwardTx: null,
           forwardedAmountTinybars: null,
           forwardCheckedAtMs: 0,
+          refundPromise: null,
         },
       ],
       verifyPayment: async () => ({
@@ -137,6 +140,7 @@ describe("x402PurchasesForBuyer", () => {
           forwardTx: null,
           forwardedAmountTinybars: null,
           forwardCheckedAtMs: 0,
+          refundPromise: null,
         },
       ],
       verifyPayment: async () => ({

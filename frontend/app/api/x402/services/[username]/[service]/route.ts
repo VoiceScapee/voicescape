@@ -19,6 +19,16 @@ import {
   resolveSellerService,
 } from "@/lib/server/x402-seller-gateway";
 import { recordX402Sale } from "@/lib/server/x402-sales";
+import {
+  extractCarriedRefundPromise,
+  parsePinnedRefundPromise,
+  refundPromiseExtension,
+  refundPromiseReceiptHeaderValue,
+  resolveRefundPromisePin,
+  REFUND_PROMISE_EXTENSION_KEY,
+  REFUND_PROMISE_RECEIPT_HEADER,
+} from "@/lib/server/x402-refund-promise";
+import { fetchHederaAccountKey, verifyHederaMessageSignature } from "@/lib/server/townhall/auth";
 import { hashscanTxUrl } from "@/lib/tx-proof";
 
 export const runtime = "nodejs";
@@ -54,6 +64,11 @@ export const dynamic = "force-dynamic";
  *   402 → unpaid (terms in PAYMENT-REQUIRED) or settlement failed.
  *   200 → paid + backing service answered; settlement receipt in the
  *         PAYMENT-RESPONSE header + X-Voicescape-Settlement-Tx.
+ * Refund promise: the 402 pins the seller's declared promise (or an
+ * explicit "none" — no url/digest) in the voicescape/refund-promise
+ * extension, evaluated at 402 time and bound to the payTo seller; the
+ * receipt header X-Voicescape-Refund-Promise + the sale record carry
+ * the same pin. See x402-refund-promise.ts. It never gates settlement.
  *   404 → unknown username/service. 400 → unpriced / over-cap /
  *         non-https backing endpoint. 409 → backing endpoint already
  *         answers 402 itself (buyer pays it directly, no double-gate).
@@ -175,6 +190,38 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
     return errorJson("X402_TERMS_INVALID", termsCheck.errors.join("; "), 502);
   }
 
+  // 4b. Refund-promise pin, evaluated at 402 time. On the paid retry the
+  // buyer's extension echo carries the 402 pin back; resolveRefundPromisePin
+  // accepts it standalone (seller signature + payTo/amount binding, inside
+  // the payment window) without re-reading the directory — a directory
+  // re-check is optional freshness, never a settlement dependency. Every
+  // failure degrades to explicit "none"; settlement is never gated on it.
+  const paymentHeader =
+    req.headers.get("PAYMENT-SIGNATURE") ?? req.headers.get("X-Payment") ?? undefined;
+  const carriedPin = extractCarriedRefundPromise(paymentHeader);
+  const refundPromisePin = await resolveRefundPromisePin({
+    declared: service.refundPromise,
+    carried: carriedPin,
+    payTo: sellerAccount,
+    amountTinybars: priced.amountTinybars.toString(),
+    nowMs: Date.now(),
+    maxAgeMs: 180_000,
+    verifySignature: async ({ message, signature, signerAccount }) => {
+      const key = await fetchHederaAccountKey(signerAccount).catch(() => null);
+      if (!key) return false;
+      return verifyHederaMessageSignature({
+        message,
+        signatureHex: signature,
+        keyHex: key.keyHex,
+        keyType: key.keyType,
+      });
+    },
+  });
+  // Advertise the carried pin verbatim when the buyer echoed one, so the
+  // SDK's extension-echo match cannot reject an otherwise valid payment
+  // over a re-evaluated timestamp. The receipt carries refundPromisePin.
+  const advertisedPin = parsePinnedRefundPromise(carriedPin) ?? refundPromisePin;
+
   // 5. Run the request through the official x402 HTTP resource server.
   const resourceUrl = req.url;
   const httpServer = new x402HTTPResourceServer(createSellerResourceServer(), {
@@ -190,6 +237,7 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
       resource: resourceUrl,
       description: service.description || service.name,
       serviceName: service.name,
+      extensions: { [REFUND_PROMISE_EXTENSION_KEY]: refundPromiseExtension(advertisedPin) },
     },
   });
   let rawBody: string | null = null;
@@ -204,8 +252,7 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
     adapter: nextAdapter(req),
     path: req.nextUrl.pathname,
     method: req.method,
-    paymentHeader:
-      req.headers.get("PAYMENT-SIGNATURE") ?? req.headers.get("X-Payment") ?? undefined,
+    paymentHeader,
   };
   let processed;
   try {
@@ -254,12 +301,14 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
     sellerAccount,
     serviceSlug,
     amountTinybars: priced.amountTinybars.toString(),
+    refundPromise: refundPromisePin,
   }).catch(() => {});
   const settlementHeaders = httpServer.createSettlementHeaders(settled);
   const receiptHeaders: Record<string, string> = {
     ...settlementHeaders,
     "X-Voicescape-Settlement-Tx": txId,
     "X-Voicescape-Settlement-HashScan": hashscanTxUrl(txId),
+    [REFUND_PROMISE_RECEIPT_HEADER]: refundPromiseReceiptHeaderValue(refundPromisePin),
   };
   let proxied;
   try {
@@ -278,6 +327,7 @@ async function handle(req: NextRequest, username: string, serviceSlug: string): 
         reason: `payment settled but the backing service did not answer: ${error instanceof Error ? error.message : "fetch failed"}`,
         settlementTx: txId,
         hashscan: hashscanTxUrl(txId),
+        refundPromise: refundPromisePin,
         verifyForward: `/api/x402/verify-forward?paymentTx=${encodeURIComponent(txId)}`,
       },
       { status: 502, headers: receiptHeaders },

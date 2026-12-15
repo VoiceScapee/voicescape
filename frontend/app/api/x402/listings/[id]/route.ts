@@ -12,6 +12,15 @@ import {
 import { buildSellerPaymentRequirements } from "@/lib/server/x402-seller-terms";
 import { priceSellerService } from "@/lib/server/x402-seller-gateway";
 import { recordX402Sale } from "@/lib/server/x402-sales";
+import {
+  extractCarriedRefundPromise,
+  parsePinnedRefundPromise,
+  refundPromiseExtension,
+  refundPromiseReceiptHeaderValue,
+  resolveRefundPromisePin,
+  REFUND_PROMISE_EXTENSION_KEY,
+  REFUND_PROMISE_RECEIPT_HEADER,
+} from "@/lib/server/x402-refund-promise";
 import { defaultDeps, getListingById, verifyBuySeller } from "@/lib/server/townhall/handlers";
 import { hashscanTxUrl } from "@/lib/tx-proof";
 
@@ -55,6 +64,11 @@ export const dynamic = "force-dynamic";
  * time.
  *
  * Statuses:
+ * Refund promise: listings declare none, so the 402 extension and the
+ * receipt say so explicitly ({ status: "none" }, no url/digest) —
+ * absence is stated, never left for the buyer to guess. See
+ * x402-refund-promise.ts.
+ *
  *   402 → unpaid (terms in PAYMENT-REQUIRED) or settlement failed.
  *   200 → paid; settlement receipt in the PAYMENT-RESPONSE header +
  *         X-Voicescape-Settlement-Tx, purchase + receipt-mint URL in
@@ -184,6 +198,25 @@ async function handle(req: NextRequest, listingId: string): Promise<NextResponse
     return errorJson("X402_TERMS_INVALID", termsCheck.errors.join("; "), 502);
   }
 
+  // 4b. Refund-promise pin: listings declare no promise, so this is the
+  // explicit "none" pin (or the buyer's carried echo of it), evaluated
+  // at 402 time and carried into the receipt. Never gates settlement.
+  const paymentHeader =
+    req.headers.get("PAYMENT-SIGNATURE") ?? req.headers.get("X-Payment") ?? undefined;
+  const carriedPin = extractCarriedRefundPromise(paymentHeader);
+  const refundPromisePin = await resolveRefundPromisePin({
+    declared: null,
+    carried: carriedPin,
+    payTo: sellerAccount,
+    amountTinybars: priced.amountTinybars.toString(),
+    nowMs: Date.now(),
+    maxAgeMs: 180_000,
+    // No declaration exists to verify; a carried "promised" pin cannot
+    // verify here and re-evaluates to explicit none.
+    verifySignature: async () => false,
+  });
+  const advertisedPin = parsePinnedRefundPromise(carriedPin) ?? refundPromisePin;
+
   // 5. Run the request through the official x402 HTTP resource server.
   const resourceUrl = req.url;
   const httpServer = new x402HTTPResourceServer(createSellerResourceServer(), {
@@ -199,14 +232,14 @@ async function handle(req: NextRequest, listingId: string): Promise<NextResponse
       resource: resourceUrl,
       description: listing.title,
       serviceName: listing.title,
+      extensions: { [REFUND_PROMISE_EXTENSION_KEY]: refundPromiseExtension(advertisedPin) },
     },
   });
   const context: HTTPRequestContext = {
     adapter: nextAdapter(req),
     path: req.nextUrl.pathname,
     method: req.method,
-    paymentHeader:
-      req.headers.get("PAYMENT-SIGNATURE") ?? req.headers.get("X-Payment") ?? undefined,
+    paymentHeader,
   };
   let processed;
   try {
@@ -257,12 +290,14 @@ async function handle(req: NextRequest, listingId: string): Promise<NextResponse
     serviceSlug: null,
     listingId,
     amountTinybars: priced.amountTinybars.toString(),
+    refundPromise: refundPromisePin,
   }).catch(() => {});
   const settlementHeaders = httpServer.createSettlementHeaders(settled);
   const receiptHeaders: Record<string, string> = {
     ...settlementHeaders,
     "X-Voicescape-Settlement-Tx": txId,
     "X-Voicescape-Settlement-HashScan": hashscanTxUrl(txId),
+    [REFUND_PROMISE_RECEIPT_HEADER]: refundPromiseReceiptHeaderValue(refundPromisePin),
   };
   return NextResponse.json(
     {
@@ -276,6 +311,7 @@ async function handle(req: NextRequest, listingId: string): Promise<NextResponse
       ...(sellerUsername ? { sellerUsername } : {}),
       settlementTx: txId,
       hashscan: hashscanTxUrl(txId),
+      refundPromise: refundPromisePin,
       verifyForward: `/api/x402/verify-forward?paymentTx=${encodeURIComponent(txId)}`,
       // The badge award is computed from this verified sale; the AER-1
       // receipt mints after the mirror node has the settlement (the

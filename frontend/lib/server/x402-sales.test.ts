@@ -136,6 +136,45 @@ describe("recordX402Sale", () => {
     expect((await recordX402Sale(saleInput({ amountTinybars: "0" }), { store })).ok).toBe(false);
     expect(await listX402Sales(SELLER, { store })).toEqual([]);
   });
+
+  it("stores the refund-promise pin; no pin reads null, explicit none stays none", async () => {
+    const store = createMemoryKvStore();
+    const nonePin = {
+      status: "none" as const,
+      reason: "not-declared" as const,
+      pay_to: SELLER_ACCOUNT,
+      evaluated_at: new Date(NOW).toISOString(),
+      amount_tinybars: AMOUNT,
+    };
+    const r = await recordX402Sale(saleInput({ refundPromise: nonePin }), { store, nowMs: NOW });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.sale.refundPromise).toEqual(nonePin);
+    expect("digest" in (r.sale.refundPromise ?? {})).toBe(false);
+    // A sale recorded without a pin is "not recorded" (null) — never
+    // silently upgraded to the explicit absence the buyer was shown.
+    const store2 = createMemoryKvStore();
+    const r2 = await recordX402Sale(saleInput(), { store: store2, nowMs: NOW });
+    expect(r2.ok && r2.sale.refundPromise).toBeNull();
+  });
+
+  it("rejects a refund-promise pin bound to another payTo or amount", async () => {
+    const store = createMemoryKvStore();
+    const base = {
+      status: "none" as const,
+      reason: "not-declared" as const,
+      pay_to: SELLER_ACCOUNT,
+      evaluated_at: new Date(NOW).toISOString(),
+      amount_tinybars: AMOUNT,
+    };
+    expect(
+      (await recordX402Sale(saleInput({ refundPromise: { ...base, pay_to: "0.0.9999" } }), { store })).ok,
+    ).toBe(false);
+    expect(
+      (await recordX402Sale(saleInput({ refundPromise: { ...base, amount_tinybars: "5" } }), { store })).ok,
+    ).toBe(false);
+    expect(await listX402Sales(SELLER, { store })).toEqual([]);
+  });
 });
 
 describe("listX402Sales", () => {

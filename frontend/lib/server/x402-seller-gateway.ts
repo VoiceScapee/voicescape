@@ -66,6 +66,12 @@ export interface DirectoryServiceRecord {
   description: string;
   priceUsdCents: number;
   endpoint: string;
+  /**
+   * Raw declared refund promise from the page JSON, unvalidated here —
+   * x402-refund-promise.ts parses/binds/verifies it at 402 time.
+   * Absent = the seller declares no refund promise (explicit "none").
+   */
+  refundPromise?: unknown;
 }
 
 export interface SellerServiceResolution {
@@ -101,7 +107,10 @@ export function parseDirectoryServices(pageJson: unknown): DirectoryServiceRecor
   const out: DirectoryServiceRecord[] = [];
   for (const entry of raw) {
     if (typeof entry !== "object" || entry === null) continue;
-    const { name, description, priceUsdCents, endpoint } = entry as Record<string, unknown>;
+    const { name, description, priceUsdCents, endpoint, refundPromise } = entry as Record<
+      string,
+      unknown
+    >;
     if (typeof name !== "string" || !name.trim()) continue;
     if (typeof endpoint !== "string" || !endpoint.trim()) continue;
     let host = "";
@@ -119,6 +128,7 @@ export function parseDirectoryServices(pageJson: unknown): DirectoryServiceRecor
           ? Math.floor(priceUsdCents)
           : 0,
       endpoint: endpoint.trim(),
+      ...(refundPromise !== undefined ? { refundPromise } : {}),
     });
   }
   return out;
