@@ -124,6 +124,66 @@ describe("verifyX402ListingPayment", () => {
     expect(v.ok).toBe(true);
   });
 
+  // Refund-proof vectors, mapped from hypeprinter007-stack's
+  // x402-refund-proof fixture (MIT, x402 #4731): paid / never settled /
+  // underpaid / paid to someone else / cancelAuthorization trap /
+  // reverted / RPC down. Hedera analogue: mirror SUCCESS + exact
+  // credit to the seller + matching payer debit in the same tx.
+  // A SUCCESS tx with no matching credit is our cancel trap — the
+  // transaction existing (or an authorization being consumed) is
+  // never proof money arrived.
+  it("refund-proof: underpaid settlement does not verify", async () => {
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: fetchStub(mirrorTx({ transfers: [
+        { account: BUYER, amount: -20704760 },
+        { account: SELLER, amount: 20704760 },
+      ] })) },
+    );
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.retryable).toBe(false);
+  });
+
+  it("refund-proof: paid to someone else does not verify", async () => {
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: fetchStub(mirrorTx({ transfers: [
+        { account: BUYER, amount: -20704761 },
+        { account: "0.0.99999999", amount: 20704761 },
+      ] })) },
+    );
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.retryable).toBe(false);
+  });
+
+  it("refund-proof: SUCCESS with no credit to seller (cancel trap) does not verify", async () => {
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: fetchStub(mirrorTx({ transfers: [
+        { account: BUYER, amount: -1000 },
+        { account: "0.0.800", amount: 1000 },
+      ] })) },
+    );
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.retryable).toBe(false);
+  });
+
+  it("refund-proof: mirror/RPC down throws -> retryable unknown, never a refusal", async () => {
+    const v = await verifyX402ListingPayment(
+      { saleTx: SALE_TX, expectedSeller: SELLER, expectedAmountTinybars: AMOUNT },
+      { fetchImpl: (async () => { throw new Error("mirror down"); }) as typeof fetch },
+    );
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.retryable).toBe(true);
+  });
+
+  it("getX402Sale: store error propagates, never collapses to 'no sale'", async () => {
+    const store = createMemoryKvStore();
+    store.get = async () => { throw new Error("kv down"); };
+    await expect(getX402Sale(SALE_TX, { store })).rejects.toThrow("kv down");
+    await expect(getX402Sale(SALE_TX, { store: createMemoryKvStore() })).resolves.toBeNull();
+  });
+
   it("does NOT verify a top-level-only result field (the old stub shape)", async () => {
     // Regression: the pre-fix verifier read result/consensus/transfers
     // at the top level, so this shape — which the mirror never returns —

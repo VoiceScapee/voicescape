@@ -136,10 +136,19 @@ export type SettlementVerifier = (sale: X402Sale) => Promise<SettlementCheckEvid
 export async function deriveSettlementCheck(
   record: RefundClaimRecord,
   deps: { store?: KvStore; lookupSale?: typeof getX402Sale; verifySettlement?: SettlementVerifier; nowMs?: number } = {},
-): Promise<{ payment_known: boolean; check: SettlementCheckEvidence }> {
+): Promise<{ payment_known: boolean | null; check: SettlementCheckEvidence }> {
   const checked_at = new Date(deps.nowMs ?? Date.now()).toISOString();
-  const sale = await (deps.lookupSale ?? getX402Sale)(record.payment_identity, { store: deps.store })
-    .catch(() => null);
+  let sale: X402Sale | null;
+  try {
+    sale = await (deps.lookupSale ?? getX402Sale)(record.payment_identity, { store: deps.store });
+  } catch {
+    // Lookup FAILED — not "payment unknown". payment_known null:
+    // whether the payment exists is itself unknown, so no decision
+    // (receipt or refusal) may ground on it; claim_pending only.
+    // Same rule as the fixture's RPC-down throw (x402 #4731).
+    return { payment_known: null, check: { status: "unknown", source: "mirror_node",
+      checked_at, transfer_match: false, detail: "sale lookup failed" } };
+  }
   if (!sale) {
     return { payment_known: false, check: { status: "unknown", source: "mirror_node",
       checked_at, transfer_match: false, detail: "payment identity joins no recorded sale" } };
@@ -198,12 +207,15 @@ export async function answerRefundClaim(claimId: string, rawDoc: unknown, eviden
   const needsSettlement = doc.type === "claim_receipt" || doc.type === "claim_pending"
     || (doc.type === "claim_refusal"
       && (doc.reason_code === "payment_unknown" || doc.reason_code === "payment_not_settled_onchain"));
-  let derived: { payment_known: boolean; check: SettlementCheckEvidence } | null = null;
+  let derived: { payment_known: boolean | null; check: SettlementCheckEvidence } | null = null;
   if (needsSettlement) {
     derived = await deriveSettlementCheck(record, { store, ...deps });
-    record.payment_known = derived.payment_known;
+    if (derived.payment_known !== null) record.payment_known = derived.payment_known;
     record.settlement_check = derived.check;
-    if (derived.check.status === "unknown" && derived.payment_known && doc.type !== "claim_pending")
+    // Unknown check blocks every decision unless the payment is
+    // definitively unknown (payment_known false -> payment_unknown
+    // refusal may proceed). Lookup failure (null) blocks too.
+    if (derived.check.status === "unknown" && derived.payment_known !== false && doc.type !== "claim_pending")
       return fail(409, "SETTLEMENT_CHECK_PENDING",
         "settlement lookup did not answer — sign claim_pending with next_check_after, not a decision");
     if (doc.type === "claim_receipt"
@@ -214,7 +226,10 @@ export async function answerRefundClaim(claimId: string, rawDoc: unknown, eviden
   if (doc.type === "claim_refusal") {
     // Server-derived evidence overrides seller assertion where derivable.
     const ev: RefusalEvidence = { ...evidence };
-    if (derived) { ev.payment_known = derived.payment_known; ev.settlement_check = derived.check; }
+    if (derived) {
+      if (derived.payment_known !== null) ev.payment_known = derived.payment_known;
+      ev.settlement_check = derived.check;
+    }
     if (doc.reason_code === "claim_already_used") {
       const raw = await store.get(refundClaimByPaymentKey(record.payment_identity)).catch(() => null);
       let ids: string[] = []; try { ids = raw ? JSON.parse(raw) : []; } catch { ids = []; }

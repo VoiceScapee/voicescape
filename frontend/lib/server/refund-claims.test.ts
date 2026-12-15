@@ -124,6 +124,30 @@ describe("refund claim endpoint storage", () => {
       expect(pending.ok).toBe(true);
       if (pending.ok) expect(pending.record.settlement_check?.status).toBe("unknown");
     }
+    { // sale lookup itself fails: NOT payment_unknown — no decision, pending only
+      const store = fakeStore();
+      const s = await submitRefundClaim(input, { store, lookupSale: knownSale as never });
+      if (!s.ok) throw new Error("submit");
+      const lookupDown = async () => { throw new Error("kv down"); };
+      const deps = { store, verifySignature: verify, lookupSale: lookupDown as never };
+      const refusal = await answerRefundClaim(input.claim_id,
+        { ...baseFor(s.record.claim_body_sha256), type: "claim_refusal",
+          decided_at: "2026-12-20T00:00:00.000Z", reason_code: "payment_unknown" }, {}, deps);
+      expect(!refusal.ok && refusal.code).toBe("SETTLEMENT_CHECK_PENDING");
+      const receipt = await answerRefundClaim(input.claim_id,
+        { ...baseFor(s.record.claim_body_sha256), type: "claim_receipt",
+          decided_at: "2026-12-20T00:00:00.000Z", transfer_deadline: "2026-12-23T00:00:00.000Z" }, {}, deps);
+      expect(!receipt.ok && receipt.code).toBe("SETTLEMENT_CHECK_PENDING");
+      const pending = await answerRefundClaim(input.claim_id,
+        { ...baseFor(s.record.claim_body_sha256), type: "claim_pending",
+          decided_at: "2026-12-20T00:00:00.000Z", next_check_after: "2026-12-21T00:00:00.000Z",
+          expires_at: "2026-12-22T00:00:00.000Z" }, {}, deps);
+      expect(pending.ok).toBe(true);
+      if (pending.ok) {
+        expect(pending.record.settlement_check?.status).toBe("unknown");
+        expect(pending.record.payment_known).toBe(true); // prior known state not overwritten by failure
+      }
+    }
     { // settled but refund exceeds settled value / wrong recipient: blocked
       const store = fakeStore();
       const s = await submitRefundClaim(input, { store, lookupSale: knownSale as never });

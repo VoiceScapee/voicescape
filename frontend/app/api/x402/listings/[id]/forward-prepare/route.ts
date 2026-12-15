@@ -43,7 +43,13 @@ export async function GET(
   const listingId = (await params).id;
   const paymentTx = (req.nextUrl.searchParams.get("paymentTx") ?? "").trim();
   if (!paymentTx) return errorJson("bad-body", "paymentTx is required", 400);
-  const sale = await getX402Sale(paymentTx);
+  let sale;
+  try {
+    sale = await getX402Sale(paymentTx);
+  } catch {
+    // Store error is not "no sale" — say unavailable, never not-found.
+    return errorJson("sale-lookup-unavailable", "sale lookup failed — try again in a moment", 503);
+  }
   if (!sale || sale.listingId !== listingId) {
     return errorJson("sale-not-found", "no recorded x402 listing sale for that payment", 404);
   }

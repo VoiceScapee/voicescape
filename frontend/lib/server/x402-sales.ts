@@ -681,7 +681,14 @@ export function prepareX402ListingForward(sale: X402Sale): X402ListingForward | 
   };
 }
 
-/** Read one recorded sale by tx id (the forward-prepare route's lookup). */
+/**
+ * Read one recorded sale by tx id (the forward-prepare route's lookup).
+ * Null means definitively absent (or a malformed id/record) — a store
+ * error PROPAGATES, never collapses to null. Callers deciding money
+ * questions (refund claims) must tell "no such payment" apart from
+ * "lookup failed": the second is unknown, and unknown decides nothing
+ * (x402 #4731 refund-proof fixture: RPC down -> refund nothing).
+ */
 export async function getX402Sale(
   txId: string,
   deps: { store?: KvStore } = {},
@@ -689,5 +696,5 @@ export async function getX402Sale(
   const norm = normalizeTxId(txId);
   if (!norm.ok) return null;
   const store = deps.store ?? getKvStore();
-  return parseSale(await store.get(x402SaleKey(norm.txId)).catch(() => null));
+  return parseSale(await store.get(x402SaleKey(norm.txId)));
 }
