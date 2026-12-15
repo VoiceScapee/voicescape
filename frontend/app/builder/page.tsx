@@ -64,6 +64,7 @@ import { WalletConnect } from "@/components/WalletConnect";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import NftDropCreator from "@/components/NftDropCreator";
 import RefundPromiseEditor from "@/components/RefundPromiseEditor";
+import RefundClaimPanel from "@/components/RefundClaimPanel";
 import { useSession, SignInButton } from "@/lib/session";
 import { SESSION_HEADER } from "@/lib/session-message";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
@@ -1095,6 +1096,7 @@ function BlockEditor({
           >
             <IconPlus size={16} /> Add service
           </button>
+          <RefundClaimPanel />
         </>
       )}
 
