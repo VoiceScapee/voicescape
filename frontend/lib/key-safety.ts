@@ -51,10 +51,18 @@ export function verifySigningSheet(input: {
   if (sheet.purpose !== input.expectedPurpose) return { ok: false, reason: "wrong purpose" };
   if (!sheet.nonce || sheet.nonce.length < 16) return { ok: false, reason: "nonce too short" };
   if (input.usedNonces.has(sheet.nonce)) return { ok: false, reason: "nonce replay" };
+  if (sheet.expiresAtMs <= sheet.issuedAtMs) return { ok: false, reason: "inverted window" };
+  if (sheet.issuedAtMs > input.nowMs + 60_000) return { ok: false, reason: "issued in future" };
   if (input.nowMs > sheet.expiresAtMs) return { ok: false, reason: "expired" };
+  // Trick-sign: displayed text + funds flag must recompute from signed fields.
+  const rebuilt = buildSigningSheet(sheet);
+  if (rebuilt.plainText !== sheet.plainText || rebuilt.movesFunds !== sheet.movesFunds)
+    return { ok: false, reason: "sheet text does not match signed fields" };
+  if (/[\u0000-\u001f\u007f]/.test([sheet.domain, sheet.account, sheet.amount ?? "", sheet.recipient ?? ""].join("")))
+    return { ok: false, reason: "control characters in sheet fields" };
   if (sheet.expiresAtMs - sheet.issuedAtMs > 5 * 60_000)
     return { ok: false, reason: "window too long (max 5m)" };
-  if (sheet.movesFunds && (!sheet.amount || !sheet.recipient))
+  if (rebuilt.movesFunds && (!sheet.amount || !sheet.recipient))
     return { ok: false, reason: "funds sheet must name amount+recipient" };
   return { ok: true, reason: null };
 }
@@ -65,7 +73,7 @@ export interface Session {
   account: string; deviceHash: string; scopes: Scope[];
   issuedAtMs: number; expiresAtMs: number; revoked: boolean;
 }
-const STEP_UP: SignPurpose[] = ["tip", "purchase", "payout-change", "delegation", "claim"];
+const STEP_UP: SignPurpose[] = ["tip", "purchase", "payout-change", "delegation", "claim", "listing", "sign-in"];
 export function sessionDecision(input: {
   session: Session; deviceHash: string; nowMs: number;
   action: SignPurpose | "read" | "post";
@@ -77,6 +85,8 @@ export function sessionDecision(input: {
     return { allow: false, stepUp: true, reason: "new device: step-up signature required" };
   if (STEP_UP.includes(input.action as SignPurpose))
     return { allow: false, stepUp: true, reason: "money/identity action needs fresh wallet signature" };
+  if (input.action === "read" && !s.scopes.includes("read_profile") && !s.scopes.includes("free_door"))
+    return { allow: false, stepUp: false, reason: "scope missing: read" };
   if (input.action === "post" && !s.scopes.includes("post") && !s.scopes.includes("free_door"))
     return { allow: false, stepUp: false, reason: "scope missing: post" };
   return { allow: true, stepUp: false, reason: null };
@@ -91,6 +101,9 @@ export function cspDecision(input: {
   if (/unsafe-inline/.test(input.csp)) v.push("unsafe-inline present");
   if (/unsafe-eval/.test(input.csp)) v.push("unsafe-eval present");
   if (!/frame-ancestors/.test(input.csp)) v.push("frame-ancestors missing");
+  if (/frame-ancestors[^;]*\*/.test(input.csp)) v.push("frame-ancestors wildcard (clickjacking)");
+  if (input.page !== "public" && /(default-src|script-src)[^;]*(\*|data:)/.test(input.csp))
+    v.push("wildcard/data: script source on money page");
   if (input.page !== "public" && input.thirdPartyScripts.length)
     v.push(`third-party scripts on ${input.page}: ${input.thirdPartyScripts.join(",")}`);
   return { ok: v.length === 0, violations: v };
@@ -100,7 +113,7 @@ export function cspDecision(input: {
 export function codeRecord(input: { code: string; salt: string; nowMs: number; ttlMs?: number }) {
   let h = 5381; const s = `${input.salt}:${input.code}`;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return { hash: `code-${h.toString(16)}`, expiresAtMs: input.nowMs + (input.ttlMs ?? 15 * 60_000), used: false };
+  return { hash: `code-${h.toString(16)}`, expiresAtMs: input.nowMs + Math.min(Math.max(input.ttlMs ?? 15 * 60_000, 0), 15 * 60_000), used: false };
 }
 export function codeDecision(input: {
   record: { hash: string; expiresAtMs: number; used: boolean };
@@ -114,6 +127,7 @@ export function codeDecision(input: {
 }
 export function redactSecrets(text: string): string {
   return text
+    .replace(/authorization:\s*bearer\s+[^\s]+/gi, "Authorization: Bearer [redacted]")
     .replace(/(token|code|secret|signature)=[^\s&]+/gi, "$1=[redacted]")
     .replace(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/g, "[claim-code]");
 }
@@ -148,6 +162,8 @@ export function killSwitchDecision(input: {
 }): { allow: boolean; reason: string | null } {
   if (input.disabledFlows.has(input.flow))
     return { allow: false, reason: `kill-switch: ${input.flow} disabled, reads stay up` };
+  if (!Number.isFinite(input.abuseRatePct) && input.flow !== "free_door")
+    return { allow: false, reason: "abuse data invalid: money flow fail-closed, human review" };
   if (input.abuseRatePct >= 25 && input.flow !== "free_door")
     return { allow: false, reason: "abuse rate >=25%: auto-disable money flow, human review" };
   return { allow: true, reason: null };
