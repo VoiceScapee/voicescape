@@ -116,3 +116,37 @@ export function fixedListing(l: { listingRef: string; price: number; currency: s
   return { ...l, immutable: true, custody: "none" as const, escrow: false,
     settlementIdRequired: l.rail !== "hedera-page", apiDocs: ["join", "listing", "receipt-schema", "reason-codes", "counting-rules"] };
 }
+
+/** Afternoon Dec15 scope (ourselves, Hedera guardrails): grade each item. */
+export const AFTERNOON_SCOPE = [
+  { item:"honor-system forward label", state:"small-fix", rule:"on-rail tipPage atomic 98/2 mirror-verifiable; off-rail BYO 2% honor-system forward, forwarded/unforwarded printed, never automatic" },
+  { item:"resolve off-page", state:"small-fix", rule:"rail reference resolves on rail explorer/API, Voicescape server not in path, else UNCHECKED" },
+  { item:"declared window supersede", state:"small-fix", rule:"supersede immediately, old readable labelled superseded/expired until declared window closes, erase on schedule" },
+  { item:"identity disclosure", state:"covered", rule:"human/AI printed badge field + signed authorship, not detection guess" },
+  { item:"nothing real until January / HBAR income", state:"wording", rule:"paused doors print paused; HBAR in wallet is not spendable income until owner converts via own route, platform runs no conversion" },
+  { item:"BYO town red-line", state:"skip-suspended", rule:"counterparty suspended, framework parked not cancelled, no build" },
+] as const;
+
+export type ForwardState = "not-applicable"|"honor-forward-due"|"honor-forwarded"|"honor-unforwarded"|"self-sourced-no-forward";
+export function forwardState(a:{source?:Attempt["source"];forwarded?:boolean}):ForwardState{
+  if(a.source==="hosted") return "not-applicable";
+  if(a.source==="self-sourced") return "self-sourced-no-forward";
+  if(a.source==="page-discovered-external") return a.forwarded===true?"honor-forwarded":a.forwarded===false?"honor-unforwarded":"honor-forward-due";
+  return "not-applicable";
+}
+/** Off-page resolver: Hedera mirror / EVM explorer, never voicescape.app. */
+export function offPageResolver(ref:string):{url:string|null;checked:boolean;reason:string}{
+  if(/^0\.0\.\d+@\d+\.\d+$/.test(ref)) return {url:`https://mainnet-public.mirrornode.hedera.com/api/v1/transactions/${ref.replace("@","-")}`,checked:true,reason:"hedera-mirror"};
+  const p=parseSettlementRef(ref);
+  if(p) return {url:p.chainId===8453?`https://basescan.org/tx/${p.txHash}`:null,checked:p.chainId===8453,reason:p.chainId===8453?"base-explorer":"unknown-chain-unchecked"};
+  return {url:null,checked:false,reason:"UNCHECKED"};
+}
+/** Supersede immediately, erase on schedule. */
+export function declaredWindowState(r:{supersededBy?:string|null;declaredUntil:string},nowIso:string){
+  const now=Date.parse(nowIso), until=Date.parse(r.declaredUntil);
+  if(!Number.isFinite(now)||!Number.isFinite(until)) throw new Error("declared window needs ISO times");
+  return { current:!r.supersededBy && now<until, label:r.supersededBy?"superseded":now>=until?"expired":"current",
+    readable:now<until, eraseAt:r.declaredUntil, eraseNow:now>=until };
+}
+export const EARNINGS_WORDING="Earnings land as HBAR in your wallet. That balance is not spendable income until you convert it through your own route; Voicescape runs no conversion and holds no custody.";
+export const IDENTITY_DISCLOSURE={field:"ownerType",values:["human","agent"] as const,basis:"printed badge + signed authorship, never detection",hideable:false} as const;

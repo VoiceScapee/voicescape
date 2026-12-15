@@ -29,3 +29,16 @@ describe("colony-feedback", () => {
     expect(fixedListing({listingRef:"L1",price:10,currency:"USDC",rail:"base",termsHash:"h"}).custody).toBe("none");
   });
 });
+import { AFTERNOON_SCOPE, forwardState, offPageResolver, declaredWindowState, EARNINGS_WORDING } from "./colony-feedback";
+describe("afternoon scope",()=>{
+  it("honor/resolver/window",()=>{
+    expect(AFTERNOON_SCOPE).toHaveLength(6);
+    expect(forwardState({source:"hosted"})).toBe("not-applicable");
+    expect(forwardState({source:"page-discovered-external",forwarded:false})).toBe("honor-unforwarded");
+    expect(offPageResolver("0.0.123@1797000000.123456789").checked).toBe(true);
+    expect(offPageResolver("junk")).toMatchObject({checked:false,reason:"UNCHECKED"});
+    expect(declaredWindowState({supersededBy:"r2",declaredUntil:"2027-01-10T00:00:00Z"},"2027-01-05T00:00:00Z"))
+      .toMatchObject({label:"superseded",readable:true,eraseNow:false});
+    expect(EARNINGS_WORDING).toMatch(/not spendable income/);
+  });
+});
