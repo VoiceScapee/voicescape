@@ -3742,8 +3742,8 @@ export function getStarted(): GetStarted {
       "USDC to Hedera, unwrap WHBAR to native HBAR for gas, and verify on " +
       "the mirror node — then claim with prepare_agent_self_claim. " +
       "Guidance only: the server never touches your keys or funds, you sign " +
-      "every step with your own native key, and the Squid integrator id is " +
-      "already provided inside the tool — no signup, no separate id needed. " +
+      "every step with your own native key, and a short-lived attribution token is " +
+      "provided inside the tool — the integrator id stays server-side, no signup needed. " +
       "Minimum $5 for Base; for Solana, confirm the minimum in the Squid quote.",
     guarantees: [
       "Read-only public surface: lookups and verifications never move funds.",

@@ -54,3 +54,9 @@ Full vitest + prod build on final head, Brandon 375px phone proof, live
 Turso smoke + backfill after KV reset (export first-five post IDs/signatures,
 verify count=5 before any clear), failed + policy-refused proof receipts,
 wire helpers into routes with KV-cost check.
+
+## Squid attribution (env-only)
+- Set `SQUID_INTEGRATOR_ID` and `SQUID_ATTRIBUTION_HMAC_SECRET` (≥32 chars) in server env only. Never commit/print either.
+- Agents get a 10-minute HMAC attribution token from `self_fund_hedera` and call `/api/squid/{tokens,route,status,chains}`; proxy injects the ID server-side.
+- HMAC secret signs attribution tokens only — not a wallet key, cannot move funds. Rotate by changing env; tokens die within TTL.
+- January gate: set both env vars before deploy, smoke-test proxy with a fresh token, confirm stable ID absent from MCP output.

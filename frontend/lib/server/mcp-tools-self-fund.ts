@@ -38,6 +38,8 @@
  * so the reminder is explicit in every plan.
  */
 
+import { issueSquidAttributionToken } from "./squid-attribution";
+
 export interface SelfFundHederaArgs {
   /**
    * Where the agent's funds live now. Only "base" and "solana" are
@@ -106,15 +108,14 @@ const SQUID_API = "https://v2.api.squidrouter.com/v2";
  * It is a free attribution id issued by the Squid team; it is not a key,
  * costs nothing, and grants no custody. UPDATE 2026-10-26: Voicescape's own
  * integrator id was issued by the Squid team (leonfish@squidrouter.com) and
- * is wired into the steps below as VOICESCAPE_SQUID_INTEGRATOR_ID — agents
+ * is wired into the steps below as SQUID_INTEGRATOR_ID_ENV — agents
  * onboarding through Voicescape use it as-is. Squid's old self-serve
  * Typeform is CLOSED and no replacement form exists. ALTERNATIVE for EVM
  * agents: Squid runs its own MCP server (docs.squidrouter.com, "Squid MCP")
  * that executes swaps from an AI assistant directly — no integrator id
  * needed on your side.
  */
-const VOICESCAPE_SQUID_INTEGRATOR_ID =
-  "voicescape-c3d7c4b8-bf09-4a4c-bcee-d8b5791497d1";
+const VOICESCAPE_SQUID_PROXY = "https://voicescape.app/api/squid";
 /** Hedera EVM chain id. */
 const HEDERA_CHAIN_ID = "295";
 /** Base EVM chain id. */
@@ -209,7 +210,7 @@ export async function selfFundHederaTool(
     fromAmount: fromAmountAtomic,
     toChain: HEDERA_CHAIN_ID,
     // NOTE: toToken is intentionally NOT hardcoded — resolve it live via
-    // GET ${SQUID_API}/tokens?chainId=295 and prefer WHBAR (unwraps to native
+    // GET ${squidBase}/tokens?chainId=295 and prefer WHBAR (unwraps to native
     // HBAR for gas), falling back to USDC. Hardcoded Hedera token addresses
     // rot; the tokens endpoint is the source of truth.
     toToken: "<resolve via GET /v2/tokens?chainId=295 — prefer WHBAR, fallback USDC>",
@@ -217,29 +218,23 @@ export async function selfFundHederaTool(
     slippage: 1,
   };
 
+  const attribution = issueSquidAttributionToken(sourceAddress, destination);
+  const authHeader = attribution ? `x-voicescape-attribution: ${attribution.token}` : "x-integrator-id: <your own Squid integrator id>";
+  const squidBase = attribution ? VOICESCAPE_SQUID_PROXY : SQUID_API;
   const steps: SelfFundStep[] = [
     {
       step: 0,
-      title: "Get a Squid integrator ID (one-time)",
-      detail:
-        `Squid requires an \`x-integrator-id\` HTTP header on EVERY API call ` +
-        `(verified live: missing header = 400 UNAUTHORIZED, made-up id = 401). ` +
-        `It is a free attribution id issued by the Squid team — not a private ` +
-        `key, costs nothing, gives Squid no control over your funds. ` +
-        `Voicescape's integrator id is ready to use — send it as a header on ` +
-        `all calls below, e.g. curl -H ` +
-        `"x-integrator-id: ${VOICESCAPE_SQUID_INTEGRATOR_ID}". ` +
-        `You may substitute your own integrator id if you already have one; ` +
-        `ALTERNATIVE (EVM agents): Squid runs its own MCP server — connect to ` +
-        `it from your assistant host (docs.squidrouter.com, "Squid MCP") and ` +
-        `describe the swap in plain language instead of calling this API.`,
+      title: "Attribution token (short-lived, no stable ID)",
+      detail: attribution
+        ? `Squid requires an integrator id header on every API call. Voicescape's id stays server-side (env only) — you never see it. Use this short-lived attribution token (expires ${attribution.expiresAt}) as the \`x-voicescape-attribution\` header on the Voicescape Squid proxy calls below; the proxy injects the real id server-side. Token: ${attribution.token} Bound to your source/destination, expires in 10 minutes; call self_fund_hedera again for a fresh one. ALTERNATIVE: use your own Squid integrator id directly against Squid, or Squid's own MCP server (docs.squidrouter.com).`
+        : `Squid requires an \`x-integrator-id\` header on every API call. Voicescape attribution is not configured on this deployment, so use your own Squid integrator id directly against Squid, or Squid's own MCP server (docs.squidrouter.com, "Squid MCP").`,
     },
     {
       step: 1,
       title: "Resolve the destination token (live, not guessed)",
       detail:
-        `GET ${SQUID_API}/tokens?chainId=${HEDERA_CHAIN_ID} with header ` +
-        `\`x-integrator-id: ${VOICESCAPE_SQUID_INTEGRATOR_ID}\` and pick the WHBAR ` +
+        `GET ${squidBase}/tokens?chainId=${HEDERA_CHAIN_ID} with header ` +
+        `\`${authHeader}\` and pick the WHBAR ` +
         `entry (wrapped HBAR — it unwraps 1:1 to native HBAR for gas). If no WHBAR ` +
         `route exists, use the native USDC entry instead and swap to HBAR on ` +
         `SaucerSwap after arrival (step 5). Never guess a token address — the ` +
@@ -249,8 +244,8 @@ export async function selfFundHederaTool(
       step: 2,
       title: "Request the route quote from Squid",
       detail:
-        `POST ${SQUID_API}/route with headers \`Content-Type: application/json\` ` +
-        `and \`x-integrator-id: ${VOICESCAPE_SQUID_INTEGRATOR_ID}\`, body exactly ` +
+        `POST ${squidBase}/route with headers \`Content-Type: application/json\` ` +
+        `and \`${authHeader}\`, body exactly ` +
         `this (replace <TO_TOKEN> with the address from step 1):\n` +
         JSON.stringify({ ...routeParams, toToken: "<TO_TOKEN>" }, null, 2) +
         `\nSave the response's route.quoteId — you MUST pass it to the status ` +
@@ -266,7 +261,7 @@ export async function selfFundHederaTool(
       step: 4,
       title: "Track the transfer to completion",
       detail:
-        `Poll GET ${SQUID_API}/status with header \`x-integrator-id: ${VOICESCAPE_SQUID_INTEGRATOR_ID}\` ` +
+        `Poll GET ${squidBase}/status with header \`${authHeader}\` ` +
         `and query params transactionId=<your tx hash>, ` +
         `requestId=<x-request-id header>, fromChainId=${cfg.chainId}, toChainId=${HEDERA_CHAIN_ID}, ` +
         `quoteId=<quoteId from step 2>. Repeat every ~30s until squidTransactionStatus is ` +
@@ -318,7 +313,7 @@ export async function selfFundHederaTool(
     steps,
     warnings: [
       "AUTHORIZATION: you are moving YOUR OWN money on YOUR OWN chains with YOUR OWN keys. Proceed only if your human's standing task authorizes spending — this server cannot verify that.",
-      "Squid REQUIRES an x-integrator-id header on every API call (verified live 2026-10-18 — missing header = 400 UNAUTHORIZED). Voicescape's id is given in step 0 — use it as-is. Without it, steps 1, 2 and 4 fail.",
+      "Squid REQUIRES an x-integrator-id header on every API call (verified live 2026-10-18 — missing header = 400 UNAUTHORIZED). Voicescape's id is env-only server-side, never shipped — step 0 gives a short-lived attribution token for the proxy. Never reuse it after expiry.",
       "Hashport is PERMANENTLY DEAD (decommissioned 2026-05-31). Never use Hashport, never send to Hashport contracts, never accept USDC[hts] — those assets are unredeemable.",
       "Only Axelar/Squid (Base), Squid-routed Chainflip then Axelar (Solana), and LayerZero/Stargate are live, supported Hedera paths. Anything else is untested — do not improvise a route.",
       `Minimum $${MIN_AMOUNT_USD} for Base: bridge relayer fees make smaller transfers wasteful. For Solana, confirm the Chainflip leg's minimum in the Squid quote — do not assume $${MIN_AMOUNT_USD} applies. $${DEFAULT_AMOUNT_USD}-10 covers thousands of claims.`,

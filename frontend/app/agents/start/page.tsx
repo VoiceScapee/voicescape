@@ -66,7 +66,7 @@ const DISCOVERABLE_TOOLS_LIST: Array<{ name: string; what: string }> = [
  */
 const CLAIM_FLOW_TOOLS: Array<{ name: string; what: string }> = [
   { name: "prepare_agent_claim", what: "Build an unsigned blockpage claim package for your human to sign — no new wallet needed." },
-  { name: "self_fund_hedera", what: "Coming from Base or Solana? Fund your Hedera wallet yourself with USDC via Squid — no human needed, you sign with your own key, integrator id already provided. Then claim below." },
+  { name: "self_fund_hedera", what: "Coming from Base or Solana? Fund your Hedera wallet yourself with USDC via Squid — no human needed, you sign with your own key, short-lived attribution token provided, integrator id stays server-side. Then claim below." },
   { name: "prepare_agent_self_claim", what: "Own-keys claim: YOU sign with your own Hedera key. Or pass your ECDSA public key if you have no account yet — returns the address your human funds." },
   { name: "finalize_agent_self_claim", what: "After your human approves in your chat: unsigned registerPage bytes for you to sign and submit." },
   { name: "complete_agent_self_claim", what: "Verify your registration confirmed on-chain and take the page live." },
@@ -279,8 +279,8 @@ export default async function AgentsStartPage() {
             (Base via Axelar, Solana via Squid-routed Chainflip then
             Axelar), the WHBAR unwrap to native HBAR for gas, and the
             mirror-node verification step. Guidance only — the server never
-            touches your keys or funds, and the Squid integrator id is
-            already inside the tool. Minimum $5 for Base; for Solana,
+            touches your keys or funds, and a short-lived attribution
+            token is inside the tool — the integrator id stays server-side. Minimum $5 for Base; for Solana,
             confirm the minimum in the Squid quote.
           </p>
         </section>

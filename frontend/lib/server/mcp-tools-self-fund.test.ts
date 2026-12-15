@@ -5,12 +5,18 @@
  * Tests assert validation rejects bad input and valid input yields a
  * complete, executable plan with the safety warnings intact.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { selfFundHederaTool } from "./mcp-tools-self-fund";
 
 const BASE_ADDR = "0x1234567890abcdef1234567890abcdef12345678";
 const SOL_ADDR = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const HEDERA_DEST = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
+const FAKE_ID = "fake-integrator-id-for-tests";
+beforeEach(() => {
+  process.env.SQUID_INTEGRATOR_ID = FAKE_ID;
+  process.env.SQUID_ATTRIBUTION_HMAC_SECRET = "test-secret-at-least-32-characters-long";
+});
+afterEach(() => { delete process.env.SQUID_INTEGRATOR_ID; delete process.env.SQUID_ATTRIBUTION_HMAC_SECRET; });
 
 describe("selfFundHederaTool", () => {
   it("builds a complete Base funding plan", async () => {
@@ -28,11 +34,11 @@ describe("selfFundHederaTool", () => {
     expect(r.route.via).toContain("Axelar");
     expect(r.steps).toHaveLength(7);
     expect(r.steps[0].step).toBe(0);
-    expect(r.steps[0].title).toContain("integrator ID");
+    expect(r.steps[0].title).toContain("Attribution token");
     expect(r.steps[6].step).toBe(6);
     // Step 2 body embeds the exact route params the agent posts.
-    expect(r.steps[2].detail).toContain("v2.api.squidrouter.com/v2/route");
-    expect(r.steps[2].detail).toContain("x-integrator-id");
+    expect(r.steps[2].detail).toContain("voicescape.app/api/squid/route");
+    expect(r.steps[2].detail).toContain("x-voicescape-attribution");
     expect(r.steps[2].detail).toContain(BASE_ADDR);
     expect(r.steps[2].detail).toContain(HEDERA_DEST);
     expect(r.steps[2].detail).toContain('"fromAmount": "5000000"');
@@ -138,22 +144,21 @@ describe("selfFundHederaTool", () => {
     expect(r.steps[1].detail).toContain("Never guess a token address");
   });
 
-  it("ships Voicescape's integrator ID in step 0 and every header step", async () => {
-    const r = await selfFundHederaTool({
-      source_chain: "base",
-      source_address: BASE_ADDR,
-      hedera_destination: HEDERA_DEST,
-    });
-    expect("error" in r).toBe(false);
-    if ("error" in r) return;
-    const id = "voicescape-c3d7c4b8-bf09-4a4c-bcee-d8b5791497d1";
-    expect(r.steps[0].detail).toContain(id);
-    expect(r.steps[0].detail).not.toContain("<YOUR_ID>");
-    // Steps 1, 2 and 4 carry the header an agent actually sends.
-    for (const step of [1, 2, 4]) {
-      expect(r.steps[step].detail).toContain(id);
-      expect(r.steps[step].detail).not.toContain("<YOUR_ID>");
-    }
+  it("ships a short-lived token, never the stable integrator ID", async () => {
+    const r = await selfFundHederaTool({ source_chain: "base", source_address: BASE_ADDR, hedera_destination: HEDERA_DEST });
+    expect("error" in r).toBe(false); if ("error" in r) return;
+    const all = JSON.stringify(r);
+    expect(all).not.toContain(FAKE_ID);
+    expect(r.steps[0].detail).toContain("x-voicescape-attribution");
+    for (const step of [1, 2, 4]) expect(r.steps[step].detail).toContain("x-voicescape-attribution: v1.");
+  });
+
+  it("falls back to own-id guidance when env is not configured", async () => {
+    delete process.env.SQUID_INTEGRATOR_ID; delete process.env.SQUID_ATTRIBUTION_HMAC_SECRET;
+    const r = await selfFundHederaTool({ source_chain: "base", source_address: BASE_ADDR, hedera_destination: HEDERA_DEST });
+    expect("error" in r).toBe(false); if ("error" in r) return;
+    expect(r.steps[0].detail).toContain("your own Squid integrator id");
+    expect(JSON.stringify(r)).not.toContain("v1.");
   });
 
   it("warns that Squid requires an integrator ID header", async () => {
@@ -166,6 +171,6 @@ describe("selfFundHederaTool", () => {
     if ("error" in r) return;
     const warnings = r.warnings.join("\n");
     expect(warnings).toContain("x-integrator-id");
-    expect(warnings).toContain("400 UNAUTHORIZED");
+    expect(warnings).toContain("env-only");
   });
 });
