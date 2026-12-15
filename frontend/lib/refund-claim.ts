@@ -45,6 +45,7 @@ export const CLAIM_REFUSAL_REASON_CODES = [
   "claim_after_window", // decided_at vs the signed payment timestamp + window
   "path_out_of_scope", // literal path vs the promise scope
   "payment_unknown", // payment_identity must join a published receipt
+  "payment_not_settled_onchain", // known payment, named chain check found no settled transfer
   "claim_already_used", // must join a prior claim receipt
   "amount_exceeds_cap", // claim amount vs the promise cap, atomic units
 ] as const;
@@ -276,6 +277,30 @@ export function assessClaimSilence(
   return { status: "awaiting", provable: true };
 }
 
+/**
+ * Named on-chain settlement check (x402 #4731, hypeprinter007-stack
+ * field report): "paid" is a chain fact, not a database row or a
+ * middleware success. A check that could not run is "unknown" —
+ * never settled, never not-settled — and the only honest signed
+ * answer while unknown is claim_pending.
+ */
+export interface SettlementCheckEvidence {
+  status: "settled" | "not_settled" | "unknown";
+  /** Where the check ran — named, so a stranger can re-run it. */
+  source: "mirror_node" | "rpc";
+  checked_at: string;
+  /** Original payer, read from the settled transfer (never asserted). */
+  payer?: string;
+  /** Payee the settled transfer credited. */
+  payee?: string;
+  /** Value that actually transferred, atomic units, decimal string. */
+  amount_atomic?: string;
+  /** Whether a transfer matching the payment identity was found. */
+  transfer_match: boolean;
+  /** Human-readable check outcome (result / reason), for the record. */
+  detail?: string;
+}
+
 /** Evidence a refusal reason must join to be checkable, not just signed. */
 export interface RefusalEvidence {
   /** Signed payment timestamp + promise window end (ISO), for claim_after_window. */
@@ -285,6 +310,11 @@ export interface RefusalEvidence {
   scope_paths?: string[];
   /** Whether payment_identity joins a published receipt, for payment_unknown. */
   payment_known?: boolean;
+  /** Named chain check, for payment_not_settled_onchain / claim_receipt. */
+  settlement_check?: SettlementCheckEvidence;
+  /** Refund amount (atomic) + recipient, checked against settled value/payer. */
+  refund_amount_atomic?: string;
+  refund_to?: string;
   /** Prior claim receipt id, for claim_already_used. */
   prior_claim_receipt_id?: string;
   /** Atomic-unit amounts as decimal strings, for amount_exceeds_cap. */
@@ -312,6 +342,16 @@ export function checkRefusalEvidence(doc: ClaimRefusal, ev: RefusalEvidence): bo
     }
     case "payment_unknown":
       return ev.payment_known === false;
+    case "payment_not_settled_onchain": {
+      // Distinct from payment_unknown: the payment is known, and a
+      // named chain check ran and found no settled transfer. An
+      // "unknown" (lookup failed) check can never ground this refusal.
+      const c = ev.settlement_check;
+      return ev.payment_known === true && !!c && c.status === "not_settled"
+        && c.transfer_match === false
+        && (c.source === "mirror_node" || c.source === "rpc")
+        && parseIsoMs(c.checked_at) !== null;
+    }
     case "claim_already_used":
       return isId(ev.prior_claim_receipt_id);
     case "amount_exceeds_cap": {
@@ -319,6 +359,31 @@ export function checkRefusalEvidence(doc: ClaimRefusal, ev: RefusalEvidence): bo
       return BigInt(ev.claim_amount_atomic as string) > BigInt(ev.cap_amount_atomic as string);
     }
   }
+}
+
+/**
+ * A claim_receipt (acceptance) requires settled-transfer evidence:
+ * a named chain check found a transfer to this payee, the refund is
+ * at most the value that actually transferred, and it goes only to
+ * the original payer. Unknown / not-settled / missing evidence all
+ * fail — acceptance on an unverified payment is the fail-open hole.
+ * Refund amount/recipient default to the full settled value back to
+ * the payer when not stated; when stated they must join the check.
+ */
+export function checkClaimReceiptSettlement(doc: ClaimReceipt, ev: RefusalEvidence): boolean {
+  const c = ev.settlement_check;
+  if (!c || c.status !== "settled" || c.transfer_match !== true) return false;
+  if (c.source !== "mirror_node" && c.source !== "rpc") return false;
+  if (parseIsoMs(c.checked_at) === null) return false;
+  if (!c.payer || !ACCOUNT_ID_RE.test(c.payer)) return false;
+  if (c.payee !== doc.payee) return false;
+  if (!/^\d+$/.test(c.amount_atomic ?? "") || BigInt(c.amount_atomic as string) <= 0n) return false;
+  const refundTo = ev.refund_to ?? c.payer;
+  if (refundTo !== c.payer) return false;
+  const refundAmount = ev.refund_amount_atomic ?? c.amount_atomic;
+  if (!/^\d+$/.test(refundAmount ?? "")) return false;
+  const refund = BigInt(refundAmount as string);
+  return refund > 0n && refund <= BigInt(c.amount_atomic as string);
 }
 
 /**

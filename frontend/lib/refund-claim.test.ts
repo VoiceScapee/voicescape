@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   assessClaimSilence,
   buildClaimSignMessage,
+  checkClaimReceiptSettlement,
   checkRefusalEvidence,
   claimBodyDigest,
   decideClaimReplay,
@@ -18,6 +19,7 @@ import {
   NO_RESPONSE_UNPROVABLE,
   REFUND_CLAIM_POLICY_VERSION,
   type ClaimDocument,
+  type ClaimReceipt,
   type ClaimRefusal,
 } from "./refund-claim";
 
@@ -31,7 +33,7 @@ const BINDING = {
   signer_account: "0.0.2002",
   signature: "b".repeat(128),
 } as const;
-const RECEIPT: ClaimDocument = {
+const RECEIPT: ClaimReceipt = {
   ...BINDING, type: "claim_receipt",
   decided_at: "2026-12-20T12:00:00.000Z", transfer_deadline: "2026-12-23T12:00:00.000Z",
 };
@@ -121,6 +123,18 @@ describe("checkRefusalEvidence", () => {
     const unknown: ClaimRefusal = { ...REFUSAL, reason_code: "payment_unknown" };
     expect(checkRefusalEvidence(unknown, { payment_known: false })).toBe(true);
     expect(checkRefusalEvidence(unknown, { payment_known: true })).toBe(false);
+    // payment_not_settled_onchain is distinct from payment_unknown:
+    // known payment + named check ran + no settled transfer.
+    const notSettled: ClaimRefusal = { ...REFUSAL, reason_code: "payment_not_settled_onchain" };
+    const check = { source: "mirror_node" as const, checked_at: "2026-12-20T12:00:00.000Z" };
+    expect(checkRefusalEvidence(notSettled, { payment_known: true,
+      settlement_check: { ...check, status: "not_settled", transfer_match: false } })).toBe(true);
+    expect(checkRefusalEvidence(notSettled, { payment_known: false,
+      settlement_check: { ...check, status: "not_settled", transfer_match: false } })).toBe(false);
+    // Lookup failure (unknown) can never ground the refusal.
+    expect(checkRefusalEvidence(notSettled, { payment_known: true,
+      settlement_check: { ...check, status: "unknown", transfer_match: false } })).toBe(false);
+    expect(checkRefusalEvidence(notSettled, { payment_known: true })).toBe(false);
     const used: ClaimRefusal = { ...REFUSAL, reason_code: "claim_already_used" };
     expect(checkRefusalEvidence(used, { prior_claim_receipt_id: "claim-0" })).toBe(true);
     expect(checkRefusalEvidence(used, {})).toBe(false);
@@ -128,6 +142,30 @@ describe("checkRefusalEvidence", () => {
     // BigInt atomic compare: 2^53+1 must not round through a double.
     expect(checkRefusalEvidence(cap, { claim_amount_atomic: "9007199254740993", cap_amount_atomic: "9007199254740992" })).toBe(true);
     expect(checkRefusalEvidence(cap, { claim_amount_atomic: "100", cap_amount_atomic: "100" })).toBe(false);
+  });
+});
+
+describe("checkClaimReceiptSettlement", () => {
+  const settled = { status: "settled" as const, source: "mirror_node" as const,
+    checked_at: "2026-12-20T12:00:00.000Z", payer: "0.0.1001", payee: "0.0.2002",
+    amount_atomic: "1000", transfer_match: true };
+  it("acceptance requires settled transfer; refund <= settled, payer only", () => {
+    expect(checkClaimReceiptSettlement(RECEIPT, { settlement_check: settled })).toBe(true);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: settled, refund_amount_atomic: "1000", refund_to: "0.0.1001" })).toBe(true);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: settled, refund_amount_atomic: "1001" })).toBe(false);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: settled, refund_to: "0.0.9999" })).toBe(false);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: { ...settled, payee: "0.0.9999" } })).toBe(false);
+  });
+  it("unknown / not-settled / missing evidence never grounds acceptance", () => {
+    expect(checkClaimReceiptSettlement(RECEIPT, {})).toBe(false);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: { ...settled, status: "unknown", transfer_match: false } })).toBe(false);
+    expect(checkClaimReceiptSettlement(RECEIPT,
+      { settlement_check: { ...settled, status: "not_settled", transfer_match: false } })).toBe(false);
   });
 });
 

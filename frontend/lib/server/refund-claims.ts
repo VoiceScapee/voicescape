@@ -10,11 +10,12 @@
  */
 import { getKvStore, type KvStore } from "./store";
 import {
-  assessClaimSilence, checkRefusalEvidence, claimBodyDigest, decideClaimReplay,
-  parseClaimDocument, verifyClaimDocument,
+  assessClaimSilence, checkClaimReceiptSettlement, checkRefusalEvidence, claimBodyDigest,
+  decideClaimReplay, parseClaimDocument, verifyClaimDocument,
   type ClaimDocument, type ClaimSignatureVerifier, type RefusalEvidence,
+  type SettlementCheckEvidence,
 } from "../refund-claim";
-import { getX402Sale } from "./x402-sales";
+import { getX402Sale, verifyX402ListingPayment, type X402Sale } from "./x402-sales";
 
 export const REFUND_CLAIM_TTL_MS = 10 * 365 * 24 * 3600_000;
 const ACCOUNT_RE = /^0\.0\.\d+$/;
@@ -25,6 +26,8 @@ export interface RefundClaimRecord {
   claim_id: string; promise_digest: string; payee: string;
   payment_identity: string; claim_body_sha256: string;
   submitted_at: string; payment_known: boolean;
+  /** Last named on-chain settlement check, once an answer needed one. */
+  settlement_check?: SettlementCheckEvidence | null;
   documents: ClaimDocument[];
 }
 export const refundClaimKey = (id: string) => `refund-claim:${id}`;
@@ -38,7 +41,11 @@ function parseRecord(raw: string | null): RefundClaimRecord | null {
     if (!ID_RE.test(v.claim_id ?? "") || !ACCOUNT_RE.test(v.payee ?? "")) return null;
     if (!DIGEST_RE.test(v.promise_digest ?? "") || !DIGEST_RE.test(v.claim_body_sha256 ?? "")) return null;
     const docs = Array.isArray(v.documents) ? v.documents.map(parseClaimDocument).filter(Boolean) as ClaimDocument[] : [];
-    return { ...v, documents: docs, payment_known: v.payment_known === true };
+    const sc = v.settlement_check;
+    const settlement_check = sc && (sc.status === "settled" || sc.status === "not_settled" || sc.status === "unknown")
+      && (sc.source === "mirror_node" || sc.source === "rpc") && typeof sc.checked_at === "string"
+      ? sc : null;
+    return { ...v, documents: docs, payment_known: v.payment_known === true, settlement_check };
   } catch { return null; }
 }
 async function save(store: KvStore, r: RefundClaimRecord) {
@@ -115,8 +122,58 @@ export async function listRefundClaimsForPayee(payee: string, deps: { store?: Kv
   return out;
 }
 
+/** Injectable settled-transfer verifier (mirror node in production). */
+export type SettlementVerifier = (sale: X402Sale) => Promise<SettlementCheckEvidence>;
+
+/**
+ * Derive the settlement check server-side — seller assertion never
+ * counts. Known sale + mirror-verified exact transfer to the payee
+ * = settled (payer/amount read from chain). Known sale + definitive
+ * mirror answer with no matching transfer = not_settled. Lookup
+ * failure / mirror lag = unknown: the only honest answer then is
+ * claim_pending, never a receipt (fail open) or a refusal.
+ */
+export async function deriveSettlementCheck(
+  record: RefundClaimRecord,
+  deps: { store?: KvStore; lookupSale?: typeof getX402Sale; verifySettlement?: SettlementVerifier; nowMs?: number } = {},
+): Promise<{ payment_known: boolean; check: SettlementCheckEvidence }> {
+  const checked_at = new Date(deps.nowMs ?? Date.now()).toISOString();
+  const sale = await (deps.lookupSale ?? getX402Sale)(record.payment_identity, { store: deps.store })
+    .catch(() => null);
+  if (!sale) {
+    return { payment_known: false, check: { status: "unknown", source: "mirror_node",
+      checked_at, transfer_match: false, detail: "payment identity joins no recorded sale" } };
+  }
+  if (deps.verifySettlement) {
+    try {
+      return { payment_known: true, check: await deps.verifySettlement(sale) };
+    } catch {
+      return { payment_known: true, check: { status: "unknown", source: "mirror_node",
+        checked_at, transfer_match: false, detail: "settlement lookup failed" } };
+    }
+  }
+  let amount: bigint;
+  try { amount = BigInt(sale.amountTinybars); } catch { amount = 0n; }
+  const res = await verifyX402ListingPayment(
+    { saleTx: record.payment_identity, expectedSeller: record.payee, expectedAmountTinybars: amount },
+  ).catch(() => null);
+  if (!res) {
+    return { payment_known: true, check: { status: "unknown", source: "mirror_node",
+      checked_at, transfer_match: false, detail: "settlement lookup failed" } };
+  }
+  if (res.ok) {
+    return { payment_known: true, check: { status: "settled", source: "mirror_node", checked_at,
+      payer: res.payer, payee: record.payee, amount_atomic: res.amountTinybars,
+      transfer_match: true, detail: `mirror SUCCESS, consensus ${res.consensusTimestamp}` } };
+  }
+  return { payment_known: true, check: {
+    status: res.retryable ? "unknown" : "not_settled", source: "mirror_node", checked_at,
+    transfer_match: false, detail: res.reason } };
+}
+
 export async function answerRefundClaim(claimId: string, rawDoc: unknown, evidence: RefusalEvidence,
-  deps: { store?: KvStore; verifySignature: ClaimSignatureVerifier }): Promise<ClaimResult> {
+  deps: { store?: KvStore; verifySignature: ClaimSignatureVerifier;
+    lookupSale?: typeof getX402Sale; verifySettlement?: SettlementVerifier; nowMs?: number }): Promise<ClaimResult> {
   const store = deps.store ?? getKvStore();
   const record = await getRefundClaim(claimId, { store });
   if (!record) return fail(404, "CLAIM_NOT_FOUND", "unknown claim_id");
@@ -135,10 +192,29 @@ export async function answerRefundClaim(claimId: string, rawDoc: unknown, eviden
     : last.type === "claim_pending" ? doc.type !== "claim_paid"
     : last.type === "claim_receipt" ? doc.type === "claim_paid" : false;
   if (!allowed) return fail(409, "TRANSITION_INVALID", `cannot answer ${last?.type ?? "none"} with ${doc.type}`);
+  // Settlement gate (x402 #4731 field report): acceptance requires a
+  // settled transfer; payment_not_settled_onchain requires a named
+  // check that ran. Lookup unknown -> claim_pending only, no decision.
+  const needsSettlement = doc.type === "claim_receipt" || doc.type === "claim_pending"
+    || (doc.type === "claim_refusal"
+      && (doc.reason_code === "payment_unknown" || doc.reason_code === "payment_not_settled_onchain"));
+  let derived: { payment_known: boolean; check: SettlementCheckEvidence } | null = null;
+  if (needsSettlement) {
+    derived = await deriveSettlementCheck(record, { store, ...deps });
+    record.payment_known = derived.payment_known;
+    record.settlement_check = derived.check;
+    if (derived.check.status === "unknown" && derived.payment_known && doc.type !== "claim_pending")
+      return fail(409, "SETTLEMENT_CHECK_PENDING",
+        "settlement lookup did not answer — sign claim_pending with next_check_after, not a decision");
+    if (doc.type === "claim_receipt"
+      && !checkClaimReceiptSettlement(doc, { ...evidence, settlement_check: derived.check }))
+      return fail(400, "SETTLEMENT_NOT_VERIFIED",
+        "claim_receipt requires a mirror-verified settled transfer to the payee; refund at most the settled value, only to the original payer");
+  }
   if (doc.type === "claim_refusal") {
     // Server-derived evidence overrides seller assertion where derivable.
     const ev: RefusalEvidence = { ...evidence };
-    if (doc.reason_code === "payment_unknown") ev.payment_known = record.payment_known;
+    if (derived) { ev.payment_known = derived.payment_known; ev.settlement_check = derived.check; }
     if (doc.reason_code === "claim_already_used") {
       const raw = await store.get(refundClaimByPaymentKey(record.payment_identity)).catch(() => null);
       let ids: string[] = []; try { ids = raw ? JSON.parse(raw) : []; } catch { ids = []; }
