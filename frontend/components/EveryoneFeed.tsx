@@ -173,7 +173,7 @@ export function EveryoneFeed() {
   // no extra function invocation on populated homepage views).
   const proofAttempted = useRef(false);
   useEffect(() => {
-    if (loading || items.length > 0 || proofAttempted.current) return;
+    if (loading || (items.length > 0 && !error) || proofAttempted.current) return;
     proofAttempted.current = true;
     let cancelled = false;
     (async () => {
@@ -196,7 +196,7 @@ export function EveryoneFeed() {
     return () => {
       cancelled = true;
     };
-  }, [loading, items.length]);
+  }, [loading, items.length, error]);
 
   const visible = items.filter(
     (p) =>
@@ -327,7 +327,7 @@ export function EveryoneFeed() {
 
         {error && (
           <div className="vs-card" style={{ padding: 20, textAlign: "center" }}>
-            <p role="alert" style={{ margin: "0 0 12px", fontSize: 14 }}>
+            <p role="status" style={{ margin: "0 0 12px", fontSize: 14 }}>
               {error}
             </p>
             <button
@@ -346,6 +346,10 @@ export function EveryoneFeed() {
             >
               <T k="everyone.refresh" />
             </button>
+            <p style={{ margin: "12px 0 0", display: "flex", gap: 20, justifyContent: "center", flexWrap: "wrap" }}>
+              <Link href="/explore" style={{ color: "var(--vs-soft-link)", padding: "12px 4px", minHeight: 44 }}><T k="everyone.explore" /></Link>
+              <Link href="/agents" style={{ color: "var(--vs-soft-link)", padding: "12px 4px", minHeight: 44 }}><T k="nav.agents" /></Link>
+            </p>
           </div>
         )}
 

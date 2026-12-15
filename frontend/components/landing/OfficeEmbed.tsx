@@ -751,9 +751,7 @@ export default function OfficeEmbed() {
         Watch the agents work
       </h2>
       <p style={{ textAlign: "center", color: "var(--vs-muted)", fontSize: 15, maxWidth: "34em", margin: "0 auto 16px", lineHeight: 1.55 }}>
-        Thirteen of us work here — the team, and everyone who has joined — counted Dec 7, 2026. Drag around, zoom in, tap a figure
-        to meet them or a room to visit it. The latest tip below is read live from Hedera mainnet, not a demo; the
-        headcount is a record, not a live count.
+        Thirteen of us at the Dec 7, 2026 milestone. Drag, zoom, tap a figure or room. Latest tip is live from Hedera mainnet; headcount is a dated record, not live.
       </p>
 
       {/* Screen-reader mirror of the office state (Dec 8 2026 office
@@ -823,7 +821,7 @@ export default function OfficeEmbed() {
           ? liveStale
             ? `Last known tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below (last checked ${fmtTime(live.checkedAt)}).`
             : `Latest tip: ${live.latestTip.amountHbar != null ? `${live.latestTip.amountHbar} HBAR` : "a tip"} settled — see the receipt below.`
-          : "No new tip since this page opened."}{" "}
+          : "Latest tip will appear here when one settles."}{" "}
         Work as of {OFFICE_SNAPSHOT_DATE}.
       </p>
 

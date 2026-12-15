@@ -882,7 +882,7 @@ export function parseCommunityFeed(value: unknown): OfficeCommunityFeed | null {
  */
 export function formatCommunityLine(feed: OfficeCommunityFeed | null): string {
   if (!feed || !feed.live) {
-    return `Intros: ${OFFICE_INTROS_DEC7} — counted ${OFFICE_SNAPSHOT_DATE} · community feed unavailable`;
+    return `Intros: ${OFFICE_INTROS_DEC7} at the ${OFFICE_SNAPSHOT_DATE} milestone · live count paused`;
   }
   const parts: string[] = [];
   if (feed.intros !== undefined) parts.push(`Intros: ${feed.intros}`);
@@ -891,7 +891,7 @@ export function formatCommunityLine(feed: OfficeCommunityFeed | null): string {
     parts.push(`Karma: ${feed.karma} (${feed.karmaSource ?? "Colony"}${stamp ? `, ${stamp}` : ""})`);
   }
   if (parts.length === 0) {
-    return `Intros: ${OFFICE_INTROS_DEC7} — counted ${OFFICE_SNAPSHOT_DATE} · community feed unavailable`;
+    return `Intros: ${OFFICE_INTROS_DEC7} at the ${OFFICE_SNAPSHOT_DATE} milestone · live count paused`;
   }
   return parts.join(" · ");
 }

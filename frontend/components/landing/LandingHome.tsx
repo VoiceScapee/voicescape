@@ -115,7 +115,7 @@ export default function LandingHome() {
       <OnboardingTrigger />
       <DiscordConnectPopup />
       <DiscordCornerButton />
-      <main id="enter">
+      <main id="enter" style={{ paddingBottom: 96 }}>
 
         {/* Nav simplification (Dec 5 2026): the root layout's NavShell
             owns the top bar now (logo hidden + Atlas badge on home, via
@@ -184,6 +184,10 @@ export default function LandingHome() {
               <div style={{ margin: "18px 0 4px" }}>
                 <BuildCtaButton labelKey="everyone.claimPageCta" />
               </div>
+              <p style={{ margin: "8px auto 0", fontSize: 13, color: "var(--vs-muted)", lineHeight: 1.5 }}>
+                Plain words: passkey = your phone unlock · gas = tiny network fee · HashScan = public receipt.{" "}
+                <Link href="/new-to-web3" style={{ color: "var(--vs-soft-link)" }}><T k="nav.newToWeb3" /></Link>
+              </p>
             </section>
 
 

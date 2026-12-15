@@ -103,7 +103,7 @@ export default function DiscordCornerButton() {
   return (
     <>
       <style>{`
-        .vs-discord-corner { left: 18px; }
+        .vs-discord-corner { left: 18px; } @media (max-width: 480px) { .vs-discord-corner { padding: 0 12px !important; } .vs-discord-label { display: none; } }
         @media (min-width: 768px) {
           /* Desktop left rail is 76px wide — clear it. */
           .vs-discord-corner { left: 92px; }
@@ -141,7 +141,7 @@ export default function DiscordCornerButton() {
         }}
       >
         <PlatformIcon platform="discord" size={18} />
-        JOIN DISCORD
+        <span className="vs-discord-label">JOIN </span>DISCORD
       </button>
     </>
   );

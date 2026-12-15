@@ -545,8 +545,8 @@ describe("office station feed — live line + honest quiet state (Dec 8 2026, F5
     const half = parseCommunityFeed({ live: true, intros: 34, checkedAt: "2026-12-08T14:14:00.000Z" });
     expect(formatCommunityLine(half)).toBe("Intros: 34");
     // Feed absent / failing: the Dec 7 record with its date, no invented karma.
-    expect(formatCommunityLine(null)).toBe("Intros: 33 — counted Dec 7, 2026 · community feed unavailable");
-    expect(formatCommunityLine(parseCommunityFeed({ live: false, checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("counted Dec 7, 2026");
+    expect(formatCommunityLine(null)).toBe("Intros: 33 at the Dec 7, 2026 milestone · live count paused");
+    expect(formatCommunityLine(parseCommunityFeed({ live: false, checkedAt: "2026-12-08T14:14:00.000Z" }))).toContain("Dec 7, 2026 milestone");
     expect(formatCommunityLine(null)).not.toContain("Karma");
   });
 
