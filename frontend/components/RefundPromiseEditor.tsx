@@ -35,6 +35,7 @@ import {
   SignedUpdateSignUnavailableError,
 } from "@/lib/signed-page-updates";
 import { getHederaPairing, useWallet } from "@/lib/wallet";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
 
 export interface RefundPromiseServiceItem {
   name: string;
@@ -55,6 +56,7 @@ export default function RefundPromiseEditor({
   onChange: (promise: DeclaredRefundPromise | undefined) => void;
 }) {
   const { account } = useWallet();
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [terms, setTerms] = useState("");
   const [windowDays, setWindowDays] = useState(14);
@@ -76,12 +78,12 @@ export default function RefundPromiseEditor({
     const sellerAccount = pairing?.accountId ?? account;
     if (!pairing || !sellerAccount || !/^0\.0\.\d+$/.test(sellerAccount)) {
       setError(
-        "Connect the wallet that receives this service's payments first — the promise must be signed by that account (payTo).",
+        t("refund.connectFirst"),
       );
       return;
     }
     if (!service.name.trim()) {
-      setError("Name the service first — the promise document names it.");
+      setError(t("refund.nameFirst"));
       return;
     }
     const draft = { terms, windowDays, validUntil };
@@ -119,10 +121,10 @@ export default function RefundPromiseEditor({
     } catch (e) {
       if (e instanceof SignedUpdateSignTimeoutError) {
         setError(
-          "Your wallet didn't answer the signature request. Nothing was signed — try again, and approve the signature in your wallet app.",
+          t("refund.approveWallet"),
         );
       } else if (e instanceof SignedUpdateSignUnavailableError) {
-        setError("This wallet can't sign messages, so it can't sign a refund promise.");
+        setError(t("refund.approveWallet"));
       } else {
         setError(e instanceof Error ? e.message : "Signing failed — nothing was changed.");
       }
@@ -133,52 +135,42 @@ export default function RefundPromiseEditor({
 
   return (
     <div className="vb-field" style={{ marginTop: 8 }}>
-      <span className="vs-label">Refund promise (optional)</span>
+      <span className="vs-label">{t("refund.title")}</span>
       {status === "none" && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          No refund promise declared. Buyer receipts will say so plainly
-          (&ldquo;none&rdquo;) — a signed promise is pinned into the receipt instead.
+          {t("refund.none")}
         </p>
       )}
       {status === "live" && promise && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          Signed by {promise.signer_account}, good until{" "}
-          {promise.valid_until.slice(0, 10)}.{" "}
-          <a href={promise.url} target="_blank" rel="noreferrer">
-            Read the promise
-          </a>
-          . Publish the page to make it live for buyers.
+          {t("refund.live").replace("{account}", promise.signer_account).replace("{date}", promise.valid_until.slice(0, 10))}{" "}<a href={promise.url} target="_blank" rel="noreferrer">↗</a>
         </p>
       )}
       {status === "expired" && promise && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          This promise expired {promise.valid_until.slice(0, 10)} — receipts read
-          &ldquo;none&rdquo; until you sign a fresh one.
+          {t("refund.expired").replace("{date}", promise.valid_until.slice(0, 10))}
         </p>
       )}
       {status === "signer-mismatch" && promise && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          Signed by {promise.signer_account}, not the connected wallet. It only
-          counts when the signer is the account that receives payment.
+          {t("refund.mismatch").replace("{account}", promise.signer_account)}
         </p>
       )}
       {status === "malformed" && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          A stored promise doesn&rsquo;t parse and reads as &ldquo;none&rdquo;.
-          Remove it or sign a fresh one.
+          {t("refund.malformed")}
         </p>
       )}
       {justSigned && (
         <p className="vs-hint" style={{ marginTop: 0 }}>
-          Signed. Publish the page and buyers will see this promise pinned in
-          their payment receipt.
+          {t("refund.signed")}
         </p>
       )}
 
       {!open && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="vs-btn vs-btn-ghost" onClick={() => setOpen(true)}>
-            {status === "none" ? "Add a refund promise" : "Sign a new promise"}
+            {status === "none" ? t("refund.add") : t("refund.signNew")}
           </button>
           {service.refundPromise && (
             <button
@@ -189,7 +181,7 @@ export default function RefundPromiseEditor({
                 setJustSigned(false);
               }}
             >
-              Remove promise
+              {t("refund.remove")}
             </button>
           )}
         </div>
@@ -198,12 +190,10 @@ export default function RefundPromiseEditor({
       {open && (
         <>
           <p className="vs-hint" style={{ marginTop: 0 }}>
-            Your words, pinned and signed by your wallet (free — no transaction,
-            no fee). A refund is a new transfer from your payout account, not a
-            reversal; Voicescape never holds the money.
+            {t("refund.claimsHint")}
           </p>
           <label className="vb-field">
-            <span className="vs-label">Refund terms</span>
+            <span className="vs-label">{t("refund.terms")}</span>
             <textarea
               className="vs-input"
               rows={4}
@@ -214,7 +204,7 @@ export default function RefundPromiseEditor({
             />
           </label>
           <label className="vb-field">
-            <span className="vs-label">Refund window (days after purchase)</span>
+            <span className="vs-label">{t("refund.window")}</span>
             <input
               className="vs-input"
               inputMode="numeric"
@@ -225,7 +215,7 @@ export default function RefundPromiseEditor({
             />
           </label>
           <label className="vb-field">
-            <span className="vs-label">Promise good until</span>
+            <span className="vs-label">{t("refund.goodUntil")}</span>
             <input
               className="vs-input"
               type="date"
@@ -242,10 +232,10 @@ export default function RefundPromiseEditor({
               onClick={() => void sign()}
             >
               {step === "pinning"
-                ? "Pinning promise…"
+                ? t("refund.pinning")
                 : step === "signing"
-                  ? "Approve in your wallet…"
-                  : "Pin + sign with my wallet"}
+                  ? t("refund.approveWallet")
+                  : t("refund.pinSign")}
             </button>
             <button
               type="button"
@@ -253,7 +243,7 @@ export default function RefundPromiseEditor({
               disabled={step !== "idle"}
               onClick={() => setOpen(false)}
             >
-              Cancel
+              {t("refund.cancel")}
             </button>
           </div>
         </>

@@ -10,6 +10,7 @@ import {
 import { signWalletMessage } from "@/lib/signed-page-updates";
 import { getHederaPairing, useWallet } from "@/lib/wallet";
 import { useSession } from "@/lib/session";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
 
 interface ClaimView {
   claim_id: string; promise_digest: string; payee: string; payment_identity: string;
@@ -21,6 +22,7 @@ type Answer = "claim_pending" | "claim_receipt" | "claim_refusal" | "claim_paid"
 export default function RefundClaimPanel() {
   const { account } = useWallet();
   const { authHeader } = useSession();
+  const { t } = useLanguage();
   const [claims, setClaims] = useState<ClaimView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -58,7 +60,7 @@ export default function RefundClaimPanel() {
         transfer_deadline: iso(new Date(now.getTime() + 3 * 86400_000)) };
       else if (type === "claim_refusal") doc = { ...base, type, decided_at: iso(now), reason_code: reason };
       else {
-        if (!transfer.trim()) throw new Error("Enter the refund transfer tx id first — accepting is not paying.");
+        if (!transfer.trim()) throw new Error(t("refund.transferTx"));
         doc = { ...base, type, paid_at: iso(now), transfer_identity: transfer.trim() };
       }
       const signature = await signWalletMessage({ connector: pairing.hc,
@@ -77,14 +79,12 @@ export default function RefundClaimPanel() {
   if (!seller) return null;
   return (
     <div className="vb-field" style={{ marginTop: 12 }}>
-      <span className="vs-label">Refund claims for {seller}</span>
+      <span className="vs-label">{t("refund.claimsTitle").replace("{account}", seller)}</span>
       <p className="vs-hint" style={{ marginTop: 0 }}>
-        Answer with a signed pending / accepted / refused document from your own
-        wallet. A refund is a new transfer from your payout account, not a
-        reversal — Voicescape never holds the money.
+        {t("refund.claimsHint")}
       </p>
       {error && <p className="vs-hint">{error}</p>}
-      {claims.length === 0 && <p className="vs-hint">No claims submitted.</p>}
+      {claims.length === 0 && <p className="vs-hint">{t("refund.noClaims")}</p>}
       {claims.map((c) => (
         <div key={c.claim_id} className="vb-entry">
           <p className="vs-hint" style={{ margin: 0 }}>
@@ -94,28 +94,28 @@ export default function RefundClaimPanel() {
           {(c.status === "submitted" || c.status === "claim_pending") && (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
               <button type="button" className="vs-btn vs-btn-ghost" disabled={busy === c.claim_id}
-                onClick={() => answer(c, "claim_pending")}>Sign pending</button>
+                onClick={() => answer(c, "claim_pending")}>{t("refund.signPending")}</button>
               <button type="button" className="vs-btn vs-btn-ghost" disabled={busy === c.claim_id}
-                onClick={() => answer(c, "claim_receipt")}>Accept (3-day deadline)</button>
+                onClick={() => answer(c, "claim_receipt")}>{t("refund.accept")}</button>
               <select className="vs-input" value={reason} aria-label="Refusal reason"
                 onChange={(e) => setReason(e.target.value as ClaimRefusalReasonCode)}>
                 {CLAIM_REFUSAL_REASON_CODES.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
               <button type="button" className="vs-btn vs-btn-ghost" disabled={busy === c.claim_id}
-                onClick={() => answer(c, "claim_refusal")}>Sign refusal</button>
+                onClick={() => answer(c, "claim_refusal")}>{t("refund.signRefusal")}</button>
             </div>
           )}
           {c.status === "claim_receipt" && (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-              <input className="vs-input" value={transfer} placeholder="Refund transfer tx id"
-                onChange={(e) => setTransfer(e.target.value)} aria-label="Refund transfer tx id" />
+              <input className="vs-input" value={transfer} placeholder={t("refund.transferTx")}
+                onChange={(e) => setTransfer(e.target.value)} aria-label={t("refund.transferTx")} />
               <button type="button" className="vs-btn vs-btn-ghost" disabled={busy === c.claim_id}
-                onClick={() => answer(c, "claim_paid")}>Sign paid</button>
+                onClick={() => answer(c, "claim_paid")}>{t("refund.signPaid")}</button>
             </div>
           )}
         </div>
       ))}
-      <button type="button" className="vs-btn vs-btn-ghost" onClick={() => void load()}>Refresh claims</button>
+      <button type="button" className="vs-btn vs-btn-ghost" onClick={() => void load()}>{t("refund.refresh")}</button>
     </div>
   );
 }
