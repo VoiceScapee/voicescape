@@ -43,7 +43,7 @@ export function verifyByoForward(
   let gross: bigint, fee: bigint, paid: bigint;
   try { gross = BigInt(r.grossAmount); fee = BigInt(r.feeAmount); paid = BigInt(proof.amount); }
   catch { return none("unverified", "amounts must be integer strings"); }
-  if (gross <= 0n || fee < 0n) return none("unverified", "invalid amounts");
+  if (gross <= 0n || fee <= 0n || paid <= 0n) return none("unverified", "invalid amounts");
   const expected = (gross * 200n) / 10000n;
   const tolerance = (gross * BigInt(toleranceBps)) / 10000n + 1n;
   const diff = fee > expected ? fee - expected : expected - fee;
@@ -58,6 +58,7 @@ export function verifyByoForward(
     [paid >= fee - tolerance && paid <= fee + tolerance, "forward amount mismatch"],
     [proof.timestamp >= r.timestamp && proof.timestamp <= r.timestamp + maxWindow, "forward outside window"],
     [opts.now <= r.timestamp + maxWindow, "receipt expired"],
+    [r.timestamp <= opts.now + 300 && proof.timestamp <= opts.now + 300, "timestamps in future"],
   ];
   const failed = checks.find(([ok]) => !ok);
   if (failed) return none("unverified", failed[1]);

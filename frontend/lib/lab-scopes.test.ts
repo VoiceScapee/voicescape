@@ -16,6 +16,10 @@ describe("BYO EVM forward", () => {
     expect(verifyByoForward(receipt, proof, used, opts).status).toBe("replay");
     expect(verifyByoForward({ ...receipt, disputed: true }, proof, new Set(), opts).trustWeight).toBe("none");
   });
+  it("zero fee/forward and future timestamps never verify", () => {
+    expect(verifyByoForward({ ...receipt, grossAmount: "10", feeAmount: "0" }, { ...proof, amount: "0" }, new Set(), opts).status).toBe("unverified");
+    expect(verifyByoForward(receipt, { ...proof, timestamp: 999999 }, new Set(), opts).status).toBe("unverified");
+  });
 });
 
 describe("AuthorizationV1", () => {
