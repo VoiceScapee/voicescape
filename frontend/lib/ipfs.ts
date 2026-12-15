@@ -72,6 +72,43 @@ export async function pinPageJson(pageJson: string): Promise<string> {
 }
 
 /**
+ * Pin a seller refund-promise document (plain text) via /api/pin.
+ * Returns the https gateway URL serving exactly those bytes — the URL
+ * the signed declaration carries. Requires a signed-in session (same
+ * auth headers as page pins).
+ */
+export async function pinRefundPromiseDocument(
+  documentText: string,
+): Promise<{ cid: string; url: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60_000);
+  let res: Response;
+  try {
+    res = await fetch("/api/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify({ kind: "refund-promise", document: documentText }),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") {
+      throw new Error("Pinning timed out after 60 seconds — check your connection and try again.");
+    }
+    throw new Error(`Pinning failed: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    cid?: string;
+    url?: string;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error ?? `Pinning failed (HTTP ${res.status}).`);
+  if (!data.cid || !data.url) throw new Error("Pinning succeeded but the server returned no URL.");
+  return { cid: data.cid, url: data.url };
+}
+
+/**
  * Fetch page JSON from IPFS by hash/CID.
  *
  * Per-gateway timeout: a stalled gateway must never hang the page forever.

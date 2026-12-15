@@ -94,7 +94,8 @@ export function slugifyServiceName(name: string): string {
 }
 
 /**
- * Parse the `services` block of a blockpage JSON document. Small and
+ * Parse the services of a blockpage JSON document (services block
+ * items, plus a legacy top-level `services` array). Small and
  * deliberately local: the directory's `extractCapabilitiesAndServices`
  * is module-private, and duplicating its ~20-line parse beats widening
  * that module's surface for one route. Same rules: strings only,
@@ -102,8 +103,21 @@ export function slugifyServiceName(name: string): string {
  */
 export function parseDirectoryServices(pageJson: unknown): DirectoryServiceRecord[] {
   if (typeof pageJson !== "object" || pageJson === null) return [];
-  const raw = (pageJson as { services?: unknown }).services;
-  if (!Array.isArray(raw)) return [];
+  // Published pages carry services in a `services` BLOCK (builder
+  // schema, lib/schema.ts) — that is the shape sellers actually
+  // publish, refundPromise included. A top-level `services` array is
+  // also accepted for hand-written/agent page JSON. Blocks win on a
+  // slug collision (first match in resolveSellerService).
+  const page = pageJson as { services?: unknown; blocks?: unknown };
+  const raw: unknown[] = [];
+  if (Array.isArray(page.blocks)) {
+    for (const block of page.blocks) {
+      if (typeof block !== "object" || block === null) continue;
+      const b = block as { type?: unknown; items?: unknown };
+      if (b.type === "services" && Array.isArray(b.items)) raw.push(...b.items);
+    }
+  }
+  if (Array.isArray(page.services)) raw.push(...page.services);
   const out: DirectoryServiceRecord[] = [];
   for (const entry of raw) {
     if (typeof entry !== "object" || entry === null) continue;

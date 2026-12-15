@@ -355,6 +355,35 @@ export async function publishDigitalGood(data, filename, contentType) {
   return pinFileViaPinata(data, filename, contentType || "application/octet-stream", pinataJwt);
 }
 
+/** Max seller refund-promise document: 16 KB of plain text. */
+export const MAX_REFUND_PROMISE_BYTES = 16 * 1024;
+
+/**
+ * Pin a seller refund-promise document (plain text) to IPFS via
+ * Pinata. The document bytes are exactly what the seller digests
+ * (sha256) and signs over, so the gateway URL must serve them
+ * unchanged — IPFS content addressing gives that. Caller validates
+ * content; this enforces type + size only.
+ *
+ * @param {Buffer|Uint8Array} data - UTF-8 document bytes.
+ * @returns {Promise<PublishResult>} `{ cid, provider }`.
+ */
+export async function publishRefundPromiseDocument(data) {
+  if (!data || data.byteLength === 0) {
+    throw new Error("Refusing to pin an empty refund promise.");
+  }
+  if (data.byteLength > MAX_REFUND_PROMISE_BYTES) {
+    throw new Error(
+      `Refund promise too large (max ${(MAX_REFUND_PROMISE_BYTES / 1024).toFixed(0)} KB).`,
+    );
+  }
+  const pinataJwt = process.env[ENV.PINATA_JWT];
+  if (!pinataJwt) {
+    throw new Error("PINATA_UNAVAILABLE");
+  }
+  return pinFileViaPinata(data, "refund-promise.txt", "text/plain; charset=utf-8", pinataJwt);
+}
+
 /**
  * Read a gateway response body with a hard byte cap. Prefers a streaming
  * read so an oversize body is abandoned mid-stream; falls back to text()

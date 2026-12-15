@@ -63,6 +63,7 @@ import { sanitizeDraftName, draftFileUrl } from "@/lib/drafts";
 import { WalletConnect } from "@/components/WalletConnect";
 import SigninCodeCard from "@/components/SigninCodeCard";
 import NftDropCreator from "@/components/NftDropCreator";
+import RefundPromiseEditor from "@/components/RefundPromiseEditor";
 import { useSession, SignInButton } from "@/lib/session";
 import { SESSION_HEADER } from "@/lib/session-message";
 import { useHcsSubmit } from "@/components/townhall/useHcsSubmit";
@@ -1069,6 +1070,17 @@ function BlockEditor({
                   }}
                 />
               </label>
+              <RefundPromiseEditor
+                service={s}
+                onChange={(refundPromise) => {
+                  const items = [...block.items];
+                  const next = { ...items[i] };
+                  if (refundPromise) next.refundPromise = refundPromise;
+                  else delete next.refundPromise;
+                  items[i] = next;
+                  onChange({ ...block, items });
+                }}
+              />
             </div>
           ))}
           <button

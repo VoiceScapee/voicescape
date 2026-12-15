@@ -221,6 +221,47 @@ export async function signPageUpdateMessage(args: SignPageUpdateArgs): Promise<{
   }
 }
 
+/**
+ * Ask the connected wallet to sign an arbitrary human-readable message
+ * (free, off-chain — no transaction, no fee). Same timeout/typed-error
+ * discipline as signPageUpdateMessage; used by the seller refund
+ * promise flow, where the exact message is built by
+ * lib/refund-promise.ts and verified server-side at 402 time.
+ */
+export async function signWalletMessage(args: {
+  connector: DAppConnector;
+  signerAccountId: string;
+  message: string;
+  timeoutMs?: number;
+}): Promise<string> {
+  const { connector, signerAccountId, message } = args;
+  const timeoutMs = args.timeoutMs ?? SIGN_MESSAGE_TIMEOUT_MS;
+  if (typeof connector.signMessage !== "function") {
+    throw new SignedUpdateSignUnavailableError("this wallet cannot sign messages");
+  }
+  const signer = `hedera:mainnet:${signerAccountId}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      connector.signMessage({ signerAccountId: signer, message }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SignedUpdateSignTimeoutError()), timeoutMs);
+      }),
+    ]);
+    const raw = result as unknown as {
+      result?: { signatureMap?: unknown };
+      signatureMap?: unknown;
+    } | null;
+    const map = raw?.result?.signatureMap ?? raw?.signatureMap;
+    if (typeof map !== "string" || !map) {
+      throw new SignedUpdateSignUnavailableError("the wallet returned no signature");
+    }
+    return bytesToHex(decodeSignatureMap(map));
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* API calls                                                             */
 /* ------------------------------------------------------------------ */

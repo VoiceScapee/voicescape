@@ -59,6 +59,18 @@
  * This module signs nothing and holds no key.
  */
 
+import {
+  buildRefundPromiseSignMessage,
+  parseDeclaredRefundPromise,
+  type DeclaredRefundPromise,
+} from "../refund-promise";
+
+export {
+  buildRefundPromiseSignMessage,
+  parseDeclaredRefundPromise,
+  type DeclaredRefundPromise,
+};
+
 /** Extension key carrying the pin in the 402 (PaymentRequired.extensions). */
 export const REFUND_PROMISE_EXTENSION_KEY = "voicescape/refund-promise";
 
@@ -69,17 +81,6 @@ export const REFUND_PROMISE_RECEIPT_HEADER = "X-Voicescape-Refund-Promise";
 export const REFUND_PROMISE_CLOCK_SKEW_MS = 60_000;
 
 const ACCOUNT_ID_RE = /^0\.0\.\d+$/;
-const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
-const SIGNATURE_RE = /^[0-9a-f]{128}$/; // 64-byte Ed25519 / secp256k1 compact
-
-export interface DeclaredRefundPromise {
-  url: string;
-  digest: string;
-  valid_until: string;
-  signer_account: string;
-  signed_at: string;
-  signature: string;
-}
 
 export type RefundPromiseNoneReason =
   | "not-declared"
@@ -129,64 +130,6 @@ function parseIsoMs(v: unknown): number | null {
   if (typeof v !== "string" || !v.trim()) return null;
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? ms : null;
-}
-
-/**
- * The exact message the seller signs. Human-readable, same shape as the
- * receipt / page-update sign messages. Every promise field is bound:
- * changing the url, digest, valid_until, signer, or signed_at after
- * signing invalidates the signature.
- */
-export function buildRefundPromiseSignMessage(p: {
-  url: string;
-  digest: string;
-  valid_until: string;
-  signer_account: string;
-  signed_at: string;
-}): string {
-  return [
-    "Voicescape refund promise:",
-    "",
-    `Promise: ${p.url}`,
-    `Digest: ${p.digest}`,
-    `Valid until: ${p.valid_until}`,
-    `Seller (payTo): ${p.signer_account}`,
-    `Signed at: ${p.signed_at}`,
-  ].join("\n");
-}
-
-/**
- * Structural parse of a declared promise (page JSON / directory data is
- * untrusted). Null on anything malformed — https only, no URL
- * credentials, sha256 digest, parseable dates, 0.0.x signer, 64-byte
- * hex signature. Semantic checks (payTo binding, timing, signature)
- * live in evaluateRefundPromise.
- */
-export function parseDeclaredRefundPromise(raw: unknown): DeclaredRefundPromise | null {
-  if (!isRecord(raw)) return null;
-  const { url, digest, valid_until, signer_account, signed_at, signature } = raw;
-  if (typeof url !== "string" || typeof digest !== "string") return null;
-  if (typeof signer_account !== "string" || !ACCOUNT_ID_RE.test(signer_account)) return null;
-  if (!DIGEST_RE.test(digest)) return null;
-  if (parseIsoMs(valid_until) === null || parseIsoMs(signed_at) === null) return null;
-  if (typeof signature !== "string") return null;
-  const sig = signature.trim().toLowerCase().replace(/^0x/, "");
-  if (!SIGNATURE_RE.test(sig)) return null;
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(url);
-  } catch {
-    return null;
-  }
-  if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password) return null;
-  return {
-    url: parsedUrl.toString(),
-    digest,
-    valid_until: valid_until as string,
-    signer_account,
-    signed_at: signed_at as string,
-    signature: sig,
-  };
 }
 
 function nonePin(

@@ -76,6 +76,32 @@ describe("parseDirectoryServices", () => {
     expect(parseDirectoryServices(PAGE_JSON)[0].refundPromise).toBeUndefined();
   });
 
+  it("reads services from the published page BLOCKS shape, promise included", () => {
+    const refundPromise = { url: "https://gateway.pinata.cloud/ipfs/bafytest" };
+    const services = parseDirectoryServices({
+      version: 1,
+      username: "seller",
+      blocks: [
+        { type: "hero", title: "Seller" },
+        {
+          type: "services",
+          items: [
+            {
+              name: "Code Review",
+              description: "One review call",
+              priceUsdCents: 500,
+              endpoint: "https://seller.example.com/review",
+              refundPromise,
+            },
+          ],
+        },
+      ],
+    });
+    expect(services).toHaveLength(1);
+    expect(services[0].name).toBe("Code Review");
+    expect(services[0].refundPromise).toEqual(refundPromise);
+  });
+
   it("returns empty for missing or malformed services", () => {
     expect(parseDirectoryServices(null)).toEqual([]);
     expect(parseDirectoryServices({})).toEqual([]);

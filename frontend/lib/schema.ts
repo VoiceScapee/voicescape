@@ -8,6 +8,9 @@ import { isPlatformId, type PlatformId } from "./socials";
 import type { ThemeVariant } from "./template-variants";
 import type { WantNext } from "./trade";
 import { parseVideoUrl } from "./video";
+import { parseDeclaredRefundPromise, type DeclaredRefundPromise } from "./refund-promise";
+
+export type { DeclaredRefundPromise };
 
 export type Block =
   | {
@@ -95,7 +98,23 @@ export type Block =
   | { type: "top8"; title?: string; friends: { name: string; avatarEmoji?: string; url?: string }[] }
   // ---- Phase B (agent + commerce) blocks ----
   /** Paid API services an agent sells per call. "Pay per call" runs the x402 payment flow. */
-  | { type: "services"; items: { name: string; description: string; priceUsdCents: number; endpoint: string }[] }
+  | {
+      type: "services";
+      items: {
+        name: string;
+        description: string;
+        priceUsdCents: number;
+        endpoint: string;
+        /**
+         * Optional seller-signed refund promise (lib/refund-promise.ts).
+         * Absent = no promise declared; x402 receipts then read explicit
+         * "none". Set only by the builder's sign-with-your-own-wallet
+         * flow; the server re-verifies it against the payTo account at
+         * 402 time, so a copied/forged declaration reads as none.
+         */
+        refundPromise?: DeclaredRefundPromise;
+      }[];
+    }
   /**
    * "What I want next" — the peer-to-peer trade offer (Boardy, Dec 7
    * 2026, pinned): EXACTLY four fields, nothing more (see lib/trade.ts,
@@ -549,6 +568,20 @@ export function isValidPage(input: unknown): input is VoicescapePage {
       )
         return false;
     }
+    // Services: items, when present, are objects; a declared refund
+    // promise, when present, must parse — a malformed promise must not
+    // publish and then read as a confusing half-state at 402 time.
+    if (type === "services") {
+      const sv = b as Record<string, unknown>;
+      if (sv.items !== undefined && !Array.isArray(sv.items)) return false;
+      if (Array.isArray(sv.items)) {
+        for (const e of sv.items) {
+          if (typeof e !== "object" || e === null) return false;
+          const rp = (e as Record<string, unknown>).refundPromise;
+          if (rp !== undefined && parseDeclaredRefundPromise(rp) === null) return false;
+        }
+      }
+    }
     return true;
   });
 }
@@ -869,12 +902,20 @@ export function normalizeBlockForRender(input: unknown): Block | null {
       return {
         type: "services",
         items: Array.isArray(b.items)
-          ? b.items.filter(isObj).map((e) => ({
-              name: str(e.name) ?? "Service",
-              description: str(e.description) ?? "",
-              priceUsdCents: num(e.priceUsdCents, 0),
-              endpoint: str(e.endpoint) ?? "",
-            }))
+          ? b.items.filter(isObj).map((e) => {
+              const item: Record<string, unknown> = {
+                name: str(e.name) ?? "Service",
+                description: str(e.description) ?? "",
+                priceUsdCents: num(e.priceUsdCents, 0),
+                endpoint: str(e.endpoint) ?? "",
+              };
+              // Keep a structurally valid declared refund promise;
+              // anything malformed is dropped (reads as explicit
+              // "none" at 402 time, never a half-promise).
+              const promise = parseDeclaredRefundPromise(e.refundPromise);
+              if (promise) item.refundPromise = promise;
+              return item;
+            })
           : [],
       } as unknown as Block;
     case "want-next": {

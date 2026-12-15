@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 // Server-only: the Pinata JWT must never reach the browser.
-import { publishAudioFile, publishImageFile, publishPageJson } from "../../../lib/server/publish.js";
+import { publishAudioFile, publishImageFile, publishPageJson, publishRefundPromiseDocument, MAX_REFUND_PROMISE_BYTES } from "../../../lib/server/publish.js";
 import { defaultAuthPort } from "@/lib/server/townhall/auth";
 import { sessionCredentialFrom } from "@/lib/server/townhall/route-auth";
 import { agentQuotaKey, requireAgentScopeForUsername } from "@/lib/server/townhall/agent-scope";
@@ -14,7 +14,7 @@ import {
   validateAudioUpload,
   validateImageUpload,
 } from "@/lib/server/media-safety";
-import { checkPageJson } from "@/lib/server/townhall/content-filter";
+import { checkContent, checkPageJson } from "@/lib/server/townhall/content-filter";
 import { isValidPage } from "@/lib/schema";
 import { getKvStore } from "@/lib/server/store";
 import {
@@ -220,6 +220,74 @@ export async function POST(req: NextRequest) {
     body = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  // Refund-promise document pin (seller UI): { kind: "refund-promise",
+  // document: "<plain text>" }. The seller digests + wallet-signs over
+  // exactly these bytes; IPFS serves them unchanged at the gateway URL
+  // the declaration carries. Human session only in v1 (the builder
+  // flow); same per-wallet pin quota bucket as page JSON.
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    (body as { kind?: unknown }).kind === "refund-promise"
+  ) {
+    if (isAgent) {
+      return NextResponse.json(
+        { error: "agent tokens can only pin page documents, not refund promises" },
+        { status: 403 },
+      );
+    }
+    const document = (body as { document?: unknown }).document;
+    if (typeof document !== "string" || !document.trim()) {
+      return NextResponse.json({ error: "Refund promise document is empty." }, { status: 400 });
+    }
+    const bytes = new TextEncoder().encode(document);
+    if (bytes.byteLength > MAX_REFUND_PROMISE_BYTES) {
+      return NextResponse.json(
+        { error: `Refund promise too large (max ${MAX_REFUND_PROMISE_BYTES / 1024} KB).` },
+        { status: 413 },
+      );
+    }
+    const screen = checkContent(document, "refund promise");
+    if (!screen.allowed) {
+      await trackPin("content-blocked");
+      return NextResponse.json({ error: screen.reason }, { status: 400 });
+    }
+    try {
+      const pinQ = await globalQuotaStore().consume(
+        "pin:json",
+        quotaKey,
+        quotaLimitFromEnv("PIN_DAILY_QUOTA", 20),
+      );
+      if (!pinQ.allowed) {
+        return NextResponse.json(
+          quotaExceededBody(pinQ, "daily pin limit reached"),
+          { status: 429 },
+        );
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "temporarily unavailable — please retry in a moment" },
+        { status: 503 },
+      );
+    }
+    try {
+      const { cid, provider } = await publishRefundPromiseDocument(bytes);
+      return NextResponse.json({ cid, provider, url: `https://gateway.pinata.cloud/ipfs/${cid}` });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      const pinataDown = message.includes("PINATA_UNAVAILABLE");
+      if (pinataDown) console.error("[pin] Pinata unavailable (refund promise)");
+      return NextResponse.json(
+        {
+          error: pinataDown
+            ? "Publishing is temporarily unavailable — your work is saved, please try again later."
+            : message,
+        },
+        { status: pinataDown ? 503 : 502 },
+      );
+    }
   }
 
   // Agent scope: the pinned page document must belong to the token's own

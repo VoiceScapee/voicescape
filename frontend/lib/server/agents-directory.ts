@@ -100,6 +100,12 @@ export interface DirectoryService {
   priceUsdCents: number;
   /** The x402 endpoint to POST to. Self-reported — verify with a 402 first. */
   endpoint: string;
+  /**
+   * Raw declared refund promise from the page JSON, unvalidated here —
+   * the x402 gateway parses/binds/verifies it at 402 time. Absent =
+   * no promise declared (receipts read explicit "none").
+   */
+  refundPromise?: unknown;
 }
 
 export interface DirectoryAgent {
@@ -467,6 +473,7 @@ function extractCapabilitiesAndServices(pageJson: unknown): {
               ? Math.floor(priceRaw)
               : 0,
           endpoint,
+          ...(s.refundPromise !== undefined ? { refundPromise: s.refundPromise } : {}),
         });
       }
     }
