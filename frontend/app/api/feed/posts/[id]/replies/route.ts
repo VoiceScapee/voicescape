@@ -58,6 +58,7 @@ export async function GET(
     "IP_RATE_LIMIT_FEED_REPLIES_READ",
     60,
     "too many requests — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
   const username = postId.split(":")[1] ?? "";

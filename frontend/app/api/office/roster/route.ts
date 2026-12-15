@@ -51,6 +51,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_OFFICE_FEED",
     120,
     "too many office feed requests from this network — try again in a moment",
+    { failOpenRead: true },
   );
   if (gated) return gated;
   try {

@@ -167,15 +167,19 @@ export async function ipGate(
 ): Promise<NextResponse | null> {
   const limit = ipRateLimitFromEnv(envName, defaultLimit);
   const windowMs = ipRateLimitWindowMs();
+  // Stay-up Dec15: public reads use the in-memory limiter ONLY — zero
+  // KV commands per read, and reads stay up when Upstash quota is dead.
+  // Coarse per-instance bound is enough for non-money reads (CDN caches
+  // in front); writes/payments keep the shared KV gate, fail-closed.
+  if (opts?.failOpenRead) {
+    const mem = checkIpRateLimitMemory(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
+    if (!mem.allowed) return NextResponse.json(ipRateLimitBody(mem, message), { status: 429, headers: rateLimitHeaders(mem, windowMs) });
+    return null;
+  }
   let res: IpRateLimitResult;
   try {
     res = await checkIpRateLimit(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
   } catch (e) {
-    if (opts?.failOpenRead) {
-      const mem = checkIpRateLimitMemory(clientIpFromHeaders(req.headers), bucket, limit, windowMs);
-      if (!mem.allowed) return NextResponse.json(ipRateLimitBody(mem, message), { status: 429, headers: rateLimitHeaders(mem, windowMs) });
-      return null;
-    }
     console.error(`[rate-limit] store unreachable: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json(
       { error: "temporarily unavailable — please retry in a moment" },

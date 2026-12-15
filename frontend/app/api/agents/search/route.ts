@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_AGENTS_SEARCH",
     60,
     "too many search requests from this network — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
 

@@ -12,7 +12,7 @@ import {
   CRAWLER_GATE_LIMIT_PER_IP_PER_DAY,
   CRAWLER_PATHS_INDEX_CAP,
 } from "./crawlers";
-import { hashClientIp, recordCrawlerHit, upstashEnv } from "./crawlers-store";
+import { __resetCrawlerPathIndexCache, hashClientIp, recordCrawlerHit, upstashEnv } from "./crawlers-store";
 import { CRAWLER_PATHS_INDEX_KEY } from "./crawlers";
 
 type Call = { url: string; body: unknown };
@@ -33,6 +33,7 @@ function installFetch(handler: (args: unknown[]) => unknown): Call[] {
 }
 
 beforeEach(() => {
+    __resetCrawlerPathIndexCache();
   vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://example.upstash.io");
   vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "test-token");
 });

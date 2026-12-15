@@ -11,10 +11,9 @@
  * thin and fail-open (presence must never break a page).
  */
 
-import { getKvStore } from "./store";
 
 /** Presence entries expire this long after their last ping. */
-export const PRESENCE_TTL_MS = 60_000;
+export const PRESENCE_TTL_MS = 90_000;
 
 /** Bound the per-scope array so one hot room can't grow a value forever. */
 export const PRESENCE_MAX_ENTRIES = 500;
@@ -71,18 +70,22 @@ function presenceKey(scope: string): string {
   return `presence:${scope.toLowerCase()}`;
 }
 
+/* Stay-up Dec15: presence is approximate by design, so it lives in
+ * per-instance memory — zero KV commands (was get+set every 30s/tab,
+ * a steady Upstash burn) and it keeps working when KV quota is dead.
+ * Headcount may undercount across instances; labelled approximate. */
+const memPresence = new Map<string, PresenceEntry[]>();
+
 /** Record a heartbeat; resolves with the current (approximate) headcount. */
 export async function pingPresence(scope: string, id: string): Promise<number> {
-  const store = getKvStore();
   const key = presenceKey(scope);
-  const raw = await store.get(key);
-  const merged = mergePresence(raw, id, Date.now());
-  await store.set(key, JSON.stringify(merged), PRESENCE_TTL_MS);
+  const merged = mergePresence(JSON.stringify(memPresence.get(key) ?? []), id, Date.now());
+  if (memPresence.size > 1000) memPresence.clear();
+  memPresence.set(key, merged);
   return merged.length;
 }
 
 /** Current (approximate) headcount for a scope. */
 export async function getPresenceCount(scope: string): Promise<number> {
-  const raw = await getKvStore().get(presenceKey(scope));
-  return countPresence(raw, Date.now());
+  return countPresence(JSON.stringify(memPresence.get(presenceKey(scope)) ?? []), Date.now());
 }

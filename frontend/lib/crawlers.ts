@@ -148,7 +148,7 @@ export const CRAWLER_PATHS_INDEX_CAP = 1000;
  * never comes close) and caps one spoofed-bot IP at ~100 x ~6 store
  * commands/day instead of unbounded.
  */
-export const CRAWLER_GATE_LIMIT_PER_IP_PER_DAY = 100;
+export const CRAWLER_GATE_LIMIT_PER_IP_PER_DAY = 20; // stay-up Dec15: telemetry sheds first
 /** Gate counters live one UTC day (the window is the day in the key). */
 export const CRAWLER_GATE_TTL_MS = 24 * 3600 * 1000;
 

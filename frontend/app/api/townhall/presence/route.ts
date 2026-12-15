@@ -27,8 +27,8 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/townhall/presence {scope, id} → {scope, count}
- * Heartbeat — call every ~30s while the tab is visible. Entries expire
- * after 60s, so closed tabs fade out on their own. Per-IP flood bound;
+ * Heartbeat — call every ~60s while the tab is visible. Entries expire
+ * after 90s, so closed tabs fade out on their own. Per-IP flood bound;
  * `id` is `user:<name>` when signed in, otherwise a random tab id.
  *
  * Impersonation guard: when the caller sends a valid wallet session, the
@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
     "IP_RATE_LIMIT_PRESENCE",
     600,
     "too many presence pings from this network — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
   let body: unknown;

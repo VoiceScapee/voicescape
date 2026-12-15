@@ -176,6 +176,10 @@ export async function hashClientIp(ip: string): Promise<string> {
  * CRAWLER_GATE_LIMIT_PER_IP_PER_DAY recorded hits that day. When
  * omitted, the gate is skipped (e.g. non-middleware callers).
  */
+let pathIndexCache: { raw: string | null; at: number } | null = null;
+/** Test hook: drop the in-instance path-index cache. */
+export function __resetCrawlerPathIndexCache(): void { pathIndexCache = null; }
+
 export async function recordCrawlerHit(
   signal: CrawlerSignal,
   day: string,
@@ -203,7 +207,12 @@ export async function recordCrawlerHit(
     // (c) Read the path index FIRST: a path-day counter is only created
     // for a path admitted to the (capped) index, which bounds distinct
     // path-day keys. Paths already in the index are always admitted.
-    const raw = await upstashGet(env, CRAWLER_PATHS_INDEX_KEY);
+    // Stay-up Dec15: path index cached in-instance 10min (was 1 GET/hit).
+    const nowMs = Date.now();
+    const raw = pathIndexCache && nowMs - pathIndexCache.at < 600_000
+      ? pathIndexCache.raw
+      : await upstashGet(env, CRAWLER_PATHS_INDEX_KEY);
+    pathIndexCache = { raw, at: nowMs };
     let paths: string[] = [];
     try {
       const parsed: unknown = raw ? JSON.parse(raw) : [];
@@ -227,13 +236,18 @@ export async function recordCrawlerHit(
         await upstashCmd(env, "PEXPIRE", pKey, CRAWLER_COUNTER_TTL_MS);
       }
     }
-    await upstashCmd(env, "SET", botFirstKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS, "NX");
-    await upstashCmd(env, "SET", botLastKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS);
+    // Stay-up Dec15: first/last-seen are day strings — only the first
+    // hit of the day changes them (was 2 SETs on every hit).
+    if (botCount === 1) {
+      await upstashCmd(env, "SET", botFirstKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS, "NX");
+      await upstashCmd(env, "SET", botLastKey(signal.bot), day, "PX", CRAWLER_META_TTL_MS);
+    }
     if (!pathKnown && pathAdmitted) {
       paths.push(path);
       if (paths.length > CRAWLER_PATHS_INDEX_CAP) {
         paths = paths.slice(-CRAWLER_PATHS_INDEX_CAP);
       }
+      pathIndexCache = null;
       await upstashCmd(
         env,
         "SET",

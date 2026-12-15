@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_SOCIAL_ACTIVITY",
     120,
     "too many requests from this network — try again in a moment",
+    { failOpenRead: true },
   );
   if (gated) return gated;
 

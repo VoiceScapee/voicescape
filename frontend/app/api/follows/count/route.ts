@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
     "IP_RATE_LIMIT_FOLLOWS_COUNT",
     120,
     "too many follower-count requests from this network — try again later",
+    { failOpenRead: true },
   );
   if (gated) return gated;
   const name = (req.nextUrl.searchParams.get("username") ?? "").trim().toLowerCase();

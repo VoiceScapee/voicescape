@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useWriteGate } from "./useTownhall";
 
-const PING_MS = 30_000;
+const PING_MS = 60_000;
 
 function tabId(): string {
   try {
