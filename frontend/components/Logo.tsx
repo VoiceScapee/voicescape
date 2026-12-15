@@ -12,8 +12,9 @@ interface LogoProps {
 
 /**
  * Voicescape logo: the official approved lockup — a microphone with
- * radiating sound waves plus the gradient "Voicescape" wordmark
- * (Brandon's direction: "something with a microphone and sound wave").
+ * radiating sound waves plus the "Voicescape" wordmark, "Voic" in white
+ * and "escape" in purple (Brandon Dec 15 2026: pronounced voice escape;
+ * earlier direction: "something with a microphone and sound wave").
  *
  * The asset is a transparent WebP, so it blends into any dark-theme
  * surface with no visible box around it.
