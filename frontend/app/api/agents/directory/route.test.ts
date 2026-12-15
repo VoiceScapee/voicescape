@@ -20,6 +20,7 @@ import { NextRequest } from "next/server";
 import { getKvStore } from "@/lib/server/store";
 import { clearDirectoryCache, verifyCacheKey } from "@/lib/server/agents-directory";
 import { writeAvailability } from "@/lib/server/agent-availability";
+import { resetIpRateLimitMemoryForTests } from "@/lib/server/rate-limit";
 
 import { GET } from "./route";
 import { GET as GET_AGENTS } from "../route";
@@ -205,6 +206,9 @@ async function getBody(query = ""): Promise<{ status: number; body: DirectoryBod
 const usernames = (b: DirectoryBody) => b.agents.map((a) => a.username);
 
 beforeEach(async () => {
+  // Stay-up Dec15: directory gate is in-memory now; reset it too or
+  // >60 shared-IP test requests trip 429 late in this file.
+  resetIpRateLimitMemoryForTests();
   await getKvStore().clearPrefix("vs:iprl:");
   await getKvStore().clearPrefix("agents:directory:");
   await getKvStore().clearPrefix("agents:verify:");

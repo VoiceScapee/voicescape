@@ -393,7 +393,7 @@ describe("office roster expansion (Dec 7 2026 — 13 figures, two floors)", () =
     expect(embed).toContain("setRoster(");
     // Dec 9 2026 honest-live fix: the headcount is the Dec 7 record,
     // so the intro says so instead of "work here now".
-    expect(embed).toContain("Thirteen of us work here");
+    expect(embed).toContain("Thirteen of us at the Dec 7, 2026 milestone");
     expect(embed).toContain("counted Dec 7, 2026");
     expect(embed).not.toContain("Thirteen of us work here now");
   });
@@ -590,7 +590,7 @@ describe("office build — wall-board hit-area, unsourced figure, book landings 
     // live — only the mirror-node numbers wear "live".
     expect(embed).not.toContain("Watch the agents work, live on Hedera");
     expect(embed).not.toContain("The numbers below are read live from Hedera mainnet, not a demo");
-    expect(embed).toContain("headcount is a record, not a live count");
+    expect(embed).toContain("headcount is a dated record, not live");
     expect(embed).not.toContain("Checking the Hedera mirror node");
     expect(embed).toContain("Opening the office — getting the latest numbers");
   });

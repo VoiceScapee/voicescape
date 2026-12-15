@@ -26,8 +26,10 @@ describe("Phase 5 — states", () => {
     expect(skel.replace(/\/\*[\s\S]*?\*\//g, "").toLowerCase()).not.toContain("sample");
   });
 
-  it("error state keeps alert + retry; empty state points to Town Hall", () => {
-    expect(feed).toContain('role="alert"');
+  it("error state keeps status + retry; empty state points to Town Hall", () => {
+    // Dec 15 breakdown fix: paused feed is a status, not an alert.
+    expect(feed).toContain('role="status"');
+    expect(feed).not.toContain('role="alert"');
     expect(feed).toContain("everyone.refresh");
     expect(feed).toContain('href="/forum"');
     expect(feed).toContain("everyone.townHall");

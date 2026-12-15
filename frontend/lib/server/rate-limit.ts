@@ -141,6 +141,10 @@ export function checkIpRateLimitMemory(
   return { allowed: count <= limit, used: count, limit,
     retryAfterMs: Math.max(0, (windowEpoch + 1) * windowMs - nowMs) };
 }
+/** Test-only: clear per-instance memory buckets between tests. */
+export function resetIpRateLimitMemoryForTests(): void {
+  memBuckets.clear();
+}
 export async function checkIpRateLimitFailOpenRead(
   ip: string, bucket: string, limit: number, windowMs: number,
 ): Promise<{ result: IpRateLimitResult; degraded: boolean }> {

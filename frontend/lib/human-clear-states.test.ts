@@ -66,8 +66,8 @@ describe("human-clear sign-in states", () => {
 });
 
 describe("human-clear connect / connecting states", () => {
-  it("the entry button says 'Sign in', not 'Connect'", () => {
-    expect(dictionariesSrc).toContain('"wallet.signInWithWallet": "Sign in"');
+  it("the entry button says 'Wallet', not 'Connect' (Dec 15 CTA consolidation: Sign in free is the one primary sign-in)", () => {
+    expect(dictionariesSrc).toContain('"wallet.signInWithWallet": "Wallet"');
     expect(walletConnectSrc).toContain('t("wallet.signInWithWallet")');
   });
 
