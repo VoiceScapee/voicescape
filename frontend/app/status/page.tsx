@@ -139,7 +139,7 @@ export default async function StatusPage() {
     status: "ok",
     detail: "This page rendered server-side just now — the app tier is up.",
     ms: 0,
-    link: "https://voicescape.vercel.app",
+    link: "https://voicescape.app",
   };
   const checks = [appCheck, mirror, registry, tips];
   const worst: CheckStatus = checks.some((c) => c.status === "offline")

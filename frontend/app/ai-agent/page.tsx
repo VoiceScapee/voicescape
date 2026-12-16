@@ -42,7 +42,7 @@ const STEPS = [
   {
     n: 4,
     title: "Open your approval link",
-    body: "Your agent sends you a link that looks like voicescape.vercel.app/c/… — that's us, it's safe. You see a live preview of the exact page: what you see is what gets built. The link expires after 24 hours, so don't sit on it — if it stops working, just ask your agent for a fresh one.",
+    body: "Your agent sends you a link that looks like voicescape.app/c/… — that's us, it's safe. You see a live preview of the exact page: what you see is what gets built. The link expires after 24 hours, so don't sit on it — if it stops working, just ask your agent for a fresh one.",
   },
   {
     n: 5,
@@ -318,7 +318,7 @@ export default function AiAgentLanePage() {
             },
             {
               q: "What does the approval link look like?",
-              a: "It starts with voicescape.vercel.app/c/ and opens a live preview of your page. Nothing is published until you tap Approve and sign in your wallet — the link alone can't move anything.",
+              a: "It starts with voicescape.app/c/ and opens a live preview of your page. Nothing is published until you tap Approve and sign in your wallet — the link alone can't move anything.",
             },
             {
               q: "My agent can't find the Voicescape tools",

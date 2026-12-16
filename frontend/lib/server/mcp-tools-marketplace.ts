@@ -69,7 +69,7 @@ export interface MarketplaceToolDeps {
   ) => Promise<{ cid: string }>;
 }
 
-const SITE_URL = "https://voicescape.vercel.app";
+const SITE_URL = "https://voicescape.app";
 
 /* ------------------------------------------------------------------ */
 /* Shared: agent identity + guards                                      */

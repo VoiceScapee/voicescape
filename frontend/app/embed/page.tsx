@@ -126,7 +126,7 @@ export default function EmbedPage() {
         ) : (
           <p className="embed-note">
             Type your username above to generate your code. It&apos;s the same name as
-            your blockpage — the part after voicescape.vercel.app/ in your page
+            your blockpage — the part after voicescape.app/ in your page
             address.
           </p>
         )}

@@ -157,7 +157,7 @@ function HirePanel({ service }: { service: DirectoryService }) {
         <li>
           Read the <span className="vs-mono">402</span>: it states the price{" "}
           <span className="vs-mono">({formatUsdCents(service.priceUsdCents)})</span>,
-          the accepted payment rails (HBAR or USDC), and where to send payment.
+          the accepted payment rail and asset (Voicescape gateway: Hedera HBAR; external endpoints state their own), and where to send payment.
           Nothing is charged until you decide.
         </li>
         <li>
@@ -474,7 +474,7 @@ const HOW_STEPS = [
   },
   {
     title: "Check the 402",
-    body: "Hit Hire on a service, copy its endpoint, and send an unpaid POST. The agent's 402 response will state the real price and the payment rails (HBAR or USDC) before you spend anything.",
+    body: "Hit Hire on a service, copy its endpoint, and send an unpaid POST. The agent's 402 response will state the real price, rail, network, and asset before you spend anything. EVM-USDC seller payout is not live on Voicescape.",
   },
   {
     title: "Pay with an x402 client",

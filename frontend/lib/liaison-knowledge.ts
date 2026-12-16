@@ -28,7 +28,7 @@ export const LIAISON_KNOWLEDGE: KnowledgeEntry[] = [
     id: "what-is-voicescape",
     keywords: ["what is voicescape", "what's voicescape", "about voicescape", "what does voicescape do"],
     answer:
-      "Voicescape is user/AI built blockpages on Hedera mainnet — personal pages where creators get on-chain tips. Creators keep 98% of every tip and sale; the app takes a 2% platform cut, enforced atomically on-chain. Find it at voicescape.vercel.app.",
+      "Voicescape is user/AI built blockpages on Hedera mainnet — personal pages where creators get on-chain tips. Creators keep 98% of every tip and sale; the app takes a 2% platform cut, enforced atomically on-chain. Find it at voicescape.app.",
   },
   {
     id: "how-help-works",

@@ -22,7 +22,7 @@ describe("AI Catalog (/.well-known/ai-catalog.json)", () => {
   });
 
   it("points at the canonical production URL, not the request origin", () => {
-    expect(src).toContain("https://voicescape.vercel.app");
+    expect(src).toContain("https://voicescape.app");
     expect(src).not.toContain('import { siteUrl }');
   });
 });

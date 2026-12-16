@@ -1,11 +1,12 @@
 /**
  * Blocky402 facilitator wiring for the x402 rail (payment rail 2).
  *
- * Rails stay discrete and user-selectable (Brandon, Dec 8 2026):
- *   (1) the 98/2 contract HBAR tip/purchase path (tipPage/buyListing) as-is,
- *   (2) x402 pay-per-call as its own selectable rail — THIS module,
- *   (3) the Squid/Axelar cross-chain routing-to-HBAR path as its own method.
- * x402 is never the default and never fused into the contract path.
+ * Two settlement rails (Brandon, Dec 11 2026):
+ *   (1) Hedera contract HBAR tip/purchase (tipPage/buyListing), atomic 98/2,
+ *   (2) x402 gateway pay-per-call — THIS module, seller 100% then honor-system
+ *       2% forward labelled forwarded/unforwarded.
+ * Squid is the separate funding route that tops up a wallet; it is not a
+ * settlement rail and never pays a page directly.
  * No contract change is involved here — the contract is untouched.
  *
  * What Hedera provides (verified live Dec 8 2026, not assumed):

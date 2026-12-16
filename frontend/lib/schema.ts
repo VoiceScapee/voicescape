@@ -1069,7 +1069,7 @@ export function templatePreviewPage(
         type: "links",
         items: [
           { label: "𝕏 / Twitter", url: `https://x.com/${u}` },
-          { label: "Website", url: `https://voicescape.vercel.app/${u}` },
+          { label: "Website", url: `https://voicescape.app/${u}` },
           { label: "Say hi", url: `https://t.me/${u}` },
         ],
       },

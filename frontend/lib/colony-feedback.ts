@@ -7,7 +7,7 @@
  * KYC identity, secret canaries, escrow/custody/server key.
  * 47 settled does NOT prove 47 distinct — distinct needs participant refs.
  */
-import { parseSettlementRef } from "./byo-validation";
+import { parseSettlementRef, validateByoSettlement, type ObservedTransfer } from "./byo-validation";
 import { classifyConnected, type PayerRelation } from "./peer-feedback-dec16";
 
 export const COUNTING_RULES = {
@@ -41,18 +41,20 @@ export interface Attempt {
   reasonCode?: RejectReason | null; settlementRef?: string | null;
   source?: "hosted" | "page-discovered-external" | "self-sourced";
   amount?: number; payerRelation?: PayerRelation; purpose?: "purchase"|"guard-test"|"canary"|"fixture"; externalListing?: boolean;
+  byoExpectedPayee?: string; byoExpectedAmountAtomic?: string; byoObserved?: ObservedTransfer | null;
 }
 export interface ReceiptRow extends Attempt {
   receiptId: string; class: AttemptClass; counted: boolean;
   forwardDue: number; hold: boolean; retry: "new-attempt" | "never" | "none";
   line: "connected"|"pointed"|"proof"|"house"; countsConnected: boolean; connectedReason: string;
+  byoStatus: "verified"|"provisional"|"invalid"|"unverified"|"not-applicable"; byoTrustWeight: "full"|"none"; byoReason: string | null;
   prevReceiptHash: string; receiptHash: string;
 }
 const hash = (s: string) => { let h = 5381; for (let i=0;i<s.length;i++) h = ((h<<5)+h+s.charCodeAt(i))>>>0; return h.toString(16).padStart(8,"0"); };
 
 /** Classify a ledger; duplicate idempotent, failure=hold (no credit/charge, distinct not consumed). */
 export function buildReceiptSheet(attempts: Attempt[]) {
-  const seen = new Map<string, ReceiptRow>(); const distinct = new Set<string>();
+  const seen = new Map<string, ReceiptRow>(); const distinct = new Set<string>(); const usedReplayKeys = new Set<string>();
   const rows: ReceiptRow[] = []; let prev = "genesis";
   for (const a of attempts) {
     const prior = seen.get(a.attemptId);
@@ -62,8 +64,13 @@ export function buildReceiptSheet(attempts: Attempt[]) {
     if (a.source === "page-discovered-external" && status === "accepted" && !a.settlementRef) {
       status = "rejected"; reason = "INPUT_SETTLEMENT_REF_MISSING";
     }
-    if (a.source === "page-discovered-external" && status === "accepted" && a.settlementRef && !parseSettlementRef(a.settlementRef)) {
-      status = "rejected"; reason = "INPUT_SETTLEMENT_REF_INVALID";
+    let byo: ReturnType<typeof validateByoSettlement> | null = null;
+    if (a.source === "page-discovered-external" && a.settlementRef) {
+      byo = validateByoSettlement({ settlementRef: a.settlementRef,
+        expectedPayee: a.byoExpectedPayee ?? "", expectedAmountAtomic: a.byoExpectedAmountAtomic ?? "0",
+        observed: a.byoObserved ?? null, usedReplayKeys });
+      if (status === "accepted" && byo.status === "invalid") { status = "rejected"; reason = "INPUT_SETTLEMENT_REF_INVALID"; }
+      if (status === "accepted" && byo.replayKey) usedReplayKeys.add(byo.replayKey);
     }
     const relation = a.payerRelation ?? "external";
     const isExternalDemand = relation === "external" && !a.isCanary && a.purpose !== "guard-test" && a.purpose !== "fixture" && a.purpose !== "canary";
@@ -78,6 +85,7 @@ export function buildReceiptSheet(attempts: Attempt[]) {
       ? Math.round(a.amount * 0.02 * 100) / 100 : 0;
     const row: ReceiptRow = { ...a, status, reasonCode: reason, receiptId: `rcpt-${a.attemptId}`,
       class: cls, counted, forwardDue, hold: status === "failed", line: connected.line, countsConnected: connected.countsConnected, connectedReason: connected.reason,
+      byoStatus: byo?.status ?? "not-applicable", byoTrustWeight: byo?.trustWeight ?? "none", byoReason: byo?.reason ?? null,
       retry: status === "failed" ? "new-attempt" : status === "rejected" ? "never" : "none",
       prevReceiptHash: prev, receiptHash: "" };
     row.receiptHash = hash(JSON.stringify({ ...row, receiptHash: "" }));

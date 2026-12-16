@@ -232,7 +232,7 @@ export const OFFICE_AGENTS: OfficeAgent[] = [
     books: 4,
     status: "working",
     blockedNote: null,
-    instructions: "Grow the funnel first. Every intro invite carries voicescape.vercel.app/intros.",
+    instructions: "Grow the funnel first. Every intro invite carries voicescape.app/intros.",
     liveActivity: "436 Colony invites sent — growing the funnel is the chosen revenue lane.",
     silhouette: "human",
     deskProp: "megaphone",

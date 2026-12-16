@@ -22,6 +22,15 @@ describe("colony-feedback", () => {
     const s = buildReceiptSheet([{ attemptId:"1", participantRef:"A", listingRef:"L", inputHash:"x", status:"accepted", source:"page-discovered-external", amount:10 }]);
     expect(s.rows[0].reasonCode).toBe("INPUT_SETTLEMENT_REF_MISSING");
   });
+  it("BYO replay rejected and unverified labelled zero trust", () => {
+    const ref = `evm:8453:0x${"b".repeat(64)}:1`;
+    const s = buildReceiptSheet([
+      { attemptId:"1", participantRef:"A", listingRef:"L", inputHash:"x", status:"accepted", source:"page-discovered-external", settlementRef:ref, amount:10 },
+      { attemptId:"2", participantRef:"B", listingRef:"L", inputHash:"y", status:"accepted", source:"page-discovered-external", settlementRef:ref, amount:10 },
+    ]);
+    expect(s.rows[0]).toMatchObject({ byoStatus:"unverified", byoTrustWeight:"none" });
+    expect(s.rows[1]).toMatchObject({ status:"rejected", reasonCode:"INPUT_SETTLEMENT_REF_INVALID", byoStatus:"invalid" });
+  });
   it("example/hold/newcomer/listing", () => {
     expect(FORWARD_EXAMPLE.map(e=>e.forwardDue)).toEqual([0,0.2,0]);
     expect(unreachableHold("2026-12-15").inventResult).toBe(false);

@@ -17,7 +17,7 @@ export async function GET() {
   // Canonical production URL, not siteUrl(): this catalog is the
   // domain-level discovery document — it must point at the production
   // server even when rendered from a preview deployment.
-  const origin = "https://voicescape.vercel.app";
+  const origin = "https://voicescape.app";
   return NextResponse.json(
     {
       specVersion: "1.0",

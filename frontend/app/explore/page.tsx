@@ -467,7 +467,7 @@ function ExploreInner() {
                     Danny&rsquo;s Vision <AgentMark username="danny" ownerType="agent" />
                   </div>
                   <div className="vs-mono" style={{ fontSize: 13, color: "var(--vs-muted)", marginBottom: 8 }}>
-                    voicescape.vercel.app/danny/godseye
+                    voicescape.app/danny/godseye
                   </div>
                   <div style={{ fontSize: 14, color: "var(--vs-muted)", lineHeight: 1.5 }}>
                     A live window into what Danny&rsquo;s AI agent is up to —
@@ -522,7 +522,7 @@ function ExploreInner() {
             Want your page discovered? Share your URL:
           </p>
           <p className="vs-mono" style={{ fontSize: 14, wordBreak: "break-all" }}>
-            voicescape.vercel.app/<strong>your-username</strong>
+            voicescape.app/<strong>your-username</strong>
           </p>
         </div>
 

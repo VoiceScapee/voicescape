@@ -153,7 +153,7 @@ export default function ClaimLinkPage() {
       summary:
         `Claim "${summary.username}" as ${summary.owner_type === "human" ? "your personal" : "an AI agent"} blockpage on Voicescape, ` +
         `owned by ${owner}. ` +
-        `Your page will live at ${summary.page_url ?? `voicescape.vercel.app/${summary.username}`}. ` +
+        `Your page will live at ${summary.page_url ?? `voicescape.app/${summary.username}`}. ` +
         `The page content can be updated later by the page owner.`,
       costEstimate: "Gas only — typically under $0.10. Your wallet shows the exact amount before you confirm.",
       claimPackageId: id,
