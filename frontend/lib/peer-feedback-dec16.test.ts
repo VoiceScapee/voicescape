@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyConnected, badgePurchaseCounts, freshApprovalReceipt, reusedApprovalReceipt, settlementSignal, degradedListing, approvalMethodTier, observerAgreement, revocationStatusRow } from "./peer-feedback-dec16";
+import { classifyConnected, badgePurchaseCounts, freshApprovalReceipt, reusedApprovalReceipt, settlementSignal, degradedListing, approvalMethodTier, observerAgreement, revocationStatusRow, coverageRow, noneOutcome, indexerLagEvidence, decisionDenominator, classify402, measuredResultGuard } from "./peer-feedback-dec16";
 import { buildReceiptSheet } from "./colony-feedback";
 
 describe("peer-feedback-dec16", () => {
@@ -52,5 +52,33 @@ describe("peer-feedback-dec16", () => {
     expect(revocationStatusRow({...b,lookup:"lookup_never_made"})).toMatchObject({outcome:"unresolved",code:"revocation-status-lookup-never-made"});
     expect(revocationStatusRow({...b,lookup:"answered_revoked",statusAsOf:"2027-01-01T00:13:00Z",revokedAt:"2027-01-01T00:05:00Z"})).toMatchObject({outcome:"violated",code:"status-shows-revoked-before-action",clean:false});
     expect(revocationStatusRow({...b,lookup:"answered_not_revoked",statusAsOf:"2027-01-01T00:12:00Z"})).toMatchObject({outcome:"clean",clean:true,missing:null});
+  });
+  it("coverage unspecified, no client substitution, degraded confirm", () => {
+    expect(coverageRow({state:"unavailable",clientInterval:{from:"a",to:"b"}})).toMatchObject({coverage:"unspecified",client_interval_substituted:false,print:"unavailable",clean:false});
+    expect(coverageRow({state:"confirmed",serverWindow:{from:"1",to:"9",exhausted:true},sourcesConfirmed:1,sourcesRequired:2})).toMatchObject({print:"confirmed-by-one-source",clean:false});
+    expect(coverageRow({state:"unchecked"})).toMatchObject({print:"unchecked"});
+  });
+  it("none needs coverage+fence", () => {
+    expect(noneOutcome({coverageComplete:true,commitFenced:false})).toMatchObject({outcome:"unknown",missing:"commit_fence"});
+    expect(noneOutcome({coverageComplete:false,commitFenced:true})).toMatchObject({outcome:"unknown",missing:"coverage"});
+    expect(noneOutcome({coverageComplete:true,commitFenced:true})).toMatchObject({outcome:"none",agesOnClock:false});
+  });
+  it("indexer lag absence pending only", () => {
+    expect(indexerLagEvidence({consensusPosition:100,indexedPosition:90,found:false,matchesOriginal:true,authoritativeForOperation:true})).toMatchObject({kind:"indexer_lag",lag_positions:10,resolves:"settlement_pending",authoritative_negative:false});
+    expect(indexerLagEvidence({found:false})).toMatchObject({lag_known:false,resolves:"settlement_pending"});
+  });
+  it("denial denominator asked", () => {
+    const d=decisionDenominator([{outcome:"approved",source:"fresh",argsHash:"h",canonicalizationVersion:"jcs-v1"},{outcome:"denied",source:"fresh"},{outcome:"timeout",source:"standing_rule",grantId:"g"}]);
+    expect(d).toMatchObject({asked:3,approved:1,denied:1,timeout:1}); expect(d.approval_rate).toBeCloseTo(1/3);
+    expect(decisionDenominator([]).approval_rate).toBeNull();
+  });
+  it("402 discriminator client record, no_discriminator", () => {
+    expect(classify402({presentedProof:false})).toMatchObject({meaning:"unpaid_fresh_challenge",signAgain:true});
+    expect(classify402({presentedProof:true,outcomeKnown:true})).toMatchObject({meaning:"fresh_challenge_spent_proof_known_outcome",signAgain:false,report:"no_discriminator",gradeable:false});
+    expect(classify402({presentedProof:true,serverCode:"policy_refused",retryable:false})).toMatchObject({meaning:"terminal_refusal",signAgain:false});
+  });
+  it("measured anonymity strips identifiers", () => {
+    expect(measuredResultGuard({seller:"X",domain:"x.example",result:"known_failing"},{disclosedToSubject:false})).toMatchObject({result:"known_failing",anonymity:"anonymous_pending_disclosure"});
+    expect(measuredResultGuard({seller:"X"},{disclosedToSubject:true})).toMatchObject({seller:"X"});
   });
 });

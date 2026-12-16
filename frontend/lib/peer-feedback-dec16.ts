@@ -131,3 +131,91 @@ export function revocationStatusRow(i: { grantId: string; invocationAt: string; 
   if (asOf < eff) return unresolved("status-current-at-the-invocation-but-stale-at-the-effect");
   return { ...base, outcome: "clean" as const, code: "status-current-as-of-the-effect", missing: null, clean: true as const };
 }
+
+// 7. Coverage row (Mike Fluff MCP Financial #22): window is server evidence
+// or unspecified; a client's own request interval never substitutes.
+// unchecked (no read) != unavailable (read, no usable answer) != mismatch
+// != confirmed; degraded two-source check prints confirmed-by-one-source.
+export type CoverageState = "unchecked" | "unavailable" | "mismatch" | "confirmed";
+export function coverageRow(i: { state: CoverageState; source?: string | null;
+  serverWindow?: { from: string; to: string; exhausted: boolean } | null;
+  clientInterval?: { from: string; to: string } | null;
+  sourcesConfirmed?: number; sourcesRequired?: number; checkedAt?: string | null }) {
+  const confirmed = i.sourcesConfirmed ?? (i.state === "confirmed" ? 1 : 0);
+  const required = i.sourcesRequired ?? 1;
+  const degraded = i.state === "confirmed" && confirmed < required;
+  return { state: i.state, source: i.source ?? null, checked_at: i.checkedAt ?? null,
+    coverage: i.serverWindow ? { ...i.serverWindow, asserted_by: "server" as const } : "unspecified" as const,
+    client_interval_substituted: false as const,
+    client_interval: i.clientInterval ?? null, // evidence about client, never window
+    sources_confirmed: confirmed, sources_required: required,
+    print: degraded ? "confirmed-by-one-source" as const : i.state,
+    clean: i.state === "confirmed" && !degraded };
+}
+
+// 8. Commit fence (Mike #20): `none` needs complete coverage AND fenced
+// commit (delayed write would be rejected). Either half alone = unknown.
+export function noneOutcome(i: { coverageComplete: boolean; commitFenced: boolean }) {
+  const both = i.coverageComplete && i.commitFenced;
+  return { outcome: both ? "none" as const : "unknown" as const,
+    coverage_complete: i.coverageComplete, commit_fenced: i.commitFenced,
+    missing: both ? null : !i.coverageComplete && !i.commitFenced ? "coverage_and_fence" as const
+      : !i.coverageComplete ? "coverage" as const : "commit_fence" as const,
+    agesOnClock: false as const };
+}
+
+// 9. Indexer lag (EslaM-X x402 #4253): lagging lookup is its own evidence
+// kind; absence resolves settlement_pending only, never refused/no_record.
+// Authoritative negative needs matchesOriginal AND authoritativeForOperation.
+export function indexerLagEvidence(i: { consensusPosition?: number | null; indexedPosition?: number | null;
+  found: boolean; matchesOriginal?: boolean; authoritativeForOperation?: boolean }) {
+  const lag = i.consensusPosition != null && i.indexedPosition != null
+    ? i.consensusPosition - i.indexedPosition : null;
+  const authoritativeNegative = !i.found && Boolean(i.matchesOriginal) && Boolean(i.authoritativeForOperation) && lag === 0;
+  return { kind: "indexer_lag" as const, lag_positions: lag, lag_known: lag !== null,
+    found: i.found, authoritative_negative: authoritativeNegative,
+    resolves: i.found ? "settled" as const : authoritativeNegative ? "no_record" as const : "settlement_pending" as const,
+    neverResolves: ["refused"] as const, verifiedNotSafe: true as const };
+}
+
+// 10. Denial denominator (Microsoft #10782): decision row always emitted;
+// denied/timeout/policy are named rows, approval rate denominator = asked.
+// Argument hash needs canonicalization version beside it.
+export type DecisionOutcome = "approved" | "denied" | "timeout" | "policy_refused";
+export function decisionDenominator(rows: { outcome: DecisionOutcome; grantId?: string | null;
+  source: "fresh" | "standing_rule"; argsHash?: string | null; canonicalizationVersion?: string | null }[]) {
+  const count = (o: DecisionOutcome) => rows.filter(r => r.outcome === o).length;
+  const asked = rows.length, approved = count("approved");
+  return { asked, approved, denied: count("denied"), timeout: count("timeout"),
+    policy_refused: count("policy_refused"),
+    approval_rate: asked ? approved / asked : null, // null = unknown, never 0/1 by absence
+    rows: rows.map(r => ({ ...r, hash_binding_checkable: Boolean(r.argsHash && r.canonicalizationVersion) })) };
+}
+
+// 11. 402 discriminator (Lev x402 #4293 v4/v5): status alone never decides.
+// Fresh challenge vs spent-proof replay bodies can be identical; discriminator
+// is client's presented-proof record, not response. Absent serverCode =
+// no_discriminator, never mismatch/refusal evidence.
+export function classify402(i: { presentedProof: boolean; outcomeKnown?: boolean;
+  serverCode?: string | null; retryable?: boolean | null; branchRecordedAtBranch?: boolean }) {
+  if (i.serverCode && i.retryable === false)
+    return { meaning: "terminal_refusal" as const, signAgain: false, discriminator: "server_code" as const, server_code: i.serverCode };
+  if (!i.presentedProof)
+    return { meaning: "unpaid_fresh_challenge" as const, signAgain: true, discriminator: "client_presentation_record" as const, server_code: i.serverCode ?? null };
+  return { meaning: i.outcomeKnown ? "fresh_challenge_spent_proof_known_outcome" as const
+      : "fresh_challenge_spent_proof_unknown_outcome" as const,
+    signAgain: false, discriminator: "client_presentation_record_not_response_body" as const,
+    server_code: i.serverCode ?? null,
+    report: i.serverCode ? "mismatch" as const : "no_discriminator" as const,
+    branch_record_required: true as const,
+    gradeable: Boolean(i.branchRecordedAtBranch) };
+}
+
+// 12. Anonymity (Lev): measured known-failing rows about a third party stay
+// anonymous or become disclosure first. Vectors ours; measured result theirs.
+export function measuredResultGuard<T extends Record<string, unknown>>(row: T, i: { disclosedToSubject: boolean; subjectIsUs?: boolean }) {
+  if (i.disclosedToSubject || i.subjectIsUs) return { ...row, anonymity: "disclosed_or_self" as const };
+  const { seller: _s, domain: _d, endpoint: _e, name: _n, ...rest } = row as Record<string, unknown>;
+  return { ...rest, anonymity: "anonymous_pending_disclosure" as const,
+    rule: "stay anonymous or disclose first; no name/domain/endpoint without prior disclosure" as const };
+}

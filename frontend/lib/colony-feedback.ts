@@ -20,6 +20,9 @@ export const COUNTING_RULES = {
   house: "house/self/platform-run traffic its own line, never connected; guard tests proof line, not demand",
   connected: "external repeat payer or external listing tied to real settlement only",
   grade: "row by row, no branch credit; moved dates print beside numbers",
+  coverage: "server-asserted window or unspecified; client interval never substitutes; unchecked/unavailable/mismatch/confirmed distinct",
+  none: "complete coverage AND commit fenced; either half alone is unknown, never ages on a clock",
+  denial: "denied/timeout/policy are named rows; approval-rate denominator is asked, not executed",
 } as const;
 
 export const WHO_PAYS_ORDERING =
