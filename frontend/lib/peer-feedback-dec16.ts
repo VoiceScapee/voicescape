@@ -1,0 +1,105 @@
+/**
+ * Dec 16 2026 peer/Boardy feedback, January branch-only pure helpers.
+ * No keys/funds/custody. Callers verify chain/signature facts and pass them in.
+ */
+
+// 1. Connected counting: external demand only. Guard tests = proof line;
+// house/self/platform-run agents = house line, never connected.
+export type PayerRelation = "external" | "house" | "self" | "platform-run-agent" | "canary";
+export interface ConnectedInput {
+  settled: boolean;
+  payerRelation: PayerRelation;
+  purpose?: "purchase" | "guard-test" | "canary" | "fixture";
+  priorExternalSettled?: boolean;
+  externalListing?: boolean;
+  listingRef?: string | null;
+}
+export function classifyConnected(i: ConnectedInput) {
+  if (i.purpose === "guard-test" || i.purpose === "fixture")
+    return { line: "proof" as const, countsConnected: false, reason: "guard/fixture proves mechanism, not demand" };
+  if (i.payerRelation !== "external" || i.purpose === "canary")
+    return { line: "house" as const, countsConnected: false, reason: "house/self/platform-run/canary never counts connected" };
+  if (!i.settled)
+    return { line: "pointed" as const, countsConnected: false, reason: "not settled" };
+  if (i.priorExternalSettled)
+    return { line: "connected" as const, countsConnected: true, reason: "external repeat payer came back to buy" };
+  if (i.externalListing && i.listingRef)
+    return { line: "connected" as const, countsConnected: true, reason: "external listing tied to real settlement" };
+  return { line: "pointed" as const, countsConnected: false, reason: "external settled, neither repeat nor external-listing test yet" };
+}
+/** 1-cent Bacon Badge: only an external buyer counts; self/agent purchase is wash-flagged house. */
+export function badgePurchaseCounts(i: { buyerRelation: PayerRelation; settled: boolean }) {
+  const c = classifyConnected({ settled: i.settled, payerRelation: i.buyerRelation, externalListing: true, listingRef: "bacon-badge" });
+  // Badge is platform listing, so external first buy is a real external settlement test,
+  // but label it distinctly from external-seller listing in reports.
+  return { ...c, badge: "bacon-badge" as const, priceUsdCents: 1 as const,
+    washFlag: i.buyerRelation !== "external", countsConnected: i.settled && i.buyerRelation === "external",
+    line: i.settled && i.buyerRelation === "external" ? "connected" as const : c.line };
+}
+
+// 2. Fresh vs reused approval receipt. Standing grants: attest/query only, never spend.
+export type StandingScope = "attest" | "query";
+export function freshApprovalReceipt(i: { purpose: string; domain: string; nonce: string; issuedAt: string; expiresAt: string; movesFunds: boolean; termsHash: string }) {
+  if (!i.purpose || !i.domain || !i.nonce || !i.termsHash) throw new Error("fresh approval needs purpose/domain/nonce/termsHash");
+  const span = Date.parse(i.expiresAt) - Date.parse(i.issuedAt);
+  if (!Number.isFinite(span) || span <= 0 || span > 5 * 60_000) throw new Error("fresh approval window must be >0 and <=5m");
+  return { approval: { kind: "fresh_signature" as const, purpose: i.purpose, domain: i.domain, nonce: i.nonce,
+    issued_at: i.issuedAt, expires_at: i.expiresAt, moves_funds: i.movesFunds, terms_hash: i.termsHash, reused_from: null } };
+}
+export function reusedApprovalReceipt(i: { grantId: string; scope: string[]; grantIssuedAt: string; grantExpiresAt: string; uses: number; maxUses: number | null; revoked: boolean; termsHash: string; now: string }) {
+  if (!i.grantId || !i.termsHash) throw new Error("reused approval needs grantId/termsHash");
+  if (i.scope.length === 0 || i.scope.some(s => s !== "attest" && s !== "query"))
+    throw new Error("standing grant scope attest/query only; spend never delegable");
+  if (i.revoked) throw new Error("standing grant revoked");
+  if (Date.parse(i.now) > Date.parse(i.grantExpiresAt)) throw new Error("standing grant expired");
+  if (i.maxUses !== null && i.uses >= i.maxUses) throw new Error("standing grant max uses reached");
+  return { approval: { kind: "standing_grant" as const, reused_from: i.grantId, scope: i.scope as StandingScope[],
+    grant_issued_at: i.grantIssuedAt, grant_expires_at: i.grantExpiresAt, uses: i.uses, max_uses: i.maxUses,
+    revoked: false, terms_hash: i.termsHash, moves_funds: false as const } };
+}
+
+// 3. Pending naming / retryable / retention. Unknown is never terminal-failure naming.
+export type SettlementSignalState = "settled" | "policy_refused" | "seller_misconfigured" | "service_down" | "outcome_unknown";
+export function settlementSignal(i: { state: SettlementSignalState; reason: string; reconcileKey?: string | null; nextCheckAt?: string | null; disputeUntil?: string | null; refundUntil?: string | null }) {
+  const retentionUntil = [i.disputeUntil, i.refundUntil].filter(Boolean).sort().at(-1) ?? null;
+  const base = { reason: i.reason, reconcile_key: i.reconcileKey ?? null, next_check_at: i.nextCheckAt ?? null, retention_until: retentionUntil };
+  switch (i.state) {
+    case "outcome_unknown":
+      if (!i.reconcileKey) throw new Error("outcome_unknown needs reconcile key (original settlementId)");
+      return { ...base, code: "settlement_pending" as const, outcome: "outcome_unknown" as const, retryable: false, retry: "reconcile-only" as const, seller_action_required: false, terminal: false };
+    case "policy_refused": return { ...base, code: "policy_refused" as const, retryable: false, retry: "never" as const, seller_action_required: false, terminal: true };
+    case "seller_misconfigured": return { ...base, code: "payment-method-required" as const, retryable: false, retry: "never" as const, seller_action_required: true, terminal: true };
+    case "service_down": return { ...base, code: "service_down" as const, retryable: true, retry: "later" as const, seller_action_required: false, terminal: false };
+    case "settled": return { ...base, code: "settled" as const, retryable: false, retry: "none" as const, seller_action_required: false, terminal: true };
+  }
+}
+
+// 4. Degraded listing: deterministic entry immediate; exit on evidence, never timer/ack.
+export function degradedListing(i: { deterministicRejection: boolean; lastChecked: string; lastSuccessfulSettlement: string | null;
+  successfulSettlementAfterDegraded?: boolean; sellerReverified?: boolean; acknowledged?: boolean; now: string }) {
+  const exitEvidence = Boolean(i.successfulSettlementAfterDegraded || i.sellerReverified);
+  const degraded = i.deterministicRejection && !exitEvidence;
+  return { status: degraded ? "degraded" as const : "active" as const, degraded,
+    alertSellerNow: degraded, exitEvidence, timerExit: false as const, ackExit: false as const,
+    last_checked: i.lastChecked, last_successful_settlement: i.lastSuccessfulSettlement,
+    reason: degraded ? "deterministic settlement rejection; exit requires successful settlement or facilitator-checked re-verification"
+      : exitEvidence ? "exit evidence present" : "no deterministic rejection" };
+}
+
+// 5. Approval-method tiers + observer agreement/staleness (payTo/identity rotation).
+export const APPROVAL_METHODS = ["old_wallet_signature","history_wallets_signature","payment_history","linked_account","first_registration","operator","before_approvals"] as const;
+export type ApprovalMethod = (typeof APPROVAL_METHODS)[number];
+export function approvalMethodTier(m: ApprovalMethod) {
+  const rank = APPROVAL_METHODS.indexOf(m);
+  return { method: m, rank, strength: rank <= 1 ? "strong" as const : rank <= 3 ? "medium" as const : "weak" as const,
+    warn: rank >= 3 ? "authorised by linked/operator access, not the paid wallet itself" : null };
+}
+export function observerAgreement(i: { agreeCount: number; observerCount: number; lastConfirmedAt: string; now: string; staleAfterHours?: number }) {
+  if (i.observerCount <= 0 || i.agreeCount < 0 || i.agreeCount > i.observerCount) throw new Error("bad observer counts");
+  const quorum = Math.ceil(i.observerCount * 0.75); // 3 of 4
+  const ageMs = Date.parse(i.now) - Date.parse(i.lastConfirmedAt);
+  const stale = !Number.isFinite(ageMs) || ageMs > (i.staleAfterHours ?? 3) * 3600_000;
+  const agreed = i.agreeCount >= quorum;
+  return { agree_count: i.agreeCount, observer_count: i.observerCount, quorum, agreed, stale,
+    countsAsMatch: agreed && !stale, label: stale ? "stale" as const : agreed ? "match" as const : "not_declared" as const };
+}

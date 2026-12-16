@@ -8,6 +8,7 @@
  * 47 settled does NOT prove 47 distinct — distinct needs participant refs.
  */
 import { parseSettlementRef } from "./byo-validation";
+import { classifyConnected, type PayerRelation } from "./peer-feedback-dec16";
 
 export const COUNTING_RULES = {
   intro: "one posted introduction, counted once",
@@ -16,7 +17,8 @@ export const COUNTING_RULES = {
   repeatPayer: "accepted payer with a prior distinct settled payment",
   canary: "predeclared test participant, class=canary, never in distinct/repeat, never secretly sampled",
   duplicate: "same attemptId+same payload returns original receipt, no extra credit/charge",
-  house: "house/self traffic its own line; unattributed remainder printed as a number",
+  house: "house/self/platform-run traffic its own line, never connected; guard tests proof line, not demand",
+  connected: "external repeat payer or external listing tied to real settlement only",
   grade: "row by row, no branch credit; moved dates print beside numbers",
 } as const;
 
@@ -38,11 +40,12 @@ export interface Attempt {
   inputHash: string; status: AttemptStatus; isCanary?: boolean;
   reasonCode?: RejectReason | null; settlementRef?: string | null;
   source?: "hosted" | "page-discovered-external" | "self-sourced";
-  amount?: number;
+  amount?: number; payerRelation?: PayerRelation; purpose?: "purchase"|"guard-test"|"canary"|"fixture"; externalListing?: boolean;
 }
 export interface ReceiptRow extends Attempt {
   receiptId: string; class: AttemptClass; counted: boolean;
   forwardDue: number; hold: boolean; retry: "new-attempt" | "never" | "none";
+  line: "connected"|"pointed"|"proof"|"house"; countsConnected: boolean; connectedReason: string;
   prevReceiptHash: string; receiptHash: string;
 }
 const hash = (s: string) => { let h = 5381; for (let i=0;i<s.length;i++) h = ((h<<5)+h+s.charCodeAt(i))>>>0; return h.toString(16).padStart(8,"0"); };
@@ -62,15 +65,19 @@ export function buildReceiptSheet(attempts: Attempt[]) {
     if (a.source === "page-discovered-external" && status === "accepted" && a.settlementRef && !parseSettlementRef(a.settlementRef)) {
       status = "rejected"; reason = "INPUT_SETTLEMENT_REF_INVALID";
     }
-    const cls: AttemptClass = a.isCanary ? "canary"
-      : status !== "accepted" ? "none"
-      : distinct.has(a.participantRef) ? "repeat" : "distinct";
+    const relation = a.payerRelation ?? "external";
+    const isExternalDemand = relation === "external" && !a.isCanary && a.purpose !== "guard-test" && a.purpose !== "fixture" && a.purpose !== "canary";
+    const priorExternal = distinct.has(a.participantRef);
+    const cls: AttemptClass = a.isCanary || a.purpose === "canary" ? "canary"
+      : status !== "accepted" || !isExternalDemand ? "none"
+      : priorExternal ? "repeat" : "distinct";
     if (cls === "distinct") distinct.add(a.participantRef);
-    const counted = status === "accepted" && !a.isCanary;
+    const counted = status === "accepted" && isExternalDemand;
+    const connected = classifyConnected({ settled: status === "accepted", payerRelation: relation, purpose: a.purpose, priorExternalSettled: priorExternal && isExternalDemand, externalListing: a.externalListing, listingRef: a.listingRef });
     const forwardDue = counted && a.source === "page-discovered-external" && a.amount
       ? Math.round(a.amount * 0.02 * 100) / 100 : 0;
     const row: ReceiptRow = { ...a, status, reasonCode: reason, receiptId: `rcpt-${a.attemptId}`,
-      class: cls, counted, forwardDue, hold: status === "failed",
+      class: cls, counted, forwardDue, hold: status === "failed", line: connected.line, countsConnected: connected.countsConnected, connectedReason: connected.reason,
       retry: status === "failed" ? "new-attempt" : status === "rejected" ? "never" : "none",
       prevReceiptHash: prev, receiptHash: "" };
     row.receiptHash = hash(JSON.stringify({ ...row, receiptHash: "" }));
@@ -85,7 +92,11 @@ export function buildReceiptSheet(attempts: Attempt[]) {
       canary: rows.filter(r=>r.class==="canary").length,
       duplicates: rows.filter(r=>r.status==="duplicate").length,
       failedHold: rows.filter(r=>r.hold).length,
-      forwardDue: Math.round(rows.reduce((s,r)=>s+r.forwardDue,0)*100)/100 },
+      forwardDue: Math.round(rows.reduce((s,r)=>s+r.forwardDue,0)*100)/100,
+      connected: rows.filter(r=>r.countsConnected).length,
+      proofLine: rows.filter(r=>r.line==="proof").length,
+      houseLine: rows.filter(r=>r.line==="house").length,
+      pointed: rows.filter(r=>r.line==="pointed").length },
     note: "Settled count alone never proves distinct count; distinct derives only from participant refs above." };
 }
 
