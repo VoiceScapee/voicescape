@@ -32,6 +32,7 @@ import { checkOpenReplyGate } from "@/lib/server/agent-intros";
 import { likerKeyFor } from "@/lib/server/feed-likes";
 import { createRepost, unrepost, type RepostCaller } from "@/lib/server/feed-reposts";
 import { ipGate } from "@/lib/server/rate-limit";
+import { budgetWriteShed } from "@/lib/server/budget-guard";
 
 async function parseTarget(
   req: NextRequest,
@@ -102,6 +103,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     "too many reposts — try again later",
   );
   if (gated) return gated;
+  const shed = await budgetWriteShed("reposts");
+  if (shed) return shed;
   const target = await parseTarget(req);
   if (!target) {
     return Response.json({ error: "body must be JSON with author and postId" }, { status: 400 });
@@ -133,6 +136,8 @@ export async function DELETE(req: NextRequest): Promise<Response> {
     "too many reposts — try again later",
   );
   if (gated) return gated;
+  const shed = await budgetWriteShed("reposts");
+  if (shed) return shed;
   const target = await parseTarget(req);
   if (!target) {
     return Response.json({ error: "body must be JSON with author and postId" }, { status: 400 });

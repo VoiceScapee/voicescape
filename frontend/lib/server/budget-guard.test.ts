@@ -15,6 +15,7 @@ import {
 } from "./store";
 import {
   budgetShedBody,
+  budgetWriteShed,
   budgetUnknownBody,
   checkBudget,
   dailyCommandBudget,
@@ -132,5 +133,19 @@ describe("store counting wrapper", () => {
     const raw = await kv.get(budgetCommandsKey(budgetDay()));
     expect(raw).toBe("2"); // 200 counted, 50 still pending in-process
     expect(BUDGET_FLUSH_EVERY_COMMANDS).toBe(100);
+  });
+});
+
+describe("budgetWriteShed (low-value write gate, Jan stay-up)", () => {
+  it("passes under budget, sheds 503 + Retry-After + code at budget", async () => {
+    expect(await budgetWriteShed("likes")).toBeNull();
+    resetBudgetLogLatch();
+    await seedBatches(160); // 16,000 = full daily budget
+    const shed = await budgetWriteShed("likes");
+    expect(shed?.status).toBe(503);
+    expect(Number(shed?.headers.get("Retry-After"))).toBeGreaterThanOrEqual(60);
+    const body = await shed!.json();
+    expect(body.code).toBe("BUDGET_SHED");
+    expect(body.error).toContain("likes paused");
   });
 });

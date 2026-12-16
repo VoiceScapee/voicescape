@@ -5,6 +5,7 @@ import { getKvStore } from "@/lib/server/store";
 import { getLikeState, getNextFeedLikeNonce, likerKeyFor, submitFeedLike, shortLiker } from "@/lib/server/feed-likes";
 import { resolveAccountIdForOwner } from "@/lib/server/agents-directory";
 import { isLikeTarget } from "@/lib/feed-like-message";
+import { budgetWriteShed } from "@/lib/server/budget-guard";
 
 export const runtime = "nodejs";
 
@@ -65,6 +66,8 @@ export async function POST(req: NextRequest) {
   if (!verified.ok) {
     return NextResponse.json({ error: verified.error }, { status: 401 });
   }
+  const shed = await budgetWriteShed("likes");
+  if (shed) return shed;
   const session = verified.session;
   const caller = {
     address: session.address,

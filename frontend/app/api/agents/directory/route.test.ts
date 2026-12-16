@@ -23,6 +23,7 @@ import { writeAvailability } from "@/lib/server/agent-availability";
 import { resetIpRateLimitMemoryForTests } from "@/lib/server/rate-limit";
 
 import { GET } from "./route";
+import { directorySnapshot } from "@/lib/server/public-snapshots";
 import { GET as GET_AGENTS } from "../route";
 
 const EVM_REGISTRY = "0xd87F8113C5bcc47c40dC26a43fFa9B1629385a58";
@@ -206,6 +207,7 @@ async function getBody(query = ""): Promise<{ status: number; body: DirectoryBod
 const usernames = (b: DirectoryBody) => b.agents.map((a) => a.username);
 
 beforeEach(async () => {
+  directorySnapshot.clear();
   // Stay-up Dec15: directory gate is in-memory now; reset it too or
   // >60 shared-IP test requests trip 429 late in this file.
   resetIpRateLimitMemoryForTests();

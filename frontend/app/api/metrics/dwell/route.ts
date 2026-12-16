@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkIpRateLimit, clientIpFromHeaders, ipRateLimitFromEnv } from "@/lib/server/rate-limit";
 import { getKvStore } from "@/lib/server/store";
 import { openDwellFlow, recordDwellSettled, recordDwellSign } from "@/lib/server/dwell";
+import { checkBudget } from "@/lib/server/budget-guard";
 
 export const runtime = "nodejs";
 
@@ -26,6 +27,8 @@ export const runtime = "nodejs";
  * persisted); over-limit events are silently dropped with 200.
  */
 export async function POST(req: NextRequest) {
+  // Telemetry sheds first when the daily KV budget is nearly spent.
+  if ((await checkBudget()).shedTelemetry) return NextResponse.json({ ok: true, shed: true });
   try {
     const res = await checkIpRateLimit(
       clientIpFromHeaders(req.headers),

@@ -48,8 +48,10 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error(`[notify/check] KV unavailable: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json(
-      { error: "temporarily unavailable — please retry in a moment" },
-      { status: 503 },
+      { error: "temporarily unavailable — please retry in a moment", code: "KV_UNAVAILABLE" },
+      // Back off an hour: a 30-min sweep into a quota outage only
+      // burns function invocations (Jan stay-up audit).
+      { status: 503, headers: { "Retry-After": "3600" } },
     );
   }
 

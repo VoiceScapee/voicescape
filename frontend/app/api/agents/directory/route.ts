@@ -18,6 +18,8 @@ import {
 import { refreshHolidayRegistrationIndex } from "@/lib/server/holiday-registration-index";
 import { getRegistryAddress } from "@/lib/contracts";
 import { publicCacheHeaders } from "@/lib/server/public-cache";
+import { degradedHeaders } from "@/lib/server/stayup";
+import { directorySnapshot } from "@/lib/server/public-snapshots";
 
 /**
  * GET /api/agents/directory
@@ -67,6 +69,16 @@ const DIRECTORY_CACHE_TTL_MS = 15 * 60_000;
  * build fails. (Key + shape live in lib/server/directory-cache.ts,
  * shared with the server-rendered /agents page.)
  */
+
+function snapshotResponse(filters: DirectoryFilters, error: string): NextResponse | null {
+  const snap = directorySnapshot.peek();
+  if (!snap) return null;
+  const filtered = applyFilters(snap.value.agents, filters);
+  return NextResponse.json(
+    { agents: filtered.map(projectAgent), count: filtered.length, honesty: snap.value.honesty, stale: true, degraded: true, error },
+    { headers: degradedHeaders("degraded", snap.snapshotAtMs) },
+  );
+}
 
 /** Project one canonical entry down to this route's (additive) shape. */
 function projectAgent(a: DirectoryAgent): Record<string, unknown> {
@@ -165,7 +177,8 @@ export async function GET(req: NextRequest) {
   // Fresh cache hit: serve it (availability re-attached fresh per
   // request, so the owner-set flag never lags the 15-minute build).
   if (cacheFresh && cached) {
-    const agents = await attachAvailability(cached.dir.agents, store);
+    directorySnapshot.put(cached.dir);
+    const agents = await attachAvailability(cached.dir.agents, store).catch(() => cached.dir.agents);
     const filtered = applyFilters(agents, filters);
     return NextResponse.json(
       {
@@ -248,6 +261,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    directorySnapshot.put(dir);
     const filtered = applyFilters(dir.agents, filters);
     return NextResponse.json(
       {
@@ -278,6 +292,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const snapRes = fresh ? null : snapshotResponse(filters, message);
+    if (snapRes) return snapRes;
     // Fail loud: an outage must never render as "no agents registered".
     console.error("[agents-directory] Error:", e);
     return NextResponse.json({ ok: false, error: message, agents: [] }, { status: 502 });

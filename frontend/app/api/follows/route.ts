@@ -17,6 +17,7 @@ import {
 } from "@/lib/follows";
 import { recordFollowEvent } from "@/lib/server/notify";
 import { codeWriteCap } from "@/lib/server/code-write-cap";
+import { budgetWriteShed } from "@/lib/server/budget-guard";
 
 export const runtime = "nodejs";
 
@@ -124,6 +125,8 @@ async function readBody(req: NextRequest): Promise<{ username?: unknown }> {
 export async function POST(req: NextRequest) {
   const gated = await writeGate(req);
   if (gated) return gated;
+  const shed = await budgetWriteShed("follows");
+  if (shed) return shed;
   const authed = await authedWallet(req);
   if (authed instanceof NextResponse) return authed;
 
@@ -181,6 +184,8 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const gated = await writeGate(req);
   if (gated) return gated;
+  const shed = await budgetWriteShed("follows");
+  if (shed) return shed;
   const authed = await authedWallet(req);
   if (authed instanceof NextResponse) return authed;
 

@@ -30,6 +30,7 @@ import { getKvStore } from "@/lib/server/store";
 import { likerKeyFor } from "@/lib/server/feed-likes";
 import { listBookmarks, setBookmark } from "@/lib/server/feed-bookmarks";
 import { ipGate } from "@/lib/server/rate-limit";
+import { budgetWriteShed } from "@/lib/server/budget-guard";
 
 async function parseTarget(
   req: NextRequest,
@@ -88,6 +89,8 @@ async function toggle(req: NextRequest, bookmarked: boolean): Promise<Response> 
     "too many bookmark changes — try again later",
   );
   if (gated) return gated;
+  const shed = await budgetWriteShed("bookmarks");
+  if (shed) return shed;
   const target = await parseTarget(req);
   if (!target) {
     return Response.json({ error: "body must be JSON with author and postId" }, { status: 400 });

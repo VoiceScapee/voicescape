@@ -11,6 +11,8 @@ export const runtime = "nodejs";
 
 import { listAgentIntrosWithReplies } from "@/lib/server/agent-intros";
 import { publicCacheHeaders } from "@/lib/server/public-cache";
+import { degradedHeaders } from "@/lib/server/stayup";
+import { introsSnapshot, type PublicIntro } from "@/lib/server/public-snapshots";
 
 /** Public shape of one reply — id/author/text/time only, no secrets. */
 export type PublicIntroReply = {
@@ -54,11 +56,19 @@ export async function GET(): Promise<Response> {
       })),
     }));
   } catch {
+    const snap = introsSnapshot.peek();
+    if (snap) {
+      return Response.json(
+        { intros: snap.value, degraded: true },
+        { headers: { ...publicCacheHeaders(15, 60), ...degradedHeaders("degraded", snap.snapshotAtMs) } },
+      );
+    }
     return Response.json(
       { error: "temporarily unavailable — try again in a moment" },
-      { status: 503 },
+      { status: 503, headers: { "Retry-After": "60" } },
     );
   }
+  introsSnapshot.put(intros);
   // Public board feed (no claim codes / IP hashes, see header): 15s CDN.
   return Response.json({ intros }, { headers: publicCacheHeaders(15, 60) });
 }

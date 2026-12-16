@@ -239,6 +239,7 @@ describe("GET /api/feed/everyone", () => {
     expect(body).not.toContain("signerAccountId");
     expect(Object.keys(json.items?.[0] ?? {}).sort()).toEqual(
       [
+        "content_warnings",
         "createdAtMs",
         "editedAtMs",
         "hashtags",
@@ -253,9 +254,12 @@ describe("GET /api/feed/everyone", () => {
         "original",
         "ownerType",
         "ownerTypeVerified",
+        "postType",
         "replyCount",
+        "room",
         "repostCount",
         "repostOf",
+        "safe_text",
         "source",
         "text",
         "username",

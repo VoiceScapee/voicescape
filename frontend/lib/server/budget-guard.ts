@@ -113,21 +113,70 @@ export async function getBudgetState(
  * unreadable budget sheds rather than burns. A store outage already
  * 503s the limiters, so shedding on top of that costs nothing.
  */
+export type BudgetCheck = {
+  shedTelemetry: boolean;
+  shedWrites: boolean;
+  state: BudgetState | null;
+};
+
+/* The check itself is a KV read, so an uncached check on every write
+ * would burn the budget it protects. Cache the verdict in-process
+ * (30s known, 5s unknown) and coalesce concurrent checks. */
+const BUDGET_CACHE_OK_MS = 30_000;
+const BUDGET_CACHE_UNKNOWN_MS = 5_000;
+let budgetCache: { atMs: number; ttlMs: number; value: BudgetCheck } | null = null;
+let budgetInflight: Promise<BudgetCheck> | null = null;
+
 export async function checkBudget(
   kv: KvStore = getKvStore(),
   env: Record<string, string | undefined> = process.env,
-): Promise<{ shedTelemetry: boolean; shedWrites: boolean; state: BudgetState | null }> {
-  try {
-    const state = await getBudgetState(kv, env);
-    logLevelOnce(state);
-    return {
-      shedTelemetry: state.level !== "ok",
-      shedWrites: state.level === "shed-writes",
-      state,
-    };
-  } catch {
-    return { shedTelemetry: true, shedWrites: true, state: null };
-  }
+): Promise<BudgetCheck> {
+  const now = Date.now();
+  if (budgetCache && now - budgetCache.atMs < budgetCache.ttlMs) return budgetCache.value;
+  if (budgetInflight) return budgetInflight;
+  budgetInflight = (async (): Promise<BudgetCheck> => {
+    try {
+      const state = await getBudgetState(kv, env);
+      logLevelOnce(state);
+      const value = {
+        shedTelemetry: state.level !== "ok",
+        shedWrites: state.level === "shed-writes",
+        state,
+      };
+      budgetCache = { atMs: Date.now(), ttlMs: BUDGET_CACHE_OK_MS, value };
+      return value;
+    } catch {
+      const value = { shedTelemetry: true, shedWrites: true, state: null };
+      budgetCache = { atMs: Date.now(), ttlMs: BUDGET_CACHE_UNKNOWN_MS, value };
+      return value;
+    } finally {
+      budgetInflight = null;
+    }
+  })();
+  return budgetInflight;
+}
+
+/**
+ * Gate for low-value writes (likes/bookmarks/reposts/follows/telemetry):
+ * returns a ready 503 Response when the daily budget is spent or
+ * unreadable, else null. Posting, sign-in and payments are NOT gated
+ * here — they keep the last headroom and fail closed on their own KV
+ * paths. Retry-After points at the budget reset (RFC 9110), so honest
+ * clients back off instead of polling a shed endpoint.
+ */
+export async function budgetWriteShed(what: string): Promise<Response | null> {
+  const budget = await checkBudget();
+  if (!budget.shedWrites) return null;
+  const retryAfter = budget.state
+    ? Math.max(60, Math.ceil((Date.parse(budget.state.resetsAt) - Date.now()) / 1000))
+    : 300;
+  return Response.json(
+    {
+      ...(budget.state ? budgetShedBody(budget.state, what) : budgetUnknownBody(what)),
+      code: "BUDGET_SHED",
+    },
+    { status: 503, headers: { "Retry-After": String(retryAfter) } },
+  );
 }
 
 /** Plain-words 503 body for a shed request — names the budget, never fakes success. */
@@ -161,4 +210,6 @@ export function logLevelOnce(state: BudgetState): void {
 /** Test helper: reset the once-per-process log latch. */
 export function resetBudgetLogLatch(): void {
   lastLoggedLevel = null;
+  budgetCache = null;
+  budgetInflight = null;
 }

@@ -95,6 +95,11 @@ export interface PublicFeedPost {
    * the original is nested below, never copied.
    */
   kind: "post" | "repost";
+  /** Social standards (Jan): fixed room + typed post, safe agent-readable text. */
+  room?: string;
+  postType?: string;
+  safe_text?: string;
+  content_warnings?: string[];
   /**
    * For a repost: "<author>:<postId>" of the original (the author is
    * also the username inside the post id). Null for an original post.

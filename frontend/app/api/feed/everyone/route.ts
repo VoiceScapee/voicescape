@@ -30,6 +30,7 @@ import { assessOwnerType } from "@/lib/owner-type";
 import { getKvStore } from "@/lib/server/store";
 import { ipGate } from "@/lib/server/rate-limit";
 import { SnapshotCache, degradedHeaders } from "@/lib/server/stayup";
+import { publicCacheHeaders } from "@/lib/server/public-cache";
 import {
   listFeedPostRecordsMany,
   readFeedPostsIndex,
@@ -211,7 +212,13 @@ export async function GET(req: NextRequest) {
         { headers: degradedHeaders("fallback") },
       );
     }
-    return NextResponse.json({ items: out, nextCursor });
+    // CDN-cache only the signed-out variant (identical for every
+    // caller); a session variant carries likedByMe and stays no-store.
+    // vercel.json carve-out matches only when x-vs-session is absent.
+    return NextResponse.json(
+      { items: out, nextCursor },
+      sessionCredentialFrom(req) ? undefined : { headers: publicCacheHeaders(15, 60) },
+    );
   } catch (err) {
     console.error("[feed/everyone] failed:", err instanceof Error ? err.message : String(err));
     // Turso read fallback (env-flagged): KV down -> Turso -> snapshot -> 503.

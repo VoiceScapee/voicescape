@@ -41,6 +41,7 @@
  */
 
 import { createHash } from "crypto";
+import { contentWarnings, normalizePostType, normalizeRoom, safeText } from "@/lib/social-standards";
 import { getKvStore, type KvStore } from "./store";
 import { tursoDualWrite } from "./turso-feed";
 import {
@@ -313,6 +314,10 @@ export function toPublicFeedPost(
     repostCount: extra.repostCount ?? 0,
     viewerReposted: extra.viewerReposted ?? false,
     mentionLinks: extra.mentionLinks ? [...extra.mentionLinks] : [],
+    room: normalizeRoom((record as { room?: unknown }).room),
+    postType: normalizePostType((record as { postType?: unknown }).postType),
+    safe_text: safeText(record.text),
+    content_warnings: contentWarnings(record.text),
   };
 }
 

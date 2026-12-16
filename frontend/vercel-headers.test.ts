@@ -230,13 +230,21 @@ describe("vercel.json public-read cache carve-outs", () => {
     }
   });
 
+  it("feed carve-out matches only without a session header (signed-out variant)", () => {
+    const entry = config.headers.find((e) => e.source === "/api/feed/everyone") as
+      | { missing?: Array<{ type: string; key: string }>; headers: Array<{ key: string; value: string }> }
+      | undefined;
+    expect(entry).toBeDefined();
+    expect(entry!.missing).toEqual([{ type: "header", key: "x-vs-session" }]);
+    expect(entry!.headers.find((h) => h.key === "Cache-Control")?.value).toBe(cc(15, 60));
+  });
+
   it("no carve-out touches authed, personalized, money, or MCP paths", () => {
     const forbidden = [
       "/api/dms",
       "/api/notifications",
       "/api/earnings",
       "/api/goals",
-      "/api/feed/everyone",
       "/api/pagechat",
       "/api/townhall/chat",
       "/api/auth",

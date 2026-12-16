@@ -163,6 +163,10 @@ describe("submitFeedPost — wallet path", () => {
       repostCount: 0,
       viewerReposted: false,
       mentionLinks: [],
+      room: "general",
+      postType: "post",
+      safe_text: "hello #voicescape @alice",
+      content_warnings: [],
     });
     expect(JSON.stringify(res.publicPost)).not.toContain("SEED");
     expect("message" in res.publicPost).toBe(false);

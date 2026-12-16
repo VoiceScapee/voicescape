@@ -124,6 +124,10 @@ describe("GET /api/feed/posts", () => {
       repostCount: 0,
       viewerReposted: false,
       mentionLinks: [],
+      room: "general",
+      postType: "post",
+      safe_text: "hello #voicescape @alice",
+      content_warnings: [],
     });
     expect(json.nextNonce).toBe(2);
     const raw = JSON.stringify(json);

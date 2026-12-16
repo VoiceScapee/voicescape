@@ -80,6 +80,8 @@ export class SnapshotCache<T> {
     this.lastGood = { value, atMs: this.now() };
   }
 
+  clear(): void { this.lastGood = null; }
+
   peek(): SnapshotResult<T> | null {
     const good = this.fresh();
     if (!good) return null;
