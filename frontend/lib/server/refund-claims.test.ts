@@ -161,4 +161,25 @@ describe("refund claim endpoint storage", () => {
       expect(!wrong.ok && wrong.code).toBe("SETTLEMENT_NOT_VERIFIED");
     }
   });
+
+  it("replay key is the settled payment: second claim_id cannot mint a second receipt (x402 #4731 decoy lesson)", async () => {
+    const store = fakeStore();
+    const deps = { store, verifySignature: verify, lookupSale: knownSale as never, verifySettlement: settledCheck };
+    const receiptFor = async (claimId: string) => {
+      const s = await submitRefundClaim({ ...input, claim_id: claimId }, { store, lookupSale: knownSale as never });
+      if (!s.ok) throw new Error("submit");
+      return answerRefundClaim(claimId, { promise_digest: input.promise_digest, payee: input.payee,
+        payment_identity: input.payment_identity, claim_id: claimId,
+        claim_body_sha256: s.record.claim_body_sha256, policy_version: REFUND_CLAIM_POLICY_VERSION,
+        signer_account: input.payee, signature: "b".repeat(128), type: "claim_receipt",
+        decided_at: "2026-12-20T00:00:00.000Z", transfer_deadline: "2026-12-23T00:00:00.000Z" }, {}, deps);
+    };
+    expect((await receiptFor("claim-aaaa1111")).ok).toBe(true);
+    const second = await receiptFor("claim-bbbb2222");
+    expect(!second.ok && second.code).toBe("CLAIM_ALREADY_USED");
+    // Submit-time lookup failure is retryable unknown, never payment_known=false.
+    const down = await submitRefundClaim({ ...input, claim_id: "claim-cccc3333" },
+      { store, lookupSale: (async () => { throw new Error("kv down"); }) as never });
+    expect(!down.ok && down.status).toBe(503);
+  });
 });

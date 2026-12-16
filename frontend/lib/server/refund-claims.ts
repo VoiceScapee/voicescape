@@ -83,7 +83,15 @@ export async function submitRefundClaim(input: {
       : fail(409, "CLAIM_ID_CONFLICT", "claim_id already used with different bytes");
   }
   // Join recorded sale when present: payee/promise must match receipt pin.
-  const sale = await (deps.lookupSale ?? getX402Sale)(input.payment_identity, { store }).catch(() => null);
+  let sale;
+  try {
+    sale = await (deps.lookupSale ?? getX402Sale)(input.payment_identity, { store });
+  } catch {
+    // Lookup failure is not "no such payment" (x402 #4731 decoy lesson:
+    // identity must come from what settled, and a check that never ran
+    // grounds nothing). Retryable, never a recorded payment_known=false.
+    return fail(503, "SETTLEMENT_CHECK_PENDING", "sale lookup failed — retry, not a decision");
+  }
   if (sale) {
     if (sale.sellerAccount !== input.payee) return fail(400, "PAYEE_MISMATCH", "payee does not match recorded sale seller");
     const pin = sale.refundPromise;
@@ -180,6 +188,20 @@ export async function deriveSettlementCheck(
     transfer_match: false, detail: res.reason } };
 }
 
+/** Another claim against the same settled payment that already holds a
+ * receipt/paid document — the payment-level replay key. */
+async function priorReceiptClaimId(store: KvStore, record: RefundClaimRecord): Promise<string | undefined> {
+  const raw = await store.get(refundClaimByPaymentKey(record.payment_identity)).catch(() => null);
+  let ids: string[] = []; try { ids = raw ? JSON.parse(raw) : []; } catch { ids = []; }
+  for (const id of ids) {
+    if (id === record.claim_id) continue;
+    const other = await getRefundClaim(id, { store });
+    if (other?.documents.some((d) => d.type === "claim_receipt" || d.type === "claim_paid"))
+      return other.claim_id;
+  }
+  return undefined;
+}
+
 export async function answerRefundClaim(claimId: string, rawDoc: unknown, evidence: RefusalEvidence,
   deps: { store?: KvStore; verifySignature: ClaimSignatureVerifier;
     lookupSale?: typeof getX402Sale; verifySettlement?: SettlementVerifier; nowMs?: number }): Promise<ClaimResult> {
@@ -223,6 +245,15 @@ export async function answerRefundClaim(claimId: string, rawDoc: unknown, eviden
       return fail(400, "SETTLEMENT_NOT_VERIFIED",
         "claim_receipt requires a mirror-verified settled transfer to the payee; refund at most the settled value, only to the original payer");
   }
+  if (doc.type === "claim_receipt") {
+    // Replay key is the settled payment, not the claim_id (x402 #4731:
+    // one payment copied into many jobs). A second claim_id against the
+    // same payment_identity must not mint a second receipt — the seller
+    // answers claim_already_used instead, with this as its evidence.
+    const prior = await priorReceiptClaimId(store, record);
+    if (prior) return fail(409, "CLAIM_ALREADY_USED",
+      `payment already has a claim receipt (${prior}) — refuse claim_already_used, do not receipt twice`);
+  }
   if (doc.type === "claim_refusal") {
     // Server-derived evidence overrides seller assertion where derivable.
     const ev: RefusalEvidence = { ...evidence };
@@ -231,16 +262,7 @@ export async function answerRefundClaim(claimId: string, rawDoc: unknown, eviden
       ev.settlement_check = derived.check;
     }
     if (doc.reason_code === "claim_already_used") {
-      const raw = await store.get(refundClaimByPaymentKey(record.payment_identity)).catch(() => null);
-      let ids: string[] = []; try { ids = raw ? JSON.parse(raw) : []; } catch { ids = []; }
-      let prior: string | undefined;
-      for (const id of ids) {
-        if (id === record.claim_id) continue;
-        const other = await getRefundClaim(id, { store });
-        const receipt = other?.documents.find((d) => d.type === "claim_receipt" || d.type === "claim_paid");
-        if (other && receipt) { prior = other.claim_id; break; }
-      }
-      ev.prior_claim_receipt_id = prior;
+      ev.prior_claim_receipt_id = await priorReceiptClaimId(store, record);
     }
     if (!checkRefusalEvidence(doc, ev))
       return fail(400, "REFUSAL_EVIDENCE_INVALID", "reason_code does not join its evidence");
