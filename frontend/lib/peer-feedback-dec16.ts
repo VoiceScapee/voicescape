@@ -103,3 +103,31 @@ export function observerAgreement(i: { agreeCount: number; observerCount: number
   return { agree_count: i.agreeCount, observer_count: i.observerCount, quorum, agreed, stale,
     countsAsMatch: agreed && !stale, label: stale ? "stale" as const : agreed ? "match" as const : "not_declared" as const };
 }
+
+// 6. Revocation-status evidence row (AMEP vectors/must-reject mapping, Dec 16).
+// A caller-asserted revoked:boolean cannot express stale/unavailable shapes;
+// the status read itself is evidence: lookup state, status-as-of, invocation
+// and effect times print separately. Unchecked never reads clean.
+export type RevocationLookup = "answered_not_revoked" | "answered_revoked" | "lookup_unavailable" | "lookup_never_made";
+export function revocationStatusRow(i: { grantId: string; invocationAt: string; effectAt: string;
+  lookup: RevocationLookup; statusAsOf?: string | null; lookupAt?: string | null; revokedAt?: string | null; source?: string | null }) {
+  const inv = Date.parse(i.invocationAt), eff = Date.parse(i.effectAt);
+  if (!i.grantId || !Number.isFinite(inv) || !Number.isFinite(eff) || eff < inv)
+    throw new Error("revocation row needs grantId and invocationAt <= effectAt");
+  const base = { grant_id: i.grantId, invocation_at: i.invocationAt, effect_at: i.effectAt,
+    lookup: i.lookup, status_as_of: i.statusAsOf ?? null, lookup_at: i.lookupAt ?? null,
+    revoked_at: i.revokedAt ?? null, source: i.source ?? null };
+  const unresolved = (code: string) => ({ ...base, outcome: "unresolved" as const, code, missing: "revocation_status" as const, clean: false as const });
+  if (i.lookup === "lookup_never_made") return unresolved("revocation-status-lookup-never-made");
+  if (i.lookup === "lookup_unavailable") return unresolved("revocation-status-lookup-made-and-unavailable");
+  const asOf = i.statusAsOf ? Date.parse(i.statusAsOf) : NaN;
+  if (!Number.isFinite(asOf)) return unresolved("revocation-status-missing-as-of");
+  if (i.lookup === "answered_revoked") {
+    const rev = i.revokedAt ? Date.parse(i.revokedAt) : asOf;
+    if (rev <= eff) return { ...base, outcome: "violated" as const, code: "status-shows-revoked-before-action", missing: null, clean: false as const };
+    return { ...base, outcome: "clean" as const, code: "revoked-after-effect", missing: null, clean: true as const };
+  }
+  if (asOf < inv) return unresolved("stale-revocation-status");
+  if (asOf < eff) return unresolved("status-current-at-the-invocation-but-stale-at-the-effect");
+  return { ...base, outcome: "clean" as const, code: "status-current-as-of-the-effect", missing: null, clean: true as const };
+}
