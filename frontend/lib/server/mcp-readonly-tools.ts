@@ -36,4 +36,5 @@ export const READONLY_TOOLS = new Set([
   "prepare_milestone_commit",
   "verify_milestone_commit",
   "self_fund_hedera",
+  "read_feed",
 ]);

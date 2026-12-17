@@ -33,6 +33,7 @@ import {
   replyFeedPostTool,
   repostFeedPostTool,
   bookmarkPostTool,
+  readFeedTool,
   type SocialDeps,
 } from "./mcp-tools-social";
 
@@ -1385,5 +1386,44 @@ describe("repost_feed_post + bookmark_post (M3)", () => {
       d,
     );
     expect("error" in badAction && badAction.error).toMatch(/action must be/);
+  });
+});
+
+describe("read_feed", () => {
+  const rec = (id: string, username: string, text: string, ts: number) => ({
+    id, username, text, imageCid: null, hashtags: [], mentions: [], nonce: 1,
+    createdAtMs: ts, editedAtMs: null, authMethod: "code", signerAccountId: null,
+    message: null, signature: null, source: "signed",
+  });
+  async function seeded() {
+    const store = new FakeStore();
+    await store.set("feed-posts:index", JSON.stringify([
+      { username: "bacon", postId: "feed:bacon:2", createdAtMs: 200 },
+      { username: "danny", postId: "feed:danny:1", createdAtMs: 100 },
+    ]), 60_000);
+    await store.set("feed-posts:bacon", JSON.stringify([rec("feed:bacon:2", "bacon", "newer", 200)]), 60_000);
+    await store.set("feed-posts:danny", JSON.stringify([rec("feed:danny:1", "danny", "older", 100)]), 60_000);
+    return store;
+  }
+  it("reads newest first, cursor pages, username scopes", async () => {
+    const store = await seeded();
+    const page1 = await readFeedTool({ limit: 1 }, { store });
+    expect(page1.items.map(i => i.id)).toEqual(["feed:bacon:2"]);
+    expect(page1.next_cursor).toBe("feed:bacon:2");
+    expect(page1.degraded).toBe(false);
+    const page2 = await readFeedTool({ limit: 1, cursor: page1.next_cursor! }, { store });
+    expect(page2.items.map(i => i.id)).toEqual(["feed:danny:1"]);
+    expect(page2.next_cursor).toBeNull();
+    const scoped = await readFeedTool({ username: "DANNY" }, { store });
+    expect(scoped.items.map(i => i.username)).toEqual(["danny"]);
+  });
+  it("unknown cursor and store failure never fabricate a feed", async () => {
+    const store = await seeded();
+    const bad = await readFeedTool({ cursor: "feed:nope:9" }, { store });
+    expect(bad.items).toEqual([]);
+    expect(bad.note).toContain("Cursor not found");
+    const broken = { get: async () => { throw new Error("kv down"); } } as unknown as KvStore;
+    const degraded = await readFeedTool({}, { store: broken });
+    expect(degraded).toMatchObject({ items: [], degraded: true });
   });
 });

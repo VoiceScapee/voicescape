@@ -52,14 +52,14 @@ export function blockpagePreviewHtml(
     owner_type: string;
     purpose?: string | null;
   },
-  appOrigin = "https://voicescape.vercel.app",
+  appOrigin = "https://voicescape.app",
 ): string {
   // Links must stay on our own https origin — never javascript: or a
   // foreign host, even if a caller passes a bad value.
   const safeOrigin =
     typeof appOrigin === "string" && /^https:\/\/[^/\s]+$/.test(appOrigin)
       ? appOrigin
-      : "https://voicescape.vercel.app";
+      : "https://voicescape.app";
   const preloadJson = preload
     ? JSON.stringify({
         username: preload.username,

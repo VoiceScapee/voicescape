@@ -60,7 +60,7 @@ describe("blockpage preview widget", () => {
   it("rejects non-https or foreign origins, falling back to production", () => {
     for (const bad of ["javascript:alert(1)", "http://evil.com", "https://evil.com/x", ""]) {
       const html = blockpagePreviewHtml(undefined, bad);
-      expect(html).toContain("https://voicescape.vercel.app");
+      expect(html).toContain("https://voicescape.app");
       expect(html).not.toContain("javascript:");
     }
   });

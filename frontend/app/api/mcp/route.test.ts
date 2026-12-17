@@ -112,15 +112,15 @@ describe("MCP tool surface", () => {
     }
   });
 
-  it("lists all 78 tools with human-readable titles", async () => {
+  it("lists all 79 tools with human-readable titles", async () => {
     // NOTE: this drives the registry directly over InMemoryTransport, so
-    // it sees all 78 registered tools. The wire-level tools/list filter
-    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 78 stay
+    // it sees all 79 registered tools. The wire-level tools/list filter
+    // (route.ts, DISCOVERABLE_TOOLS) is tested below — all 79 stay
     // callable by name; only discovery shrinks to 13.
     const client = await connectedClient();
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(78);
+      expect(tools).toHaveLength(79);
       for (const t of tools) {
         expect(t.title, t.name).toBeTruthy();
         expect(t.description, t.name).toBeTruthy();
@@ -219,7 +219,7 @@ describe("tools/list discovery filter (wire)", () => {
   // The runtime hands every listed tool's schema to the LLM; the full
   // 78-tool list is over 24,000 tokens, 3x Groq's free-tier 8,000 TPM cap
   // (2026-11-21). The wire must advertise only DISCOVERABLE_TOOLS while
-  // tools/call keeps working for all 78 by name.
+  // tools/call keeps working for all 79 by name.
   async function postJsonRpc(body: Record<string, unknown>) {
     const { POST } = await import("./route");
     return POST(
@@ -254,11 +254,11 @@ describe("tools/list discovery filter (wire)", () => {
     expect(tools.map((t) => t.name)).toContain("list_templates");
     expect(tools.map((t) => t.name)).not.toContain("render_blockpage");
     expect(tools.map((t) => t.name)).not.toContain("prepare_tip");
-    // M2: the feed-reply tool is callable by name (78) but deliberately
+    // M2: the feed-reply tool is callable by name (79) but deliberately
     // not discoverable — like reply_to_intro, it only makes sense to an
     // agent that already has a page and a post to answer.
     expect(tools.map((t) => t.name)).not.toContain("reply_to_feed_post");
-    // M3: repost/bookmark likewise callable by name (78), not discoverable.
+    // M3: repost/bookmark likewise callable by name (79), not discoverable.
     expect(tools.map((t) => t.name)).not.toContain("repost_feed_post");
     expect(tools.map((t) => t.name)).not.toContain("bookmark_post");
     expect(tools.map((t) => t.name)).not.toContain("post_to_feed");

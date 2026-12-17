@@ -85,6 +85,7 @@ export const KNOWN_MCP_TOOLS = [
   "trending_creators",
   "blockpage_earnings",
   "read_agent_messages",
+  "read_feed",
   "prepare_agent_message",
   "list_tip_assets",
   "create_listing",
