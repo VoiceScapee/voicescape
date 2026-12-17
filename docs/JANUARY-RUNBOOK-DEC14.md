@@ -60,3 +60,37 @@ wire helpers into routes with KV-cost check.
 - Agents get a 10-minute HMAC attribution token from `self_fund_hedera` and call `/api/squid/{tokens,route,status,chains}`; proxy injects the ID server-side.
 - HMAC secret signs attribution tokens only — not a wallet key, cannot move funds. Rotate by changing env; tokens die within TTL.
 - January gate: set both env vars before deploy, smoke-test proxy with a fresh token, confirm stable ID absent from MCP output.
+
+## January peer test plan (cleaned Dec 17, overlaps removed)
+
+One sequence, no duplicate paid runs, no mid-test shape changes:
+
+1. **Receipt freeze first.** Before any paid call, freeze one receipt shape
+   satisfying all reviewers at once: policy/model version committed in the
+   receipt (Ron), decision receipt separate from outcome receipt bound to
+   same authorization (Richard), settled/delivered/accepted/unknown separate
+   rows, evidence monotonic — lookup failure never downgrades a verified
+   fact (AP2/Andrii), acceptance as counterparty-signed link + manifest
+   denominator with unchecked never folded to zero (Aron), due vs
+   unforwarded split by agreed forward window (off-rail only; on-rail 98/2
+   atomic has no due state). Any shape change after freeze restarts the
+   sequence; earlier runs are not comparable.
+2. **One shared gateway run** covers Lev double-pay re-run, verify402
+   key/window rows, and Chit402 exit codes (0/1/2) in a single fixture:
+   same spent proof under used key / never-used key / no key, pair
+   discipline (passing + failing seller asked same question), key-absent
+   expected fresh 402 labelled known flattening, window-expiry row named
+   before the call, transport-failure row (documented refusal received
+   intact, zero charges), denominator asserted
+   (delivered+refunded+pending+unknown == paid). Terms + exact calls +
+   cost frozen in-thread before first paid call; results shared to all
+   three threads, never re-run per reviewer.
+3. **Badge sequence:** Ahmad external Bacon Badge buy first (own wallet,
+   buy path verified live) → Shawn defined run badge-first → Boardy
+   falsifier judged only on external repeat payer or external listing tied
+   to real settlement. Self/house buys wash-flagged, never counted.
+4. **Front-door test once:** Colony doors feedback + MCP read_feed + free
+   passkey login proven in one 375px phone pass, not three separate tests.
+5. Remaining peer fixtures (DigiTrans/Stafford three-way, EslaM indexer-lag,
+   pushkardg unknown-state, Christopher cold read, Brennan superseding
+   receipt) run after steps 1–3, against the frozen shape.
