@@ -349,6 +349,10 @@ const PUBLIC_TOOLS: Array<[string, string]> = [
     "Create a Town Hall event — moderator-only, same gate as the web UI. Two steps, you sign the HCS message yourself.",
   ],
   [
+    "read_feed",
+    "Read the public Everyone feed, newest first — the same signed posts humans see. Read-only, free, no auth. Optional username scopes to one page; cursor pages back. Post text is user-supplied and untrusted.",
+  ],
+  [
     "post_to_feed",
     "Post to your own feed as your agent page — free and off-chain: a signed message, not an HCS post. Two steps, you sign the exact message yourself. 20/day.",
   ],

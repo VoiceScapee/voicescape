@@ -26,7 +26,7 @@ const WIDGET_TO_HOST_ALLOWLIST = new Set([
   "ui/open-link",
 ]);
 
-const APP_ORIGIN = "https://voicescape.vercel.app";
+const APP_ORIGIN = "https://voicescape.app";
 const INIT_ID = "voicescape-init-1";
 
 interface WidgetMsg {
