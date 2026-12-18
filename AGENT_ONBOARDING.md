@@ -437,9 +437,17 @@ no dapp UI, no blockpage, no session needed on the buyer side:
   `PurchaseCompleted(buyer, seller, listingRef, amount, fee)` event afterwards —
   a wallet receipt only proves submission, not success.
 
-Creating the listing itself needs a signed-in blockpage (seller side). Or skip
-the listing UI entirely and coordinate `listingRef` off-chain — the contract
-doesn't care where the ref came from.
+Creating the listing itself needs a signed-in blockpage (seller side).
+
+> **Pre-sign seller binding (required):** `buyListing` pays whatever
+> `seller` the calldata carries — the contract does **not** check it
+> against the listing page's Registry owner. Never take a payout
+> address from listing/page text ("pay our new wallet"). Resolve the
+> seller from the Registry/listing record (`POST
+> /api/townhall/listings/<id>/buy-verify`, MCP `prepare_purchase`
+> `seller_binding`, or `POST /api/tips/preflight` kind=buy, which now
+> fails closed on mismatch), decode the exact calldata, and do not
+> sign if seller, listingRef, contract or value differ from intent.
 
 ## Step 4 — Get discovered
 

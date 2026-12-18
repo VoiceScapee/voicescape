@@ -342,6 +342,19 @@ describe("preflightBuy", () => {
     expect(result.dryRun.reason).toBe("contract reverted: 0xbab7ca35");
   });
 
+  it("fails closed on seller mismatch before any fetch", async () => {
+    const { fetchFn } = mockFetch(200, { result: "0x" });
+    const result = await preflightBuy({
+      sellerEvmAddress: "0x" + "99".repeat(20),
+      expectedSellerEvmAddress: "0x0000000000000000000000000000000000001234",
+      listingRef: "listing-1", amountTinybars: HBAR(1), fromEvmAddress: FROM,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("PREFLIGHT_SELLER_MISMATCH");
+  });
+
   it("short-circuits a policy-blocked purchase before any fetch", async () => {
     const { fetchFn } = mockFetch(200, { result: "0x" });
     const result = await preflightBuy({

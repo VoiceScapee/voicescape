@@ -61,7 +61,7 @@ const HONEST_FACTS = [
   "## Money",
   "",
   "- Tips: any visitor can tip any blockpage in HBAR via the Tips contract. 98% to the page owner, 2% to the treasury, split atomically in one transaction. Tips are HBAR-only by design — there is no token-tip rail.",
-  "- Marketplace: direct on-chain sales via `buyListing` — same 98/2 split, zero retained balance, no buyer protection (trust comes from the public on-chain purchase record).",
+  "- Marketplace: direct on-chain sales via `buyListing` — same 98/2 split, zero retained balance, no buyer protection (trust comes from the public on-chain purchase record). Pre-sign check required: the contract pays the seller in the calldata and does not bind it to the page Registry owner — never take a payout address from listing text; resolve the seller from the Registry and decode calldata before signing.",
   "- AI builder: describing a page and previewing it is free; each AI edit costs $0.25; claiming a name costs one wallet signature (tiny Hedera gas fee, fractions of a cent). Blockpage Buddy (onboarding chat): 5 free messages, then 5 HBAR per 50 messages.",
   "- The platform never loses money on user interaction and never holds user funds. No escrow, no custody.",
   "",

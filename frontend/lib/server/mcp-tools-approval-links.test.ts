@@ -92,6 +92,8 @@ function purchaseDeps() {
 function priceFetch() {
   return mockFetch([
     [/network\/exchangerate$/, () => ok({ current_rate: { cent_equivalent: 2000, hbar_equivalent: 100 } })],
+    [/contracts\/call$/, () => ok({ result: resolvePageResult(OWNER_B) })],
+    [/accounts\/0x/, () => ok({ account: "0.0.11111" })],
   ]);
 }
 

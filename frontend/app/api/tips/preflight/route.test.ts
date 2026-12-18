@@ -11,6 +11,13 @@ import { NextRequest } from "next/server";
 import { ethers } from "ethers";
 import { getKvStore } from "@/lib/server/store";
 
+vi.mock("@/lib/server/townhall/handlers", () => ({
+  defaultDeps: () => ({ mirror: { resolveAccountId: async (a: string) => a.toLowerCase() } }),
+  verifyBuySeller: async (_d: unknown, id: string) =>
+    id === "badge-1"
+      ? { status: 200, json: { verified: true, sellerAddress: "0x" + "22".repeat(20) } }
+      : { status: 200, json: { verified: false, reason: "unverified" } },
+}));
 import { POST } from "./route";
 
 const MIRROR_CALL = "https://mainnet.mirrornode.hedera.com/api/v1/contracts/call";
@@ -87,6 +94,13 @@ describe("POST /api/tips/preflight", () => {
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.quote.grossHbar).toBe("2.5");
+  });
+
+  it("fails closed when buy seller does not match Registry-resolved owner", async () => {
+    const res = await POST(req({ kind: "buy", seller_evm: "0x" + "99".repeat(20), listing_ref: "badge-1", amount_hbar: "1", from_evm_address: SENDER }));
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.code).toBe("PREFLIGHT_SELLER_MISMATCH");
   });
 
   it("returns a policy-blocked PreflightResult (200) for an over-cap tip", async () => {

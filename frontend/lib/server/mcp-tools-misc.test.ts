@@ -246,7 +246,7 @@ describe("prepare_purchase", () => {
     const res = (await preparePurchaseTool(
       { listing_id: "badge-1" },
       purchaseDeps(ACTIVE_LISTING),
-      priceFetch(),
+      purchaseFetch({ "creator-bob": { owner: OWNER_B } }),
     )) as {
       unsigned_calldata: string;
       function_selector: string;
@@ -305,7 +305,7 @@ describe("prepare_purchase", () => {
 
   it("errors when the HBAR price is unreadable", async () => {
     const bad = mockFetch([[/network\/exchangerate$/, () => ({ status: 500, body: null })]]);
-    const res = await preparePurchaseTool({ listing_id: "badge-1" }, purchaseDeps(ACTIVE_LISTING), bad);
+    const res = await preparePurchaseTool({ listing_id: "badge-1" }, purchaseDeps({ ...ACTIVE_LISTING, sellerUsername: null }), bad);
     expect("error" in res).toBe(true);
     expect((res as { error: string }).error).toMatch(/HBAR\/USD/);
   });
@@ -350,23 +350,20 @@ describe("prepare_purchase", () => {
     const res = await preparePurchaseTool(
       { listing_id: "badge-1" },
       purchaseDeps({ ...ACTIVE_LISTING, priceUsdCents: 10000 }),
-      priceFetch(),
+      purchaseFetch({ "creator-bob": { owner: OWNER_B } }),
     );
     expect("error" in res).toBe(true);
     expect((res as { error: string }).error).toMatch(/SPEND_OVER_PER_TX_CAP/);
   });
 
-  it("prepares without the cross-check when the seller page cannot be resolved", async () => {
-    const res = (await preparePurchaseTool(
+  it("fails closed when the seller page cannot be resolved for cross-check", async () => {
+    const res = await preparePurchaseTool(
       { listing_id: "badge-1" },
       purchaseDeps(ACTIVE_LISTING),
       priceFetch(),
-    )) as {
-      seller_evm: string;
-      seller_binding: { cross_checked_on_chain: boolean };
-    };
-    expect(res.seller_evm).toBe(OWNER_B);
-    expect(res.seller_binding.cross_checked_on_chain).toBe(false);
+    );
+    expect("error" in res).toBe(true);
+    expect((res as { error: string }).error).toMatch(/refusing to prepare an unverified/);
   });
 });
 

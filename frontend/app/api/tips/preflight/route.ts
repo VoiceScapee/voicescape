@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ipGate } from "@/lib/server/rate-limit";
 import { USERNAME_RE } from "@/lib/server/mcp-tools";
 import { preflightBuy, preflightTip } from "@/lib/server/preflight";
+import { defaultDeps, verifyBuySeller } from "@/lib/server/townhall/handlers";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,9 @@ const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
  *
  * Body: { kind: "tip", username, amount_hbar, from_evm_address? }
  *    or { kind: "buy", seller_evm, listing_ref, amount_hbar, from_evm_address? }
+ * Buy is seller-bound: listing_ref must be a live listing id and
+ * seller_evm must match its Registry-resolved owner (verifyBuySeller),
+ * else PREFLIGHT_SELLER_MISMATCH — the contract alone does not bind.
  * amount_hbar is a decimal HBAR string (e.g. "1.5") or number.
  * from_evm_address is the payer's EVM address; without it the dry-run
  * is skipped (not faked) and the result still carries the policy
@@ -106,8 +110,26 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!listingRef) {
       return invalid("listing_ref is required");
     }
+    const deps = defaultDeps();
+    const verdict = await verifyBuySeller(deps, listingRef);
+    const v = verdict.json as { verified?: boolean; sellerAddress?: string; reason?: string };
+    if (!v.verified || !v.sellerAddress) {
+      return NextResponse.json({
+        ok: false,
+        code: "PREFLIGHT_SELLER_MISMATCH",
+        reason: v.reason ?? `listing "${listingRef}" seller could not be verified — do not sign`,
+      });
+    }
+    // Same-account check so alias/long-zero forms of the owner both pass.
+    const [callerId, ownerId] = await Promise.all([
+      deps.mirror.resolveAccountId(sellerEvmAddress),
+      deps.mirror.resolveAccountId(v.sellerAddress),
+    ]).catch(() => [null, null] as const);
+    const expectedSellerEvmAddress =
+      callerId && ownerId && callerId === ownerId ? sellerEvmAddress : v.sellerAddress;
     const result = await preflightBuy({
       sellerEvmAddress,
+      expectedSellerEvmAddress,
       listingRef,
       amountTinybars,
       fromEvmAddress,

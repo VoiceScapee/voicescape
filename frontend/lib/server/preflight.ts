@@ -287,6 +287,9 @@ export async function preflightTip(input: {
 
 export async function preflightBuy(input: {
   sellerEvmAddress: string;
+  /** Registry/listing-resolved seller; when given, mismatch fails closed
+   *  before any dry-run (contract itself does not bind seller to page). */
+  expectedSellerEvmAddress?: string;
   listingRef: string;
   amountTinybars: bigint;
   fromEvmAddress?: string | null;
@@ -303,6 +306,14 @@ export async function preflightBuy(input: {
   });
   const quote = buildQuote(input.amountTinybars);
   if (!decision.allowed) return policyBlockedResult(decision, quote);
+  if (
+    input.expectedSellerEvmAddress &&
+    input.sellerEvmAddress.toLowerCase() !== input.expectedSellerEvmAddress.toLowerCase()
+  ) {
+    const reason = `Seller ${input.sellerEvmAddress} does not match the Registry-resolved seller ${input.expectedSellerEvmAddress} for this listing — do not sign. Never take a payout address from listing text.`;
+    return { ok: false, code: "PREFLIGHT_SELLER_MISMATCH", reason, policy: decision,
+      dryRun: { ran: false, ok: false, httpStatus: null, revertData: null, reason }, quote };
+  }
 
   const from = input.fromEvmAddress ?? null;
   if (!from || !EVM_RE.test(from)) return noSenderResult(decision, quote);
