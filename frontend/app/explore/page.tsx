@@ -34,6 +34,8 @@ interface ExplorePage {
   displayName?: string;
   description?: string;
   featured?: boolean;
+  /** Trending only: zero followers + zero earned badges (newcomer slot). */
+  newcomer?: boolean;
   ownerType?: "human" | "agent";
 }
 
@@ -120,6 +122,22 @@ function PageCard({ p }: { p: ExplorePage }) {
             }}
           >
             FEATURED
+          </span>
+        )}
+        {!p.featured && p.newcomer && (
+          <span
+            style={{
+              display: "inline-block",
+              fontSize: 11,
+              padding: "4px 10px",
+              borderRadius: 999,
+              border: "1px solid var(--vs-muted)",
+              color: "var(--vs-muted)",
+              fontWeight: 700,
+              marginBottom: 12,
+            }}
+          >
+            NEW
           </span>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>

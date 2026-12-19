@@ -227,6 +227,46 @@ describe("GET /api/explore/pages", () => {
     expect(usernames).toEqual(["user-10424063", "voicescape-webseries", "newer-user", "older-user"]);
   });
 
+  it("flags zero-signal pages newcomer:true in trending, and leaves sort=new unflagged", async () => {
+    const logs = [
+      log("1789000002.000000000", PAGEREGISTERED_TOPIC),
+      log("1789000001.000000000", PAGEREGISTERED_TOPIC),
+    ];
+    mockMirrorNode({
+      registrations: {
+        "1789000002.000000000": { username: "newer-user", ownerType: 0 },
+        "1789000001.000000000": { username: "older-user", ownerType: 1 },
+      },
+      logPages: [{ logs }],
+    });
+
+    // Trending: signals are all zero in tests, so both real pages are
+    // honestly flagged newcomers (additive field; featured pages, which
+    // are prepended separately, carry no flag).
+    const trending = await (await GET(mockReq())).json();
+    const real = trending.pages.filter(
+      (p: { featured?: boolean }) => !p.featured,
+    );
+    expect(real.map((p: { username: string }) => p.username)).toEqual([
+      "newer-user",
+      "older-user",
+    ]);
+    expect(real.every((p: { newcomer?: boolean }) => p.newcomer === true)).toBe(true);
+    expect(
+      trending.pages
+        .filter((p: { featured?: boolean }) => p.featured)
+        .every((p: { newcomer?: boolean }) => p.newcomer === undefined),
+    ).toBe(true);
+
+    // ?sort=new is unchanged: newest-first, no ranking fields attached.
+    const fresh = await (await GET(mockReq("new"))).json();
+    expect(
+      fresh.pages.every(
+        (p: { newcomer?: boolean }) => p.newcomer === undefined,
+      ),
+    ).toBe(true);
+  });
+
   it("echoes sort=new and returns newest-first", async () => {
     const logs = [
       log("1789000002.000000000", PAGEREGISTERED_TOPIC),

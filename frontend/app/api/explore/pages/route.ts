@@ -31,7 +31,10 @@ import {
  *
  * ?sort=new returns newest-first; the default (trending) ranks by real
  * earned badges + real follower counts, so pages with more badges/followers
- * stay more visible.
+ * stay more visible — with every 5th trending slot reserved for the next
+ * newest zero-follower/zero-badge page (flagged `newcomer: true`, an
+ * additive field) so newcomers are findable in trending, not only via
+ * ?sort=new. See lib/server/explore-ranking sortTrending.
  */
 
 const REGISTRY_ID = "0.0.10854058";
