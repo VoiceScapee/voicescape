@@ -22,6 +22,11 @@ export default function SellClient() {
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
   const [goodsType, setGoodsType] = useState<"physical" | "digital">("physical");
+  const [deliverable, setDeliverable] = useState("");
+  const [acceptanceExample, setAcceptanceExample] = useState("");
+  const [reviewWindowHours, setReviewWindowHours] = useState("72");
+  const [silentBuyerOutcome, setSilentBuyerOutcome] = useState<"accepted" | "not_accepted">("not_accepted");
+  const [revisionRounds, setRevisionRounds] = useState("0");
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [hbarPrice, setHbarPrice] = useState<number | null>(null);
@@ -35,9 +40,15 @@ export default function SellClient() {
   }, []);
 
   const priceCents = Math.round(Number(price) * 100);
+  const reviewHours = Number(reviewWindowHours);
+  const revisions = Number(revisionRounds);
   const valid =
     title.trim().length > 0 &&
     description.trim().length > 0 &&
+    deliverable.trim().length > 0 &&
+    acceptanceExample.trim().length > 0 &&
+    Number.isInteger(reviewHours) && reviewHours >= 1 && reviewHours <= 720 &&
+    Number.isInteger(revisions) && revisions >= 0 && revisions <= 10 &&
     Number.isFinite(priceCents) &&
     priceCents > 0 &&
     !uploading;
@@ -117,6 +128,11 @@ export default function SellClient() {
       goodsType,
       ipfsHash: fileCid,
       status: "active",
+      deliverable: deliverable.trim(),
+      acceptanceExample: acceptanceExample.trim(),
+      reviewWindowHours: reviewHours,
+      silentBuyerOutcome,
+      revisionRounds: revisions,
     });
     if (!hcsTxId) return; // User cancelled or error — phase shows the error
     let newId: string | null = null;
@@ -134,6 +150,11 @@ export default function SellClient() {
           priceUsdCents: priceCents,
           goodsType,
           ipfsHash: fileCid,
+          deliverable: deliverable.trim(),
+          acceptanceExample: acceptanceExample.trim(),
+          reviewWindowHours: reviewHours,
+          silentBuyerOutcome,
+          revisionRounds: revisions,
           hcsTxId,
         },
       );
@@ -221,6 +242,29 @@ export default function SellClient() {
                 </p>
               );
             })()}
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-deliverable">What the buyer gets</label>
+            <textarea id="sell-deliverable" className="vs-input th-textarea" value={deliverable} onChange={(e) => setDeliverable(e.target.value)} placeholder="Exactly what arrives, and in what form" rows={2} maxLength={1000} />
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-acceptance">Example of a good result</label>
+            <textarea id="sell-acceptance" className="vs-input th-textarea" value={acceptanceExample} onChange={(e) => setAcceptanceExample(e.target.value)} placeholder="Show what good looks like, so the buyer can check it" rows={2} maxLength={1000} />
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-review-hours">Hours for the buyer to accept or reject after delivery</label>
+            <input id="sell-review-hours" className="vs-input" value={reviewWindowHours} onChange={(e) => setReviewWindowHours(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" />
+          </div>
+          <div>
+            <span className="vs-label">If the buyer says nothing in that time</span>
+            <div className="th-segment" role="group" aria-label="If the buyer says nothing">
+              <button type="button" className={silentBuyerOutcome === "not_accepted" ? "is-active" : ""} onClick={() => setSilentBuyerOutcome("not_accepted")}>Not accepted</button>
+              <button type="button" className={silentBuyerOutcome === "accepted" ? "is-active" : ""} onClick={() => setSilentBuyerOutcome("accepted")}>Counts as accepted</button>
+            </div>
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-revisions">Revision rounds included (0 = none)</label>
+            <input id="sell-revisions" className="vs-input" value={revisionRounds} onChange={(e) => setRevisionRounds(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" />
           </div>
           <div>
             <span className="vs-label">Goods type</span>

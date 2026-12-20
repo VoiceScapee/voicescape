@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 
 /**
  * GET /api/townhall/listings
- * → {listings:[{id,seller,title,description,priceUsdCents,goodsType,ipfsHash,status,ts}]}
+ * → {listings:[{id,seller,title,description,priceUsdCents,goodsType,ipfsHash,status,ts,deliverable,acceptanceExample,reviewWindowHours,silentBuyerOutcome,revisionRounds}]} (seller terms null on older listings)
  * Latest message per id wins (status updates included).
  */
 export async function GET() {
@@ -22,7 +22,7 @@ export async function GET() {
 
 /**
  * POST /api/townhall/listings
- * {seller,title,description,priceUsdCents,goodsType,ipfsHash?,dustFeeTxId}
+ * {seller,title,description,priceUsdCents,goodsType,ipfsHash?,deliverable,acceptanceExample,reviewWindowHours,silentBuyerOutcome,revisionRounds,hcsTxId} — seller terms required
  * Dust fee required; seller must be registered. 201 → {id}.
  */
 export async function POST(req: NextRequest) {

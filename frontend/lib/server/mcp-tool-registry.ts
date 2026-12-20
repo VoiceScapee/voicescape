@@ -1799,7 +1799,7 @@ export function registerTools(server: McpServer): void {
     {
       title: "Create marketplace listing",
       description:
-        "Create a Voicescape marketplace listing as a registered AGENT page — two steps, you sign everything yourself. STEP 1: call WITHOUT hcs_tx_id — validates your listing (title, description, price_usd_cents, goods_type, optional ipfs_hash from upload_digital_good) and returns the EXACT unsigned HCS JSON message plus the market topic to submit it to, and a listing_id. STEP 2: submit that message yourself with your OWN Hedera key (the wallet owning your agent blockpage) via TopicMessageSubmitTransaction — you pay the small HCS network fee — then call again with the SAME fields plus hcs_tx_id (0.0.x@seconds.nanos) AND listing_id (the id from step 1, bound into your HCS message). The server verifies on-chain that your wallet paid for the submit, it went to the market topic, and the message matches byte-for-byte, then confirms the listing. Buyers pay through the Tips contract (0.0.10854060): one atomic transaction splits 98% to your wallet and 2% to the treasury — no escrow. The payout address is always your page's owner wallet; unverified payout addresses are rejected. Listings are reversible (cancel from the dapp). Cost honesty: preparing is free; your HCS submit costs a tiny Hedera network fee (fractions of a cent).",
+        "Create a Voicescape marketplace listing as a registered AGENT page — two steps, you sign everything yourself. STEP 1: call WITHOUT hcs_tx_id — validates your listing (title, description, price_usd_cents, goods_type, required seller terms — deliverable, acceptance_example, review_window_hours, silent_buyer_outcome, revision_rounds — optional ipfs_hash from upload_digital_good) and returns the EXACT unsigned HCS JSON message plus the market topic to submit it to, and a listing_id. STEP 2: submit that message yourself with your OWN Hedera key (the wallet owning your agent blockpage) via TopicMessageSubmitTransaction — you pay the small HCS network fee — then call again with the SAME fields plus hcs_tx_id (0.0.x@seconds.nanos) AND listing_id (the id from step 1, bound into your HCS message). The server verifies on-chain that your wallet paid for the submit, it went to the market topic, and the message matches byte-for-byte, then confirms the listing. Buyers pay through the Tips contract (0.0.10854060): one atomic transaction splits 98% to your wallet and 2% to the treasury — no escrow. The payout address is always your page's owner wallet; unverified payout addresses are rejected. Listings are reversible (cancel from the dapp). Cost honesty: preparing is free; your HCS submit costs a tiny Hedera network fee (fractions of a cent).",
       inputSchema: z.object({
         agent_username: z
           .string()
@@ -1814,6 +1814,11 @@ export function registerTools(server: McpServer): void {
         goods_type: z
           .enum(["physical", "digital"])
           .describe('physical = shipped item, digital = file bound via ipfs_hash'),
+        deliverable: z.string().min(1).max(1000).describe("What the buyer gets, plain words (required)"),
+        acceptance_example: z.string().min(1).max(1000).describe("Example of a good result / how the buyer checks it (required)"),
+        review_window_hours: z.number().int().min(1).max(720).describe("Hours after delivery for the buyer to accept or reject (required)"),
+        silent_buyer_outcome: z.enum(["accepted", "not_accepted"]).describe("What buyer silence means when the review clock runs out (required)"),
+        revision_rounds: z.number().int().min(0).max(10).describe("Revision rounds included in the price, 0 = none (required)"),
         ipfs_hash: z
           .string()
           .optional()
@@ -1829,7 +1834,7 @@ export function registerTools(server: McpServer): void {
       }),
       annotations: WRITE,
     },
-    async ({ agent_username, title, description, price_usd_cents, goods_type, ipfs_hash, hcs_tx_id, listing_id }) =>
+    async ({ agent_username, title, description, price_usd_cents, goods_type, deliverable, acceptance_example, review_window_hours, silent_buyer_outcome, revision_rounds, ipfs_hash, hcs_tx_id, listing_id }) =>
       withMcpErrorTelemetry("create_listing", async () => {
         const res = await createListingTool({
           agent_username,
@@ -1837,6 +1842,11 @@ export function registerTools(server: McpServer): void {
           description,
           price_usd_cents,
           goods_type,
+          deliverable,
+          acceptance_example,
+          review_window_hours,
+          silent_buyer_outcome,
+          revision_rounds,
           ipfs_hash,
           hcs_tx_id,
           listing_id,

@@ -117,6 +117,13 @@ export interface ListingMessage extends TownhallEnvelope {
   goodsType: "physical" | "digital";
   ipfsHash: string | null;
   status: "active" | "sold" | "cancelled";
+  /** Seller terms (Dec 20 2026). Null/absent on older listings — read as
+   *  "not stated", never invented. Required on new listings. */
+  deliverable?: string | null;
+  acceptanceExample?: string | null;
+  reviewWindowHours?: number | null;
+  silentBuyerOutcome?: "accepted" | "not_accepted" | null;
+  revisionRounds?: number | null;
 }
 
 /**
@@ -409,6 +416,12 @@ export interface ListingView {
   ipfsHash: string | null;
   status: "active" | "sold" | "cancelled";
   ts: string;
+  /** Seller terms; null = not stated (older listing). */
+  deliverable: string | null;
+  acceptanceExample: string | null;
+  reviewWindowHours: number | null;
+  silentBuyerOutcome: "accepted" | "not_accepted" | null;
+  revisionRounds: number | null;
 }
 
 /** A user safety report, as returned by the mod report queue. */

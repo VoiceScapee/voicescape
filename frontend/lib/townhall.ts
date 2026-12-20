@@ -96,9 +96,15 @@ export interface Listing {
   /** Integer cents. */
   priceUsdCents: number;
   goodsType: "physical" | "digital";
-  ipfsHash?: string;
+  ipfsHash?: string | null;
   status?: "active" | "sold" | "cancelled" | string;
   ts?: number;
+  /** Seller terms; null/absent = not stated (older listing). */
+  deliverable?: string | null;
+  acceptanceExample?: string | null;
+  reviewWindowHours?: number | null;
+  silentBuyerOutcome?: "accepted" | "not_accepted" | null;
+  revisionRounds?: number | null;
 }
 
 

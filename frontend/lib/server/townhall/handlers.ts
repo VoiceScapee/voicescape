@@ -27,6 +27,7 @@ import { globalQuotaStore, quotaExceededBody, quotaLimitFromEnv } from "../quota
 import { getTopicId, mirrorBaseUrl, type TopicDomain } from "./topics";
 import { getRegistryAddress } from "@/lib/contracts";
 import { checkContent, checkUrl } from "./content-filter";
+import { parseSellerTerms, sellerTermsFromStored } from "../../seller-terms";
 import { BUILDERS_ROOM_ID, BUILDER_UNLOCK_MESSAGE, hasBuilderBadge } from "../badges";
 import { ethers } from "ethers";
 import {
@@ -2639,6 +2640,7 @@ export async function getListings(deps: TownhallDeps): Promise<HandlerResult> {
       ipfsHash: m.contents.ipfsHash,
       status: m.contents.status,
       ts: m.contents.ts,
+      ...sellerTermsFromStored(m.contents),
     }));
   return ok({ listings: views });
 }
@@ -2672,6 +2674,7 @@ export async function queryListingViews(
       ipfsHash: m.contents.ipfsHash,
       status: m.contents.status,
       ts: m.contents.ts,
+      ...sellerTermsFromStored(m.contents),
     }));
 }
 
@@ -2738,6 +2741,7 @@ export async function searchListings(
       ipfsHash: m.contents.ipfsHash,
       status: m.contents.status,
       ts: m.contents.ts,
+      ...sellerTermsFromStored(m.contents),
       url: `${siteUrl.replace(/\/$/, "")}/marketplace/${encodeURIComponent(m.contents.id)}`,
     });
   }
@@ -2776,6 +2780,7 @@ export async function getListingById(
       ipfsHash: m.contents.ipfsHash,
       status: m.contents.status,
       ts: m.contents.ts,
+      ...sellerTermsFromStored(m.contents),
     };
   } catch {
     return null;
@@ -2793,6 +2798,12 @@ export interface CreateListingBody extends AuthBody {
   goodsType?: unknown;
   ipfsHash?: unknown;
   hcsTxId?: unknown;
+  /** Seller terms — required on new listings (see lib/seller-terms). */
+  deliverable?: unknown;
+  acceptanceExample?: unknown;
+  reviewWindowHours?: unknown;
+  silentBuyerOutcome?: unknown;
+  revisionRounds?: unknown;
 }
 
 /** True for an EVM address or a Hedera 0.0.x account id. */
@@ -2848,10 +2859,17 @@ export async function createListing(deps: TownhallDeps, body: CreateListingBody)
   if (body.goodsType !== "physical" && body.goodsType !== "digital") {
     return err(400, 'goodsType must be "physical" or "digital"');
   }
+  const parsedTerms = parseSellerTerms(body as Record<string, unknown>);
+  if (!parsedTerms.ok) return err(400, parsedTerms.error);
+  const terms = parsedTerms.terms;
   const gateTitle = safetyGate("listing title", body.title.trim(), "marketplace listing");
   if (gateTitle) return gateTitle;
   const gateDesc = safetyGate("listing description", body.description, "marketplace listing");
   if (gateDesc) return gateDesc;
+  const gateDeliverable = safetyGate("listing deliverable", terms.deliverable, "marketplace listing");
+  if (gateDeliverable) return gateDeliverable;
+  const gateAcceptance = safetyGate("listing acceptance example", terms.acceptanceExample, "marketplace listing");
+  if (gateAcceptance) return gateAcceptance;
   const topic = topicOr503("market");
   if (typeof topic !== "string") return topic;
   // The client generates the id and includes it in the HCS message — use the
@@ -2889,6 +2907,7 @@ export async function createListing(deps: TownhallDeps, body: CreateListingBody)
     goodsType: body.goodsType,
     ipfsHash,
     status: "active",
+    ...terms,
   });
   if (verified) return verified;
   // Message verified on-chain via user's wallet.
@@ -2949,6 +2968,7 @@ export async function setListingStatus(
     goodsType: stored.goodsType,
     ipfsHash: stored.ipfsHash ?? null,
     status: body.status,
+    ...sellerTermsFromStored(stored),
   });
   if (verified) return verified;
   // Message verified on-chain via user's wallet.

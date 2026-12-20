@@ -200,6 +200,13 @@ function fee() {
   feeCounter += 1;
   return { hcsTxId: `0.0.123@1694000000.${String(feeCounter).padStart(9, "0")}` };
 }
+const SELLER_TERMS = {
+  deliverable: "The item described, as listed",
+  acceptanceExample: "Arrives as described, undamaged",
+  reviewWindowHours: 72,
+  silentBuyerOutcome: "not_accepted",
+  revisionRounds: 0,
+};
 
 /**
  * Write-then-seed helpers: in the user-signed architecture the server
@@ -373,6 +380,7 @@ async function writeListing(
     description,
     priceUsdCents,
     goodsType,
+    ...SELLER_TERMS,
     ...fee(),
   });
   expect(r.status).toBe(201);
@@ -390,6 +398,7 @@ async function writeListing(
     goodsType,
     ipfsHash: null,
     status: "active",
+    ...SELLER_TERMS,
   });
 }
 
@@ -569,6 +578,7 @@ describe("hcsTxId enforcement (400)", () => {
       title: "T",
       description: "D",
       priceUsdCents: 100,
+      ...SELLER_TERMS,
       goodsType: "digital",
     });
     expect(r.status).toBe(400);
@@ -1025,11 +1035,28 @@ describe("listings", () => {
       title: "Sticker pack",
       description: "Cool stickers",
       priceUsdCents: 500,
+      ...SELLER_TERMS,
       goodsType: "physical",
       ...fee(),
     });
     expect(r.status).toBe(201);
     expect((r.json as { id: string }).id).toBe("sticker-pack-1");
+  });
+
+  it("rejects a listing without seller terms", async () => {
+    const r = await createListing(deps, {
+      seller: "0x000000000000000000000000000000000000a11c",
+      sellerUsername: "alice",
+      auth: testCred("alice"),
+      id: "sticker-pack-noterms",
+      title: "Sticker pack",
+      description: "Cool stickers",
+      priceUsdCents: 500,
+      goodsType: "physical",
+      ...fee(),
+    });
+    expect(r.status).toBe(400);
+    expect((r.json as { error: string }).error).toMatch(/deliverable is required/);
   });
 
   it("rejects bad goodsType / price", async () => {
@@ -1068,6 +1095,7 @@ describe("listings", () => {
       description: "A digital ebook",
       priceUsdCents: 100,
       goodsType: "digital",
+      ...SELLER_TERMS,
       ipfsHash: cid,
       ...fee(),
     });
@@ -1084,6 +1112,7 @@ describe("listings", () => {
       description: "A digital ebook",
       priceUsdCents: 100,
       goodsType: "digital",
+      ...SELLER_TERMS,
       ipfsHash: "not-a-cid",
       ...fee(),
     });
@@ -1129,6 +1158,7 @@ describe("listings", () => {
       goodsType: "physical",
       ipfsHash: null,
       status: "sold",
+      ...SELLER_TERMS,
     });
 
     const list = (await getListings(deps)).json as { listings: { id: string; status: string }[] };
@@ -1297,6 +1327,7 @@ describe("listing payout address vs page identity", () => {
       title: "T",
       description: "D",
       priceUsdCents: 100,
+      ...SELLER_TERMS,
       goodsType: "digital",
       ...fee(),
     });
@@ -1848,6 +1879,7 @@ describe("safety filter (pre-publish)", () => {
       title: "Totally legit sale",
       description: "pay with card 4242 4242 4242 4242",
       priceUsdCents: 100,
+      ...SELLER_TERMS,
       goodsType: "digital",
       ...fee(),
     });
@@ -1881,6 +1913,7 @@ describe("safety filter (pre-publish)", () => {
       title: "Sticker pack",
       description: "Cool stickers",
       priceUsdCents: 500,
+      ...SELLER_TERMS,
       goodsType: "physical",
       ...fee(),
     });
@@ -2587,7 +2620,7 @@ describe("content binding (expectedContent)", () => {
     });
     const r = await createListing(deps, {
       seller, sellerUsername: "alice", auth: testCred("alice"), id: "bind-listing-1",
-      title: "T", description: "D", priceUsdCents: 100, goodsType: "digital", hcsTxId,
+      title: "T", description: "D", priceUsdCents: 100, goodsType: "digital", hcsTxId, ...SELLER_TERMS,
     });
     expect(r.status).toBe(400);
     expect((r.json as { error: string }).error).toMatch(/mismatch/);

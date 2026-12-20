@@ -91,6 +91,11 @@ const GOOD_LISTING = {
   description: "A limited badge for early supporters.",
   price_usd_cents: 100,
   goods_type: "digital" as const,
+  deliverable: "The badge file, downloadable after payment",
+  acceptance_example: "File opens and matches the preview image",
+  review_window_hours: 72,
+  silent_buyer_outcome: "not_accepted" as const,
+  revision_rounds: 0,
   ipfs_hash: "bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4q",
 };
 

@@ -34,6 +34,7 @@ import {
   usdToHbarDisplay,
   type Listing,
 } from "@/lib/townhall";
+import { reviewWindowLabel, revisionRoundsLabel, silentBuyerLabel } from "@/lib/seller-terms";
 
 type BuyPhase =
   | { kind: "idle" }
@@ -154,6 +155,11 @@ export default function ListingDetailClient({ id }: { id: string }) {
         goodsType: listing.goodsType,
         ipfsHash: listing.ipfsHash ?? null,
         status,
+        deliverable: listing.deliverable ?? null,
+        acceptanceExample: listing.acceptanceExample ?? null,
+        reviewWindowHours: listing.reviewWindowHours ?? null,
+        silentBuyerOutcome: listing.silentBuyerOutcome ?? null,
+        revisionRounds: listing.revisionRounds ?? null,
       });
       if (!hcsTxId) return; // User cancelled or error — phase shows the error
       await postJson(`/api/townhall/listings/${encodeURIComponent(listing.id)}/status`, {
@@ -609,6 +615,13 @@ export default function ListingDetailClient({ id }: { id: string }) {
           </p>
           <div className="th-row" style={{ margin: "12px 0" }}>
             <span className="th-muted">Seller:</span> <SellerLine listing={listing} />
+          </div>
+          <div className="th-section" style={{ margin: "12px 0" }}>
+            <p><strong>What you get:</strong> {listing.deliverable ?? "Not stated (older listing)"}</p>
+            <p><strong>Example of a good result:</strong> {listing.acceptanceExample ?? "Not stated (older listing)"}</p>
+            <p>{reviewWindowLabel(listing.reviewWindowHours)}</p>
+            <p>{silentBuyerLabel(listing.silentBuyerOutcome)}</p>
+            <p>{revisionRoundsLabel(listing.revisionRounds)}</p>
           </div>
           {listing.ts ? <p className="th-muted">Listed {timeAgo(listing.ts)}</p> : null}
 

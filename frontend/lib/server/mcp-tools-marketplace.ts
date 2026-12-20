@@ -50,6 +50,7 @@ import {
 import { checkIpRateLimit } from "./rate-limit";
 import { sniffMediaKind } from "./media-safety";
 import { publishDigitalGood, MAX_DIGITAL_GOOD_BYTES } from "./publish.js";
+import { parseSellerTerms, type SilentBuyerOutcome } from "../seller-terms";
 
 export type MarketplaceFetchFn = typeof fetch;
 
@@ -150,6 +151,16 @@ export interface CreateListingArgs {
   /** Price in USD cents (integer, ≥ 0). Buyer pays the HBAR equivalent via the Tips contract. */
   price_usd_cents: number;
   goods_type: "physical" | "digital";
+  /** What the buyer gets, plain words. Required. */
+  deliverable: string;
+  /** Example of a good result / how the buyer checks it. Required. */
+  acceptance_example: string;
+  /** Hours after delivery to accept or reject (1–720). Required. */
+  review_window_hours: number;
+  /** What buyer silence means when the review clock runs out. Required. */
+  silent_buyer_outcome: SilentBuyerOutcome;
+  /** Revision rounds included (0 = none, max 10). Required. */
+  revision_rounds: number;
   /** Optional IPFS CID of the digital good (from upload_digital_good). */
   ipfs_hash?: string;
   /**
@@ -233,6 +244,18 @@ function validateListingFields(args: CreateListingArgs): string | null {
   if (!gateTitle.allowed) return gateTitle.reason ?? "listing title blocked by safety filter";
   const gateDesc = checkContent(args.description.trim(), "listing description");
   if (!gateDesc.allowed) return gateDesc.reason ?? "listing description blocked by safety filter";
+  const parsed = parseSellerTerms({
+    deliverable: args.deliverable,
+    acceptanceExample: args.acceptance_example,
+    reviewWindowHours: args.review_window_hours,
+    silentBuyerOutcome: args.silent_buyer_outcome,
+    revisionRounds: args.revision_rounds,
+  });
+  if (!parsed.ok) return parsed.error;
+  const gateDeliv = checkContent(parsed.terms.deliverable, "listing deliverable");
+  if (!gateDeliv.allowed) return gateDeliv.reason ?? "listing deliverable blocked by safety filter";
+  const gateAcc = checkContent(parsed.terms.acceptanceExample, "listing acceptance example");
+  if (!gateAcc.allowed) return gateAcc.reason ?? "listing acceptance example blocked by safety filter";
   return null;
 }
 
@@ -324,6 +347,11 @@ export async function createListingTool(
     goodsType: args.goods_type,
     ipfsHash,
     status: "active",
+    deliverable: args.deliverable.trim(),
+    acceptanceExample: args.acceptance_example.trim(),
+    reviewWindowHours: args.review_window_hours,
+    silentBuyerOutcome: args.silent_buyer_outcome,
+    revisionRounds: args.revision_rounds,
     ts: new Date().toISOString(),
   };
 
