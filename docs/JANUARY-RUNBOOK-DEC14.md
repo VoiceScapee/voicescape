@@ -94,3 +94,19 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
 5. Remaining peer fixtures (DigiTrans/Stafford three-way, EslaM indexer-lag,
    pushkardg unknown-state, Christopher cold read, Brennan superseding
    receipt) run after steps 1–3, against the frozen shape.
+
+## Dec 20, 2026 update
+- CI green on head after rerun (run 50635855699; first failure was the known
+  `prepare_agent_claim` 5s timeout flake, 6,454/6,455 — not a code failure).
+- Merge check vs master `5d66f14`: clean (`git merge-tree` exit 0), master is
+  ancestor. Zero new dependencies vs master (only `turso:reconcile` script).
+- Receipt-fields helper now also pins: `keyFreedBy: "landed_but_failed"`,
+  `NonceConsumption` (`reusable_until_expiry` / `consumed_on_failure` /
+  `consumed_on_consensus` — Hedera is the third), attempt-epoch record on key
+  reuse after any terminal attempt, and unknown/reserved escalation bound
+  (escalation never auto-releases or upgrades unknown). Helper-only, not live.
+- Still owed, unchanged: Jan 1 KV reset verify + first-five count=5, Turso
+  provision/schema/env/smoke/backfill/reconcile dry-run, Squid env/smoke,
+  Brandon 375px phone proof, Jan 5 freeze lift + Brandon go, ONE deploy,
+  then proof receipts incl. external-seller 98/2 (outside seller, x402 seller
+  forwards own 2%, labelled, never atomic claim).

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { judgeExpiry, conflictFields, observedButNotAdmissible, verdictRecord, aggregationKey, cumulativeCap } from "./receipt-fields";
+import { judgeExpiry, conflictFields, observedButNotAdmissible, verdictRecord, aggregationKey, cumulativeCap, attemptEpochRecord, escalationRecord } from "./receipt-fields";
 
 const end = "2027-01-10T00:10:00.000Z";
 describe("receipt-fields", () => {
@@ -17,7 +17,7 @@ describe("receipt-fields", () => {
     expect(judgeExpiry({ consensusTimeAtCheck: end, validBefore: end, landed: "success" }))
       .toMatchObject({ state: "settled", keyFreedBy: "settlement_lookup_closed" });
     expect(judgeExpiry({ consensusTimeAtCheck: end, validBefore: end, landed: "failed", charges: 3 }))
-      .toMatchObject({ state: "landed_but_failed", charges: 3 });
+      .toMatchObject({ state: "landed_but_failed", keyFreedBy: "landed_but_failed", keyBlocked: false, charges: 3 });
   });
   it("conflictFields in declaration order; observed-but-not-admissible split", () => {
     expect(conflictFields({ a: 1, b: 2, c: 3 }, { a: 1, b: 9, c: 8 }, ["c", "b", "a"])).toEqual(["c", "b"]);
@@ -32,5 +32,19 @@ describe("receipt-fields", () => {
   it("aggregation key + cumulative cap catches splitting", () => {
     expect(aggregationKey({ principal: "p", canonicalPayee: "v", purpose: "data", windowStart: "2027-01-10" })).toBe("p|v|data|2027-01-10");
     expect(cumulativeCap({ cap: 100, consumedBefore: 90, amount: 15 })).toMatchObject({ consumedAfter: 105, withinCap: false });
+  });
+  it("key reuse after terminal attempt increments epoch (void and landed_but_failed)", () => {
+    expect(attemptEpochRecord({ priorEpoch: 1, priorAttemptState: "void", priorKeyFreedBy: "authorization_expired_unused" }))
+      .toMatchObject({ keyReusedAfterTerminal: true, attemptEpoch: 2, priorAttemptState: "void" });
+    expect(attemptEpochRecord({ priorEpoch: 2, priorAttemptState: "landed_but_failed", priorKeyFreedBy: "landed_but_failed" }))
+      .toMatchObject({ keyReusedAfterTerminal: true, attemptEpoch: 3, priorKeyFreedBy: "landed_but_failed" });
+    expect(attemptEpochRecord({ priorEpoch: 1, priorAttemptState: "settling", priorKeyFreedBy: "none" }))
+      .toMatchObject({ keyReusedAfterTerminal: false, attemptEpoch: 1 });
+  });
+  it("escalation never releases or upgrades unknown", () => {
+    expect(escalationRecord({ reservedAt: end, escalateAt: "2027-01-10T01:00:00.000Z", now: "2027-01-10T02:00:00.000Z" }))
+      .toMatchObject({ state: "unknown", escalation: "human_review", onEscalation: "state_stays_unknown", autoReleased: false });
+    expect(escalationRecord({ reservedAt: end, escalateAt: "2027-01-10T01:00:00.000Z", now: end }))
+      .toMatchObject({ escalation: "none", autoReleased: false });
   });
 });
