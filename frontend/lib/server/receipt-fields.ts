@@ -415,6 +415,34 @@ export function outcomeRefRecord(input: { providerDid: string; receiptHash: stri
 export function gradeSummary(grades: ("pass" | "pass_with_note" | "fail" | "unknown")[]) {
   const c = { pass: 0, pass_with_note: 0, fail: 0, unknown: 0 };
   grades.forEach((g) => c[g]++);
-  return { counts: c, cleanPassTotal: c.pass, denominator: grades.length,
+  return { counts: c, cleanPassTotal: c.pass, denominator: grades.length, status_vocab: STATUS_VOCAB,
     plainLabel: `${c.pass} clean pass, ${c.pass_with_note} pass with note, ${c.fail} fail, ${c.unknown} unknown` };
+}
+
+/** Status vocab (Salah, Dec 20 evening): verdict status set is versioned
+ * and printed beside every verdict. An old reader that doesn't know the
+ * vocab version or the status stops at unknown — never maps non-fail to
+ * pass. Plain words first, code small underneath. */
+export const STATUS_VOCAB = "voicescape-verdict-2026-12" as const;
+export type VerdictGrade = "pass" | "pass_with_note" | "fail" | "unknown";
+const VERDICT_GRADES: VerdictGrade[] = ["pass", "pass_with_note", "fail", "unknown"];
+export function verdictGradeRecord(grade: string) {
+  const known = (VERDICT_GRADES as string[]).includes(grade);
+  const status: VerdictGrade = known ? (grade as VerdictGrade) : "unknown";
+  return { status, status_vocab: STATUS_VOCAB, countsAsCleanPass: status === "pass",
+    plainLabel: status === "pass" ? "Proven." : status === "pass_with_note" ? "Looks OK, source not checked."
+      : status === "fail" ? "This did not pass." : "We couldn't check this result." };
+}
+export function readVerdictGrade(input: { status?: unknown; status_vocab?: unknown; knownVocabs?: string[] }) {
+  const knownVocabs = input.knownVocabs ?? [STATUS_VOCAB];
+  const vocabKnown = typeof input.status_vocab === "string" && knownVocabs.includes(input.status_vocab);
+  const statusKnown = typeof input.status === "string" && (VERDICT_GRADES as string[]).includes(input.status);
+  if (!vocabKnown || !statusKnown)
+    return { grade: "unknown" as const, stop: true as const, countsAsPass: false as const,
+      status_vocab: typeof input.status_vocab === "string" ? input.status_vocab : null,
+      plainLabel: "We couldn't check this result." };
+  const grade = input.status as VerdictGrade;
+  return { grade, stop: false as const, countsAsPass: grade === "pass",
+    status_vocab: input.status_vocab as string,
+    plainLabel: verdictGradeRecord(grade).plainLabel };
 }

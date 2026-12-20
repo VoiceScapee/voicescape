@@ -143,3 +143,20 @@ describe("Dec 20 evening pins", () => {
     expect(gradeSummary(["pass","pass_with_note","pass_with_note"])).toMatchObject({cleanPassTotal:1,counts:{pass:1,pass_with_note:2,fail:0,unknown:0}});
   });
 });
+
+import { STATUS_VOCAB, verdictGradeRecord, readVerdictGrade } from "./receipt-fields";
+describe("status vocab pin", () => {
+  it("vocab printed beside verdict; pass_with_note never clean pass", () => {
+    expect(STATUS_VOCAB).toBe("voicescape-verdict-2026-12");
+    expect(verdictGradeRecord("pass_with_note")).toMatchObject({ status: "pass_with_note", status_vocab: STATUS_VOCAB, countsAsCleanPass: false });
+    expect(verdictGradeRecord("invented_status")).toMatchObject({ status: "unknown", countsAsCleanPass: false, plainLabel: "We couldn't check this result." });
+    expect(gradeSummary(["pass", "pass_with_note"]).status_vocab).toBe(STATUS_VOCAB);
+  });
+  it("old reader stops at unknown, never maps non-fail to pass", () => {
+    expect(readVerdictGrade({ status: "pass_with_note", status_vocab: STATUS_VOCAB })).toMatchObject({ grade: "pass_with_note", stop: false, countsAsPass: false });
+    expect(readVerdictGrade({ status: "pass", status_vocab: "voicescape-verdict-2099-01" })).toMatchObject({ grade: "unknown", stop: true, countsAsPass: false });
+    expect(readVerdictGrade({ status: "new_status", status_vocab: STATUS_VOCAB })).toMatchObject({ grade: "unknown", stop: true, countsAsPass: false });
+    expect(readVerdictGrade({ status: "pass" })).toMatchObject({ grade: "unknown", stop: true, countsAsPass: false });
+    expect(readVerdictGrade({ status: "pass", status_vocab: STATUS_VOCAB, knownVocabs: ["voicescape-verdict-2025-01"] }).grade).toBe("unknown");
+  });
+});

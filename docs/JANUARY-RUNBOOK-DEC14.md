@@ -130,4 +130,6 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   fails uncoerced + 5 visible-unknown failures; TruceHQ unassessed
   counted/compliance unknown/ledger_resolved named; outcome_ref fields +
   remedy authority record-only (no escrow); Salah pass_with_note counted
-  separately, never clean total. Still ONE January deploy.
+  separately, never clean total; status_vocab
+  `voicescape-verdict-2026-12` beside every verdict, old reader unknown
+  vocab/status stops at unknown, never pass. Still ONE January deploy.
