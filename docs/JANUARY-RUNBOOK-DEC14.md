@@ -126,3 +126,8 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   criteria hash, seller-signed terms declaration, join settlement
   reference + terms hash, substitution classes, remedy owner/decided_on,
   absence = unknown).
+- Dec 20 evening pins (helper-only, not live): Lev wrong-type coverage
+  fails uncoerced + 5 visible-unknown failures; TruceHQ unassessed
+  counted/compliance unknown/ledger_resolved named; outcome_ref fields +
+  remedy authority record-only (no escrow); Salah pass_with_note counted
+  separately, never clean total. Still ONE January deploy.

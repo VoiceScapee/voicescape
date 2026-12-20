@@ -371,3 +371,50 @@ export function mandateBundleRecord(input: {
       : "We can prove what happened. We cannot prove it was authorized.",
   };
 }
+
+/** Dec 20 evening pins (Lev/TruceHQ/Salah, helper-only, plain first):
+ * 1 Lev wrong-type coverage fails, never coerced; 5 visible-unknown failures.
+ * 2 TruceHQ A2A unassessed counted, compliance unknown stays, ledger named.
+ * 3 TruceHQ AAIF outcome_ref + remedy authority (Voicescape: record only).
+ * 4 Salah pass_with_note counted separately, never clean total. */
+export function judgeCoverageValue(v: unknown) {
+  const ok = typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v) && Number.isFinite(Date.parse(v)) && Date.parse(v) > 0;
+  return ok ? { grade: "coverage_stated" as const, coerced: false as const }
+    : { grade: "unreadable" as const, failedRow: true, coerced: false as const,
+        plainLabel: "We couldn't check how far the record goes — don't treat this as never landed." };
+}
+export type VisibleUnknownFailure = "absent" | "blank" | "spinner_expired" | "sentence_without_timestamp" | "timestamp_without_sentence";
+export function judgeVisibleUnknown(input: { sentence?: string | null; checkedThrough?: string | null; spinnerExpired?: boolean }) {
+  const s = !!input.sentence?.trim(), t = !!input.checkedThrough;
+  const failure: VisibleUnknownFailure | null = input.spinnerExpired ? "spinner_expired"
+    : !s && !t ? "absent" : s && !t ? "sentence_without_timestamp" : !s && t ? "timestamp_without_sentence" : null;
+  return { shown: failure === null, failure, finding: failure !== null };
+}
+export function checksSummary(checks: { name: string; verdict: "pass" | "fail" | "unassessed" }[]) {
+  const c = { pass: 0, fail: 0, unassessed: 0 };
+  checks.forEach((x) => c[x.verdict]++);
+  return { checks, counts: c, denominator: checks.length,
+    plainLabel: `${c.pass} pass, ${c.fail} fail, ${c.unassessed} not checked` };
+}
+export function complianceRecord(input: { observed?: "complied" | "not_complied" | null; checkedAt: string; windowExpired?: boolean; moneyMovedElsewhere?: boolean }) {
+  const state = input.observed ?? "unknown";
+  return { state, checkedAt: input.checkedAt, defaultsApplied: false as const,
+    plainLabel: state === "unknown" ? "We couldn't check whether they followed the decision." : state === "complied" ? "They followed the decision." : "They did not follow the decision." };
+}
+export function ledgerResolvedRecord(input: { ledger?: string | null; settlementReference?: string | null; payeeMatches?: boolean; amountMatches?: boolean; mandateHashMatches?: boolean; consensusTime?: string | null; withinValidityWindow?: boolean }) {
+  const resolved = !!input.ledger && !!input.settlementReference && input.payeeMatches && input.amountMatches && input.mandateHashMatches && !!input.consensusTime;
+  return { depth: resolved ? ("ledger_resolved" as const) : ("presented" as const), ledger: input.ledger ?? null,
+    coverage: input.consensusTime ?? null,
+    plainLabel: resolved ? "Confirmed on the ledger." : input.withinValidityWindow ? "Not landed yet — it still can." : "Shown to us, not confirmed on the ledger." };
+}
+export function outcomeRefRecord(input: { providerDid: string; receiptHash: string; rulesVersion: string; recordType: string; decidedAt: string; remedyOwner: string; binding: "binding" | "advisory"; remedyAuthority?: "can_move_held_funds" | "can_only_record" }) {
+  const authority = input.remedyAuthority ?? "can_only_record";
+  return { ...input, remedyAuthority: authority, separateFromAuthorization: true as const,
+    plainLabel: authority === "can_move_held_funds" ? "This decision can move held funds." : "This decision can only record what is owed — no funds are held." };
+}
+export function gradeSummary(grades: ("pass" | "pass_with_note" | "fail" | "unknown")[]) {
+  const c = { pass: 0, pass_with_note: 0, fail: 0, unknown: 0 };
+  grades.forEach((g) => c[g]++);
+  return { counts: c, cleanPassTotal: c.pass, denominator: grades.length,
+    plainLabel: `${c.pass} clean pass, ${c.pass_with_note} pass with note, ${c.fail} fail, ${c.unknown} unknown` };
+}

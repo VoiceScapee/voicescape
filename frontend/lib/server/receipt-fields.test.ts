@@ -122,3 +122,24 @@ describe("Dec 20 refusal + mandate pins", () => {
     expect(mandateBundleRecord({ summaryMatchesCriteria: false }).bindingMismatch).toBe(true);
   });
 });
+
+import { judgeCoverageValue, judgeVisibleUnknown, checksSummary, complianceRecord, ledgerResolvedRecord, outcomeRefRecord, gradeSummary } from "./receipt-fields";
+describe("Dec 20 evening pins", () => {
+  it("wrong-type coverage fails uncoerced; visible unknown needs sentence+timestamp", () => {
+    expect(judgeCoverageValue("0")).toMatchObject({ grade: "unreadable", failedRow: true, coerced: false });
+    expect(judgeCoverageValue(0).grade).toBe("unreadable");
+    expect(judgeVisibleUnknown({ sentence: "Not landed yet" }).failure).toBe("sentence_without_timestamp");
+    expect(judgeVisibleUnknown({ sentence: "Not landed yet", checkedThrough: "2026-12-20T12:00:00Z" }).shown).toBe(true);
+    expect(judgeVisibleUnknown({ spinnerExpired: true }).failure).toBe("spinner_expired");
+  });
+  it("unassessed counted; compliance unknown stays; ledger named", () => {
+    expect(checksSummary([{name:"a",verdict:"pass"},{name:"b",verdict:"unassessed"}]).counts).toEqual({pass:1,fail:0,unassessed:1});
+    expect(complianceRecord({checkedAt:"t",windowExpired:true,moneyMovedElsewhere:true}).state).toBe("unknown");
+    expect(ledgerResolvedRecord({settlementReference:"x"}).depth).toBe("presented");
+    expect(ledgerResolvedRecord({ledger:"hedera-mirror",settlementReference:"x",payeeMatches:true,amountMatches:true,mandateHashMatches:true,consensusTime:"t"}).depth).toBe("ledger_resolved");
+  });
+  it("outcome_ref record-only default; pass_with_note separate", () => {
+    expect(outcomeRefRecord({providerDid:"d",receiptHash:"h",rulesVersion:"1",recordType:"outcome",decidedAt:"t",remedyOwner:"seller",binding:"advisory"}).remedyAuthority).toBe("can_only_record");
+    expect(gradeSummary(["pass","pass_with_note","pass_with_note"])).toMatchObject({cleanPassTotal:1,counts:{pass:1,pass_with_note:2,fail:0,unknown:0}});
+  });
+});
