@@ -7,8 +7,12 @@
  * "Christmas 2026" renders as the owner's own text (existing
  * behaviour) and NEVER as a holiday badge — the holiday marks come
  * from `registeredAt`, never from page JSON.
+ *
+ * Clock pinned to Dec 6 2026: the badge set grows as holiday windows
+ * open (Christmas 2026 opened Dec 20 and broke the row+shelf count),
+ * so counts assert against a fixed date, not the run date.
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import PageRenderer from "@/components/PageRenderer";
@@ -18,6 +22,14 @@ const theme = { background: "#0f172a", foreground: "#f8fafc", accent: "#0f766e",
 
 const DANNY_TS = "1789350068.813732104"; // Sep 14 2026
 const DANNY_TX = "0.0.10857765-1789350062-919733807";
+
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 function render(
   page: VoicescapePage,

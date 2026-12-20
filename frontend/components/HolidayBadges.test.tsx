@@ -4,11 +4,12 @@
  *
  * Rendered with renderToString (node-only vitest, no jsdom): these
  * assert the markup the components produce. Dates: the badge set only
- * grows as holiday windows open, so the assertions use labels whose
- * windows have already opened (Halloween + Thanksgiving 2026) — they
- * stay true for every later run.
+ * grows as holiday windows open (Christmas 2026 opened Dec 20 and
+ * broke the ×2 count), so the clock is pinned to Dec 6 2026 — the
+ * date these assertions describe — instead of chasing the count
+ * every holiday.
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import {
   HolidayBadgeCount,
@@ -18,6 +19,14 @@ import {
 
 const DANNY_TS = "1789350068.813732104"; // Sep 14 2026 — earns Halloween + Thanksgiving 2026
 const DANNY_TX = "0.0.10857765-1789350062-919733807";
+
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 describe("HolidayBadgesRow", () => {
   it("renders the earned badges with the HashScan receipt link", () => {
