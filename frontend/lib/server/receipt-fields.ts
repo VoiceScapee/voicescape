@@ -191,3 +191,91 @@ export function escalationRecord(input: { reservedAt: string; escalateAt: string
     autoReleased: false as const,
   };
 }
+
+/** Background-check sequencing (x402 #4293, Lev/Selliksss Dec 20): a check
+ * is only a look. `lastCheckSeq` assigned at check start; only highest
+ * completed seq is current; a slow earlier check completing late is an
+ * observation, never replaces current answer or moves lastCheckedAt back.
+ * Retry answers name answeredFromCheckSeq (+ startedCheckSeq when the
+ * retry itself started a check) so lag is graded, not timing luck.
+ * `not_settled` requires lookupCoveredThrough at/past validity end, in
+ * chain clock (Hedera consensus time); short/unknown coverage is
+ * unreadable. never_checked is its own state, not a failed lookup. */
+export function judgeCheckAnswer(input: {
+  validityEnd: string;
+  lookupCoveredThrough?: string | null;
+  found?: boolean;
+  everChecked: boolean;
+  lastCheckSeq: number;
+  answeredFromCheckSeq: number;
+  startedCheckSeq?: number;
+  lastCheckedAt: string;
+  candidateCheckedAt?: string;
+}) {
+  const monotonicLastCheckedAt =
+    input.candidateCheckedAt && Date.parse(input.candidateCheckedAt) > Date.parse(input.lastCheckedAt)
+      ? input.candidateCheckedAt
+      : input.lastCheckedAt;
+  const base = {
+    lastCheckSeq: input.lastCheckSeq,
+    answeredFromCheckSeq: input.answeredFromCheckSeq,
+    startedCheckSeq: input.startedCheckSeq ?? null,
+    lastCheckedAt: monotonicLastCheckedAt,
+    lookupCoveredThrough: input.lookupCoveredThrough ?? null,
+  };
+  if (!input.everChecked) return { ...base, state: "never_checked" as const };
+  if (input.found) return { ...base, state: "settled" as const };
+  const covered = input.lookupCoveredThrough ? Date.parse(input.lookupCoveredThrough) : NaN;
+  const end = Date.parse(input.validityEnd);
+  if (!Number.isFinite(covered) || !Number.isFinite(end) || covered < end)
+    return { ...base, state: "unreadable" as const };
+  return { ...base, state: "not_settled" as const };
+}
+
+/** Effects basis (MCP agents-ig PR #31 clarification 5, Dec 20): how the
+ * server knows there were no effects is part of the claim. Declared
+ * read-only (hint) != tool-affirmed != ledger-observed; only the last
+ * prints clean. No statement for a successful call grades unattested,
+ * never inferred not_executed. */
+export type EffectsBasis = "declared_readonly" | "tool_affirmed" | "ledger_observed" | "unrecorded";
+export function judgeEffectsClaim(input: { callSucceeded: boolean; statementPresent: boolean; effectsBasis: EffectsBasis }) {
+  if (!input.statementPresent)
+    return { grade: input.callSucceeded ? ("unattested" as const) : ("no_statement" as const), inferNotExecuted: false as const, effectsBasis: input.effectsBasis };
+  return {
+    grade: input.effectsBasis === "ledger_observed" ? ("proven_no_effects" as const) : ("asserted_no_effects" as const),
+    inferNotExecuted: false as const,
+    effectsBasis: input.effectsBasis,
+  };
+}
+
+/** Args binding (agents-ig clarification 6): non-I-JSON number => sign
+ * without args_digest, args_unbound labelled, call never failed for a
+ * digest limitation. Caller-checker can verify excuse against sent bytes;
+ * third-party checker only sees binding not established. Path printed,
+ * value never. Amounts travel as integer strings (tinybars), never JSON
+ * numbers, so a parser never decides what a value meant. */
+export function argsBindingRecord(input: { argsDigest?: string | null; nonIjsonPath?: string | null }) {
+  if (input.nonIjsonPath)
+    return { binding: "not_established" as const, argsDigest: null, argsUnbound: "non_ijson_number" as const, argsUnboundPath: input.nonIjsonPath, failCall: false as const };
+  return { binding: input.argsDigest ? ("established" as const) : ("not_established" as const), argsDigest: input.argsDigest ?? null, argsUnbound: null, argsUnboundPath: null, failCall: false as const };
+}
+
+/** Authorization grade (Salah, Dec 20): pinning a lookup answer at signing
+ * proves what the lookup said and that history can't quietly rewrite —
+ * not that the lookup was right. That is pass_with_note (asserted), never
+ * clean pass. Clean pass needs signed append-only history or an anchor a
+ * stranger re-derives (HCS consensus timestamp + mirror node). */
+export type AuthorizationBasis = "signed_append_only_history" | "anchored" | "pinned_lookup_assertion" | "lookup_unavailable" | "not_authorized_at_signing";
+export function judgeAuthorizationGrade(input: { basis: AuthorizationBasis }) {
+  switch (input.basis) {
+    case "signed_append_only_history":
+    case "anchored":
+      return { grade: "pass" as const, sourceChecked: true };
+    case "pinned_lookup_assertion":
+      return { grade: "pass_with_note" as const, sourceChecked: false, note: "source_asserted_not_independently_checked" as const };
+    case "not_authorized_at_signing":
+      return { grade: "fail" as const, reason: "signer_not_authorized_at_signing" as const };
+    default:
+      return { grade: "unknown" as const, reason: "signer_unverifiable" as const };
+  }
+}

@@ -68,3 +68,29 @@ describe("receipt-fields", () => {
       .toMatchObject({ escalation: "none", autoReleased: false });
   });
 });
+
+import { judgeCheckAnswer, judgeEffectsClaim, argsBindingRecord, judgeAuthorizationGrade } from "./receipt-fields";
+describe("Dec 20 peer pins", () => {
+  it("not_settled needs coverage past validity end; short coverage unreadable; never_checked distinct", () => {
+    const b = { validityEnd: "2026-12-20T12:00:00Z", everChecked: true, lastCheckSeq: 2, answeredFromCheckSeq: 1, startedCheckSeq: 2, lastCheckedAt: "2026-12-20T12:05:00Z" };
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T11:59:00Z" }).state).toBe("unreadable");
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T12:00:00Z" }).state).toBe("not_settled");
+    expect(judgeCheckAnswer({ ...b, everChecked: false }).state).toBe("never_checked");
+    expect(judgeCheckAnswer({ ...b, candidateCheckedAt: "2026-12-20T12:01:00Z" }).lastCheckedAt).toBe("2026-12-20T12:05:00Z");
+  });
+  it("effects basis grades; no statement is unattested, never not_executed", () => {
+    expect(judgeEffectsClaim({ callSucceeded: true, statementPresent: false, effectsBasis: "unrecorded" }).grade).toBe("unattested");
+    expect(judgeEffectsClaim({ callSucceeded: true, statementPresent: true, effectsBasis: "declared_readonly" }).grade).toBe("asserted_no_effects");
+    expect(judgeEffectsClaim({ callSucceeded: true, statementPresent: true, effectsBasis: "ledger_observed" }).grade).toBe("proven_no_effects");
+  });
+  it("args unbound labelled, call not failed, path not value", () => {
+    const r = argsBindingRecord({ nonIjsonPath: "$.amount" });
+    expect(r).toMatchObject({ binding: "not_established", argsUnbound: "non_ijson_number", argsUnboundPath: "$.amount", failCall: false });
+  });
+  it("pinned lookup is pass_with_note, never clean pass", () => {
+    expect(judgeAuthorizationGrade({ basis: "pinned_lookup_assertion" }).grade).toBe("pass_with_note");
+    expect(judgeAuthorizationGrade({ basis: "anchored" }).grade).toBe("pass");
+    expect(judgeAuthorizationGrade({ basis: "lookup_unavailable" }).grade).toBe("unknown");
+    expect(judgeAuthorizationGrade({ basis: "not_authorized_at_signing" }).grade).toBe("fail");
+  });
+});
