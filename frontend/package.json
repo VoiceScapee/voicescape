@@ -9,7 +9,8 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "townhall:init": "tsx scripts/townhall-init.ts"
+    "townhall:init": "tsx scripts/townhall-init.ts",
+    "turso:reconcile": "tsx scripts/turso-reconcile.ts"
   },
   "dependencies": {
     "@hashgraph/hedera-agent-kit": "^4.1.0",
