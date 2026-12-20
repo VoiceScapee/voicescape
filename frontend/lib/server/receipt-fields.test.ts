@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { judgeExpiry, conflictFields, observedButNotAdmissible, verdictRecord, aggregationKey, cumulativeCap, attemptEpochRecord, escalationRecord } from "./receipt-fields";
+import { judgeExpiry, conflictFields, observedButNotAdmissible, verdictRecord, aggregationKey, cumulativeCap, attemptEpochRecord, escalationRecord, judgeStatementVisibility } from "./receipt-fields";
 
 const end = "2027-01-10T00:10:00.000Z";
 describe("receipt-fields", () => {
@@ -40,6 +40,26 @@ describe("receipt-fields", () => {
       .toMatchObject({ keyReusedAfterTerminal: true, attemptEpoch: 3, priorKeyFreedBy: "landed_but_failed" });
     expect(attemptEpochRecord({ priorEpoch: 1, priorAttemptState: "settling", priorKeyFreedBy: "none" }))
       .toMatchObject({ keyReusedAfterTerminal: false, attemptEpoch: 1 });
+  });
+  it("statement readable while task working is premature closure, never admissible", () => {
+    // Maxim's pause case: runTask resolved, handle.complete not yet called,
+    // resources/read already returns completed, tasks/get still working.
+    expect(judgeStatementVisibility({ taskState: "working", statementState: "completed", statementReadable: true, terminalRecorded: false }))
+      .toMatchObject({ verdict: "premature_closure", admissible: false, closure: false, taskState: "working", observedButNotAdmissible: true });
+    expect(judgeStatementVisibility({ taskState: "working", statementState: "not_executed", statementReadable: true, terminalRecorded: false }))
+      .toMatchObject({ verdict: "premature_closure", admissible: false, closure: false });
+    expect(judgeStatementVisibility({ taskState: "working", statementState: "completed", statementReadable: false, terminalRecorded: false }))
+      .toMatchObject({ verdict: "pending", statementVisibility: "hidden_until_terminal_recorded", closure: false });
+  });
+  it("statement admissible only at recorded terminal state, version-bound", () => {
+    expect(judgeStatementVisibility({ taskState: "completed", statementState: "completed", statementReadable: true, terminalRecorded: true, taskStateVersion: 3, statementStateVersion: 3 }))
+      .toMatchObject({ verdict: "admissible", admissible: true, closure: true });
+    expect(judgeStatementVisibility({ taskState: "completed", statementState: "completed", statementReadable: true, terminalRecorded: false }))
+      .toMatchObject({ verdict: "premature_closure", admissible: false, closure: false });
+    expect(judgeStatementVisibility({ taskState: "completed", statementState: "completed", statementReadable: true, terminalRecorded: true, taskStateVersion: 4, statementStateVersion: 3 }))
+      .toMatchObject({ verdict: "unresolved_state_mismatch", admissible: false, closure: false });
+    expect(judgeStatementVisibility({ taskState: "completed", statementState: "not_executed", statementReadable: true, terminalRecorded: true }))
+      .toMatchObject({ verdict: "unresolved_state_mismatch", admissible: false });
   });
   it("escalation never releases or upgrades unknown", () => {
     expect(escalationRecord({ reservedAt: end, escalateAt: "2027-01-10T01:00:00.000Z", now: "2027-01-10T02:00:00.000Z" }))

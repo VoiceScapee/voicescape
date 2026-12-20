@@ -111,6 +111,72 @@ export function attemptEpochRecord(input: {
   };
 }
 
+/** Outcome-statement visibility (MCP agents-ig PR #31, Maxim/insearcher
+ * Dec 20): a statement may be prepared/signed internally, but it must not
+ * become readable as closure before the task store records a terminal
+ * state. `resources/read` returning `completed` (or `not_executed`) while
+ * `tasks/get` still says `working` is premature closure: observed, never
+ * admissible, and it does not move the task state. Visibility must flip
+ * atomically with the recorded terminal transition (same state_version),
+ * the way a Hedera settlement claim waits for consensus/mirror proof
+ * rather than submission. Helper only until wired into a route. */
+export type TaskState = "working" | "completed" | "failed" | "cancelled";
+export type StatementState = "completed" | "not_executed" | "failed" | "cancelled";
+export function judgeStatementVisibility(input: {
+  taskState: TaskState;
+  statementState: StatementState;
+  statementReadable: boolean;
+  terminalRecorded: boolean;
+  taskStateVersion?: number;
+  statementStateVersion?: number;
+}) {
+  const terminal = input.taskState !== "working";
+  const versionBound =
+    input.taskStateVersion === undefined ||
+    input.statementStateVersion === undefined ||
+    input.taskStateVersion === input.statementStateVersion;
+  if (!terminal || !input.terminalRecorded) {
+    return input.statementReadable
+      ? {
+          verdict: "premature_closure" as const,
+          admissible: false,
+          closure: false,
+          taskState: input.taskState,
+          statementVisibility: "should_be_hidden_until_terminal_recorded" as const,
+          observedButNotAdmissible: true,
+        }
+      : {
+          verdict: "pending" as const,
+          admissible: false,
+          closure: false,
+          taskState: input.taskState,
+          statementVisibility: "hidden_until_terminal_recorded" as const,
+          observedButNotAdmissible: false,
+        };
+  }
+  const matches =
+    (input.taskState === "completed" && input.statementState === "completed") ||
+    (input.taskState === "failed" && (input.statementState === "failed" || input.statementState === "not_executed")) ||
+    (input.taskState === "cancelled" && (input.statementState === "cancelled" || input.statementState === "not_executed"));
+  if (!matches || !versionBound)
+    return {
+      verdict: "unresolved_state_mismatch" as const,
+      admissible: false,
+      closure: false,
+      taskState: input.taskState,
+      statementVisibility: "visible_but_not_admissible" as const,
+      observedButNotAdmissible: true,
+    };
+  return {
+    verdict: "admissible" as const,
+    admissible: true,
+    closure: true,
+    taskState: input.taskState,
+    statementVisibility: "visible_at_terminal_recorded" as const,
+    observedButNotAdmissible: false,
+  };
+}
+
 /** Unknown/reserved escalation bound (AP2 #308): crossing escalateAt
  * changes who is looking, never what is true — escalation must not
  * auto-release (used:false) or upgrade unknown. Bound pinned pre-call. */

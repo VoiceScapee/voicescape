@@ -105,6 +105,12 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   `consumed_on_consensus` — Hedera is the third), attempt-epoch record on key
   reuse after any terminal attempt, and unknown/reserved escalation bound
   (escalation never auto-releases or upgrades unknown). Helper-only, not live.
+- Receipt-fields helper also pins outcome-statement visibility (MCP
+  agents-ig PR #31, Maxim Dec 20 pause case): statement readable as
+  `completed`/`not_executed` while task still `working` (or terminal not
+  yet recorded) = `premature_closure`, observed-but-not-admissible, never
+  closure; admissible only at recorded terminal state, state_version
+  bound. Helper-only, not live; January fixture row.
 - Still owed, unchanged: Jan 1 KV reset verify + first-five count=5, Turso
   provision/schema/env/smoke/backfill/reconcile dry-run, Squid env/smoke,
   Brandon 375px phone proof, Jan 5 freeze lift + Brandon go, ONE deploy,
