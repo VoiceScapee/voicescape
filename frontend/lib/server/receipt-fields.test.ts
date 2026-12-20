@@ -71,10 +71,15 @@ describe("receipt-fields", () => {
 
 import { judgeCheckAnswer, judgeEffectsClaim, argsBindingRecord, judgeAuthorizationGrade } from "./receipt-fields";
 describe("Dec 20 peer pins", () => {
-  it("not_settled needs coverage past validity end; short coverage unreadable; never_checked distinct", () => {
+  it("short coverage is not_settled still-can-land; absent coverage is failed row; past deadline never landed", () => {
     const b = { validityEnd: "2026-12-20T12:00:00Z", everChecked: true, lastCheckSeq: 2, answeredFromCheckSeq: 1, startedCheckSeq: 2, lastCheckedAt: "2026-12-20T12:05:00Z" };
-    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T11:59:00Z" }).state).toBe("unreadable");
-    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T12:00:00Z" }).state).toBe("not_settled");
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T11:59:00Z" }))
+      .toMatchObject({ state: "not_settled", coverageGrade: "short_of_deadline", failedRow: false, keyReleases: false });
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: null }))
+      .toMatchObject({ state: "unreadable", coverageGrade: "absent", failedRow: true, keyReleases: false });
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "1970-01-01T00:00:00.000Z" }).failedRow).toBe(true);
+    expect(judgeCheckAnswer({ ...b, lookupCoveredThrough: "2026-12-20T12:00:00Z" }))
+      .toMatchObject({ state: "not_settled", coverageGrade: "past_deadline", keyReleases: true });
     expect(judgeCheckAnswer({ ...b, everChecked: false }).state).toBe("never_checked");
     expect(judgeCheckAnswer({ ...b, candidateCheckedAt: "2026-12-20T12:01:00Z" }).lastCheckedAt).toBe("2026-12-20T12:05:00Z");
   });
@@ -92,5 +97,28 @@ describe("Dec 20 peer pins", () => {
     expect(judgeAuthorizationGrade({ basis: "anchored" }).grade).toBe("pass");
     expect(judgeAuthorizationGrade({ basis: "lookup_unavailable" }).grade).toBe("unknown");
     expect(judgeAuthorizationGrade({ basis: "not_authorized_at_signing" }).grade).toBe("fail");
+  });
+});
+
+import { refusalRecord, mandateBundleRecord } from "./receipt-fields";
+describe("Dec 20 refusal + mandate pins", () => {
+  it("refusal: versioned vocab, retry rule, fields never values, fresh offer is new attempt", () => {
+    expect(refusalRecord({ code: "invalid_payment_header", reason: "invalid_x402_version", fieldNames: ["x402Version"], notChargedProven: true }))
+      .toMatchObject({ retryRule: "upgrade_client_new_attempt", valuesEchoed: false, freshOffer: "new_attempt_only", reInvoiceForRefused: false, inDenominator: true });
+    expect(refusalRecord({ code: "invalid_payment_header", reason: "not_base64" }).retryRule).toBe("never_retry_same_bytes");
+    expect(refusalRecord({ code: "invalid_payment_header", reason: "seller_invented" }))
+      .toMatchObject({ reason: null, reasonGrade: "unknown", retryRule: "none_until_classified" });
+    expect(refusalRecord({ code: "x", reason: "resource_mismatch" }).plainLabel).not.toContain("not charged");
+  });
+  it("mandate bundle: absence unknown, join needs settlement ref + seller-declared terms", () => {
+    expect(mandateBundleRecord({}).authorizationGrade).toBe("unknown");
+    expect(mandateBundleRecord({ settlementReference: "0.0.1@1", termsHash: "abc", termsHashSource: "agent_computed" }))
+      .toMatchObject({ joinKey: null, joinGrade: "unknown", termsHashGrade: "unknown" });
+    const ok = mandateBundleRecord({ mandateDigest: "m", signedBy: "principal", shownSummaryHash: "s", criteriaHash: "c",
+      summaryMatchesCriteria: true, termsHash: "abc", termsHashSource: "seller_signed_declaration",
+      settlementReference: "0.0.1@1", substitutionClasses: ["route_b"], substitutionUsed: "route_b", remedyOwner: "seller", decidedOn: ["receipt"] });
+    expect(ok).toMatchObject({ authorizationGrade: "proven", joinKey: "0.0.1@1|abc", substitution: "within_mandate" });
+    expect(mandateBundleRecord({ substitutionClasses: [], substitutionUsed: "other" }).substitution).toBe("unauthorized");
+    expect(mandateBundleRecord({ summaryMatchesCriteria: false }).bindingMismatch).toBe(true);
   });
 });

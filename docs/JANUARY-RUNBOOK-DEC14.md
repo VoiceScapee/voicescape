@@ -116,3 +116,13 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   Brandon 375px phone proof, Jan 5 freeze lift + Brandon go, ONE deploy,
   then proof receipts incl. external-seller 98/2 (outside seller, x402 seller
   forwards own 2%, labelled, never atomic claim).
+- Dec 20 feedback pins (helper-only, not live, plain words first in UI):
+  Lev coverage spelling fixed to match posted thread (short coverage =
+  `not_settled` "not landed yet, it still can"; past deadline + absent =
+  "it never landed"; absent/null/zero coverage = failed row, never
+  absence); karu refusal reasons (versioned vocab, retry rule per reason,
+  fields named/values never echoed, fresh offer = new attempt, never
+  re-invoice); Eric/AAIF mandate bundle (shown-summary hash beside
+  criteria hash, seller-signed terms declaration, join settlement
+  reference + terms hash, substitution classes, remedy owner/decided_on,
+  absence = unknown).

@@ -198,9 +198,13 @@ export function escalationRecord(input: { reservedAt: string; escalateAt: string
  * observation, never replaces current answer or moves lastCheckedAt back.
  * Retry answers name answeredFromCheckSeq (+ startedCheckSeq when the
  * retry itself started a check) so lag is graded, not timing luck.
- * `not_settled` requires lookupCoveredThrough at/past validity end, in
- * chain clock (Hedera consensus time); short/unknown coverage is
- * unreadable. never_checked is its own state, not a failed lookup. */
+ * Coverage spelling (Lev/Selliksss, Dec 20, as posted): the read worked,
+ * so short coverage is `not_settled` + coverage — "not landed yet, it
+ * still can" — never `unreadable`. Coverage at/past validity end (chain
+ * clock; Hedera consensus time) + absence = "it never landed", key
+ * releases. Coverage absent/null/zero/invalid is the failed row:
+ * unreadable, "couldn't check how far the record goes", never absence.
+ * never_checked is its own state, not a failed lookup. */
 export function judgeCheckAnswer(input: {
   validityEnd: string;
   lookupCoveredThrough?: string | null;
@@ -223,13 +227,18 @@ export function judgeCheckAnswer(input: {
     lastCheckedAt: monotonicLastCheckedAt,
     lookupCoveredThrough: input.lookupCoveredThrough ?? null,
   };
-  if (!input.everChecked) return { ...base, state: "never_checked" as const };
-  if (input.found) return { ...base, state: "settled" as const };
+  if (!input.everChecked) return { ...base, state: "never_checked" as const, coverageGrade: "absent" as const, failedRow: false, keyReleases: false, plainLabel: "Not checked yet" };
+  if (input.found) return { ...base, state: "settled" as const, coverageGrade: "past_deadline" as const, failedRow: false, keyReleases: false, plainLabel: "Proven on Hedera" };
   const covered = input.lookupCoveredThrough ? Date.parse(input.lookupCoveredThrough) : NaN;
   const end = Date.parse(input.validityEnd);
-  if (!Number.isFinite(covered) || !Number.isFinite(end) || covered < end)
-    return { ...base, state: "unreadable" as const };
-  return { ...base, state: "not_settled" as const };
+  if (!Number.isFinite(covered) || covered <= 0 || !Number.isFinite(end))
+    return { ...base, state: "unreadable" as const, coverageGrade: "absent" as const, failedRow: true, keyReleases: false,
+      plainLabel: "We couldn't check how far the record goes — don't treat this as never landed." };
+  if (covered < end)
+    return { ...base, state: "not_settled" as const, coverageGrade: "short_of_deadline" as const, failedRow: false, keyReleases: false,
+      plainLabel: `Checked through ${input.lookupCoveredThrough} — not landed yet, it still can.` };
+  return { ...base, state: "not_settled" as const, coverageGrade: "past_deadline" as const, failedRow: false, keyReleases: true,
+    plainLabel: "Checked past the deadline — it never landed." };
 }
 
 /** Effects basis (MCP agents-ig PR #31 clarification 5, Dec 20): how the
@@ -278,4 +287,87 @@ export function judgeAuthorizationGrade(input: { basis: AuthorizationBasis }) {
     default:
       return { grade: "unknown" as const, reason: "signer_unverifiable" as const };
   }
+}
+
+/** Refusal reasons (karunexusconductor, x402 #4783, Dec 20): canonical
+ * code on top, versioned fixed reason vocabulary underneath, fields named
+ * and values never echoed, each reason carries its retry rule. A fresh
+ * offer after refusal is a NEW attempt, never a re-invoice for the
+ * refused one; "you were not charged" prints only when proven (refusal
+ * before settlement). Refused attempts stay in the denominator. */
+export const REFUSAL_REASON_VOCAB = "voicescape-refusal-2026-12" as const;
+export type RefusalReason = "invalid_x402_version" | "invalid_payload" | "not_base64" | "unexpected_fields" | "non_canonical_fields" | "resource_mismatch" | "invalid_payment_requirements";
+const REFUSAL_RETRY: Record<RefusalReason, "upgrade_client_new_attempt" | "fix_and_new_attempt" | "never_retry_same_bytes"> = {
+  invalid_x402_version: "upgrade_client_new_attempt",
+  invalid_payload: "fix_and_new_attempt",
+  not_base64: "never_retry_same_bytes",
+  unexpected_fields: "never_retry_same_bytes",
+  non_canonical_fields: "never_retry_same_bytes",
+  resource_mismatch: "never_retry_same_bytes",
+  invalid_payment_requirements: "fix_and_new_attempt",
+};
+export function refusalRecord(input: { code: string; reason?: string | null; fieldNames?: string[]; notChargedProven?: boolean }) {
+  const known = input.reason != null && input.reason in REFUSAL_RETRY;
+  return {
+    code: input.code,
+    reason: known ? (input.reason as RefusalReason) : null,
+    reasonVocab: REFUSAL_REASON_VOCAB,
+    reasonGrade: known ? ("known" as const) : ("unknown" as const),
+    retryRule: known ? REFUSAL_RETRY[input.reason as RefusalReason] : ("none_until_classified" as const),
+    fieldNames: input.fieldNames ?? [],
+    valuesEchoed: false as const,
+    freshOffer: "new_attempt_only" as const,
+    reInvoiceForRefused: false as const,
+    inDenominator: true as const,
+    plainLabel: input.notChargedProven
+      ? "Your payment couldn't be read. Update or fix it and try again; you were not charged."
+      : "Your payment couldn't be read. Update or fix it and try again.",
+  };
+}
+
+/** Mandate bundle (Eric Forst + AAIF #33, Dec 20): what happened and
+ * whether it was authorized are different claims; the first never
+ * upgrades the second. Shown-summary hash sits beside criteria hash
+ * (signing bytes alone is not approval); terms hash must come from the
+ * seller's signed declaration, not agent-fetched bytes; join on
+ * settlement reference + terms hash together, else unknown. Substitution
+ * outside mandated classes is unauthorized, mechanically. Remedy owner /
+ * decided_on named, never inferred. Absence prints unknown. */
+export function mandateBundleRecord(input: {
+  mandateDigest?: string | null;
+  signedBy?: "principal" | "agent" | null;
+  shownSummaryHash?: string | null;
+  criteriaHash?: string | null;
+  summaryMatchesCriteria?: boolean | null;
+  termsHash?: string | null;
+  termsHashSource?: "seller_signed_declaration" | "agent_computed" | null;
+  settlementReference?: string | null;
+  substitutionClasses?: string[];
+  substitutionUsed?: string | null;
+  remedyOwner?: string | null;
+  decidedOn?: string[] | null;
+}) {
+  const termsProven = !!input.termsHash && input.termsHashSource === "seller_signed_declaration";
+  const joinKey = input.settlementReference && termsProven ? `${input.settlementReference}|${input.termsHash}` : null;
+  const substitution = !input.substitutionUsed ? ("none" as const)
+    : (input.substitutionClasses ?? []).includes(input.substitutionUsed) ? ("within_mandate" as const) : ("unauthorized" as const);
+  const authorized = !!input.mandateDigest && input.signedBy === "principal" && !!input.shownSummaryHash && !!input.criteriaHash
+    && input.summaryMatchesCriteria === true && termsProven && substitution !== "unauthorized";
+  return {
+    mandateDigest: input.mandateDigest ?? null,
+    shownSummaryHash: input.shownSummaryHash ?? null,
+    criteriaHash: input.criteriaHash ?? null,
+    bindingMismatch: input.summaryMatchesCriteria === false,
+    termsHash: termsProven ? input.termsHash : null,
+    termsHashGrade: termsProven ? ("seller_declared" as const) : ("unknown" as const),
+    joinKey,
+    joinGrade: joinKey ? ("matched" as const) : ("unknown" as const),
+    substitution,
+    remedyOwner: input.remedyOwner ?? null,
+    decidedOn: input.decidedOn ?? null,
+    authorizationGrade: authorized ? ("proven" as const) : ("unknown" as const),
+    plainLabel: authorized
+      ? "We can prove what happened, and that it was authorized."
+      : "We can prove what happened. We cannot prove it was authorized.",
+  };
 }
