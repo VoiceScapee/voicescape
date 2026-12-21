@@ -160,3 +160,34 @@ describe("status vocab pin", () => {
     expect(readVerdictGrade({ status: "pass", status_vocab: STATUS_VOCAB, knownVocabs: ["voicescape-verdict-2025-01"] }).grade).toBe("unknown");
   });
 });
+
+import { judgeCompromiseWindow, judgeOutcomeRef, outcomeSummary } from "./receipt-fields";
+describe("Eshaan compromise + TruceHQ outcome rows", () => {
+  const base = { compromisedAt: "2026-12-15T00:00:00Z", revokedAt: "2026-12-17T00:00:00Z", revocationRef: "hcs:rev1",
+    compromisedClockSource: "hedera_consensus", revokedClockSource: "hedera_consensus", actionClockSource: "hedera_consensus",
+    compromisedAssertedBy: "anchored" as const };
+  it("before T stands, T-R contested, after R unauthorized", () => {
+    expect(judgeCompromiseWindow({ ...base, actionAt: "2026-12-14T00:00:00Z" }).verdict).toBe("stands");
+    expect(judgeCompromiseWindow({ ...base, actionAt: "2026-12-16T00:00:00Z" }).verdict).toBe("contested");
+    expect(judgeCompromiseWindow({ ...base, actionAt: "2026-12-18T00:00:00Z" }).verdict).toBe("unauthorized");
+  });
+  it("unknown T never stands; beneficiary-asserted T not proven; R never proves T", () => {
+    expect(judgeCompromiseWindow({ ...base, compromisedAt: null, actionAt: "2026-12-14T00:00:00Z" }).verdict).toBe("contested_unknown");
+    expect(judgeCompromiseWindow({ ...base, compromisedAssertedBy: "beneficiary", actionAt: "2026-12-16T00:00:00Z" }))
+      .toMatchObject({ compromiseGrade: "asserted_not_proven", revocationProven: true });
+    expect(judgeCompromiseWindow({ ...base, revocationRef: null, actionAt: "2026-12-18T00:00:00Z" }).revocationProven).toBe(false);
+  });
+  it("outcome: binding wrong-type unreadable, authority unknown stops, decided_at required", () => {
+    expect(judgeOutcomeRef({ binding: "false", remedyAuthority: "can_only_record", decidedAt: "2026-12-20T00:00:00Z" }))
+      .toMatchObject({ grade: "unreadable", failedRow: true, coerced: false, countsAsBinding: false });
+    expect(judgeOutcomeRef({ remedyAuthority: "can_only_record", decidedAt: "2026-12-20T00:00:00Z" }).grade).toBe("unreadable");
+    expect(judgeOutcomeRef({ binding: false, remedyAuthority: "can_do_anything", decidedAt: "2026-12-20T00:00:00Z" }))
+      .toMatchObject({ grade: "unknown", remedyAuthority: "unknown", countsAsBinding: false });
+    expect(judgeOutcomeRef({ binding: false, decidedAt: "2026-12-20T00:00:00Z" }).grade).toBe("unknown");
+    expect(judgeOutcomeRef({ binding: false, remedyAuthority: "can_only_record" }).grade).toBe("unreadable");
+    expect(judgeOutcomeRef({ binding: false, remedyAuthority: "can_only_record", decidedAt: "2026-12-20T00:00:00Z" }))
+      .toMatchObject({ grade: "readable", countsAsBinding: false, plainLabel: "This provider can only record. It cannot move your money." });
+    expect(outcomeSummary([{binding:true},{binding:false,compliance:"ignored"},{binding:"false"}]))
+      .toMatchObject({ bindingTotal: 1, denominator: 3, counts: { binding: 1, advisoryIgnored: 1, advisoryComplied: 0, unknown: 1 } });
+  });
+});

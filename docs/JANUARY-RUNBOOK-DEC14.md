@@ -132,4 +132,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   remedy authority record-only (no escrow); Salah pass_with_note counted
   separately, never clean total; status_vocab
   `voicescape-verdict-2026-12` beside every verdict, old reader unknown
-  vocab/status stops at unknown, never pass. Still ONE January deploy.
+  vocab/status stops at unknown, never pass; Eshaan compromise window
+  (compromised_at/revoked_at/revocation_ref clock-sourced, before-T
+  stands/T-R contested/after-R unauthorized, unknown T contested,
+  asserted-T graded); TruceHQ outcome reader failing rows (binding
+  wrong-type unreadable, remedy_authority unknown stops, decided_at
+  required, advisory never binding total). Still ONE January deploy.

@@ -446,3 +446,78 @@ export function readVerdictGrade(input: { status?: unknown; status_vocab?: unkno
     status_vocab: input.status_vocab as string,
     plainLabel: verdictGradeRecord(grade).plainLabel };
 }
+
+/** Eshaan compromise + TruceHQ outcome failing rows (Dec 20 late, helper-only).
+ * Compromise: compromised_at/revoked_at/revocation_ref each clock-sourced;
+ * before T stands, T-R contested, after R unauthorized; unknown T is
+ * contested/unknown, never stands. Who asserts T grades separately:
+ * revocation proven at R never proves compromise at T.
+ * Outcome reader: binding missing/wrong-type fails unreadable uncoerced;
+ * remedy_authority unknown/missing stops at unknown (never defaults to
+ * can_move_held_funds — construction default above is ours only, reading
+ * an external ref assumes nothing); decided_at absent fails. */
+function parseTs(v: unknown): number | null {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v) && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null;
+}
+export function judgeCompromiseWindow(input: {
+  actionAt?: unknown; compromisedAt?: unknown; revokedAt?: unknown; revocationRef?: unknown;
+  compromisedClockSource?: string | null; revokedClockSource?: string | null; actionClockSource?: string | null;
+  compromisedAssertedBy?: "beneficiary" | "independent" | "anchored" | null;
+}) {
+  const action = parseTs(input.actionAt), t = parseTs(input.compromisedAt), r = parseTs(input.revokedAt);
+  const revocationProven = r !== null && typeof input.revocationRef === "string" && !!input.revocationRef
+    && !!input.revokedClockSource;
+  const compromiseGrade = t === null ? ("unknown" as const)
+    : !input.compromisedClockSource || input.compromisedAssertedBy === "beneficiary" || !input.compromisedAssertedBy
+      ? ("asserted_not_proven" as const) : ("proven" as const);
+  const base = { compromised_at: t === null ? null : (input.compromisedAt as string),
+    revoked_at: r === null ? null : (input.revokedAt as string),
+    revocation_ref: typeof input.revocationRef === "string" ? input.revocationRef : null,
+    clockSources: { compromised: input.compromisedClockSource ?? null, revoked: input.revokedClockSource ?? null,
+      action: input.actionClockSource ?? null },
+    compromiseGrade, revocationProven };
+  if (action === null || !input.actionClockSource)
+    return { ...base, verdict: "unknown" as const, plainLabel: "We couldn't check when this happened." };
+  if (revocationProven && action >= (r as number))
+    return { ...base, verdict: "unauthorized" as const, plainLabel: "This happened after the key was revoked. It was not authorized." };
+  if (t === null)
+    return { ...base, verdict: "contested_unknown" as const,
+      plainLabel: "We don't know when the key was compromised, so we can't say this was fine." };
+  if (action < t)
+    return { ...base, verdict: "stands" as const, plainLabel: "This happened before the key was compromised. It stands." };
+  return { ...base, verdict: "contested" as const,
+    plainLabel: "The key was compromised, then revoked. This happened in between, so it is contested." };
+}
+export function judgeOutcomeRef(input: { binding?: unknown; remedyAuthority?: unknown; decidedAt?: unknown }) {
+  const binding = input.binding === true || input.binding === "binding" ? ("binding" as const)
+    : input.binding === false || input.binding === "advisory" ? ("advisory" as const) : null;
+  if (binding === null)
+    return { grade: "unreadable" as const, failedRow: true, coerced: false as const, countsAsBinding: false,
+      plainLabel: "We couldn't check whether this decision is binding." };
+  if (parseTs(input.decidedAt) === null)
+    return { grade: "unreadable" as const, failedRow: true, coerced: false as const, countsAsBinding: false, binding,
+      plainLabel: "This decision doesn't say when it was made, so we can't treat it as current." };
+  const authority = input.remedyAuthority === "can_move_held_funds" || input.remedyAuthority === "can_only_record"
+    ? input.remedyAuthority : null;
+  if (authority === null)
+    return { grade: "unknown" as const, stop: true as const, countsAsBinding: false, binding,
+      remedyAuthority: "unknown" as const, plainLabel: "We couldn't check what this provider can do." };
+  return { grade: "readable" as const, binding, remedyAuthority: authority, decidedAt: input.decidedAt as string,
+    countsAsBinding: binding === "binding",
+    plainLabel: authority === "can_only_record"
+      ? "This provider can only record. It cannot move your money."
+      : "This provider can move held funds." };
+}
+export function outcomeSummary(rows: { binding?: unknown; compliance?: "complied" | "ignored" | "unknown" }[]) {
+  const c = { binding: 0, advisoryIgnored: 0, advisoryComplied: 0, unknown: 0 };
+  for (const row of rows) {
+    const b = row.binding === true || row.binding === "binding" ? "binding"
+      : row.binding === false || row.binding === "advisory" ? "advisory" : null;
+    if (b === "binding") c.binding++;
+    else if (b === "advisory" && row.compliance === "ignored") c.advisoryIgnored++;
+    else if (b === "advisory" && row.compliance === "complied") c.advisoryComplied++;
+    else c.unknown++;
+  }
+  return { counts: c, bindingTotal: c.binding, denominator: rows.length,
+    plainLabel: `${c.binding} binding, ${c.advisoryIgnored} advisory ignored, ${c.advisoryComplied} advisory complied, ${c.unknown} unknown` };
+}
