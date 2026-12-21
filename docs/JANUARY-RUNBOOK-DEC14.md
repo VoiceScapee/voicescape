@@ -150,3 +150,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   ojusave fixture b211a55 expectations pinned, unobserved unknown,
   denied-read fields separate; compromised_at after reported_at
   rejects on own times. Still ONE January deploy.
+- Dec 21 second-wave pins (helper-only, not live): terminal event
+  basis/coverage/bound reference (signed failed without proven absence
+  = unknown, token held); key_conflict + supersede fork rows; approval
+  consumption outside checkpoint, mismatch vs denied separate; status
+  unknown cause taxonomy with issuer/read times separate. Still ONE
+  January deploy.

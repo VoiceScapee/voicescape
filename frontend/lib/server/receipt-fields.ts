@@ -707,3 +707,126 @@ export function judgeFixtureCase(input: {
     plainLabel: pass ? "This case matched the expectation pinned before the run."
       : "This case did not match the expectation pinned before the run." };
 }
+
+/** Dec 21 second-wave pins (helper-only, plain first, not live):
+ * 1 terminal event carries basis + coverage + bound reference; signed
+ * "failed" without proven absence = unknown, token never released.
+ * 2 same key + different outcome = key_conflict, never silent no-op;
+ * superseding a non-head predecessor prints as a fork.
+ * 3 approval consumption outside rewindable checkpoint state;
+ * approval_mismatch (re-review) separate from approval_denied (terminal).
+ * 4 unknown carries its cause; issuer time separate from read time;
+ * all causes block authorization, retry rules differ by cause. */
+export type TerminalBasis = "psp_refusal" | "settlement_lookup";
+export function judgeTerminalEvent(input: {
+  claimedState?: unknown; basis?: unknown; boundReference?: string | null;
+  lookupCoveredThrough?: unknown; settlementWindowEnd?: unknown;
+  settlementFound?: unknown;
+}) {
+  const claimed = input.claimedState === "failed" ? "not_settled"
+    : ["authorized", "settled", "not_settled"].includes(input.claimedState as string)
+      ? (input.claimedState as string) : null;
+  const basis = input.basis === "psp_refusal" || input.basis === "settlement_lookup"
+    ? (input.basis as TerminalBasis) : null;
+  const coverage = parseTs(input.lookupCoveredThrough), windowEnd = parseTs(input.settlementWindowEnd);
+  const base = { claimed_state: claimed, basis, bound_reference: input.boundReference ?? null,
+    lookupCoveredThrough: coverage !== null ? (input.lookupCoveredThrough as string) : null,
+    settlementWindowEnd: windowEnd !== null ? (input.settlementWindowEnd as string) : null };
+  if (claimed === "authorized")
+    return { ...base, state: "authorized" as const, releasesToken: false,
+      plainLabel: "Approved and reserved. Nothing is proven about settlement yet." };
+  if (claimed === "settled" && input.boundReference)
+    return { ...base, state: "settled" as const, releasesToken: false,
+      plainLabel: "Settlement is confirmed for this reference." };
+  if (claimed === "not_settled" && input.boundReference && basis === "psp_refusal")
+    return { ...base, state: "not_settled" as const, releasesToken: true,
+      plainLabel: "The payment provider refused it. It never settled." };
+  if (claimed === "not_settled" && input.boundReference && basis === "settlement_lookup"
+      && coverage !== null && windowEnd !== null && coverage > windowEnd && input.settlementFound === false)
+    return { ...base, state: "not_settled" as const, releasesToken: true,
+      plainLabel: "Checked past the deadline — it never landed." };
+  const short = claimed === "not_settled" && coverage !== null && windowEnd !== null && coverage <= windowEnd;
+  return { ...base, state: "unknown" as const, releasesToken: false,
+    plainLabel: short ? "Checked through the time shown — not landed yet, it still can."
+      : "We couldn't prove this never settled, so it stays unknown. Do not retry yet." };
+}
+export function judgeOutcomeKey(input: {
+  existingKey?: string | null; existingOutcome?: string | null; existingId?: string | null;
+  incomingKey?: string | null; incomingOutcome?: string | null;
+  supersedesId?: string | null; currentHeadId?: string | null;
+}) {
+  const sameKey = !!input.existingKey && input.existingKey === input.incomingKey;
+  const fork = !!input.supersedesId && !!input.currentHeadId && input.supersedesId !== input.currentHeadId;
+  const base = { original_report: input.existingId ?? null, supersedes: input.supersedesId ?? null,
+    current_head: input.currentHeadId ?? null, fork, silentNoop: false as const };
+  if (sameKey && input.existingOutcome && input.incomingOutcome && input.existingOutcome !== input.incomingOutcome)
+    return { ...base, verdict: "key_conflict" as const,
+      plainLabel: "Two different outcomes tried to use the same identity. Both are shown; neither silently wins." };
+  if (fork)
+    return { ...base, verdict: "fork" as const,
+      plainLabel: "This correction replaces an older report, not the current one. The chain has forked." };
+  if (sameKey && input.existingOutcome && input.existingOutcome === input.incomingOutcome)
+    return { ...base, verdict: "duplicate_noop" as const, silentNoop: true as const,
+      plainLabel: "Same report sent again. Nothing changed." };
+  if (input.supersedesId && input.supersedesId === input.currentHeadId)
+    return { ...base, verdict: "supersedes_head" as const,
+      plainLabel: "Outcome changed and replaces the earlier report." };
+  return { ...base, verdict: "recorded" as const, plainLabel: "Outcome recorded." };
+}
+export function judgeApprovalConsumption(input: {
+  approvalId?: string | null; consumptionRecord?: unknown;
+  consumedBefore?: unknown; digestMatches?: unknown; humanDenied?: unknown;
+}) {
+  const external = input.consumptionRecord === "external";
+  const base = { approval_id: input.approvalId ?? null,
+    consumption_record: external ? ("external" as const)
+      : input.consumptionRecord === "checkpoint" ? ("checkpoint" as const) : ("unknown" as const),
+    replayableByResume: !external };
+  if (!input.approvalId)
+    return { ...base, verdict: "unknown" as const, terminal: false,
+      plainLabel: "We couldn't check which approval this was." };
+  if (input.humanDenied === true)
+    return { ...base, verdict: "approval_denied" as const, terminal: true,
+      plainLabel: "A person said no. This approval is finished." };
+  if (input.digestMatches === false)
+    return { ...base, verdict: "approval_mismatch" as const, terminal: false,
+      plainLabel: "The call changed after approval. It needs review again; it was not refused." };
+  if (!external)
+    return { ...base, verdict: "unknown" as const, terminal: false,
+      plainLabel: "We couldn't prove this approval wasn't already used, because that record can be rewound." };
+  if (input.consumedBefore === true)
+    return { ...base, verdict: "approval_already_used" as const, terminal: true,
+      plainLabel: "This approval was already used." };
+  if (input.consumedBefore === false && input.digestMatches === true)
+    return { ...base, verdict: "approval_valid" as const, terminal: false,
+      plainLabel: "This approval matches the call and has not been used." };
+  return { ...base, verdict: "unknown" as const, terminal: false,
+    plainLabel: "We couldn't check whether this approval was already used." };
+}
+export type StatusUnknownCause = "revoked" | "expired" | "unreachable" | "stale" | "wrong_signer" | "sub_mismatch";
+export function judgeStatusCause(input: {
+  cause?: unknown; issuerTime?: unknown; readTime?: unknown;
+}) {
+  const causes: StatusUnknownCause[] = ["revoked", "expired", "unreachable", "stale", "wrong_signer", "sub_mismatch"];
+  const cause = typeof input.cause === "string" && (causes as string[]).includes(input.cause)
+    ? (input.cause as StatusUnknownCause) : null;
+  const retry = cause === "revoked" ? "fresh_mandate_required"
+    : cause === "expired" ? "recheck_with_fresh_list"
+    : cause === "unreachable" || cause === "stale" ? "retry_read_never_spend"
+    : cause === "wrong_signer" || cause === "sub_mismatch" ? "binding_alarm_no_spend"
+    : "unknown";
+  const labels: Record<string, string> = {
+    revoked: "Authority was withdrawn. A fresh approval is required.",
+    expired: "That status list is past its limit. Check again with a fresh list.",
+    unreachable: "We couldn't check. That does not mean it isn't there.",
+    stale: "That status check is too old. Check again; do not spend yet.",
+    wrong_signer: "This evidence was signed by the wrong signer. Do not spend.",
+    sub_mismatch: "This evidence is for a different subject. Do not spend.",
+    unknown: "We couldn't check this status, and the reason is unknown.",
+  };
+  return { cause: cause ?? ("unknown" as const), notActive: true as const,
+    blocksAuthorization: true as const, retryRule: retry,
+    issuer_time: parseTs(input.issuerTime) !== null ? (input.issuerTime as string) : null,
+    read_time: parseTs(input.readTime) !== null ? (input.readTime as string) : null,
+    plainLabel: labels[cause ?? "unknown"] };
+}

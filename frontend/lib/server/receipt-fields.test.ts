@@ -262,3 +262,50 @@ describe("Dec 21 morning pins", () => {
       .toMatchObject({ grade: "inconsistent_record", rejected: true, compromisedAtProven: false });
   });
 });
+
+import { judgeTerminalEvent, judgeOutcomeKey, judgeApprovalConsumption, judgeStatusCause } from "./receipt-fields";
+describe("Dec 21 second-wave pins", () => {
+  it("terminal basis: signed failed without proven absence unknown, token held", () => {
+    const w = { settlementWindowEnd: "2026-12-20T12:00:00Z", boundReference: "m1" };
+    expect(judgeTerminalEvent({ claimedState: "authorized", boundReference: "m1" }).state).toBe("authorized");
+    expect(judgeTerminalEvent({ claimedState: "failed", basis: "psp_refusal", ...w }))
+      .toMatchObject({ state: "not_settled", releasesToken: true });
+    expect(judgeTerminalEvent({ claimedState: "failed", basis: "settlement_lookup",
+      lookupCoveredThrough: "2026-12-20T13:00:00Z", settlementFound: false, ...w }).state).toBe("not_settled");
+    expect(judgeTerminalEvent({ claimedState: "failed", basis: "settlement_lookup",
+      lookupCoveredThrough: "2026-12-20T11:00:00Z", settlementFound: false, ...w }))
+      .toMatchObject({ state: "unknown", releasesToken: false });
+    expect(judgeTerminalEvent({ claimedState: "failed", ...w }).state).toBe("unknown");
+    expect(judgeTerminalEvent({ claimedState: "failed", basis: "invented", ...w }).basis).toBeNull();
+  });
+  it("key conflict never silent; non-head supersede forks; same outcome noop", () => {
+    const b = { existingKey: "k1", existingOutcome: "success", existingId: "r1", incomingKey: "k1" };
+    expect(judgeOutcomeKey({ ...b, incomingOutcome: "failure" }))
+      .toMatchObject({ verdict: "key_conflict", silentNoop: false, original_report: "r1" });
+    expect(judgeOutcomeKey({ ...b, incomingOutcome: "success" }).verdict).toBe("duplicate_noop");
+    expect(judgeOutcomeKey({ incomingKey: "k2", supersedesId: "r0", currentHeadId: "r1" }).verdict).toBe("fork");
+    expect(judgeOutcomeKey({ incomingKey: "k2", supersedesId: "r1", currentHeadId: "r1" }).verdict).toBe("supersedes_head");
+  });
+  it("approval consumption external; mismatch re-review vs denied terminal", () => {
+    expect(judgeApprovalConsumption({ approvalId: "a1", consumptionRecord: "checkpoint",
+      consumedBefore: false, digestMatches: true })).toMatchObject({ verdict: "unknown", replayableByResume: true });
+    expect(judgeApprovalConsumption({ approvalId: "a1", consumptionRecord: "external",
+      consumedBefore: true, digestMatches: true }).verdict).toBe("approval_already_used");
+    expect(judgeApprovalConsumption({ approvalId: "a1", consumptionRecord: "external",
+      consumedBefore: false, digestMatches: true }).verdict).toBe("approval_valid");
+    expect(judgeApprovalConsumption({ approvalId: "a1", digestMatches: false }))
+      .toMatchObject({ verdict: "approval_mismatch", terminal: false });
+    expect(judgeApprovalConsumption({ approvalId: "a1", humanDenied: true }))
+      .toMatchObject({ verdict: "approval_denied", terminal: true });
+  });
+  it("unknown cause taxonomy; two times separate; retry differs", () => {
+    const t = { issuerTime: "2026-12-20T10:00:00Z", readTime: "2026-12-20T12:00:00Z" };
+    expect(judgeStatusCause({ cause: "revoked", ...t }))
+      .toMatchObject({ blocksAuthorization: true, retryRule: "fresh_mandate_required",
+        issuer_time: t.issuerTime, read_time: t.readTime });
+    expect(judgeStatusCause({ cause: "unreachable", ...t }).retryRule).toBe("retry_read_never_spend");
+    expect(judgeStatusCause({ cause: "expired", ...t }).retryRule).toBe("recheck_with_fresh_list");
+    expect(judgeStatusCause({ cause: "wrong_signer", ...t }).retryRule).toBe("binding_alarm_no_spend");
+    expect(judgeStatusCause({ cause: "invented" })).toMatchObject({ cause: "unknown", notActive: true });
+  });
+});
