@@ -521,3 +521,91 @@ export function outcomeSummary(rows: { binding?: unknown; compliance?: "complied
   return { counts: c, bindingTotal: c.binding, denominator: rows.length,
     plainLabel: `${c.binding} binding, ${c.advisoryIgnored} advisory ignored, ${c.advisoryComplied} advisory complied, ${c.unknown} unknown` };
 }
+
+/** Dec 20 late-night promises (TruceHQ/Eshaan AAIF #33, Eshaan A2A
+ * #2670, frostyhand FSIG #22; helper-only, plain first, not live):
+ * 1 compromise source: source names where evidence came from, not what
+ * it proves — a ledger anchors that a report existed by consensus time,
+ * never launders a self-reported earlier T into proven. Unknown/missing
+ * source = contested; self/counterparty without asserted_by = contested.
+ * 2 narrowing sequence: dispatch/seen/completion order grades violation
+ * vs contested-in-flight vs binds-later; missing time = unknown.
+ * 3 identity consumption per rail: spent identity + fee + retry licence
+ * printed per rail; decoy identity never closes the original. */
+export type CompromisedAtSource = "ledger" | "provider_log" | "counterparty_observation" | "self_report" | "unknown";
+export function judgeCompromiseSource(input: {
+  compromisedAt?: unknown; observedAt?: unknown; reportedAt?: unknown;
+  compromisedAtSource?: unknown; assertedBy?: string | null;
+  evidenceRef?: string | null; clockSource?: string | null;
+  evidenceEstablishesCompromisedAt?: boolean;
+}) {
+  const sources: CompromisedAtSource[] = ["ledger", "provider_log", "counterparty_observation", "self_report", "unknown"];
+  const source = typeof input.compromisedAtSource === "string" && (sources as string[]).includes(input.compromisedAtSource)
+    ? (input.compromisedAtSource as CompromisedAtSource) : null;
+  const seenAt = parseTs(input.observedAt) !== null ? (input.observedAt as string)
+    : parseTs(input.reportedAt) !== null ? (input.reportedAt as string) : null;
+  const base = { compromised_at: parseTs(input.compromisedAt) !== null ? (input.compromisedAt as string) : null,
+    observed_at: parseTs(input.observedAt) !== null ? (input.observedAt as string) : null,
+    reported_at: parseTs(input.reportedAt) !== null ? (input.reportedAt as string) : null,
+    compromised_at_source: source, asserted_by: input.assertedBy ?? null,
+    evidence_ref: input.evidenceRef ?? null, clock_source: input.clockSource ?? null,
+    reportExistedBy: source === "ledger" && seenAt && input.evidenceRef && input.clockSource ? seenAt : null };
+  if (source === null || source === "unknown")
+    return { ...base, grade: "contested_unknown" as const, compromisedAtProven: false,
+      plainLabel: "We don't know where this compromise claim came from, so we can't treat it as proven." };
+  if ((source === "self_report" || source === "counterparty_observation") && !input.assertedBy)
+    return { ...base, grade: "contested" as const, compromisedAtProven: false,
+      plainLabel: "This compromise claim doesn't say who made it, so it is contested." };
+  const proven = source === "ledger" && !!input.evidenceRef && !!input.clockSource
+    && input.evidenceEstablishesCompromisedAt === true && base.compromised_at !== null;
+  return { ...base, grade: proven ? ("proven" as const) : ("asserted_not_proven" as const),
+    compromisedAtProven: proven,
+    plainLabel: proven ? "The compromise time is proven by the anchored evidence."
+      : base.reportExistedBy ? "This report existed by the anchored time. That does not prove the earlier compromise time inside it."
+      : "This compromise time is claimed, not proven." };
+}
+export function judgeNarrowingSequence(input: {
+  dispatchAt?: unknown; narrowingSeenAt?: unknown; callCompletedAt?: unknown;
+  chainHead?: string | null; clockSource?: string | null; clockGrade?: "anchored" | "asserted" | null;
+}) {
+  const d = parseTs(input.dispatchAt), s = parseTs(input.narrowingSeenAt), c = parseTs(input.callCompletedAt);
+  const grade = input.clockGrade === "anchored" && input.clockSource ? ("proven" as const) : ("asserted" as const);
+  const base = { dispatch_at: d !== null ? (input.dispatchAt as string) : null,
+    narrowing_seen_at: s !== null ? (input.narrowingSeenAt as string) : null,
+    call_completed_at: c !== null ? (input.callCompletedAt as string) : null,
+    chain_head: input.chainHead ?? null, clock_source: input.clockSource ?? null, clockGrade: grade };
+  if (d === null || s === null)
+    return { ...base, verdict: "unknown" as const, plainLabel: "We couldn't check when the narrowing was seen." };
+  const seen = grade === "proven" ? "The narrowing was seen" : "The gateway reports it saw the narrowing";
+  if (s < d) return { ...base, verdict: "violation" as const,
+    plainLabel: `${seen} before the call was sent, and the broader card was used anyway.` };
+  if (c === null) return { ...base, verdict: "unknown" as const,
+    plainLabel: "We couldn't check whether the narrowing was seen during the call or after it." };
+  if (s < c) return { ...base, verdict: "contested_in_flight" as const,
+    plainLabel: `${seen} while the call was already in flight. This is contested, not a clean pass.` };
+  return { ...base, verdict: "binds_later_calls" as const,
+    plainLabel: `${seen} after this call finished. Later calls must follow the narrowing.` };
+}
+export function judgeIdentityConsumption(input: {
+  rail: string; paymentIdentityType: string; savedIdentity?: string | null; foundIdentity?: string | null;
+  identityConsumed?: unknown; feeCharged?: number | null; evidenceRef?: string | null;
+  lookupCoveredThrough?: string | null; terminalEvidence?: boolean; withinValidityWindow?: boolean;
+}) {
+  const decoy = !!input.savedIdentity && !!input.foundIdentity && input.savedIdentity !== input.foundIdentity;
+  const consumed = input.identityConsumed === true ? true : input.identityConsumed === false ? false : ("unknown" as const);
+  const fee = typeof input.feeCharged === "number" && Number.isFinite(input.feeCharged) ? input.feeCharged : ("unknown" as const);
+  const sameRetry = decoy ? ("unknown" as const)
+    : consumed === true ? ("prohibited" as const)
+    : consumed === false && input.withinValidityWindow ? ("allowed" as const) : ("unknown" as const);
+  const fresh = input.terminalEvidence || input.lookupCoveredThrough
+    ? ("terminal_evidence_or_coverage_past_validity" as const) : ("unknown" as const);
+  return { rail: input.rail, payment_identity_type: input.paymentIdentityType,
+    identity_consumed: consumed, fee_charged: fee, same_identity_retry: sameRetry,
+    fresh_identity_requires: fresh, evidence_ref: input.evidenceRef ?? null,
+    lookupCoveredThrough: input.lookupCoveredThrough ?? null,
+    decoyOnly: decoy, closesOriginal: false as const, freesApproval: false as const, licensesRepay: false as const,
+    plainLabel: decoy ? "A different payment landed. It does not close the original payment."
+      : consumed === true ? "It reached the ledger and failed. That payment ID is spent. Do not send the same ID again."
+      : consumed === false ? "That payment ID was not spent. The original approval is not restored by that alone."
+      : "We couldn't check whether that payment ID was spent." };
+}

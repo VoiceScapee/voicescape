@@ -137,4 +137,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   stands/T-R contested/after-R unauthorized, unknown T contested,
   asserted-T graded); TruceHQ outcome reader failing rows (binding
   wrong-type unreadable, remedy_authority unknown stops, decided_at
-  required, advisory never binding total). Still ONE January deploy.
+  required, advisory never binding total); Dec 20 late-night pins:
+  compromise source grades (ledger anchors report existence, never
+  launders claimed T; unknown source/missing asserter contested),
+  narrowing sequence (dispatch/seen/completion, mid-call contested),
+  per-rail identity consumption (spent ID/fee/retry, decoy never
+  closes original). Still ONE January deploy.

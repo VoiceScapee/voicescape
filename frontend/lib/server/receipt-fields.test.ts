@@ -191,3 +191,39 @@ describe("Eshaan compromise + TruceHQ outcome rows", () => {
       .toMatchObject({ bindingTotal: 1, denominator: 3, counts: { binding: 1, advisoryIgnored: 1, advisoryComplied: 0, unknown: 1 } });
   });
 });
+
+import { judgeCompromiseSource, judgeNarrowingSequence, judgeIdentityConsumption } from "./receipt-fields";
+describe("Dec 20 late-night pins", () => {
+  it("compromise source: ledger anchors report, never launders T; unknown/missing asserter contested", () => {
+    const led = judgeCompromiseSource({ compromisedAt: "2026-12-15T00:00:00Z", reportedAt: "2026-12-18T00:00:00Z",
+      compromisedAtSource: "ledger", assertedBy: "payer", evidenceRef: "hcs:1", clockSource: "hedera_consensus" });
+    expect(led).toMatchObject({ grade: "asserted_not_proven", compromisedAtProven: false, reportExistedBy: "2026-12-18T00:00:00Z" });
+    expect(judgeCompromiseSource({ compromisedAtSource: "ledger", evidenceRef: "hcs:1", clockSource: "hedera_consensus",
+      compromisedAt: "2026-12-15T00:00:00Z", evidenceEstablishesCompromisedAt: true }).grade).toBe("proven");
+    expect(judgeCompromiseSource({}).grade).toBe("contested_unknown");
+    expect(judgeCompromiseSource({ compromisedAtSource: "invented" }).grade).toBe("contested_unknown");
+    expect(judgeCompromiseSource({ compromisedAtSource: "self_report" }).grade).toBe("contested");
+    expect(judgeCompromiseSource({ compromisedAtSource: "provider_log", observedAt: "2026-12-16T00:00:00Z" }).grade).toBe("asserted_not_proven");
+  });
+  it("narrowing sequence grades by order; missing time unknown; clock grade printed", () => {
+    const b = { dispatchAt: "2026-12-20T12:00:00Z", callCompletedAt: "2026-12-20T12:05:00Z", chainHead: "v7", clockSource: "gateway" };
+    expect(judgeNarrowingSequence({ ...b, narrowingSeenAt: "2026-12-20T11:59:00Z" }).verdict).toBe("violation");
+    expect(judgeNarrowingSequence({ ...b, narrowingSeenAt: "2026-12-20T12:02:00Z" }))
+      .toMatchObject({ verdict: "contested_in_flight", clockGrade: "asserted" });
+    expect(judgeNarrowingSequence({ ...b, narrowingSeenAt: "2026-12-20T12:06:00Z" }).verdict).toBe("binds_later_calls");
+    expect(judgeNarrowingSequence({ dispatchAt: b.dispatchAt }).verdict).toBe("unknown");
+    expect(judgeNarrowingSequence({ dispatchAt: b.dispatchAt, narrowingSeenAt: "2026-12-20T12:02:00Z" }).verdict).toBe("unknown");
+  });
+  it("identity consumption per rail; fee unknown never zero; decoy never closes original", () => {
+    expect(judgeIdentityConsumption({ rail: "hedera", paymentIdentityType: "hedera_transaction_id",
+      identityConsumed: true, feeCharged: 12345, terminalEvidence: true }))
+      .toMatchObject({ identity_consumed: true, fee_charged: 12345, same_identity_retry: "prohibited" });
+    expect(judgeIdentityConsumption({ rail: "base", paymentIdentityType: "eip3009_nonce",
+      identityConsumed: false, withinValidityWindow: true }))
+      .toMatchObject({ identity_consumed: false, fee_charged: "unknown", same_identity_retry: "allowed", freesApproval: false });
+    expect(judgeIdentityConsumption({ rail: "hedera", paymentIdentityType: "hedera_transaction_id",
+      savedIdentity: "a", foundIdentity: "b", identityConsumed: true }))
+      .toMatchObject({ decoyOnly: true, closesOriginal: false, licensesRepay: false });
+    expect(judgeIdentityConsumption({ rail: "x", paymentIdentityType: "nonce", identityConsumed: "false" }).identity_consumed).toBe("unknown");
+  });
+});
