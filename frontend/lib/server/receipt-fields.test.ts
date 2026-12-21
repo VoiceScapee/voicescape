@@ -664,3 +664,70 @@ describe("Dec 21 GitHub2 pins (AAIF missing_check + registry approver)", () => {
       safe_to_call_unattended: false });
   });
 });
+
+import { judgeKeyRotationRevocation, judgeQuarantineRetention,
+  judgeEnforcementTests } from "./receipt-fields";
+describe("Dec 21 LinkedIn3 pins (Ryan/Salah/Elias)", () => {
+  it("Ryan: only owner wallet rotates/revokes; history stays, old key dead", () => {
+    const rot = judgeKeyRotationRevocation({ action: "rotate",
+      authorizedBy: "owner_wallet", oldIdentity: "key-1",
+      newIdentity: "key-2", signedLink: true,
+      receiptBeforeRevocation: true });
+    expect(rot).toMatchObject({ state: "rotated",
+      signed_old_to_new_link: true, old_key_can_act: false,
+      historical_receipts_verifiable: true });
+    const rev = judgeKeyRotationRevocation({ action: "revoke",
+      authorizedBy: "owner_wallet", oldIdentity: "key-1",
+      revocationEpochAdvanced: true, receiptBeforeRevocation: true });
+    expect(rev).toMatchObject({ state: "revoked",
+      revocation_epoch_advanced: true, old_key_can_act: false });
+    for (const by of ["platform", "agent"]) {
+      expect(judgeKeyRotationRevocation({ action: "revoke",
+        authorizedBy: by, oldIdentity: "key-1",
+        revocationEpochAdvanced: true,
+        receiptBeforeRevocation: false })).toMatchObject({
+        state: "unauthorized", platform_can_rescue_without_recovery: false });
+    }
+    expect(judgeKeyRotationRevocation({ action: "rotate",
+      authorizedBy: "owner_wallet", oldIdentity: "key-1",
+      newIdentity: "key-1", signedLink: true,
+      receiptBeforeRevocation: true }).state).toBe("unknown");
+    expect(judgeKeyRotationRevocation({ action: "revoke",
+      authorizedBy: "owner", oldIdentity: "key-1",
+      revocationEpochAdvanced: "yes",
+      receiptBeforeRevocation: true }).state).toBe("unknown");
+  });
+  it("Salah: quarantine kept only while live, then deleted on record", () => {
+    const base = { disputeClosed: true, appealWindowPassed: true,
+      activeHold: false, renderDeleted: true, deletionRecorded: true,
+      hashRetained: true, accessLogged: true };
+    expect(judgeQuarantineRetention(base)).toMatchObject({
+      state: "deleted_recorded", render_retained: false,
+      public_or_searchable: false, unrelated_use_allowed: false });
+    expect(judgeQuarantineRetention({ ...base, activeHold: true,
+      renderDeleted: false }).state).toBe("retain");
+    expect(judgeQuarantineRetention({ ...base, renderDeleted: false }).state)
+      .toBe("delete_due");
+    expect(judgeQuarantineRetention({ ...base, deletionRecorded: false }).state)
+      .toBe("deleted_unrecorded");
+    expect(judgeQuarantineRetention({ ...base, disputeClosed: false }).state)
+      .toBe("deleted_while_live");
+    expect(judgeQuarantineRetention({ ...base, activeHold: "no" }).state)
+      .toBe("unknown");
+  });
+  it("Elias: three tests separate; material change expires claim", () => {
+    const base = { controlWorks: true, bypassPathsFail: true,
+      versionBound: true, testedVersion: "v3", currentVersion: "v3",
+      materialChange: false };
+    expect(judgeEnforcementTests(base)).toMatchObject({ state: "proven",
+      claim_expired: false, partial_pass_allowed: false });
+    expect(judgeEnforcementTests({ ...base, bypassPathsFail: false }))
+      .toMatchObject({ state: "not_proven" });
+    expect(judgeEnforcementTests({ ...base, materialChange: true }))
+      .toMatchObject({ state: "not_proven", claim_expired: true });
+    expect(judgeEnforcementTests({ ...base, currentVersion: "v4" }))
+      .toMatchObject({ state: "not_proven", claim_expired: true });
+    expect(judgeEnforcementTests({ ...base, controlWorks: "yes" }).state)
+      .toBe("unknown");
+  });
+});

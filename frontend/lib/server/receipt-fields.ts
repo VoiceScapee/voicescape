@@ -1491,3 +1491,129 @@ export function judgeBindingApprover(input: {
           ? "No binding step is declared, so there is no approval to name. The money field alone still does not prove this is safe to call unattended."
           : "We couldn't check who approves the binding step, so do not read this as safe to call unattended." };
 }
+
+/** Ryan (LinkedIn Dec 21): only the owner's wallet can rotate or
+ * revoke a signing key — never the platform or the agent. Rotation
+ * leaves a signed old-to-new link; revocation advances the epoch so
+ * later actions from the old key are refused, while receipts made
+ * before revocation stay checkable as history and never let that
+ * key act again. No pre-authorized recovery = no rescue, printed. */
+export function judgeKeyRotationRevocation(input: {
+  action?: unknown; authorizedBy?: unknown;
+  oldIdentity?: unknown; newIdentity?: unknown;
+  signedLink?: unknown; revocationEpochAdvanced?: unknown;
+  receiptBeforeRevocation?: unknown;
+}) {
+  const action = ["rotate", "revoke"].includes(input.action as string)
+    ? (input.action as string) : "unknown";
+  const by = ["owner_wallet", "platform", "agent"].includes(input.authorizedBy as string)
+    ? (input.authorizedBy as string) : "unknown";
+  const oldId = namedOrUnknown(input.oldIdentity);
+  const newId = namedOrUnknown(input.newIdentity);
+  const state = action === "unknown" || by === "unknown" || oldId === "unknown"
+      || typeof input.receiptBeforeRevocation !== "boolean"
+      || (action === "rotate" && (newId === "unknown" || newId === oldId
+        || typeof input.signedLink !== "boolean"))
+      || (action === "revoke" && typeof input.revocationEpochAdvanced !== "boolean")
+    ? ("unknown" as const)
+    : by !== "owner_wallet" ? ("unauthorized" as const)
+    : action === "rotate"
+      ? (input.signedLink === true ? ("rotated" as const) : ("unknown" as const))
+      : input.revocationEpochAdvanced === true
+        ? ("revoked" as const) : ("unknown" as const);
+  return { state, action, authorized_by: by,
+    old_identity: oldId, new_identity: action === "rotate" ? newId : null,
+    signed_old_to_new_link: state === "rotated",
+    revocation_epoch_advanced: state === "revoked",
+    old_key_can_act: false as const,
+    historical_receipts_verifiable: input.receiptBeforeRevocation === true,
+    platform_can_rescue_without_recovery: false as const,
+    plainLabel: state === "rotated"
+      ? "The owner's wallet rotated this key, with a signed link from the old identity to the new one. The old key cannot act again; earlier receipts stay checkable as history."
+      : state === "revoked"
+        ? "The owner's wallet revoked this key. Later actions from it are refused; receipts from before revocation stay checkable as history, but they never let that key act again."
+        : state === "unauthorized"
+          ? "Only the owner's wallet can rotate or revoke this key. The platform cannot do it, and cannot rescue a lost key with no recovery path set up first."
+          : "We couldn't check who authorized this key change, so do not treat the old key as safely retired." };
+}
+
+/** Salah (LinkedIn Dec 21): a quarantined render is kept only while
+ * a dispute, appeal window, or safety/legal/integrity hold is live.
+ * Then the render is deleted; the minimum audit record (hash,
+ * timestamps, reason, status changes, access log) and the deletion
+ * itself stay on record, so "no longer retained" is verifiable.
+ * While kept: narrow access, every view logged, never public,
+ * searchable, or used for unrelated ranking/training. */
+export function judgeQuarantineRetention(input: {
+  disputeClosed?: unknown; appealWindowPassed?: unknown;
+  activeHold?: unknown; renderDeleted?: unknown;
+  deletionRecorded?: unknown; hashRetained?: unknown;
+  accessLogged?: unknown;
+}) {
+  const bools = [input.disputeClosed, input.appealWindowPassed,
+    input.activeHold, input.renderDeleted, input.deletionRecorded,
+    input.hashRetained, input.accessLogged];
+  const live = input.disputeClosed === false
+    || input.appealWindowPassed === false || input.activeHold === true;
+  const state = bools.some((b) => typeof b !== "boolean")
+    ? ("unknown" as const)
+    : live ? (input.renderDeleted === true
+        ? ("deleted_while_live" as const) : ("retain" as const))
+    : input.renderDeleted === false ? ("delete_due" as const)
+    : input.deletionRecorded === true && input.hashRetained === true
+        && input.accessLogged === true
+      ? ("deleted_recorded" as const) : ("deleted_unrecorded" as const);
+  return { state, retention_live: live,
+    render_retained: state === "retain" || state === "delete_due",
+    minimum_record_retained: ["hash", "timestamps", "quarantine_reason",
+      "status_changes", "access_log", "deletion_record"] as const,
+    public_or_searchable: false as const,
+    unrelated_use_allowed: false as const,
+    plainLabel: state === "retain"
+      ? "This quarantined item is kept only while the dispute, appeal, or hold is live, with narrow logged access. It is not a public verdict."
+      : state === "delete_due"
+        ? "The dispute and appeal window are closed and no hold is live, so the quarantined render itself is due for deletion. Only the minimum audit record stays."
+        : state === "deleted_recorded"
+          ? "The quarantined render was deleted and the deletion is on record, with the hash and access log kept. No longer retained is checkable, not just promised."
+          : state === "deleted_unrecorded"
+            ? "The render is gone but the deletion or audit record is incomplete, so no-longer-retained cannot be checked. That gap prints."
+            : state === "deleted_while_live"
+              ? "This was deleted while a dispute, appeal, or hold was still live. That is a finding, not clean retention."
+              : "We couldn't check whether this quarantined item should still be kept." };
+}
+
+/** Elias (LinkedIn Dec 21): three separate January tests, never one
+ * score — control changes the outcome, bypass paths (replay, calling
+ * around the interface) fail, evidence bound to the exact version
+ * tested. A material model/prompt/policy/config change expires the
+ * claim until retested; any failure reads not proven, never a
+ * partial pass dressed as assurance. */
+export function judgeEnforcementTests(input: {
+  controlWorks?: unknown; bypassPathsFail?: unknown;
+  versionBound?: unknown; testedVersion?: unknown;
+  currentVersion?: unknown; materialChange?: unknown;
+}) {
+  const bools = [input.controlWorks, input.bypassPathsFail,
+    input.versionBound, input.materialChange];
+  const tested = namedOrUnknown(input.testedVersion);
+  const current = namedOrUnknown(input.currentVersion);
+  const versionMatches = tested !== "unknown" && tested === current;
+  const state = bools.some((b) => typeof b !== "boolean")
+      || tested === "unknown" || current === "unknown"
+    ? ("unknown" as const)
+    : input.controlWorks === true && input.bypassPathsFail === true
+        && input.versionBound === true && versionMatches
+        && input.materialChange === false
+      ? ("proven" as const) : ("not_proven" as const);
+  return { state, control_works: input.controlWorks === true,
+    bypass_paths_fail: input.bypassPathsFail === true,
+    version_bound: input.versionBound === true,
+    tested_version: tested, current_version: current,
+    claim_expired: input.materialChange === true || !versionMatches,
+    partial_pass_allowed: false as const,
+    plainLabel: state === "proven"
+      ? `Enforcement is proven for version ${tested}: the control works, bypass paths fail, and the evidence is tied to that exact version.`
+      : state === "not_proven"
+        ? "Not proven. A sandbox control, an untested bypass path, or a changed version never adds up to assurance; the claim expires until retested."
+        : "We couldn't check whether enforcement is proven for the version now running." };
+}

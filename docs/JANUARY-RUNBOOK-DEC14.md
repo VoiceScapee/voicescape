@@ -225,3 +225,13 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   person = proposal only, agent/platform/none = commits without
   named approval), false never reads safe-to-call-unattended.
   Still ONE January deploy.
+- Dec 21 LinkedIn3 pins (helper-only, not live): Ryan — only the
+  owner's wallet rotates/revokes a key, signed old-to-new link,
+  revocation blocks later old-key actions, pre-revocation receipts
+  stay checkable history, no platform rescue without recovery.
+  Salah — quarantined render kept only while dispute/appeal/hold
+  live, then deleted; hash/reason/access log/deletion record stay,
+  never public/searchable/unrelated use. Elias — three separate
+  enforcement tests (control works, bypass fails, version-bound);
+  material change expires claim, any failure = not proven, no
+  partial pass. Still ONE January deploy.
