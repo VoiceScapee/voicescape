@@ -983,3 +983,62 @@ export function judgeDemandRow(input: {
     plainLabel: "Demand and settled-to-seller are two separate columns. One never upgrades the other.",
   };
 }
+
+/** Dec 21 Salah summary-stamp pins (helper-only, plain first, not live):
+ * the canonical log is truth; every per-reader summary is derived and
+ * must carry its own stamp — log position, log hash, reader version —
+ * saying "as of position N", or it can go stale while looking current.
+ * A stopped reader counts as unknown in the denominator, never drops
+ * out: silence is not agreement. Coverage prints X of Y reporting,
+ * Z unknown. Summary/log disagreement: the summary loses, every time. */
+export function judgeReaderSummary(input: {
+  canonicalLogPosition?: unknown; canonicalLogHash?: unknown;
+  readers?: unknown;
+}) {
+  const canonicalPosition = countOrUnknown(input.canonicalLogPosition);
+  const canonicalHash = namedOrUnknown(input.canonicalLogHash);
+  const readers = Array.isArray(input.readers) ? input.readers : [];
+  const rows = readers.map((raw) => {
+    const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const stopped = r.status === "stopped";
+    const position = countOrUnknown(r.logPosition);
+    const hash = namedOrUnknown(r.logHash);
+    const version = namedOrUnknown(r.readerVersion);
+    const stampComplete = position !== "unknown" && hash !== "unknown" && version !== "unknown";
+    const aheadOfLog = stampComplete && canonicalPosition !== "unknown" && position > canonicalPosition;
+    const hashMismatch = stampComplete && canonicalPosition !== "unknown"
+      && position === canonicalPosition && canonicalHash !== "unknown" && hash !== canonicalHash;
+    const state = stopped ? ("unknown" as const)
+      : !stampComplete ? ("unknown" as const)
+      : aheadOfLog || hashMismatch ? ("inconsistent_record" as const)
+      : canonicalPosition !== "unknown" && position < canonicalPosition ? ("stale" as const)
+      : ("current" as const);
+    return {
+      reader: namedOrUnknown(r.readerId),
+      state,
+      countsInDenominator: true as const,
+      stamp: stampComplete
+        ? { log_position: position, log_hash: hash, reader_version: version }
+        : ("unknown" as const),
+      plainLabel: stopped
+        ? "This reader stopped reporting, so it counts as unknown — it does not drop out."
+        : !stampComplete
+          ? "This summary has no complete stamp saying where it stopped reading, so we couldn't check how current it is."
+          : state === "inconsistent_record"
+            ? "This summary disagrees with the canonical log, so the summary loses."
+            : state === "stale"
+              ? `Checked through record ${position} — behind the log, so this summary is old, not current.`
+              : `Checked through record ${position}.`,
+    };
+  });
+  const reporting = rows.filter((r) => r.state === "current" || r.state === "stale").length;
+  const unknown = rows.filter((r) => r.state === "unknown").length;
+  const inconsistent = rows.filter((r) => r.state === "inconsistent_record").length;
+  return {
+    canonical: { log_position: canonicalPosition, log_hash: canonicalHash,
+      summaryIsDerived: true as const, summaryLosesOnDisagreement: true as const },
+    readers: rows,
+    coverage: { reporting, unknown, inconsistent, denominator: rows.length },
+    plainLabel: `${reporting} of ${rows.length} readers reporting, ${unknown} unknown. The log is the record; every summary is derived and stamped with where it stopped reading.`,
+  };
+}

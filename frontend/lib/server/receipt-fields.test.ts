@@ -388,3 +388,44 @@ describe("Dec 21 Michael funnel + Alba demand pins", () => {
     expect(empty.demand.plainLabel).toMatch(/none proven yet/);
   });
 });
+
+import { judgeReaderSummary } from "./receipt-fields";
+describe("Dec 21 Salah summary stamp + stopped reader pins", () => {
+  const stamped = { readerId: "r1", status: "reporting", logPosition: 100,
+    logHash: "hash100", readerVersion: "reader/1" };
+  it("stamped current summary prints as-of position; log canonical, summary derived", () => {
+    const r = judgeReaderSummary({ canonicalLogPosition: 100, canonicalLogHash: "hash100",
+      readers: [stamped] });
+    expect(r.readers[0]).toMatchObject({ state: "current",
+      stamp: { log_position: 100, log_hash: "hash100", reader_version: "reader/1" } });
+    expect(r.readers[0].plainLabel).toMatch(/Checked through record 100/);
+    expect(r.canonical).toMatchObject({ summaryIsDerived: true, summaryLosesOnDisagreement: true });
+    expect(r.coverage).toMatchObject({ reporting: 1, unknown: 0, denominator: 1 });
+  });
+  it("stopped reader counts unknown in denominator, never drops out", () => {
+    const r = judgeReaderSummary({ canonicalLogPosition: 100, canonicalLogHash: "hash100",
+      readers: [stamped, { readerId: "r2", status: "stopped", logPosition: 100,
+        logHash: "hash100", readerVersion: "reader/1" }] });
+    expect(r.readers[1].state).toBe("unknown");
+    expect(r.readers[1].countsInDenominator).toBe(true);
+    expect(r.coverage).toMatchObject({ reporting: 1, unknown: 1, denominator: 2 });
+    expect(r.plainLabel).toMatch(/1 of 2 readers reporting, 1 unknown/);
+  });
+  it("missing/wrong-type stamp is unknown uncoerced; stale prints old not current", () => {
+    const r = judgeReaderSummary({ canonicalLogPosition: 100, canonicalLogHash: "hash100",
+      readers: [{ readerId: "r1", status: "reporting", logPosition: "100",
+          logHash: "hash100", readerVersion: "reader/1" },
+        { readerId: "r2", status: "reporting", logPosition: 90,
+          logHash: "hash90", readerVersion: "reader/1" }] });
+    expect(r.readers[0]).toMatchObject({ state: "unknown", stamp: "unknown" });
+    expect(r.readers[1].state).toBe("stale");
+    expect(r.readers[1].plainLabel).toMatch(/old, not current/);
+  });
+  it("summary ahead of log or hash mismatch: summary loses, inconsistent", () => {
+    const r = judgeReaderSummary({ canonicalLogPosition: 100, canonicalLogHash: "hash100",
+      readers: [{ ...stamped, logPosition: 101, logHash: "hash101" },
+        { ...stamped, readerId: "r2", logHash: "wrong" }] });
+    expect(r.readers.map((x) => x.state)).toEqual(["inconsistent_record", "inconsistent_record"]);
+    expect(r.coverage.inconsistent).toBe(2);
+  });
+});

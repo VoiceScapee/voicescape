@@ -173,3 +173,10 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   failed field named, empty row printed named, beside
   settled-to-seller in two columns never merged. Still ONE
   January deploy.
+- Dec 21 Salah summary-stamp pins (helper-only, not live): canonical
+  log is truth, per-reader summary derived and stamped (log position
+  + log hash + reader version, "checked through record N"); missing/
+  wrong-type stamp = unknown uncoerced, stale prints old not current,
+  ahead-of-log/hash-mismatch = inconsistent_record, summary loses;
+  stopped reader counts unknown in denominator, never drops out;
+  coverage X of Y reporting, Z unknown. Still ONE January deploy.
