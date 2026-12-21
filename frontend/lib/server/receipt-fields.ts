@@ -1373,3 +1373,34 @@ export function judgeDerivationSet(input: {
         ? `Checked against derivation rules ${id} version ${version} as named; those rules had already been superseded, and that prints beside the result.`
         : "We couldn't check which rules judged this." };
 }
+
+/** Buddy second scope Dec 21: a Hedera mirror-node response can carry
+ * child and duplicate entries beside the parent transaction. Grade
+ * only the named row: child-only evidence never prints settled for
+ * the parent, and a duplicate entry is one payment, not two. */
+export function judgeMirrorRow(input: {
+  gradedRow?: unknown; parentResult?: unknown;
+  childResult?: unknown; duplicateEntries?: unknown;
+}) {
+  const row = ["parent", "child"].includes(input.gradedRow as string)
+    ? (input.gradedRow as string) : "unknown";
+  const parent = ["SUCCESS", "FAILED"].includes(input.parentResult as string)
+    ? (input.parentResult as string) : "unknown";
+  const dupes = typeof input.duplicateEntries === "number"
+    && Number.isInteger(input.duplicateEntries) && input.duplicateEntries >= 0
+    ? input.duplicateEntries : "unknown";
+  const state = row === "unknown" || dupes === "unknown"
+    ? ("unknown" as const)
+    : parent === "unknown"
+      ? (row === "child" ? ("child_only_unknown" as const) : ("unknown" as const))
+      : parent === "SUCCESS" ? ("settled" as const) : ("landed_but_failed" as const);
+  return { state, graded_row: row, parent_result: parent,
+    duplicate_entries: dupes, payments_counted: state === "settled" ? 1 : 0,
+    plainLabel: state === "settled"
+      ? "The payment itself settled on Hedera. Duplicate mirror entries do not make it two payments."
+      : state === "landed_but_failed"
+        ? "The payment reached Hedera and failed. Its ID is spent and fees were charged."
+        : state === "child_only_unknown"
+          ? "Only a child entry was checked, so whether the payment itself settled is unknown. Do not count it yet."
+          : "We couldn't check which mirror record was graded." };
+}

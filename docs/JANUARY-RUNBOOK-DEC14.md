@@ -208,3 +208,10 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   mislabelled retraction). One fix: cumulativeCap rejects
   negative/zero/non-finite amounts — they never lower the consumed
   total or pass the splitting cap. Helper-only. Still ONE deploy.
+- Dec 21 Buddy second scope (operator, repo-verified): string
+  amount never coerced, cap/expiry boundary equality, replay and
+  alias forms already covered (approval reuse/outcome key;
+  agent-session alias resolves via mirror, fail-closed). One new
+  pin: judgeMirrorRow — child-only mirror evidence = unknown,
+  never settled for the parent; duplicate entries count one
+  payment. Helper-only. Still ONE January deploy.

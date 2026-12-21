@@ -521,7 +521,7 @@ describe("Dec 21 GitHub+Steven pins", () => {
 });
 
 import { judgeRuleVersionReceipt, judgeEnforcementClaim, judgeInlineCoverage,
-  judgeClaimRevision, judgeDerivationSet } from "./receipt-fields";
+  judgeClaimRevision, judgeDerivationSet, judgeMirrorRow } from "./receipt-fields";
 describe("Dec 21 LinkedIn4 + derivation pins", () => {
   it("Mahesh: rule version receipt; evaluator unavailable fails closed", () => {
     expect(judgeRuleVersionReceipt({ ruleVersion: "rules/3",
@@ -569,5 +569,26 @@ describe("Dec 21 LinkedIn4 + derivation pins", () => {
     const missing = judgeDerivationSet({ derivationSet: ds, manifestAvailable: false });
     expect(missing.state).toBe("unknown_derivation");
     expect(missing.plainLabel).toMatch(/couldn't check which rules/);
+  });
+  it("Buddy re-scope: string amount never coerced; boundary equality judged", () => {
+    expect(cumulativeCap({ cap: 100, consumedBefore: 90,
+      amount: "10.00" as unknown as number }))
+      .toMatchObject({ consumedAfter: 90, valid: false, withinCap: false });
+    expect(cumulativeCap({ cap: 100, consumedBefore: 90, amount: 10 }))
+      .toMatchObject({ consumedAfter: 100, valid: true, withinCap: true });
+    expect(judgeExpiry({ consensusTimeAtCheck: end, validBefore: end,
+      lookupCoveredThrough: end }))
+      .toMatchObject({ state: "void", keyFreedBy: "authorization_expired_unused" });
+  });
+  it("Buddy re-scope: mirror child-only unknown, duplicates count once", () => {
+    expect(judgeMirrorRow({ gradedRow: "child", childResult: "SUCCESS",
+      duplicateEntries: 0 }).state).toBe("child_only_unknown");
+    const settled = judgeMirrorRow({ gradedRow: "parent",
+      parentResult: "SUCCESS", duplicateEntries: 2 });
+    expect(settled).toMatchObject({ state: "settled", payments_counted: 1 });
+    expect(judgeMirrorRow({ gradedRow: "parent", parentResult: "FAILED",
+      duplicateEntries: 0 }).state).toBe("landed_but_failed");
+    expect(judgeMirrorRow({ gradedRow: "parent", parentResult: "SUCCESS",
+      duplicateEntries: "2" }).state).toBe("unknown");
   });
 });
