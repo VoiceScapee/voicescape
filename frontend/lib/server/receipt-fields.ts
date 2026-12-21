@@ -1098,3 +1098,143 @@ export function judgePreregistration(input: { claims?: unknown }) {
     plainLabel: `${committed} of ${rows.length} claims were locked in first. That speaks only for the people who locked in — the careful cohort — never for everybody.`,
   };
 }
+
+/** Dec 21 GitHub+Steven pins (helper-only, plain first, not live). */
+
+/** jw-ond wg-identity #63: ownership evidence names slot observed,
+ * source of historical state, execution slot; payee condition holds
+ * only when observation covers execution. Checked as of payment. */
+export function judgeOwnershipEvidence(input: {
+  observedSlot?: unknown; source?: unknown; executionSlot?: unknown;
+  verifiedOwner?: unknown; payee?: unknown;
+}) {
+  const observed = countOrUnknown(input.observedSlot);
+  const execution = countOrUnknown(input.executionSlot);
+  const source = namedOrUnknown(input.source);
+  const owner = namedOrUnknown(input.verifiedOwner);
+  const payee = namedOrUnknown(input.payee);
+  const complete = observed !== "unknown" && execution !== "unknown"
+    && source !== "unknown" && owner !== "unknown" && payee !== "unknown";
+  const covers = complete && observed <= execution;
+  const state = !complete ? ("unknown" as const)
+    : !covers ? ("unverified" as const)
+    : owner === payee ? ("verified" as const) : ("payee_mismatch" as const);
+  return { state, slot_observed: observed, source, execution_slot: execution,
+    plainLabel: state === "verified"
+      ? "Checked as of the payment, not as of today — the verified owner is the payee."
+      : state === "payee_mismatch"
+        ? "Checked as of the payment: the verified owner is not the payee."
+        : state === "unverified"
+          ? "This ownership check was made after the payment, so it does not prove who owned it then."
+          : "We couldn't check ownership as of the payment." };
+}
+
+/** lumirosh AP2 #386: mandate status and evidence condition separate;
+ * bound to a different mandate is a finding, not a gap. */
+export function judgeEvidenceBinding(input: {
+  mandateStatus?: unknown; evidenceBinding?: unknown;
+}) {
+  const mandate = ["active", "revoked", "expired", "unknown"].includes(input.mandateStatus as string)
+    ? (input.mandateStatus as string) : "unknown";
+  const binding = ["bound", "not_bound", "bound_to_different_mandate"].includes(input.evidenceBinding as string)
+    ? (input.evidenceBinding as string) : "unknown";
+  const state = binding === "bound_to_different_mandate" ? ("finding" as const)
+    : binding === "bound" && mandate === "active" ? ("pass" as const)
+    : binding === "not_bound" || mandate === "unknown" || binding === "unknown"
+      ? ("unknown" as const) : ("fail" as const);
+  return { state, mandate_status: mandate, evidence_condition: binding,
+    plainLabel: state === "finding"
+      ? "Evidence was presented for the wrong mandate. That is a finding, not a gap."
+      : state === "pass" ? "Evidence is bound to this mandate, and the mandate is active."
+      : state === "unknown" ? "We couldn't check whether the evidence is bound to this mandate."
+      : "The mandate is not active, so this does not pass." };
+}
+
+/** x402 #4731: agreement of written network fields is not binding to
+ * signed bytes; domain-separator chain mismatch refuses plainly. */
+export function judgeNetworkBinding(input: {
+  presentedNetwork?: unknown; acceptedNetwork?: unknown; signedDomainChain?: unknown;
+}) {
+  const presented = namedOrUnknown(input.presentedNetwork);
+  const accepted = namedOrUnknown(input.acceptedNetwork);
+  const signed = namedOrUnknown(input.signedDomainChain);
+  const state = presented === "unknown" || accepted === "unknown" || signed === "unknown"
+    ? ("unknown" as const)
+    : signed !== presented ? ("signed_for_different_network" as const)
+    : presented !== accepted ? ("field_mismatch" as const) : ("pass" as const);
+  return { state, presented_network: presented, accepted_network: accepted,
+    signed_domain_chain: signed,
+    retry: state === "signed_for_different_network" ? ("re_sign" as const) : ("none" as const),
+    plainLabel: state === "pass"
+      ? "The payment was signed for the network it was presented on."
+      : state === "signed_for_different_network"
+        ? "The payment was signed for a different network than the one it was presented on. Re-sign it; editing a header won't fix it."
+        : state === "field_mismatch"
+          ? "The network fields do not agree with each other."
+          : "We couldn't check which network this payment was signed for." };
+}
+
+/** MCP #3589: same-session approval reuse fails; consumption record
+ * outlives the session. Single-use means single-use, full stop. */
+export function judgeApprovalReuse(input: {
+  approvalId?: unknown; sessionId?: unknown; priorConsumption?: unknown;
+}) {
+  const approval = namedOrUnknown(input.approvalId);
+  const session = namedOrUnknown(input.sessionId);
+  const prior = (input.priorConsumption && typeof input.priorConsumption === "object"
+    ? input.priorConsumption : null) as Record<string, unknown> | null;
+  const priorApproval = prior ? namedOrUnknown(prior.approvalId) : "unknown";
+  const priorSession = prior ? namedOrUnknown(prior.sessionId) : "unknown";
+  const consumed = prior !== null && priorApproval !== "unknown" && priorApproval === approval;
+  const state = approval === "unknown" || session === "unknown" ? ("unknown" as const)
+    : consumed ? ("already_consumed" as const) : ("pass" as const);
+  return { state, consumption_outlives_session: true as const,
+    same_session_reuse: consumed && priorSession === session,
+    plainLabel: state === "pass"
+      ? "This approval has not been used before."
+      : state === "already_consumed"
+        ? "This approval was already used. Single-use means single-use, even in the same session."
+        : "We couldn't check whether this approval was already used." };
+}
+
+/** Steven/AIMEC: discovered agent must be identity that signs/gets
+ * paid; mismatch prints mismatch, never pass. */
+export function judgeDiscoveryBinding(input: {
+  discoveredIdentity?: unknown; signingIdentity?: unknown; paidIdentity?: unknown;
+}) {
+  const discovered = namedOrUnknown(input.discoveredIdentity);
+  const signing = namedOrUnknown(input.signingIdentity);
+  const paid = namedOrUnknown(input.paidIdentity);
+  const complete = discovered !== "unknown" && signing !== "unknown" && paid !== "unknown";
+  const state = !complete ? ("unknown" as const)
+    : discovered === signing && discovered === paid ? ("pass" as const)
+    : ("identity_mismatch" as const);
+  return { state, discovered_identity: discovered, signing_identity: signing,
+    paid_identity: paid,
+    plainLabel: state === "pass"
+      ? "The agent that was found is the agent that signed and got paid."
+      : state === "identity_mismatch"
+        ? "The agent that was found is not the identity that signed or got paid. That prints as a mismatch, never a pass."
+        : "We couldn't check whether the found agent is the one that signed and got paid." };
+}
+
+/** Steven/AIMEC: settled then task timeout = unknown with checked-
+ * through stamp, never failed; unknown never retry/second charge. */
+export function judgeSettledTimeout(input: {
+  settlementState?: unknown; taskState?: unknown; checkedThrough?: unknown;
+}) {
+  const settled = input.settlementState === "settled";
+  const timedOut = input.taskState === "timed_out" || input.taskState === "unknown";
+  const stamp = parseTs(input.checkedThrough) !== null
+    ? (input.checkedThrough as string) : ("unknown" as const);
+  const state = settled && timedOut ? ("unknown" as const)
+    : settled && input.taskState === "completed" ? ("settled_delivered" as const)
+    : input.settlementState === "failed" ? ("failed" as const) : ("unknown" as const);
+  return { state, checked_through: stamp,
+    retryLicence: "none" as const, secondChargeLicence: "none" as const,
+    plainLabel: settled && timedOut
+      ? `Payment settled, but the task timed out, so the outcome is unknown — checked through ${stamp}. Unknown never becomes a retry or a second charge.`
+      : state === "settled_delivered" ? "Payment settled and the task completed."
+      : state === "failed" ? "The payment failed."
+      : "We couldn't check the outcome yet." };
+}

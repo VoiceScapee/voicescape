@@ -465,3 +465,53 @@ describe("Dec 21 Daniel preregistration pins", () => {
       ["registered_at", "data_existed_at", "independent_timestamp", "claim_hash_match"]));
   });
 });
+
+import { judgeOwnershipEvidence, judgeEvidenceBinding, judgeNetworkBinding,
+  judgeApprovalReuse, judgeDiscoveryBinding, judgeSettledTimeout } from "./receipt-fields";
+describe("Dec 21 GitHub+Steven pins", () => {
+  it("ownership checked as of payment; later lookup unverified", () => {
+    expect(judgeOwnershipEvidence({ observedSlot: 10, source: "ledger",
+      executionSlot: 12, verifiedOwner: "W", payee: "W" }).state).toBe("verified");
+    expect(judgeOwnershipEvidence({ observedSlot: 20, source: "ledger",
+      executionSlot: 12, verifiedOwner: "W", payee: "W" }).state).toBe("unverified");
+    expect(judgeOwnershipEvidence({ observedSlot: "10", source: "ledger",
+      executionSlot: 12, verifiedOwner: "W", payee: "W" }).state).toBe("unknown");
+  });
+  it("bound to different mandate is finding, not bound is unknown", () => {
+    expect(judgeEvidenceBinding({ mandateStatus: "active",
+      evidenceBinding: "bound_to_different_mandate" }).state).toBe("finding");
+    expect(judgeEvidenceBinding({ mandateStatus: "active",
+      evidenceBinding: "not_bound" }).state).toBe("unknown");
+    expect(judgeEvidenceBinding({ mandateStatus: "active",
+      evidenceBinding: "bound" }).state).toBe("pass");
+  });
+  it("signed for different network refuses, re-sign not edit", () => {
+    const r = judgeNetworkBinding({ presentedNetwork: "hedera-mainnet",
+      acceptedNetwork: "hedera-mainnet", signedDomainChain: "base" });
+    expect(r.state).toBe("signed_for_different_network");
+    expect(r.retry).toBe("re_sign");
+    expect(r.plainLabel).toMatch(/signed for a different network/);
+  });
+  it("same-session approval reuse fails, consumption outlives session", () => {
+    const r = judgeApprovalReuse({ approvalId: "a1", sessionId: "s1",
+      priorConsumption: { approvalId: "a1", sessionId: "s1" } });
+    expect(r.state).toBe("already_consumed");
+    expect(r.same_session_reuse).toBe(true);
+    expect(judgeApprovalReuse({ approvalId: "a2", sessionId: "s1",
+      priorConsumption: { approvalId: "a1", sessionId: "s0" } }).state).toBe("pass");
+  });
+  it("discovered identity must sign and get paid; mismatch never pass", () => {
+    expect(judgeDiscoveryBinding({ discoveredIdentity: "agent-a",
+      signingIdentity: "agent-a", paidIdentity: "agent-a" }).state).toBe("pass");
+    expect(judgeDiscoveryBinding({ discoveredIdentity: "agent-a",
+      signingIdentity: "agent-b", paidIdentity: "agent-a" }).state).toBe("identity_mismatch");
+    expect(judgeDiscoveryBinding({ discoveredIdentity: "agent-a" }).state).toBe("unknown");
+  });
+  it("settled then timeout is unknown with stamp, never failed/retry", () => {
+    const r = judgeSettledTimeout({ settlementState: "settled",
+      taskState: "timed_out", checkedThrough: "2026-12-21T18:00:00Z" });
+    expect(r.state).toBe("unknown");
+    expect(r.retryLicence).toBe("none");
+    expect(r.plainLabel).toMatch(/checked through 2026-12-21/);
+  });
+});

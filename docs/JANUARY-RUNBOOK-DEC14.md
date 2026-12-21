@@ -186,3 +186,11 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   self-controlled/self-reported timestamp = self-assertion; missing
   proof = unknown uncoerced; coverage = committed subset only,
   never a population claim (careful cohort). Still ONE January deploy.
+- Dec 21 GitHub+Steven pins (helper-only, not live): ownership
+  evidence slot/source/execution-slot, checked as of payment;
+  evidence bound-to-different-mandate = finding separate from
+  not-bound; signed-for-different-network refusal, re-sign not edit;
+  same-session approval reuse fails, consumption outlives session;
+  discovered identity must sign/get paid, mismatch never pass;
+  settled-then-timeout = unknown with checked-through stamp, never
+  failed/retry/second charge. Still ONE January deploy.
