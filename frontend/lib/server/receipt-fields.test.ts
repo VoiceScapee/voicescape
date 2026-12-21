@@ -429,3 +429,39 @@ describe("Dec 21 Salah summary stamp + stopped reader pins", () => {
     expect(r.coverage.inconsistent).toBe(2);
   });
 });
+
+import { judgePreregistration } from "./receipt-fields";
+describe("Dec 21 Daniel preregistration pins", () => {
+  const good = { claimHash: "abc", currentClaimHash: "abc",
+    registeredAt: "2026-12-01T00:00:00Z", dataExistedAt: "2026-12-20T00:00:00Z",
+    timestampSource: "ledger", registrantControlsTimestamp: false };
+  it("frozen before data, independent timestamp, hash matches: counts, subset only", () => {
+    const r = judgePreregistration({ claims: [good] });
+    expect(r.claims[0]).toMatchObject({ counts_as_preregistered: true, state: "preregistered" });
+    expect(r.coverage).toMatchObject({ committed_subset: 1, claims_seen: 1, population_claim: "never" });
+    expect(r.plainLabel).toMatch(/never for everybody/);
+  });
+  it("registered after data existed, or edited hash: does not count, field named", () => {
+    const r = judgePreregistration({ claims: [
+      { ...good, registeredAt: "2026-12-21T00:00:00Z" },
+      { ...good, currentClaimHash: "edited" }] });
+    expect(r.claims[0].failed_fields).toContain("frozen_before_data");
+    expect(r.claims[1].failed_fields).toContain("claim_hash_match");
+    expect(r.coverage.committed_subset).toBe(0);
+  });
+  it("self-controlled or self-reported timestamp is self-assertion, not preregistration", () => {
+    const r = judgePreregistration({ claims: [
+      { ...good, registrantControlsTimestamp: true },
+      { ...good, timestampSource: "self_report" }] });
+    expect(r.claims.map((x) => x.state)).toEqual(["not_preregistered", "not_preregistered"]);
+    expect(r.claims[0].failed_fields).toContain("independent_timestamp");
+  });
+  it("missing/invented proof is unknown uncoerced, never counted", () => {
+    const r = judgePreregistration({ claims: [
+      { claimHash: "abc", registeredAt: 123, timestampSource: "invented" }] });
+    expect(r.claims[0].state).toBe("unknown");
+    expect(r.claims[0].counts_as_preregistered).toBe(false);
+    expect(r.claims[0].unknown_fields).toEqual(expect.arrayContaining(
+      ["registered_at", "data_existed_at", "independent_timestamp", "claim_hash_match"]));
+  });
+});

@@ -180,3 +180,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   ahead-of-log/hash-mismatch = inconsistent_record, summary loses;
   stopped reader counts unknown in denominator, never drops out;
   coverage X of Y reporting, Z unknown. Still ONE January deploy.
+- Dec 21 Daniel preregistration pins (helper-only, not live): claim
+  counts only if frozen before data existed, timestamped somewhere
+  registrant doesn't control, claim hashed and hash still matches;
+  self-controlled/self-reported timestamp = self-assertion; missing
+  proof = unknown uncoerced; coverage = committed subset only,
+  never a population claim (careful cohort). Still ONE January deploy.

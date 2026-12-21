@@ -1042,3 +1042,59 @@ export function judgeReaderSummary(input: {
     plainLabel: `${reporting} of ${rows.length} readers reporting, ${unknown} unknown. The log is the record; every summary is derived and stamped with where it stopped reading.`,
   };
 }
+
+/** Dec 21 Daniel preregistration pins (helper-only, plain first, not
+ * live): a preregistered claim counts only if it was frozen before
+ * the data existed — timestamped somewhere the registrant doesn't
+ * control, with the claim hashed so it can't be quietly edited after
+ * the fact. Otherwise it is self-assertion with extra steps. Results
+ * report as coverage of the committed subset only, never as a claim
+ * about the whole population: people who preregister are the careful
+ * cohort, so the proxy measures them, not the whole field. */
+export function judgePreregistration(input: { claims?: unknown }) {
+  const claims = Array.isArray(input.claims) ? input.claims : [];
+  const independentSources = ["ledger", "provider_log", "counterparty_observation"];
+  const rows = claims.map((raw) => {
+    const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const failed: string[] = [];
+    const unknownFields: string[] = [];
+    const claimHash = namedOrUnknown(c.claimHash);
+    if (claimHash === "unknown") failed.push("claim_hash");
+    const registeredAt = parseTs(c.registeredAt);
+    const dataExistedAt = parseTs(c.dataExistedAt);
+    if (registeredAt === null) unknownFields.push("registered_at");
+    if (dataExistedAt === null) unknownFields.push("data_existed_at");
+    if (registeredAt !== null && dataExistedAt !== null && registeredAt >= dataExistedAt)
+      failed.push("frozen_before_data");
+    const source = typeof c.timestampSource === "string" ? c.timestampSource : "unknown";
+    if (c.registrantControlsTimestamp === true || source === "self_report")
+      failed.push("independent_timestamp");
+    else if (!independentSources.includes(source) || c.registrantControlsTimestamp !== false)
+      unknownFields.push("independent_timestamp");
+    const currentHash = namedOrUnknown(c.currentClaimHash);
+    if (currentHash === "unknown") unknownFields.push("claim_hash_match");
+    else if (claimHash !== "unknown" && currentHash !== claimHash) failed.push("claim_hash_match");
+    const counts = failed.length === 0 && unknownFields.length === 0;
+    return {
+      counts_as_preregistered: counts,
+      state: counts ? ("preregistered" as const)
+        : failed.length ? ("not_preregistered" as const) : ("unknown" as const),
+      failed_fields: failed,
+      unknown_fields: unknownFields,
+      claim_hash: claimHash,
+      registered_at: registeredAt !== null ? (c.registeredAt as string) : ("unknown" as const),
+      plainLabel: counts
+        ? "This claim was locked in before the results existed, with a timestamp the claimant doesn't control and a hash that still matches."
+        : failed.length
+          ? `This does not count as preregistered. Failed: ${failed.join(", ")}.`
+          : `We couldn't check whether this was locked in first. Unknown: ${unknownFields.join(", ")}.`,
+    };
+  });
+  const committed = rows.filter((r) => r.counts_as_preregistered).length;
+  return {
+    claims: rows,
+    coverage: { committed_subset: committed, claims_seen: rows.length,
+      population_claim: "never" as const },
+    plainLabel: `${committed} of ${rows.length} claims were locked in first. That speaks only for the people who locked in — the careful cohort — never for everybody.`,
+  };
+}
