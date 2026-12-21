@@ -346,3 +346,45 @@ describe("Dec 21 gouda governance pins", () => {
       .reliance.recorded).toBe(false);
   });
 });
+
+import { judgeClaimFunnel, judgeDemandRow } from "./receipt-fields";
+describe("Dec 21 Michael funnel + Alba demand pins", () => {
+  it("803 prepare calls are attempts incl retries; distinct unknown, no rate claimed", () => {
+    const r = judgeClaimFunnel({ preparedAttempts: 803, signed: 36, finished: 36, cameBack: 0 });
+    expect(r).toMatchObject({ prepared_attempts: 803,
+      prepared_attempts_meaning: "attempts_including_retries",
+      distinct_prepared: "unknown", signed: 36, finished: 36, came_back: 0 });
+    expect(r.rates.signed_of_distinct).toBe("unknown");
+    expect(r.rates.came_back_of_finished).toBe(0);
+    expect(r.plainLabel).toMatch(/unknown/);
+  });
+  it("proven distinct count yields rates; contradictory funnel prints no rate", () => {
+    expect(judgeClaimFunnel({ preparedAttempts: 100, distinctPrepared: 80,
+      signed: 40, finished: 20, cameBack: 5 }).rates)
+      .toMatchObject({ signed_of_distinct: 0.5, finished_of_signed: 0.5, came_back_of_finished: 0.25 });
+    const bad = judgeClaimFunnel({ preparedAttempts: 10, distinctPrepared: 20, signed: 1 });
+    expect(bad.verdict).toBe("inconsistent_record");
+    expect(bad.distinct_prepared).toBe("unknown");
+    expect(judgeClaimFunnel({ preparedAttempts: "803" }).prepared_attempts).toBe("unknown");
+  });
+  it("demand row: four fields + outside evidence qualifies; columns never merge", () => {
+    const good = { whoseThing: "a print", sentence: "I want this for my wall",
+      byWhen: "2027-01-20T00:00:00Z", payer: "a named person", payerKind: "person",
+      outsideFollowing: true, outsideEvidence: "referral:public-post" };
+    const r = judgeDemandRow({ asks: [good], settledToSeller: 47 });
+    expect(r.demand).toMatchObject({ asks_seen: 1, qualifying_outside_demand: 1 });
+    expect(r.settled_to_seller).toBe(47);
+    expect(r.columnsMerged).toBe(false);
+  });
+  it("failed fields named; account payer and unproven outside do not qualify; empty row printed", () => {
+    const r = judgeDemandRow({ asks: [{ whoseThing: "x", payer: "acct", payerKind: "account",
+      outsideFollowing: true }], settledToSeller: 0 });
+    expect(r.demand.qualifying_outside_demand).toBe(0);
+    expect(r.demand.rows[0].failed_fields)
+      .toEqual(expect.arrayContaining(["their_sentence", "by_when", "who_pays_person", "outside_following"]));
+    expect(r.demand.rows[0].outside_following).toBe("unknown");
+    const empty = judgeDemandRow({ asks: [] });
+    expect(empty.demand.emptyRowPrinted).toBe(true);
+    expect(empty.demand.plainLabel).toMatch(/none proven yet/);
+  });
+});

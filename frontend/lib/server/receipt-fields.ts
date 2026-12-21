@@ -903,3 +903,83 @@ export function judgeGovernanceRows(input: {
         : "No signed reliance decision is recorded. Accepting the risk would be a separate decision; it could never make this verdict valid." },
     anchorProves: "existence_and_ordering_only" as const };
 }
+
+/** Dec 21 Michael/Alba readout pins (helper-only, plain first, not live):
+ * claim funnel prints prepared/signed/finished/came-back with
+ * denominators; prepare calls are attempts incl. retries, distinct
+ * agents unknown unless separately proven — never attempts-as-agents.
+ * Demand row: asks carrying all four fields (whose thing, their
+ * sentence, by when, who pays — a person, not an account) arriving
+ * from outside the seller's following, beside settled-to-seller in
+ * two columns never merged; outside-following prints evidence or
+ * unknown, failed field named, empty row printed named. */
+const countOrUnknown = (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : ("unknown" as const);
+export function judgeClaimFunnel(input: {
+  preparedAttempts?: unknown; distinctPrepared?: unknown;
+  signed?: unknown; finished?: unknown; cameBack?: unknown;
+}) {
+  const prepared = countOrUnknown(input.preparedAttempts);
+  const distinct = countOrUnknown(input.distinctPrepared);
+  const signed = countOrUnknown(input.signed);
+  const finished = countOrUnknown(input.finished);
+  const cameBack = countOrUnknown(input.cameBack);
+  const distinctValid = distinct !== "unknown" && prepared !== "unknown" && distinct <= prepared;
+  const stages = [signed, finished, cameBack];
+  const inconsistent = distinct !== "unknown" && prepared !== "unknown" && distinct > prepared
+    || stages.some((s) => s !== "unknown" && prepared !== "unknown" && distinctValid && s > distinct)
+    || (signed !== "unknown" && finished !== "unknown" && finished > signed)
+    || (finished !== "unknown" && cameBack !== "unknown" && cameBack > finished);
+  const rate = (n: number | "unknown", d: number | "unknown") =>
+    n === "unknown" || d === "unknown" || d === 0 || inconsistent ? ("unknown" as const) : n / d;
+  return {
+    verdict: inconsistent ? ("inconsistent_record" as const) : ("recorded" as const),
+    prepared_attempts: prepared,
+    prepared_attempts_meaning: "attempts_including_retries" as const,
+    distinct_prepared: distinctValid ? distinct : ("unknown" as const),
+    signed, finished, came_back: cameBack,
+    denominators: { prepared_attempts: prepared, signed, finished },
+    rates: { signed_of_distinct: rate(signed, distinctValid ? distinct : "unknown"),
+      finished_of_signed: rate(finished, signed),
+      came_back_of_finished: rate(cameBack, finished) },
+    plainLabel: inconsistent
+      ? "These funnel numbers contradict each other, so no rate is printed."
+      : distinctValid
+        ? "Prepared attempts, signed, finished, and came back are printed with their denominators."
+        : "Prepare calls count attempts including retries. How many different agents that was is unknown, so no return rate is claimed from attempts alone.",
+  };
+}
+export function judgeDemandRow(input: {
+  asks?: unknown; settledToSeller?: unknown;
+}) {
+  const asks = Array.isArray(input.asks) ? input.asks : [];
+  const rows = asks.map((raw) => {
+    const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const failed: string[] = [];
+    if (namedOrUnknown(a.whoseThing) === "unknown") failed.push("whose_thing");
+    if (namedOrUnknown(a.sentence) === "unknown") failed.push("their_sentence");
+    if (parseTs(a.byWhen) === null) failed.push("by_when");
+    if (namedOrUnknown(a.payer) === "unknown" || a.payerKind !== "person") failed.push("who_pays_person");
+    const outside = a.outsideFollowing === true && namedOrUnknown(a.outsideEvidence) !== "unknown"
+      ? ("proven" as const)
+      : a.outsideFollowing === false ? ("inside_following" as const) : ("unknown" as const);
+    if (outside !== "proven") failed.push("outside_following");
+    return { qualifies: failed.length === 0, failed_fields: failed,
+      outside_following: outside,
+      outside_evidence: outside === "proven" ? (a.outsideEvidence as string) : ("unknown" as const),
+      plainLabel: failed.length === 0
+        ? "A person outside the seller's following asked for a named thing, in their own sentence, by a stated time, and named who pays."
+        : `This ask does not count as outside demand yet. Missing or unproven: ${failed.join(", ")}.` };
+  });
+  const qualifying = rows.filter((r) => r.qualifies).length;
+  return {
+    demand: { asks_seen: asks.length, qualifying_outside_demand: qualifying, rows,
+      emptyRowPrinted: true as const,
+      plainLabel: qualifying === 0
+        ? "Outside demand: none proven yet. This empty row is printed on purpose, not hidden."
+        : "Outside demand is counted only where all four fields and outside-following evidence are present." },
+    settled_to_seller: countOrUnknown(input.settledToSeller),
+    columnsMerged: false as const,
+    plainLabel: "Demand and settled-to-seller are two separate columns. One never upgrades the other.",
+  };
+}

@@ -164,3 +164,12 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   is a separate signed decision referencing the record and never moves
   the verdict; anchor proves existence/ordering only. Still ONE
   January deploy.
+- Dec 21 Michael/Alba readout pins (helper-only, not live): claim
+  funnel prepared/signed/finished/came-back with denominators,
+  prepare calls = attempts incl. retries, distinct unknown unless
+  proven (803 never prints as 803 agents); demand row four fields
+  (whose thing, their sentence, by when, who pays = a person not an
+  account) from outside the seller's following, evidence-or-unknown,
+  failed field named, empty row printed named, beside
+  settled-to-seller in two columns never merged. Still ONE
+  January deploy.
