@@ -202,3 +202,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   derivation_set {id, version, manifest_digest} graded as named,
   superseded prints beside, missing manifest = unknown_derivation,
   newer derivation second result never overwrite. Still ONE deploy.
+- Dec 21 Buddy scope (operator, claims repo-verified): 4 of 5 rows
+  already covered (unknown status stops, fake/absent tx lookup =
+  never_checked/not_settled, signed-for-different-network,
+  mislabelled retraction). One fix: cumulativeCap rejects
+  negative/zero/non-finite amounts — they never lower the consumed
+  total or pass the splitting cap. Helper-only. Still ONE deploy.

@@ -87,8 +87,18 @@ export function aggregationKey(input: { principal: string; canonicalPayee: strin
   return [input.principal, input.canonicalPayee, input.purpose, input.windowStart].join("|");
 }
 export function cumulativeCap(input: { cap: number; consumedBefore: number; amount: number }) {
-  const consumedAfter = input.consumedBefore + input.amount;
-  return { cap: input.cap, consumedBefore: input.consumedBefore, consumedAfter, remaining: input.cap - consumedAfter, withinCap: consumedAfter <= input.cap };
+  // Buddy scope Dec 21: a negative/zero/non-finite amount must never
+  // lower the consumed total and slip under the splitting cap.
+  const valid = Number.isFinite(input.cap) && input.cap >= 0
+    && Number.isFinite(input.consumedBefore) && input.consumedBefore >= 0
+    && Number.isFinite(input.amount) && input.amount > 0;
+  const consumedAfter = valid ? input.consumedBefore + input.amount : input.consumedBefore;
+  return { cap: input.cap, consumedBefore: input.consumedBefore, consumedAfter,
+    remaining: valid ? input.cap - consumedAfter : 0, valid,
+    withinCap: valid && consumedAfter <= input.cap,
+    plainLabel: valid ? (consumedAfter <= input.cap
+      ? "This amount fits inside the spending cap." : "This amount goes over the spending cap.")
+      : "We couldn't check this amount against the cap, so it does not go through." };
 }
 
 /** Key reuse after a terminal prior attempt (void or landed_but_failed):

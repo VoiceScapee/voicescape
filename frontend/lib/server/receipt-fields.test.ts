@@ -32,6 +32,10 @@ describe("receipt-fields", () => {
   it("aggregation key + cumulative cap catches splitting", () => {
     expect(aggregationKey({ principal: "p", canonicalPayee: "v", purpose: "data", windowStart: "2027-01-10" })).toBe("p|v|data|2027-01-10");
     expect(cumulativeCap({ cap: 100, consumedBefore: 90, amount: 15 })).toMatchObject({ consumedAfter: 105, withinCap: false });
+    // Negative/zero/NaN amounts never lower consumed or pass the cap.
+    for (const amount of [-10, 0, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(cumulativeCap({ cap: 100, consumedBefore: 90, amount }))
+        .toMatchObject({ consumedAfter: 90, valid: false, withinCap: false });
   });
   it("key reuse after terminal attempt increments epoch (void and landed_but_failed)", () => {
     expect(attemptEpochRecord({ priorEpoch: 1, priorAttemptState: "void", priorKeyFreedBy: "authorization_expired_unused" }))
