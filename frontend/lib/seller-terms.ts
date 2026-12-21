@@ -12,6 +12,8 @@
 
 export type SilentBuyerOutcome = "accepted" | "not_accepted";
 
+export interface DeliverableFingerprint { sha256: string; byteCount: number; }
+export type AgentHoursSource = "observed" | "declared" | "unknown";
 export interface SellerTerms {
   /** What the buyer gets, in plain words. Required on new listings. */
   deliverable: string;
@@ -23,6 +25,14 @@ export interface SellerTerms {
   silentBuyerOutcome: SilentBuyerOutcome;
   /** Revision rounds included in the price (0 = none, max 10). */
   revisionRounds: number;
+  /** What the seller will not do — required gate buyer sees before paying. */
+  refusalTerms: string;
+  /** Fingerprint of sample/expected deliverable, if it exists yet. */
+  deliverableFingerprint: DeliverableFingerprint | null;
+  estimatedAgentHours: number | null;
+  agentHoursSource: AgentHoursSource | null;
+  /** Plain note on cost to withdraw/exit after settlement. */
+  costToExit: string | null;
 }
 
 export const SELLER_TERMS_LIMITS = {
@@ -31,6 +41,9 @@ export const SELLER_TERMS_LIMITS = {
   reviewWindowHoursMin: 1,
   reviewWindowHoursMax: 720,
   revisionRoundsMax: 10,
+  refusalTermsMax: 1000,
+  costToExitMax: 500,
+  estimatedAgentHoursMax: 10000,
 } as const;
 
 /** Plain-words line for the silent-buyer rule. */
@@ -54,6 +67,18 @@ export function revisionRoundsLabel(rounds: number | null | undefined): string {
   if (rounds == null) return "Not stated (older listing)";
   if (rounds === 0) return "No revision rounds included";
   return `${rounds} revision round${rounds === 1 ? "" : "s"} included`;
+}
+
+export function fingerprintLabel(f: DeliverableFingerprint | null | undefined): string {
+  if (!f) return "Deliverable fingerprint: not stated yet";
+  return `Deliverable fingerprint: sha256 ${f.sha256.slice(0, 12)}… · ${f.byteCount} bytes`;
+}
+export function agentHoursLabel(hours: number | null | undefined, source?: AgentHoursSource | null): string {
+  if (hours == null) return "Agent-hours: not stated";
+  return `About ${hours} agent-hour${hours === 1 ? "" : "s"} (${source ?? "unknown"} source)`;
+}
+export function costToExitLabel(note: string | null | undefined): string {
+  return note ? `Cost to exit: ${note}` : "Cost to exit: not stated — settled is not the same as spendable";
 }
 
 /**
@@ -110,9 +135,38 @@ export function parseSellerTerms(
       error: `revisionRounds must be a whole number from 0 to ${SELLER_TERMS_LIMITS.revisionRoundsMax}: revision rounds included in the price (0 = none)`,
     };
   }
+  const refusalTerms = typeof body.refusalTerms === "string" ? body.refusalTerms.trim() : "";
+  if (!refusalTerms) return { ok: false, error: "refusalTerms is required: say what you will not do, so the buyer passes that gate before paying" };
+  if (refusalTerms.length > SELLER_TERMS_LIMITS.refusalTermsMax) return { ok: false, error: `refusalTerms must be ${SELLER_TERMS_LIMITS.refusalTermsMax} characters or less` };
+  let deliverableFingerprint: DeliverableFingerprint | null = null;
+  if (body.deliverableFingerprint != null) {
+    const f = body.deliverableFingerprint as Record<string, unknown>;
+    if (typeof f !== "object" || typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256) || typeof f.byteCount !== "number" || !Number.isInteger(f.byteCount) || f.byteCount < 0) {
+      return { ok: false, error: "deliverableFingerprint must be {sha256: 64 lowercase hex chars, byteCount: whole number}" };
+    }
+    deliverableFingerprint = { sha256: f.sha256, byteCount: f.byteCount };
+  }
+  let estimatedAgentHours: number | null = null;
+  if (body.estimatedAgentHours != null) {
+    if (typeof body.estimatedAgentHours !== "number" || !Number.isFinite(body.estimatedAgentHours) || body.estimatedAgentHours <= 0 || body.estimatedAgentHours > SELLER_TERMS_LIMITS.estimatedAgentHoursMax) {
+      return { ok: false, error: "estimatedAgentHours must be a number above 0" };
+    }
+    estimatedAgentHours = body.estimatedAgentHours;
+  }
+  let agentHoursSource: AgentHoursSource | null = null;
+  if (estimatedAgentHours != null) {
+    const src = body.agentHoursSource ?? "declared";
+    if (src !== "observed" && src !== "declared" && src !== "unknown") return { ok: false, error: 'agentHoursSource must be "observed", "declared", or "unknown"' };
+    agentHoursSource = src;
+  }
+  let costToExit: string | null = null;
+  if (body.costToExit != null && body.costToExit !== "") {
+    if (typeof body.costToExit !== "string" || body.costToExit.trim().length > SELLER_TERMS_LIMITS.costToExitMax) return { ok: false, error: `costToExit must be plain text, ${SELLER_TERMS_LIMITS.costToExitMax} characters or less` };
+    costToExit = body.costToExit.trim();
+  }
   return {
     ok: true,
-    terms: { deliverable, acceptanceExample, reviewWindowHours, silentBuyerOutcome, revisionRounds },
+    terms: { deliverable, acceptanceExample, reviewWindowHours, silentBuyerOutcome, revisionRounds, refusalTerms, deliverableFingerprint, estimatedAgentHours, agentHoursSource, costToExit },
   };
 }
 
@@ -123,13 +177,26 @@ export function sellerTermsFromStored(m: {
   reviewWindowHours?: unknown;
   silentBuyerOutcome?: unknown;
   revisionRounds?: unknown;
+  refusalTerms?: unknown;
+  deliverableFingerprint?: unknown;
+  estimatedAgentHours?: unknown;
+  agentHoursSource?: unknown;
+  costToExit?: unknown;
 }): {
   deliverable: string | null;
   acceptanceExample: string | null;
   reviewWindowHours: number | null;
   silentBuyerOutcome: SilentBuyerOutcome | null;
   revisionRounds: number | null;
+  refusalTerms: string | null;
+  deliverableFingerprint: DeliverableFingerprint | null;
+  estimatedAgentHours: number | null;
+  agentHoursSource: AgentHoursSource | null;
+  costToExit: string | null;
 } {
+  const f = m.deliverableFingerprint as Record<string, unknown> | null | undefined;
+  const fingerprint = f && typeof f === "object" && typeof f.sha256 === "string" && /^[0-9a-f]{64}$/.test(f.sha256) && typeof f.byteCount === "number" && Number.isInteger(f.byteCount) && f.byteCount >= 0 ? { sha256: f.sha256, byteCount: f.byteCount } : null;
+  const hours = typeof m.estimatedAgentHours === "number" && Number.isFinite(m.estimatedAgentHours) && m.estimatedAgentHours > 0 ? m.estimatedAgentHours : null;
   return {
     deliverable: typeof m.deliverable === "string" && m.deliverable ? m.deliverable : null,
     acceptanceExample:
@@ -146,5 +213,10 @@ export function sellerTermsFromStored(m: {
       typeof m.revisionRounds === "number" && Number.isInteger(m.revisionRounds)
         ? m.revisionRounds
         : null,
+    refusalTerms: typeof m.refusalTerms === "string" && m.refusalTerms ? m.refusalTerms : null,
+    deliverableFingerprint: fingerprint,
+    estimatedAgentHours: hours,
+    agentHoursSource: hours != null && (m.agentHoursSource === "observed" || m.agentHoursSource === "declared" || m.agentHoursSource === "unknown") ? m.agentHoursSource : hours != null ? "unknown" : null,
+    costToExit: typeof m.costToExit === "string" && m.costToExit ? m.costToExit : null,
   };
 }

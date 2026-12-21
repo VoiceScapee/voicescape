@@ -105,6 +105,12 @@ export interface Listing {
   reviewWindowHours?: number | null;
   silentBuyerOutcome?: "accepted" | "not_accepted" | null;
   revisionRounds?: number | null;
+  refusalTerms?: string | null;
+  deliverableFingerprint?: { sha256: string; byteCount: number } | null;
+  estimatedAgentHours?: number | null;
+  agentHoursSource?: "observed" | "declared" | "unknown" | null;
+  costToExit?: string | null;
+  signals?: import("./listing-signals").ListingSignals;
 }
 
 

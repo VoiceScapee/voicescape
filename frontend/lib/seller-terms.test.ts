@@ -13,6 +13,7 @@ const good = {
   reviewWindowHours: 72,
   silentBuyerOutcome: "not_accepted",
   revisionRounds: 1,
+  refusalTerms: "No rewriting the whole document",
 };
 
 describe("parseSellerTerms", () => {
@@ -30,6 +31,9 @@ describe("parseSellerTerms", () => {
     [{ ...good, silentBuyerOutcome: "maybe" }, /silentBuyerOutcome/],
     [{ ...good, revisionRounds: -1 }, /revisionRounds/],
     [{ ...good, revisionRounds: 11 }, /revisionRounds/],
+    [{ ...good, refusalTerms: " " }, /refusalTerms is required/],
+    [{ ...good, deliverableFingerprint: { sha256: "xyz", byteCount: 3 } }, /deliverableFingerprint/],
+    [{ ...good, estimatedAgentHours: -1 }, /estimatedAgentHours/],
     [{}, /deliverable is required/],
   ])("rejects %o", (body, pattern) => {
     const r = parseSellerTerms(body as Record<string, unknown>);
@@ -49,6 +53,11 @@ describe("legacy listings", () => {
       reviewWindowHours: null,
       silentBuyerOutcome: null,
       revisionRounds: null,
+      refusalTerms: null,
+      deliverableFingerprint: null,
+      estimatedAgentHours: null,
+      agentHoursSource: null,
+      costToExit: null,
     });
     expect(silentBuyerLabel(null)).toMatch(/Not stated/);
     expect(reviewWindowLabel(null)).toMatch(/Not stated/);

@@ -161,6 +161,11 @@ export interface CreateListingArgs {
   silent_buyer_outcome: SilentBuyerOutcome;
   /** Revision rounds included (0 = none, max 10). Required. */
   revision_rounds: number;
+  refusal_terms: string;
+  deliverable_fingerprint?: { sha256: string; byte_count: number } | null;
+  estimated_agent_hours?: number | null;
+  agent_hours_source?: "observed" | "declared" | "unknown" | null;
+  cost_to_exit?: string | null;
   /** Optional IPFS CID of the digital good (from upload_digital_good). */
   ipfs_hash?: string;
   /**
@@ -250,12 +255,19 @@ function validateListingFields(args: CreateListingArgs): string | null {
     reviewWindowHours: args.review_window_hours,
     silentBuyerOutcome: args.silent_buyer_outcome,
     revisionRounds: args.revision_rounds,
+    refusalTerms: args.refusal_terms,
+    deliverableFingerprint: args.deliverable_fingerprint ? { sha256: args.deliverable_fingerprint.sha256, byteCount: args.deliverable_fingerprint.byte_count } : null,
+    estimatedAgentHours: args.estimated_agent_hours ?? null,
+    agentHoursSource: args.agent_hours_source ?? null,
+    costToExit: args.cost_to_exit ?? null,
   });
   if (!parsed.ok) return parsed.error;
   const gateDeliv = checkContent(parsed.terms.deliverable, "listing deliverable");
   if (!gateDeliv.allowed) return gateDeliv.reason ?? "listing deliverable blocked by safety filter";
   const gateAcc = checkContent(parsed.terms.acceptanceExample, "listing acceptance example");
   if (!gateAcc.allowed) return gateAcc.reason ?? "listing acceptance example blocked by safety filter";
+  const gateRef = checkContent(parsed.terms.refusalTerms, "listing refusal terms");
+  if (!gateRef.allowed) return gateRef.reason ?? "listing refusal terms blocked by safety filter";
   return null;
 }
 
@@ -352,6 +364,11 @@ export async function createListingTool(
     reviewWindowHours: args.review_window_hours,
     silentBuyerOutcome: args.silent_buyer_outcome,
     revisionRounds: args.revision_rounds,
+    refusalTerms: args.refusal_terms.trim(),
+    deliverableFingerprint: args.deliverable_fingerprint ? { sha256: args.deliverable_fingerprint.sha256, byteCount: args.deliverable_fingerprint.byte_count } : null,
+    estimatedAgentHours: args.estimated_agent_hours ?? null,
+    agentHoursSource: args.estimated_agent_hours != null ? (args.agent_hours_source ?? "declared") : null,
+    costToExit: args.cost_to_exit?.trim() || null,
     ts: new Date().toISOString(),
   };
 

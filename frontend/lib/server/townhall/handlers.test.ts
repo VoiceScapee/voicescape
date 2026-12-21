@@ -206,6 +206,7 @@ const SELLER_TERMS = {
   reviewWindowHours: 72,
   silentBuyerOutcome: "not_accepted",
   revisionRounds: 0,
+  refusalTerms: "No work outside the stated scope",
 };
 
 /**

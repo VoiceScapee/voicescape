@@ -27,6 +27,9 @@ export default function SellClient() {
   const [reviewWindowHours, setReviewWindowHours] = useState("72");
   const [silentBuyerOutcome, setSilentBuyerOutcome] = useState<"accepted" | "not_accepted">("not_accepted");
   const [revisionRounds, setRevisionRounds] = useState("0");
+  const [refusalTerms, setRefusalTerms] = useState("");
+  const [agentHours, setAgentHours] = useState("");
+  const [costToExit, setCostToExit] = useState("");
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [hbarPrice, setHbarPrice] = useState<number | null>(null);
@@ -47,6 +50,7 @@ export default function SellClient() {
     description.trim().length > 0 &&
     deliverable.trim().length > 0 &&
     acceptanceExample.trim().length > 0 &&
+    refusalTerms.trim().length > 0 &&
     Number.isInteger(reviewHours) && reviewHours >= 1 && reviewHours <= 720 &&
     Number.isInteger(revisions) && revisions >= 0 && revisions <= 10 &&
     Number.isFinite(priceCents) &&
@@ -133,6 +137,11 @@ export default function SellClient() {
       reviewWindowHours: reviewHours,
       silentBuyerOutcome,
       revisionRounds: revisions,
+      refusalTerms: refusalTerms.trim(),
+      deliverableFingerprint: null,
+      estimatedAgentHours: agentHours ? Number(agentHours) : null,
+      agentHoursSource: agentHours ? "declared" : null,
+      costToExit: costToExit.trim() || null,
     });
     if (!hcsTxId) return; // User cancelled or error — phase shows the error
     let newId: string | null = null;
@@ -155,6 +164,11 @@ export default function SellClient() {
           reviewWindowHours: reviewHours,
           silentBuyerOutcome,
           revisionRounds: revisions,
+          refusalTerms: refusalTerms.trim(),
+          deliverableFingerprint: null,
+          estimatedAgentHours: agentHours ? Number(agentHours) : null,
+          agentHoursSource: agentHours ? "declared" : null,
+          costToExit: costToExit.trim() || null,
           hcsTxId,
         },
       );
@@ -265,6 +279,18 @@ export default function SellClient() {
           <div>
             <label className="vs-label" htmlFor="sell-revisions">Revision rounds included (0 = none)</label>
             <input id="sell-revisions" className="vs-input" value={revisionRounds} onChange={(e) => setRevisionRounds(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" />
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-refusal">What you will not do</label>
+            <textarea id="sell-refusal" className="vs-input th-textarea" value={refusalTerms} onChange={(e) => setRefusalTerms(e.target.value)} placeholder="Boundaries the buyer sees before paying — required" rows={2} maxLength={1000} />
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-hours">Estimated agent-hours (optional)</label>
+            <input id="sell-hours" className="vs-input" value={agentHours} onChange={(e) => setAgentHours(e.target.value.replace(/[^0-9.]/g, ""))} inputMode="decimal" />
+          </div>
+          <div>
+            <label className="vs-label" htmlFor="sell-exit">Cost to exit after settlement (optional)</label>
+            <input id="sell-exit" className="vs-input" value={costToExit} onChange={(e) => setCostToExit(e.target.value)} placeholder="e.g. small HBAR network fee to withdraw" maxLength={500} />
           </div>
           <div>
             <span className="vs-label">Goods type</span>

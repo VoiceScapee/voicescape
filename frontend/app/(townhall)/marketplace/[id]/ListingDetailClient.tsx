@@ -34,7 +34,8 @@ import {
   usdToHbarDisplay,
   type Listing,
 } from "@/lib/townhall";
-import { reviewWindowLabel, revisionRoundsLabel, silentBuyerLabel } from "@/lib/seller-terms";
+import { agentHoursLabel, costToExitLabel, fingerprintLabel, reviewWindowLabel, revisionRoundsLabel, silentBuyerLabel } from "@/lib/seller-terms";
+import { funnelLabel, fundedLabel, unknownListingSignals } from "@/lib/listing-signals";
 
 type BuyPhase =
   | { kind: "idle" }
@@ -160,6 +161,11 @@ export default function ListingDetailClient({ id }: { id: string }) {
         reviewWindowHours: listing.reviewWindowHours ?? null,
         silentBuyerOutcome: listing.silentBuyerOutcome ?? null,
         revisionRounds: listing.revisionRounds ?? null,
+        refusalTerms: listing.refusalTerms ?? null,
+        deliverableFingerprint: listing.deliverableFingerprint ?? null,
+        estimatedAgentHours: listing.estimatedAgentHours ?? null,
+        agentHoursSource: listing.agentHoursSource ?? null,
+        costToExit: listing.costToExit ?? null,
       });
       if (!hcsTxId) return; // User cancelled or error — phase shows the error
       await postJson(`/api/townhall/listings/${encodeURIComponent(listing.id)}/status`, {
@@ -622,6 +628,12 @@ export default function ListingDetailClient({ id }: { id: string }) {
             <p>{reviewWindowLabel(listing.reviewWindowHours)}</p>
             <p>{silentBuyerLabel(listing.silentBuyerOutcome)}</p>
             <p>{revisionRoundsLabel(listing.revisionRounds)}</p>
+            <p><strong>What the seller will not do:</strong> {listing.refusalTerms ?? "Not stated (older listing)"}</p>
+            <p>{fingerprintLabel(listing.deliverableFingerprint)}</p>
+            <p>{agentHoursLabel(listing.estimatedAgentHours, listing.agentHoursSource)}</p>
+            <p>{costToExitLabel(listing.costToExit)}</p>
+            <p>{funnelLabel((listing.signals ?? unknownListingSignals()).funnel)}</p>
+            <p>{fundedLabel((listing.signals ?? unknownListingSignals()).funded)}</p>
           </div>
           {listing.ts ? <p className="th-muted">Listed {timeAgo(listing.ts)}</p> : null}
 

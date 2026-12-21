@@ -28,6 +28,7 @@ import { getTopicId, mirrorBaseUrl, type TopicDomain } from "./topics";
 import { getRegistryAddress } from "@/lib/contracts";
 import { checkContent, checkUrl } from "./content-filter";
 import { parseSellerTerms, sellerTermsFromStored } from "../../seller-terms";
+import { unknownListingSignals } from "../../listing-signals";
 import { BUILDERS_ROOM_ID, BUILDER_UNLOCK_MESSAGE, hasBuilderBadge } from "../badges";
 import { ethers } from "ethers";
 import {
@@ -2641,6 +2642,7 @@ export async function getListings(deps: TownhallDeps): Promise<HandlerResult> {
       status: m.contents.status,
       ts: m.contents.ts,
       ...sellerTermsFromStored(m.contents),
+      signals: unknownListingSignals(),
     }));
   return ok({ listings: views });
 }
@@ -2675,6 +2677,7 @@ export async function queryListingViews(
       status: m.contents.status,
       ts: m.contents.ts,
       ...sellerTermsFromStored(m.contents),
+      signals: unknownListingSignals(),
     }));
 }
 
@@ -2742,6 +2745,7 @@ export async function searchListings(
       status: m.contents.status,
       ts: m.contents.ts,
       ...sellerTermsFromStored(m.contents),
+      signals: unknownListingSignals(),
       url: `${siteUrl.replace(/\/$/, "")}/marketplace/${encodeURIComponent(m.contents.id)}`,
     });
   }
@@ -2781,6 +2785,7 @@ export async function getListingById(
       status: m.contents.status,
       ts: m.contents.ts,
       ...sellerTermsFromStored(m.contents),
+      signals: unknownListingSignals(),
     };
   } catch {
     return null;
@@ -2804,6 +2809,11 @@ export interface CreateListingBody extends AuthBody {
   reviewWindowHours?: unknown;
   silentBuyerOutcome?: unknown;
   revisionRounds?: unknown;
+  refusalTerms?: unknown;
+  deliverableFingerprint?: unknown;
+  estimatedAgentHours?: unknown;
+  agentHoursSource?: unknown;
+  costToExit?: unknown;
 }
 
 /** True for an EVM address or a Hedera 0.0.x account id. */
@@ -2870,6 +2880,9 @@ export async function createListing(deps: TownhallDeps, body: CreateListingBody)
   if (gateDeliverable) return gateDeliverable;
   const gateAcceptance = safetyGate("listing acceptance example", terms.acceptanceExample, "marketplace listing");
   if (gateAcceptance) return gateAcceptance;
+  const gateRefusal = safetyGate("listing refusal terms", terms.refusalTerms, "marketplace listing");
+  if (gateRefusal) return gateRefusal;
+  if (terms.costToExit) { const g = safetyGate("listing cost to exit", terms.costToExit, "marketplace listing"); if (g) return g; }
   const topic = topicOr503("market");
   if (typeof topic !== "string") return topic;
   // The client generates the id and includes it in the HCS message — use the

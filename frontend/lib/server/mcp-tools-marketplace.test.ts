@@ -96,6 +96,7 @@ const GOOD_LISTING = {
   review_window_hours: 72,
   silent_buyer_outcome: "not_accepted" as const,
   revision_rounds: 0,
+  refusal_terms: "No work outside the stated scope",
   ipfs_hash: "bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4q",
 };
 
