@@ -194,3 +194,11 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   discovered identity must sign/get paid, mismatch never pass;
   settled-then-timeout = unknown with checked-through stamp, never
   failed/retry/second charge. Still ONE January deploy.
+- Dec 21 LinkedIn4 + derivation pins (helper-only, not live): rule-
+  version receipt (evaluator unavailable fails closed); enforcement
+  claim only with denial path proven in execution path; inline
+  coverage X confirmed / Y checked / Z unknown next to count;
+  update/correction/retraction distinct, mislabelled = finding;
+  derivation_set {id, version, manifest_digest} graded as named,
+  superseded prints beside, missing manifest = unknown_derivation,
+  newer derivation second result never overwrite. Still ONE deploy.

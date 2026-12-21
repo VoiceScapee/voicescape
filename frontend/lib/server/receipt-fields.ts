@@ -1238,3 +1238,128 @@ export function judgeSettledTimeout(input: {
       : state === "failed" ? "The payment failed."
       : "We couldn't check the outcome yet." };
 }
+
+/** Mahesh (LinkedIn): model proposes, deterministic runtime decides;
+ * receipt records rule version + conditions + outcome; evaluator
+ * unavailable fails closed, never passes on model judgement. */
+export function judgeRuleVersionReceipt(input: {
+  ruleVersion?: unknown; conditionsEvaluated?: unknown;
+  outcome?: unknown; evaluatorAvailable?: unknown;
+}) {
+  const version = namedOrUnknown(input.ruleVersion);
+  const conditions = Array.isArray(input.conditionsEvaluated)
+    && input.conditionsEvaluated.length > 0
+    && input.conditionsEvaluated.every((c) => typeof c === "string" && c.trim() !== "")
+    ? (input.conditionsEvaluated as string[]) : null;
+  const outcome = ["pass", "deny"].includes(input.outcome as string)
+    ? (input.outcome as string) : "unknown";
+  const state = input.evaluatorAvailable === false ? ("fail_closed" as const)
+    : version === "unknown" || conditions === null || outcome === "unknown"
+      || input.evaluatorAvailable !== true ? ("unknown" as const)
+    : outcome === "pass" ? ("pass" as const) : ("deny" as const);
+  return { state, rule_version: version, conditions_evaluated: conditions ?? [],
+    outcome, version_pinned_for_run: version !== "unknown",
+    plainLabel: state === "pass"
+      ? `Allowed by rule version ${version}; the receipt names what was checked.`
+      : state === "deny" ? `Refused by rule version ${version}; the receipt names what was checked.`
+      : state === "fail_closed"
+        ? "The rule checker was unavailable, so this was refused. Unavailable never means allowed."
+        : "We couldn't check which rule version judged this." };
+}
+
+/** Elias (LinkedIn): behaviour-only score cannot claim enforcement
+ * until denial path is proven in execution path, not paperwork. */
+export function judgeEnforcementClaim(input: {
+  happyPathRecorded?: unknown; denialPathProven?: unknown;
+  checkInExecutionPath?: unknown; scopeExpiryRevocationShown?: unknown;
+}) {
+  const bools = [input.happyPathRecorded, input.denialPathProven,
+    input.checkInExecutionPath, input.scopeExpiryRevocationShown];
+  const state = bools.some((b) => typeof b !== "boolean") ? ("unknown" as const)
+    : input.denialPathProven === true && input.checkInExecutionPath === true
+      && input.scopeExpiryRevocationShown === true
+      ? ("enforcement_proven" as const) : ("paperwork_only" as const);
+  return { state, enforcement_claim_allowed: state === "enforcement_proven",
+    plainLabel: state === "enforcement_proven"
+      ? "Enforcement is proven: withholding or revoking authorization actually blocks execution."
+      : state === "paperwork_only"
+        ? "Only the happy path is recorded. That grades the paperwork, not enforcement."
+        : "We couldn't check whether enforcement is proven." };
+}
+
+/** Salah (LinkedIn): coverage prints inline next to count in fixed
+ * form X confirmed / Y checked / Z unknown; stamp repeats it. */
+export function judgeInlineCoverage(input: {
+  confirmed?: unknown; checked?: unknown; unknown?: unknown;
+}) {
+  const ok = (v: unknown): v is number =>
+    typeof v === "number" && Number.isInteger(v) && v >= 0;
+  const valid = ok(input.confirmed) && ok(input.checked) && ok(input.unknown);
+  const consistent = valid && (input.confirmed as number) + (input.unknown as number)
+    <= (input.checked as number);
+  const state = !valid ? ("unknown" as const)
+    : !consistent ? ("inconsistent_record" as const) : ("pass" as const);
+  const inline = state === "pass"
+    ? `${input.confirmed} confirmed / ${input.checked} checked / ${input.unknown} unknown`
+    : "unknown";
+  return { state, inline_coverage: inline, stamp_repeats_coverage: true as const,
+    plainLabel: state === "pass"
+      ? `${inline}. The unknown stays next to the count, never only in the stamp.`
+      : state === "inconsistent_record"
+        ? "These counts do not add up, so the number cannot be trusted as printed."
+        : "We couldn't check the coverage counts." };
+}
+
+/** Daniel (LinkedIn): update vs correction vs retraction are distinct
+ * kinds with distinct weight; retraction labelled update is a finding. */
+export function judgeClaimRevision(input: {
+  declaredKind?: unknown; actualKind?: unknown;
+  priorClaimRef?: unknown; revisedAt?: unknown;
+}) {
+  const kinds = ["update", "correction", "retraction"];
+  const declared = kinds.includes(input.declaredKind as string)
+    ? (input.declaredKind as string) : "unknown";
+  const actual = kinds.includes(input.actualKind as string)
+    ? (input.actualKind as string) : "unknown";
+  const prior = namedOrUnknown(input.priorClaimRef);
+  const state = declared === "unknown" || actual === "unknown" || prior === "unknown"
+    || parseTs(input.revisedAt) === null ? ("unknown" as const)
+    : declared !== actual ? ("mislabelled_revision" as const) : ("pass" as const);
+  return { state, declared_kind: declared, actual_kind: actual, prior_claim_ref: prior,
+    plainLabel: state === "pass"
+      ? `This is a ${actual} of the earlier claim, labelled as what it is.`
+      : state === "mislabelled_revision"
+        ? `This is a ${actual} labelled as an ${declared}. The label understates what changed.`
+        : "We couldn't check what kind of revision this is." };
+}
+
+/** AAIF #33 derivation version: record carries derivation_set
+ * {id, version, manifest_digest}; grade named version, superseded
+ * prints beside it, newer derivation is second result never overwrite;
+ * missing manifest = unknown_derivation. */
+export function judgeDerivationSet(input: {
+  derivationSet?: unknown; manifestAvailable?: unknown;
+  manifestDigestMatches?: unknown; manifestSupersededBeforeDecision?: unknown;
+  newerDerivationExists?: unknown;
+}) {
+  const ds = (input.derivationSet && typeof input.derivationSet === "object"
+    ? input.derivationSet : null) as Record<string, unknown> | null;
+  const id = ds ? namedOrUnknown(ds.id) : "unknown";
+  const version = ds ? namedOrUnknown(ds.version) : "unknown";
+  const digest = ds ? namedOrUnknown(ds.manifestDigest ?? ds.manifest_digest) : "unknown";
+  const named = id !== "unknown" && version !== "unknown" && digest !== "unknown";
+  const state = !named || input.manifestAvailable !== true
+    || input.manifestDigestMatches !== true
+    ? ("unknown_derivation" as const)
+    : input.manifestSupersededBeforeDecision === true
+      ? ("graded_superseded" as const) : ("graded" as const);
+  return { state, derivation_set: { id, version, manifest_digest: digest },
+    graded_against_named_version: state !== "unknown_derivation",
+    newer_derivation_is_second_result: input.newerDerivationExists === true,
+    original_overwritten: false as const,
+    plainLabel: state === "graded"
+      ? `Checked against derivation rules ${id} version ${version}, as named in the record.`
+      : state === "graded_superseded"
+        ? `Checked against derivation rules ${id} version ${version} as named; those rules had already been superseded, and that prints beside the result.`
+        : "We couldn't check which rules judged this." };
+}

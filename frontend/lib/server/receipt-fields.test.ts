@@ -515,3 +515,55 @@ describe("Dec 21 GitHub+Steven pins", () => {
     expect(r.plainLabel).toMatch(/checked through 2026-12-21/);
   });
 });
+
+import { judgeRuleVersionReceipt, judgeEnforcementClaim, judgeInlineCoverage,
+  judgeClaimRevision, judgeDerivationSet } from "./receipt-fields";
+describe("Dec 21 LinkedIn4 + derivation pins", () => {
+  it("Mahesh: rule version receipt; evaluator unavailable fails closed", () => {
+    expect(judgeRuleVersionReceipt({ ruleVersion: "rules/3",
+      conditionsEvaluated: ["cap", "payee"], outcome: "pass",
+      evaluatorAvailable: true }).state).toBe("pass");
+    expect(judgeRuleVersionReceipt({ ruleVersion: "rules/3",
+      conditionsEvaluated: ["cap"], outcome: "pass",
+      evaluatorAvailable: false }).state).toBe("fail_closed");
+    expect(judgeRuleVersionReceipt({ conditionsEvaluated: ["cap"],
+      outcome: "pass", evaluatorAvailable: true }).state).toBe("unknown");
+  });
+  it("Elias: happy path only is paperwork, denial path proves enforcement", () => {
+    expect(judgeEnforcementClaim({ happyPathRecorded: true,
+      denialPathProven: false, checkInExecutionPath: false,
+      scopeExpiryRevocationShown: true }).state).toBe("paperwork_only");
+    expect(judgeEnforcementClaim({ happyPathRecorded: true,
+      denialPathProven: true, checkInExecutionPath: true,
+      scopeExpiryRevocationShown: true }).enforcement_claim_allowed).toBe(true);
+    expect(judgeEnforcementClaim({ happyPathRecorded: "yes" }).state).toBe("unknown");
+  });
+  it("Salah: inline X/Y/Z coverage; inconsistent counts flagged", () => {
+    const r = judgeInlineCoverage({ confirmed: 40, checked: 47, unknown: 7 });
+    expect(r.inline_coverage).toBe("40 confirmed / 47 checked / 7 unknown");
+    expect(judgeInlineCoverage({ confirmed: 40, checked: 47, unknown: 8 }).state)
+      .toBe("inconsistent_record");
+    expect(judgeInlineCoverage({ confirmed: "40", checked: 47, unknown: 7 }).state)
+      .toBe("unknown");
+  });
+  it("Daniel: retraction labelled update is mislabelled finding", () => {
+    expect(judgeClaimRevision({ declaredKind: "update", actualKind: "retraction",
+      priorClaimRef: "claim-1", revisedAt: "2026-12-21T18:00:00Z" }).state)
+      .toBe("mislabelled_revision");
+    expect(judgeClaimRevision({ declaredKind: "correction", actualKind: "correction",
+      priorClaimRef: "claim-1", revisedAt: "2026-12-21T18:00:00Z" }).state).toBe("pass");
+  });
+  it("derivation: grade named version, superseded prints, missing unknown", () => {
+    const ds = { id: "deriv", version: "2", manifestDigest: "abc" };
+    expect(judgeDerivationSet({ derivationSet: ds, manifestAvailable: true,
+      manifestDigestMatches: true }).state).toBe("graded");
+    const sup = judgeDerivationSet({ derivationSet: ds, manifestAvailable: true,
+      manifestDigestMatches: true, manifestSupersededBeforeDecision: true,
+      newerDerivationExists: true });
+    expect(sup.state).toBe("graded_superseded");
+    expect(sup.original_overwritten).toBe(false);
+    const missing = judgeDerivationSet({ derivationSet: ds, manifestAvailable: false });
+    expect(missing.state).toBe("unknown_derivation");
+    expect(missing.plainLabel).toMatch(/couldn't check which rules/);
+  });
+});
