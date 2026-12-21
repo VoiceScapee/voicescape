@@ -309,3 +309,40 @@ describe("Dec 21 second-wave pins", () => {
     expect(judgeStatusCause({ cause: "invented" })).toMatchObject({ cause: "unknown", notActive: true });
   });
 });
+
+import { judgeGovernanceRows } from "./receipt-fields";
+describe("Dec 21 gouda governance pins", () => {
+  const full = { verdict: "inconsistent_record", ruleOwner: "voicescape", ruleVersion: "v1",
+    sourceVouchedBy: "mirror-node", sourceGrade: "ledger_anchored",
+    checkedBy: "blind-reader", recordProducer: "voicescape", blindSecondReader: true,
+    remedyOwner: "voicescape", remedyAuthority: "can_only_record" };
+  it("four rows named; record-only remedy plain sentence exact", () => {
+    const r = judgeGovernanceRows(full);
+    expect(r.allNamed).toBe(true);
+    expect(r.rows.rule_ownership).toMatchObject({ rule_owner: "voicescape", rule_version: "v1" });
+    expect(r.rows.verification_independence.independent).toBe(true);
+    expect(r.rows.remediation_authority.plainLabel)
+      .toBe("We can prove what happened and record the fix. We cannot make anyone apply it.");
+  });
+  it("missing/wrong-type prints unknown, listed as findings, never blank", () => {
+    const r = judgeGovernanceRows({ verdict: "inconsistent_record", ruleOwner: 42, remedyAuthority: "everything" });
+    expect(r.rows.rule_ownership.rule_owner).toBe("unknown");
+    expect(r.rows.remediation_authority.authority).toBe("unknown");
+    expect(r.unknowns).toContain("rule_ownership");
+    expect(r.allNamed).toBe(false);
+  });
+  it("self-graded check is not independent; missing checker unknown", () => {
+    expect(judgeGovernanceRows({ ...full, checkedBy: "voicescape" })
+      .rows.verification_independence.independent).toBe(false);
+    expect(judgeGovernanceRows({ verdict: "pass" })
+      .rows.verification_independence.independent).toBe("unknown");
+  });
+  it("reliance is separate signed decision; verdict never moves", () => {
+    const r = judgeGovernanceRows({ ...full,
+      reliance: { decidedBy: "risk-owner", signed: true, recordRef: "rec:1" } });
+    expect(r.reliance).toMatchObject({ recorded: true, separateDecision: true, verdictMoved: false });
+    expect(r.verdict).toBe("inconsistent_record");
+    expect(judgeGovernanceRows({ ...full, reliance: { decidedBy: "risk-owner", recordRef: "rec:1" } })
+      .reliance.recorded).toBe(false);
+  });
+});

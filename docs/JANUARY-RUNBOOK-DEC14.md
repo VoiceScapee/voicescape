@@ -156,3 +156,11 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   consumption outside checkpoint, mismatch vs denied separate; status
   unknown cause taxonomy with issuer/read times separate. Still ONE
   January deploy.
+- Dec 21 gouda11-11 governance pins (helper-only, not live): four
+  named-or-unknown rows beside the verdict (rule_owner + rule version
+  with status_vocab, source accountability grade travelling with the
+  field, verification independence incl. self-graded = not independent,
+  remediation authority ours record-only); reliance despite the verdict
+  is a separate signed decision referencing the record and never moves
+  the verdict; anchor proves existence/ordering only. Still ONE
+  January deploy.

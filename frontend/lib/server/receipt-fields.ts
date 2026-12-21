@@ -830,3 +830,76 @@ export function judgeStatusCause(input: {
     read_time: parseTs(input.readTime) !== null ? (input.readTime as string) : null,
     plainLabel: labels[cause ?? "unknown"] };
 }
+
+/** Dec 21 gouda11-11 governance pins (helper-only, plain first, not live):
+ * four responsibilities print named-or-unknown beside the verdict —
+ * rule ownership, source accountability, verification independence,
+ * remediation authority. Unknown is a finding, not a blank. Reliance
+ * despite the verdict is a separate signed decision referencing the
+ * record; it never moves the verdict (risk acceptance cannot convert
+ * an inconsistent_record into a valid one). Anchoring proves existence
+ * and ordering, never competence or that remediation was just. */
+const namedOrUnknown = (v: unknown) =>
+  typeof v === "string" && v.trim() ? v : ("unknown" as const);
+export function judgeGovernanceRows(input: {
+  verdict?: unknown;
+  ruleOwner?: unknown; ruleVersion?: unknown;
+  sourceVouchedBy?: unknown; sourceGrade?: unknown;
+  checkedBy?: unknown; recordProducer?: unknown; blindSecondReader?: unknown;
+  remedyOwner?: unknown; remedyAuthority?: unknown;
+  reliance?: { decidedBy?: unknown; signed?: unknown; recordRef?: unknown } | null;
+}) {
+  const ruleOwner = namedOrUnknown(input.ruleOwner);
+  const ruleVersion = namedOrUnknown(input.ruleVersion);
+  const vouchedBy = namedOrUnknown(input.sourceVouchedBy);
+  const sourceGrade = namedOrUnknown(input.sourceGrade);
+  const checkedBy = namedOrUnknown(input.checkedBy);
+  const producer = namedOrUnknown(input.recordProducer);
+  const independent = checkedBy === "unknown" || producer === "unknown" ? ("unknown" as const)
+    : checkedBy !== producer;
+  const remedyOwner = namedOrUnknown(input.remedyOwner);
+  const authority = input.remedyAuthority === "can_only_record"
+      || input.remedyAuthority === "can_move_held_funds"
+    ? input.remedyAuthority : ("unknown" as const);
+  const rows = {
+    rule_ownership: { rule_owner: ruleOwner, rule_version: ruleVersion,
+      status_vocab: STATUS_VOCAB,
+      plainLabel: ruleOwner === "unknown" || ruleVersion === "unknown"
+        ? "We don't know who owns the rules behind this verdict, or which version ran."
+        : "These rules, owned by the named party, produced this verdict." },
+    source_accountability: { vouched_by: vouchedBy, source_grade: sourceGrade,
+      gradeTravelsWithField: true as const,
+      plainLabel: vouchedBy === "unknown"
+        ? "Nobody is named as vouching for this source. That is unknown, not fine."
+        : "The named party vouches for this source; its grade travels with the field it fed." },
+    verification_independence: { checked_by: checkedBy, record_producer: producer,
+      independent, blind_second_reader: input.blindSecondReader === true,
+      plainLabel: independent === true
+        ? "Someone other than the record's producer ran this check."
+        : independent === false
+          ? "The record's producer graded its own checker. That is not independent."
+          : "We don't know whether this check was independent." },
+    remediation_authority: { remedy_owner: remedyOwner, authority,
+      plainLabel: authority === "can_only_record"
+        ? "We can prove what happened and record the fix. We cannot make anyone apply it."
+        : authority === "can_move_held_funds"
+          ? "The named owner can move held funds to apply the fix."
+          : "We don't know who can order a fix. No authority is implied." },
+  };
+  const unknowns = Object.entries(rows)
+    .filter(([, r]) => Object.values(r).includes("unknown")).map(([k]) => k);
+  const verdict = typeof input.verdict === "string" && input.verdict ? input.verdict : "unknown";
+  const reliance = input.reliance ?? null;
+  const relianceRecorded = !!reliance && namedOrUnknown(reliance.decidedBy) !== "unknown"
+    && reliance.signed === true && namedOrUnknown(reliance.recordRef) !== "unknown";
+  return { verdict, status_vocab: STATUS_VOCAB, rows, unknowns,
+    allNamed: unknowns.length === 0,
+    reliance: { recorded: relianceRecorded,
+      decided_by: reliance ? namedOrUnknown(reliance.decidedBy) : ("unknown" as const),
+      record_ref: reliance ? namedOrUnknown(reliance.recordRef) : ("unknown" as const),
+      separateDecision: true as const, verdictMoved: false as const,
+      plainLabel: relianceRecorded
+        ? "A named party signed a separate decision to rely on this record anyway. The verdict itself did not change."
+        : "No signed reliance decision is recorded. Accepting the risk would be a separate decision; it could never make this verdict valid." },
+    anchorProves: "existence_and_ordering_only" as const };
+}
