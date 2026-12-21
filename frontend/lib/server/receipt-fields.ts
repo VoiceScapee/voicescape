@@ -1404,3 +1404,90 @@ export function judgeMirrorRow(input: {
           ? "Only a child entry was checked, so whether the payment itself settled is unknown. Do not count it yet."
           : "We couldn't check which mirror record was graded." };
 }
+
+/** AAIF #33 (0xShortx): missing_check is a closed vocabulary, never
+ * free text — manifest_absent / manifest_digest / manifest_unreadable /
+ * supersession_unknown — or every reader invents its own spelling and
+ * the log field stops being comparable. The superseded line has its
+ * own unknown case: graded against an older version with the
+ * superseding version or date not established prints superseded-
+ * unknown, clause kept, never quietly dropped and never read as
+ * current. Plain line for people, closed code underneath. */
+export const MISSING_CHECK_VOCAB = [
+  "manifest_absent", "manifest_digest",
+  "manifest_unreadable", "supersession_unknown",
+] as const;
+export function judgeMissingCheck(input: {
+  missingCheck?: unknown; gradedVersion?: unknown;
+  superseded?: unknown; supersedingVersion?: unknown;
+  supersededAt?: unknown;
+}) {
+  const graded = namedOrUnknown(input.gradedVersion);
+  const superseding = namedOrUnknown(input.supersedingVersion);
+  const supersededAt = parseTs(input.supersededAt) !== null
+    ? (input.supersededAt as string) : "unknown";
+  const declared = input.missingCheck !== undefined && input.missingCheck !== null;
+  const validMissing = declared
+    && (MISSING_CHECK_VOCAB as readonly unknown[]).includes(input.missingCheck)
+    ? (input.missingCheck as string) : null;
+  const state = declared && validMissing === null ? ("unknown" as const)
+    : validMissing !== null ? ("missing_check" as const)
+    : graded === "unknown" ? ("unknown" as const)
+    : input.superseded === false ? ("graded_current" as const)
+    : input.superseded === true && superseding !== "unknown"
+        && supersededAt !== "unknown" ? ("graded_superseded" as const)
+    : ("superseded_unknown" as const);
+  const missing_check = validMissing
+    ?? (state === "superseded_unknown" ? "supersession_unknown"
+      : state === "unknown" ? "unknown" : null);
+  return { state, missing_check, graded_version: graded,
+    superseding_version: superseding, superseded_at: supersededAt,
+    clause_printed: true as const,
+    reads_as_current: state === "graded_current",
+    plainLabel: state === "graded_current"
+      ? `Checked against version ${graded}, and that version is current.`
+      : state === "graded_superseded"
+        ? `Checked against version ${graded}; version ${superseding} superseded it on ${supersededAt}, and that prints beside the result.`
+        : state === "superseded_unknown"
+          ? `Checked against version ${graded}, but whether a newer version replaced it is unknown. Do not read this as current.`
+          : state === "missing_check"
+            ? "A check needed to judge this is missing, named in the record. The verdict does not upgrade without it."
+            : "We couldn't check which check is missing." };
+}
+
+/** MCP registry #1977 (Peter Fusek): canMoveMoney:false means strictly
+ * that — a proposal tool can still prepare a consequential, binding
+ * step. Who approves that binding step stays visible beside the
+ * field, so false is never read as "safe to call unattended": agent
+ * proposes, named person approves is a different row from a server
+ * that commits on its own. Wrong types stay unknown, uncoerced. */
+export function judgeBindingApprover(input: {
+  canMoveMoney?: unknown; bindingStep?: unknown;
+  bindingApprover?: unknown;
+}) {
+  const canMove = typeof input.canMoveMoney === "boolean"
+    ? input.canMoveMoney : "unknown";
+  const approver = ["named_person", "agent", "platform", "none"]
+    .includes(input.bindingApprover as string)
+    ? (input.bindingApprover as string) : "unknown";
+  const binding = typeof input.bindingStep === "boolean"
+    ? input.bindingStep : "unknown";
+  const state = canMove === "unknown" || binding === "unknown"
+      || (binding === true && approver === "unknown")
+    ? ("unknown" as const)
+    : binding === false ? ("no_binding_step" as const)
+    : approver === "named_person" ? ("proposal_only" as const)
+    : ("commits_without_named_approval" as const);
+  return { state, can_move_money: canMove, binding_step: binding,
+    binding_approver: approver,
+    safe_to_call_unattended: false as const,
+    plainLabel: state === "proposal_only"
+      ? canMove === false
+        ? "This cannot move money, but it prepares a binding step a named person must approve before it commits. Not safe to call unattended as if nothing binds."
+        : "This can move money, and a named person must approve the binding step before it commits."
+      : state === "commits_without_named_approval"
+        ? "This prepares a binding step with no named person approving it, so it can commit on its own. That prints beside the money field, not hidden by it."
+        : state === "no_binding_step"
+          ? "No binding step is declared, so there is no approval to name. The money field alone still does not prove this is safe to call unattended."
+          : "We couldn't check who approves the binding step, so do not read this as safe to call unattended." };
+}

@@ -215,3 +215,13 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   pin: judgeMirrorRow — child-only mirror evidence = unknown,
   never settled for the parent; duplicate entries count one
   payment. Helper-only. Still ONE January deploy.
+- Dec 21 GitHub2 pins (helper-only, not live): missing_check is a
+  closed vocabulary (manifest_absent / manifest_digest /
+  manifest_unreadable / supersession_unknown), free text or wrong
+  type = unknown uncoerced; graded-against-older with superseding
+  version/date not established prints superseded-unknown, clause
+  kept, never read as current. canMoveMoney:false means strictly
+  that; who approves the binding step prints beside it (named
+  person = proposal only, agent/platform/none = commits without
+  named approval), false never reads safe-to-call-unattended.
+  Still ONE January deploy.

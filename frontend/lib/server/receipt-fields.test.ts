@@ -592,3 +592,75 @@ describe("Dec 21 LinkedIn4 + derivation pins", () => {
       duplicateEntries: "2" }).state).toBe("unknown");
   });
 });
+
+import { judgeMissingCheck, judgeBindingApprover, MISSING_CHECK_VOCAB }
+  from "./receipt-fields";
+describe("Dec 21 GitHub2 pins (AAIF missing_check + registry approver)", () => {
+  it("missing_check is closed vocab; free text/wrong type unknown uncoerced", () => {
+    expect(MISSING_CHECK_VOCAB).toEqual(["manifest_absent", "manifest_digest",
+      "manifest_unreadable", "supersession_unknown"]);
+    for (const v of MISSING_CHECK_VOCAB) {
+      const r = judgeMissingCheck({ missingCheck: v, gradedVersion: "3" });
+      expect(r).toMatchObject({ state: "missing_check", missing_check: v,
+        clause_printed: true, reads_as_current: false });
+    }
+    expect(judgeMissingCheck({ missingCheck: "manifest gone lol",
+      gradedVersion: "3" })).toMatchObject({ state: "unknown",
+      missing_check: "unknown", reads_as_current: false });
+    expect(judgeMissingCheck({ missingCheck: 3, gradedVersion: "3" }).state)
+      .toBe("unknown");
+  });
+  it("superseded-unknown keeps clause, never reads as current", () => {
+    const r = judgeMissingCheck({ gradedVersion: "3", superseded: true });
+    expect(r).toMatchObject({ state: "superseded_unknown",
+      missing_check: "supersession_unknown", clause_printed: true,
+      reads_as_current: false });
+    expect(r.plainLabel).toMatch(/Do not read this as current/);
+    // superseding version named but date not established: still unknown
+    expect(judgeMissingCheck({ gradedVersion: "3", superseded: true,
+      supersedingVersion: "4" }).state).toBe("superseded_unknown");
+    // supersession itself not established: unknown, not current
+    expect(judgeMissingCheck({ gradedVersion: "3" }).state)
+      .toBe("superseded_unknown");
+    expect(judgeMissingCheck({ gradedVersion: "3", superseded: "yes" }).state)
+      .toBe("superseded_unknown");
+  });
+  it("established supersession and current print as themselves", () => {
+    expect(judgeMissingCheck({ gradedVersion: "3", superseded: true,
+      supersedingVersion: "4", supersededAt: "2026-12-20T00:00:00Z" }))
+      .toMatchObject({ state: "graded_superseded", missing_check: null,
+        reads_as_current: false });
+    expect(judgeMissingCheck({ gradedVersion: "4", superseded: false }))
+      .toMatchObject({ state: "graded_current", missing_check: null,
+        reads_as_current: true });
+    expect(judgeMissingCheck({ superseded: false }).state).toBe("unknown");
+  });
+  it("canMoveMoney:false + named approver = proposal only, never unattended-safe", () => {
+    const r = judgeBindingApprover({ canMoveMoney: false, bindingStep: true,
+      bindingApprover: "named_person" });
+    expect(r).toMatchObject({ state: "proposal_only", can_move_money: false,
+      binding_approver: "named_person", safe_to_call_unattended: false });
+    expect(r.plainLabel).toMatch(/cannot move money.*named person must approve/);
+  });
+  it("binding step with no named approver prints commits-on-its-own", () => {
+    for (const a of ["agent", "platform", "none"]) {
+      expect(judgeBindingApprover({ canMoveMoney: false, bindingStep: true,
+        bindingApprover: a })).toMatchObject({
+        state: "commits_without_named_approval", binding_approver: a,
+        safe_to_call_unattended: false });
+    }
+  });
+  it("missing/invented approver or wrong-type money field = unknown uncoerced", () => {
+    expect(judgeBindingApprover({ canMoveMoney: false, bindingStep: true }))
+      .toMatchObject({ state: "unknown", binding_approver: "unknown",
+        safe_to_call_unattended: false });
+    expect(judgeBindingApprover({ canMoveMoney: false, bindingStep: true,
+      bindingApprover: "the team" }).state).toBe("unknown");
+    expect(judgeBindingApprover({ canMoveMoney: "false", bindingStep: true,
+      bindingApprover: "named_person" })).toMatchObject({ state: "unknown",
+      can_move_money: "unknown" });
+    expect(judgeBindingApprover({ canMoveMoney: false, bindingStep: false,
+      bindingApprover: "none" })).toMatchObject({ state: "no_binding_step",
+      safe_to_call_unattended: false });
+  });
+});
