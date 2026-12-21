@@ -143,3 +143,10 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   narrowing sequence (dispatch/seen/completion, mid-call contested),
   per-rail identity consumption (spent ID/fee/retry, decoy never
   closes original). Still ONE January deploy.
+- Dec 21 morning pins (helper-only, not live): inconsistent_record
+  verifier verdict (stale read not_checked, missing bound unknown,
+  clock grade inherited); empty skillOutcomes unknown unless wrapped,
+  attempts vs applications separate, extension denominator named;
+  ojusave fixture b211a55 expectations pinned, unobserved unknown,
+  denied-read fields separate; compromised_at after reported_at
+  rejects on own times. Still ONE January deploy.

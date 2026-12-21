@@ -227,3 +227,38 @@ describe("Dec 20 late-night pins", () => {
     expect(judgeIdentityConsumption({ rail: "x", paymentIdentityType: "nonce", identityConsumed: "false" }).identity_consumed).toBe("unknown");
   });
 });
+
+import { judgeInconsistentRecord, skillOutcomeRecord, judgeFixtureCase } from "./receipt-fields";
+describe("Dec 21 morning pins", () => {
+  it("inconsistent_record verdict; stale not_checked; missing bound unknown; clock grade inherited", () => {
+    const b = { field: "status", claimedValue: "active", derivedValue: "revoked",
+      statusReadAt: "2026-12-20T11:59:00Z", decidedAt: "2026-12-20T12:00:00Z", maxAgeSeconds: 300 };
+    expect(judgeInconsistentRecord(b)).toMatchObject({ verdict: "inconsistent_record", forged: false, contested: false,
+      plainLabel: "This record contradicts the times it claims." });
+    expect(judgeInconsistentRecord({ ...b, decidedAtClockGrade: "anchored", clockSource: "hedera_consensus" }).plainLabel)
+      .toBe("This record contradicts its own times.");
+    expect(judgeInconsistentRecord({ ...b, statusReadAt: "2026-12-20T11:00:00Z" }).verdict).toBe("not_checked");
+    expect(judgeInconsistentRecord({ ...b, maxAgeSeconds: null }).verdict).toBe("unknown");
+    expect(judgeInconsistentRecord({ ...b, maxAgeSeconds: "300" }).verdict).toBe("unknown");
+    expect(judgeInconsistentRecord({ ...b, derivedValue: "active" }).verdict).toBe("consistent");
+  });
+  it("empty outcomes unknown unless wrapped; attempts separate; extension denominator named", () => {
+    expect(skillOutcomeRecord({ skillOutcomes: [] }).reading).toBe("unknown");
+    expect(skillOutcomeRecord({ skillOutcomes: [], wrapped: true }).reading).toBe("none");
+    expect(skillOutcomeRecord({ skillOutcomes: ["ok"], distinctWorkApplications: 1, attempts: 2, mode: "extension" }))
+      .toMatchObject({ applications: 1, attempts: 2, retryIsNewApplication: false, denominator: "clients_who_asked_only" });
+  });
+  it("ojusave expectations pinned; unobserved unknown; denied fields separate", () => {
+    expect(judgeFixtureCase({ caseKind: "race", subject: "reference", observed: true, observedTransfers: 1 }).verdict).toBe("pass");
+    expect(judgeFixtureCase({ caseKind: "race", subject: "negative_control", observed: true, observedTransfers: 2, exitCode: 1 }).verdict).toBe("pass");
+    expect(judgeFixtureCase({ caseKind: "race", subject: "ours" })).toMatchObject({ verdict: "unknown", partial: true });
+    expect(judgeFixtureCase({ caseKind: "authorization", observed: true, authorizationPassed: true }).verdict).toBe("pass");
+    expect(judgeFixtureCase({ caseKind: "denied_read", observed: true, enforcementLayer: "gateway" }).deniedRead)
+      .toMatchObject({ enforcement_layer: "gateway", lookup_count: "unknown" });
+  });
+  it("compromised_at later than reported_at rejects on own times", () => {
+    expect(judgeCompromiseSource({ compromisedAt: "2026-12-19T00:00:00Z", reportedAt: "2026-12-18T00:00:00Z",
+      compromisedAtSource: "ledger", evidenceRef: "hcs:1", clockSource: "hedera_consensus" }))
+      .toMatchObject({ grade: "inconsistent_record", rejected: true, compromisedAtProven: false });
+  });
+});

@@ -550,6 +550,10 @@ export function judgeCompromiseSource(input: {
     compromised_at_source: source, asserted_by: input.assertedBy ?? null,
     evidence_ref: input.evidenceRef ?? null, clock_source: input.clockSource ?? null,
     reportExistedBy: source === "ledger" && seenAt && input.evidenceRef && input.clockSource ? seenAt : null };
+  const claimedT = parseTs(input.compromisedAt), reportedT = parseTs(input.reportedAt);
+  if (claimedT !== null && reportedT !== null && claimedT > reportedT)
+    return { ...base, grade: "inconsistent_record" as const, rejected: true, compromisedAtProven: false,
+      plainLabel: "This record says the key was compromised after it was reported. It contradicts its own times, so it is rejected." };
   if (source === null || source === "unknown")
     return { ...base, grade: "contested_unknown" as const, compromisedAtProven: false,
       plainLabel: "We don't know where this compromise claim came from, so we can't treat it as proven." };
@@ -608,4 +612,98 @@ export function judgeIdentityConsumption(input: {
       : consumed === true ? "It reached the ledger and failed. That payment ID is spent. Do not send the same ID again."
       : consumed === false ? "That payment ID was not spent. The original approval is not restored by that alone."
       : "We couldn't check whether that payment ID was spent." };
+}
+
+/** Dec 21 morning promises (helper-only, plain first, not live):
+ * 1 inconsistent_record is a verifier verdict, not forged/contested;
+ * stale status read = not_checked; missing bound = unknown, never fresh.
+ * 2 empty skillOutcomes unwrapped = unknown, never none; retry attempts
+ * separate from distinct-work applications; extension denominator named.
+ * 3 ojusave fixture expectations pinned before January run; unobserved
+ * rows unknown; denied-read fields separate, lookup count never guessed.
+ * 4 compromised_at later than reported_at rejects (in judgeCompromiseSource). */
+export function judgeInconsistentRecord(input: {
+  field?: string | null; claimedValue?: unknown; derivedValue?: unknown;
+  statusReadAt?: unknown; decidedAt?: unknown; maxAgeSeconds?: unknown;
+  decidedAtClockGrade?: "anchored" | "asserted" | null; clockSource?: string | null;
+}) {
+  const read = parseTs(input.statusReadAt), decided = parseTs(input.decidedAt);
+  const bound = typeof input.maxAgeSeconds === "number" && Number.isFinite(input.maxAgeSeconds) && input.maxAgeSeconds >= 0
+    ? input.maxAgeSeconds : null;
+  const grade = input.decidedAtClockGrade === "anchored" && input.clockSource ? ("proven" as const) : ("asserted" as const);
+  const base = { field: input.field ?? null, claimedValue: input.claimedValue ?? null,
+    derivedValue: input.derivedValue ?? null, status_read_at: read !== null ? (input.statusReadAt as string) : null,
+    decided_at: decided !== null ? (input.decidedAt as string) : null, max_age_seconds: bound, clockGrade: grade };
+  if (read === null || decided === null || bound === null)
+    return { ...base, verdict: "unknown" as const, freshness: "unknown" as const,
+      plainLabel: "We couldn't check how fresh this status read was, so we can't call it fresh." };
+  if (read < decided - bound * 1000)
+    return { ...base, verdict: "not_checked" as const, freshness: "stale" as const,
+      plainLabel: "That status check was too old to count, whatever it said." };
+  if (input.claimedValue === undefined || input.derivedValue === undefined)
+    return { ...base, verdict: "unknown" as const, freshness: "fresh" as const,
+      plainLabel: "We couldn't check this field against the record's own times." };
+  if (input.claimedValue !== input.derivedValue)
+    return { ...base, verdict: "inconsistent_record" as const, freshness: "fresh" as const,
+      forged: false as const, contested: false as const,
+      plainLabel: grade === "proven"
+        ? "This record contradicts its own times."
+        : "This record contradicts the times it claims." };
+  return { ...base, verdict: "consistent" as const, freshness: "fresh" as const,
+    plainLabel: "This field matches what the record's own times imply." };
+}
+export function skillOutcomeRecord(input: {
+  skillOutcomes?: unknown; wrapped?: boolean;
+  distinctWorkApplications?: number | null; attempts?: number | null;
+  mode?: "core" | "extension" | null;
+}) {
+  const list = Array.isArray(input.skillOutcomes) ? input.skillOutcomes : null;
+  const reading = list === null ? ("unknown" as const)
+    : list.length > 0 ? ("reported" as const)
+    : input.wrapped ? ("none" as const) : ("unknown" as const);
+  const applications = typeof input.distinctWorkApplications === "number" ? input.distinctWorkApplications : null;
+  const attempts = typeof input.attempts === "number" ? input.attempts : null;
+  return { reading, outcomes: list, applications, attempts,
+    retryIsNewApplication: false as const,
+    denominator: input.mode === "extension" ? ("clients_who_asked_only" as const)
+      : input.mode === "core" ? ("every_client" as const) : ("unknown" as const),
+    plainLabel: reading === "unknown"
+      ? "No outcomes were reported. That does not mean no skills applied."
+      : reading === "none" ? "No skills applied."
+      : "Skill outcomes were reported.",
+    denominatorLabel: input.mode === "extension"
+      ? "Only clients who asked for this record are counted."
+      : input.mode === "core" ? "Every client is counted." : "We couldn't check who is counted." };
+}
+export const OJUSAVE_FIXTURE_REF = "b211a55" as const;
+export function judgeFixtureCase(input: {
+  caseKind: "race" | "authorization" | "denied_read";
+  subject?: "reference" | "negative_control" | "ours";
+  observed?: boolean; observedTransfers?: number | null; exitCode?: number | null;
+  authorizationPassed?: boolean | null;
+  enforcementLayer?: string | null; identitySource?: string | null;
+  lookupCount?: number | null; disclosureOutcome?: string | null;
+}) {
+  const expected = input.caseKind === "race"
+    ? input.subject === "negative_control" ? { transfers: 2, exitCode: 1 } : { transfers: 1, exitCode: 0 }
+    : input.caseKind === "authorization" ? { authorizationPassed: true } : null;
+  const denied = input.caseKind === "denied_read" ? {
+    enforcement_layer: input.enforcementLayer ?? "unknown",
+    identity_source: input.identitySource ?? "unknown",
+    lookup_count: typeof input.lookupCount === "number" ? input.lookupCount : "unknown",
+    disclosure_outcome: input.disclosureOutcome ?? "unknown" } : null;
+  const base = { fixture_ref: OJUSAVE_FIXTURE_REF, caseKind: input.caseKind,
+    subject: input.subject ?? "ours", expected, deniedRead: denied,
+    partial: input.observed !== true };
+  if (input.observed !== true)
+    return { ...base, verdict: "unknown" as const,
+      plainLabel: "We couldn't observe this case, so it is unknown — not guessed from another layer." };
+  const pass = input.caseKind === "race"
+    ? input.observedTransfers === (expected as { transfers: number }).transfers
+      && (input.subject !== "negative_control" || input.exitCode === 1)
+    : input.caseKind === "authorization" ? input.authorizationPassed === true
+    : denied !== null;
+  return { ...base, verdict: pass ? ("pass" as const) : ("fail" as const),
+    plainLabel: pass ? "This case matched the expectation pinned before the run."
+      : "This case did not match the expectation pinned before the run." };
 }
