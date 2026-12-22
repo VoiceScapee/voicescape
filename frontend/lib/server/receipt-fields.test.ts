@@ -598,7 +598,8 @@ import { judgeMissingCheck, judgeBindingApprover, MISSING_CHECK_VOCAB }
 describe("Dec 21 GitHub2 pins (AAIF missing_check + registry approver)", () => {
   it("missing_check is closed vocab; free text/wrong type unknown uncoerced", () => {
     expect(MISSING_CHECK_VOCAB).toEqual(["manifest_absent", "manifest_digest",
-      "manifest_unreadable", "supersession_unknown"]);
+      "manifest_unreadable", "supersession_unknown",
+      "manifest_digest_alg_unsupported"]);
     for (const v of MISSING_CHECK_VOCAB) {
       const r = judgeMissingCheck({ missingCheck: v, gradedVersion: "3" });
       expect(r).toMatchObject({ state: "missing_check", missing_check: v,
@@ -762,6 +763,82 @@ describe("Dec 21 FortressCode audit archive pin", () => {
     expect(judgeAuditArchive({ ...base, hashChained: "yes" }).state)
       .toBe("unknown");
     expect(judgeAuditArchive({ ...base, writer: "the team" }).state)
+      .toBe("unknown");
+  });
+});
+
+import { judgeStaleEpoch, judgeRotationDelegation,
+  judgeFailBesideSettled, judgeAnswerSigned } from "./receipt-fields";
+describe("Dec 21 evening pins (Ryan x2, FAIL, answer_signed)", () => {
+  it("Ryan: stale epoch fails loudly; string epoch unknown uncoerced", () => {
+    expect(judgeStaleEpoch({ verifierEpoch: 3, currentEpoch: 3 }))
+      .toMatchObject({ state: "current_epoch", accepts_work: true });
+    expect(judgeStaleEpoch({ verifierEpoch: 2, currentEpoch: 3 }))
+      .toMatchObject({ state: "stale_epoch_rejected",
+        accepts_work: false, fails_loudly: true });
+    expect(judgeStaleEpoch({ verifierEpoch: "3", currentEpoch: 3 }).state)
+      .toBe("unknown");
+    expect(judgeStaleEpoch({ verifierEpoch: 4, currentEpoch: 3 }).state)
+      .toBe("unknown");
+    expect(judgeStaleEpoch({ verifierEpoch: 2.5, currentEpoch: 3 }).state)
+      .toBe("unknown");
+  });
+  it("Ryan: rotation link never silently inherits delegations", () => {
+    const base = { signedRotationLink: true, priorDelegations: true,
+      delegationsRegranted: false };
+    expect(judgeRotationDelegation(base)).toMatchObject({
+      state: "continuity_only_not_inherited",
+      delegations_inherited_silently: false, delegations_active: false });
+    expect(judgeRotationDelegation({ ...base, delegationsRegranted: true }))
+      .toMatchObject({ state: "delegations_regranted",
+        delegations_active: true });
+    expect(judgeRotationDelegation({ ...base, priorDelegations: false }).state)
+      .toBe("no_delegations_to_inherit");
+    expect(judgeRotationDelegation({ ...base, signedRotationLink: false }).state)
+      .toBe("unknown");
+    expect(judgeRotationDelegation({ ...base, priorDelegations: "yes" }).state)
+      .toBe("unknown");
+  });
+  it("TruceHQ: unsupported digest alg is missing check, not mismatch", () => {
+    expect(judgeMissingCheck({ missingCheck:
+      "manifest_digest_alg_unsupported", gradedVersion: "v3" }))
+      .toMatchObject({ state: "missing_check",
+        missing_check: "manifest_digest_alg_unsupported",
+        reads_as_current: false, clause_printed: true });
+  });
+  it("FAIL prints beside settled; refund is new promise, not reversal", () => {
+    const base = { settled: true, verdict: "fail",
+      refundPromiseSigned: true, refundClaimedAsReversal: false };
+    expect(judgeFailBesideSettled(base)).toMatchObject({
+      state: "settled_fail_printed_separately", money_pulled_back: false,
+      refund_is_new_signed_promise: true });
+    expect(judgeFailBesideSettled({ ...base, refundPromiseSigned: false }))
+      .toMatchObject({ state: "settled_fail_printed_separately",
+        refund_is_new_signed_promise: false });
+    expect(judgeFailBesideSettled({ ...base,
+      refundClaimedAsReversal: true }).state)
+      .toBe("reversal_claim_finding");
+    expect(judgeFailBesideSettled({ ...base, verdict: "pass" }).state)
+      .toBe("settled_pass");
+    expect(judgeFailBesideSettled({ ...base, verdict: "failed" }).state)
+      .toBe("unknown");
+    expect(judgeFailBesideSettled({ ...base, settled: "yes" }).state)
+      .toBe("unknown");
+  });
+  it("answer_signed = carried, not verified; version row named", () => {
+    const base = { answerSigned: true, receiptCarried: true,
+      receiptVerified: false, libraryVersion: "0.16.2",
+      rerunVersion: "0.16.2" };
+    expect(judgeAnswerSigned(base)).toMatchObject({
+      state: "carried_not_verified", receipt_verified: false });
+    expect(judgeAnswerSigned({ ...base, receiptVerified: true }))
+      .toMatchObject({ state: "carried_and_verified",
+        receipt_verified: true });
+    expect(judgeAnswerSigned({ ...base, libraryVersion: "0.16.1" }).state)
+      .toBe("version_mismatch_rerun_owed");
+    expect(judgeAnswerSigned({ ...base, receiptCarried: false,
+      receiptVerified: true }).state).toBe("unknown");
+    expect(judgeAnswerSigned({ ...base, answerSigned: "yes" }).state)
       .toBe("unknown");
   });
 });

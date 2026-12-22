@@ -241,3 +241,16 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   role-based read-only, hash-chained, separate from critical path;
   pre/post snapshots allow rollback to last safe state; any gap
   prints named. Still ONE January deploy.
+- Dec 21 evening pins (helper-only, not live): Ryan — verifier on
+  a stale revocation epoch fails loudly and refuses, never quietly
+  accepts; signed rotation link proves continuity only, prior
+  delegations never silently inherited, owner re-grants or they do
+  not carry over. TruceHQ — manifest_digest_alg_unsupported joins
+  the closed missing_check vocabulary: unsupported algorithm =
+  missing check graded unknown, never mismatch. x402 #4774 — FAIL
+  prints beside settled on the direct no-custody rail, money never
+  pulled back, refund is a new signed promise not a reversal,
+  reversal claim = finding. AgentKit #1576 — answer_signed means
+  receipt carried, not verified; rows re-run against 0.16.2 named,
+  version mismatch = re-run owed. Kevin Lodish proposal ignored
+  per Brandon Dec 21 — no pin, no reply. Still ONE January deploy.

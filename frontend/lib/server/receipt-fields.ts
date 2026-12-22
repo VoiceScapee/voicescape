@@ -1407,7 +1407,10 @@ export function judgeMirrorRow(input: {
 
 /** AAIF #33 (0xShortx): missing_check is a closed vocabulary, never
  * free text — manifest_absent / manifest_digest / manifest_unreadable /
- * supersession_unknown — or every reader invents its own spelling and
+ * supersession_unknown / manifest_digest_alg_unsupported (TruceHQ:
+ * an algorithm the verifier cannot run is a missing check, graded
+ * unknown, never a mismatch punishing the manifest for the
+ * reader's limits) — or every reader invents its own spelling and
  * the log field stops being comparable. The superseded line has its
  * own unknown case: graded against an older version with the
  * superseding version or date not established prints superseded-
@@ -1416,6 +1419,7 @@ export function judgeMirrorRow(input: {
 export const MISSING_CHECK_VOCAB = [
   "manifest_absent", "manifest_digest",
   "manifest_unreadable", "supersession_unknown",
+  "manifest_digest_alg_unsupported",
 ] as const;
 export function judgeMissingCheck(input: {
   missingCheck?: unknown; gradedVersion?: unknown;
@@ -1669,4 +1673,137 @@ export function judgeAuditArchive(input: {
       : state === "archive_gap"
         ? "The audit archive has a named gap, so the policy in effect then cannot be fully shown beside the current one. That gap prints; it does not pass quietly."
         : "We couldn't check whether the audit archive keeps the old policy version, snapshots, and read-only export." };
+}
+
+/** Ryan (LinkedIn Dec 21, follow-up): a verifier holding a stale
+ * revocation epoch must fail loudly, never keep accepting work the
+ * current epoch refuses. Epochs are integers; wrong types (string
+ * "3") stay unknown uncoerced. A verifier ahead of the known
+ * current epoch is unknown, not trusted. */
+export function judgeStaleEpoch(input: {
+  verifierEpoch?: unknown; currentEpoch?: unknown;
+}) {
+  const ok = (v: unknown) => typeof v === "number"
+    && Number.isInteger(v) && v >= 0;
+  const verifier = ok(input.verifierEpoch) ? (input.verifierEpoch as number) : null;
+  const current = ok(input.currentEpoch) ? (input.currentEpoch as number) : null;
+  const state = verifier === null || current === null || verifier > current
+    ? ("unknown" as const)
+    : verifier < current ? ("stale_epoch_rejected" as const)
+    : ("current_epoch" as const);
+  return { state, verifier_epoch: verifier, current_epoch: current,
+    accepts_work: state === "current_epoch",
+    fails_loudly: state === "stale_epoch_rejected",
+    plainLabel: state === "current_epoch"
+      ? `The verifier is on the current revocation epoch (${current}), so its acceptances can be read at face value.`
+      : state === "stale_epoch_rejected"
+        ? `The verifier is holding epoch ${verifier} while the current epoch is ${current}. It must fail loudly and refuse, never quietly keep accepting work that may already be revoked.`
+        : "We couldn't check which revocation epoch the verifier is holding, so its acceptances do not count yet." };
+}
+
+/** Ryan (LinkedIn Dec 21, follow-up): a signed rotation link proves
+ * continuity of identity only — it never silently inherits prior
+ * delegations. The owner re-grants each delegation deliberately,
+ * or it does not carry over. */
+export function judgeRotationDelegation(input: {
+  signedRotationLink?: unknown; priorDelegations?: unknown;
+  delegationsRegranted?: unknown;
+}) {
+  const bools = [input.signedRotationLink, input.priorDelegations,
+    input.delegationsRegranted];
+  const state = bools.some((b) => typeof b !== "boolean")
+      || input.signedRotationLink !== true
+    ? ("unknown" as const)
+    : input.priorDelegations === false
+      ? ("no_delegations_to_inherit" as const)
+      : input.delegationsRegranted === true
+        ? ("delegations_regranted" as const)
+        : ("continuity_only_not_inherited" as const);
+  return { state, continuity_proven: state !== "unknown",
+    delegations_inherited_silently: false as const,
+    delegations_active: state === "delegations_regranted",
+    plainLabel: state === "delegations_regranted"
+      ? "The signed rotation link proves the new key continues the old identity, and the owner deliberately re-granted the delegations. Nothing carried over by accident."
+      : state === "continuity_only_not_inherited"
+        ? "The signed rotation link proves continuity of identity only. Prior delegations do not carry over until the owner re-grants them deliberately."
+        : state === "no_delegations_to_inherit"
+          ? "The signed rotation link proves continuity of identity, and there were no prior delegations to carry over."
+          : "We couldn't check the rotation link or the delegations, so nothing is treated as inherited." };
+}
+
+/** x402 #4774 (kemppelinvestments-del, Dec 21): criteria-before-
+ * payment is shared discipline; remedy differs by rail. An escrow
+ * FAIL refunds from custody. Our direct no-custody rail cannot
+ * pull settled money back: FAIL prints as its own state beside
+ * settled, and any refund is a new signed promise, never a
+ * reversal. Claiming a reversal on this rail is a finding. */
+export function judgeFailBesideSettled(input: {
+  settled?: unknown; verdict?: unknown;
+  refundPromiseSigned?: unknown; refundClaimedAsReversal?: unknown;
+}) {
+  const verdict = ["pass", "fail"].includes(input.verdict as string)
+    ? (input.verdict as string) : "unknown";
+  const bools = [input.settled, input.refundPromiseSigned,
+    input.refundClaimedAsReversal];
+  const state = bools.some((b) => typeof b !== "boolean")
+      || verdict === "unknown"
+    ? ("unknown" as const)
+    : input.refundClaimedAsReversal === true
+      ? ("reversal_claim_finding" as const)
+      : input.settled === true && verdict === "fail"
+        ? ("settled_fail_printed_separately" as const)
+        : input.settled === true ? ("settled_pass" as const)
+        : ("not_settled" as const);
+  return { state, settled: input.settled === true, verdict,
+    money_pulled_back: false as const,
+    refund_is_new_signed_promise: input.refundPromiseSigned === true,
+    plainLabel: state === "settled_fail_printed_separately"
+      ? input.refundPromiseSigned === true
+        ? "The payment settled and the verdict is FAIL, printed as separate states. The money was not pulled back; the refund is a new signed promise, not a reversal."
+        : "The payment settled and the verdict is FAIL, printed as separate states. Settled money cannot be pulled back on this rail, and no refund promise is signed yet."
+      : state === "reversal_claim_finding"
+        ? "A reversal was claimed on a rail that settles direct with no custody. That cannot happen here; any refund must be a new signed promise. This prints as a finding."
+        : state === "settled_pass"
+          ? "The payment settled and the verdict is PASS, printed as separate states."
+          : state === "not_settled"
+            ? "The payment has not settled, so there is no settled state for a verdict to sit beside."
+            : "We couldn't check the settled state or the verdict, so neither upgrades the other." };
+}
+
+/** AgentKit #1576 (Ben, Dec 21): answer_signed means a receipt was
+ * carried, not that the receipt checked out. The two print
+ * separately, and our rows re-run against the named library
+ * version (0.16.2) in January — a different version is a
+ * different row, never silently the same claim. */
+export function judgeAnswerSigned(input: {
+  answerSigned?: unknown; receiptCarried?: unknown;
+  receiptVerified?: unknown; libraryVersion?: unknown;
+  rerunVersion?: unknown;
+}) {
+  const bools = [input.answerSigned, input.receiptCarried,
+    input.receiptVerified];
+  const version = namedOrUnknown(input.libraryVersion);
+  const rerun = namedOrUnknown(input.rerunVersion);
+  const state = bools.some((b) => typeof b !== "boolean")
+      || version === "unknown" || rerun === "unknown"
+      || (input.receiptVerified === true && input.receiptCarried !== true)
+    ? ("unknown" as const)
+    : version !== rerun ? ("version_mismatch_rerun_owed" as const)
+    : input.answerSigned !== true ? ("not_signed" as const)
+    : input.receiptVerified === true
+      ? ("carried_and_verified" as const)
+      : ("carried_not_verified" as const);
+  return { state, answer_signed: input.answerSigned === true,
+    receipt_carried: input.receiptCarried === true,
+    receipt_verified: state === "carried_and_verified",
+    library_version: version, rerun_version: rerun,
+    plainLabel: state === "carried_and_verified"
+      ? `The answer was signed, a receipt was carried, and the receipt checked out, re-run against version ${rerun}.`
+      : state === "carried_not_verified"
+        ? "The answer was signed and a receipt was carried, but the receipt has not checked out. Signed means carried, never verified."
+        : state === "version_mismatch_rerun_owed"
+          ? `These rows ran against version ${version}, not ${rerun}. The re-run against ${rerun} is still owed; the old result does not carry over.`
+          : state === "not_signed"
+            ? "The answer was not signed, so no receipt claim rides on it."
+            : "We couldn't check whether a receipt was carried or verified, so signed is not read as checked out." };
 }
