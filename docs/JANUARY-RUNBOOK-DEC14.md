@@ -276,5 +276,8 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   evidence (balance/coverage/unknown hold, failed message is
   none, duplicate tx id spent). Fizzl13 settlement proof !=
   delivery entitlement, signed-payment+identifier pair, hash
-  alone refused, mismatch/foreign indistinguishable. Still
+  alone refused, mismatch/foreign indistinguishable. Selliksss
+  graded retries begin first terminal, earlier 409 counted/
+  timestamped beside row ungraded, adapter never warms to
+  terminal, in-progress past validity contradicted. Still
   ONE January deploy.

@@ -2329,3 +2329,56 @@ export function judgeRecoveryEntitlement(input: {
           ? "We couldn't check recovery entitlement, so no delivery is claimed."
           : "Proving a payment settled is not proving who may recover the delivery. A mismatched signed-payment and identifier pair, or a foreign owner, refuses fail-closed and indistinguishably." };
 }
+
+/** Dec 22 Selliksss: graded retries begin at first terminal
+ * answer. Earlier 409 in-progress attempts are recorded/counted
+ * with timestamps beside graded row, never graded, and adapter
+ * must not warm server to terminal before case starts. In-progress
+ * past signed validity window is contradicted by rail coverage. */
+export function judgeGradedRetries(input: {
+  attempts?: unknown; adapterWarmedToTerminal?: unknown;
+  validityWindowMs?: unknown;
+}) {
+  const attempts = Array.isArray(input.attempts) ? input.attempts : null;
+  const valid = attempts !== null && attempts.length > 0
+    && attempts.every((a) => a !== null && typeof a === "object"
+      && Number.isInteger((a as { status?: unknown }).status)
+      && Number.isFinite((a as { atMs?: unknown }).atMs))
+    && typeof input.adapterWarmedToTerminal === "boolean"
+    && (input.validityWindowMs === undefined
+      || (Number.isFinite(input.validityWindowMs)
+        && (input.validityWindowMs as number) >= 0));
+  if (!valid) return { state: "unknown" as const,
+    graded_from_index: null, in_progress_count: null,
+    in_progress_duration_ms: null, in_progress_timestamps_ms: [],
+    plainLabel: "We couldn't check which attempt grading starts at, so no graded result is claimed." };
+  const rows = attempts as { status: number; atMs: number }[];
+  const terminalIndex = rows.findIndex((a) => a.status !== 409);
+  const inProgress = terminalIndex === -1 ? rows
+    : rows.slice(0, terminalIndex);
+  const duration = inProgress.length > 0 && terminalIndex !== -1
+    ? rows[terminalIndex].atMs - inProgress[0].atMs : null;
+  const pastValidity = duration !== null
+    && typeof input.validityWindowMs === "number"
+    && duration > input.validityWindowMs;
+  const state = input.adapterWarmedToTerminal === true
+    ? ("manufactured_terminal_state" as const)
+    : terminalIndex === -1 ? ("no_terminal_answer_yet" as const)
+    : pastValidity ? ("in_progress_past_validity" as const)
+    : ("graded_from_first_terminal" as const);
+  return { state,
+    graded_from_index: terminalIndex === -1 ? null : terminalIndex,
+    first_terminal_status: terminalIndex === -1 ? null
+      : rows[terminalIndex].status,
+    in_progress_count: inProgress.length,
+    in_progress_duration_ms: duration,
+    in_progress_timestamps_ms: inProgress.map((a) => a.atMs),
+    in_progress_graded: false,
+    plainLabel: state === "graded_from_first_terminal"
+      ? "Grading starts at the first final answer. Earlier still-working waits are counted and printed beside the result, so a slow server cannot grade the same as a fast one."
+      : state === "manufactured_terminal_state"
+        ? "The adapter warmed the server to a final answer before grading, manufacturing the state it measures, so the graded row is not trusted."
+        : state === "in_progress_past_validity"
+          ? "Still-working lasted past the signed validity window; rail coverage can contradict that claim, and the wait prints beside the graded row."
+          : "No final answer yet, so grading has not started and earlier waits are recorded, not graded." };
+}

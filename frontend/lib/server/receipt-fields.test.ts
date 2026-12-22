@@ -848,7 +848,7 @@ import { judgeVerify402Adapter, judgeVerify402RunRows,
   judgeReviewBinding, judgeExactPayloadApproval, judgeRemedyRows,
   judgeMandateSuspension, splitTinybars, judgeRailSplitRows,
   judgeHeldUnknownReservation, judgePreResignEvidence,
-  judgeRecoveryEntitlement } from "./receipt-fields";
+  judgeRecoveryEntitlement, judgeGradedRetries } from "./receipt-fields";
 describe("Dec 21-22 pins (verify402, tonydzi, Salah, AP2, ronnikc, lumirosh, EslaM-X, routedock)", () => {
   it("verify402 label, adapter ownership, profile-after-adapter, repin", () => {
     const base = { profileName: "verify402", adapterWrittenBy: "voicescape",
@@ -1039,5 +1039,28 @@ describe("Dec 21-22 pins (verify402, tonydzi, Salah, AP2, ronnikc, lumirosh, Esl
     expect(judgeRecoveryEntitlement({ ...base,
       settlementProven: false }).state)
       .toBe("entitlement_without_settlement_unproven");
+  });
+  it("Selliksss graded retries begin at first terminal", () => {
+    const attempts = [{ status: 409, atMs: 0 },
+      { status: 409, atMs: 30000 }, { status: 503, atMs: 60000 },
+      { status: 503, atMs: 90000 }];
+    expect(judgeGradedRetries({ attempts,
+      adapterWarmedToTerminal: false })).toMatchObject({
+      state: "graded_from_first_terminal", graded_from_index: 2,
+      first_terminal_status: 503, in_progress_count: 2,
+      in_progress_duration_ms: 60000,
+      in_progress_timestamps_ms: [0, 30000],
+      in_progress_graded: false });
+    expect(judgeGradedRetries({ attempts,
+      adapterWarmedToTerminal: true }).state)
+      .toBe("manufactured_terminal_state");
+    expect(judgeGradedRetries({ attempts: attempts.slice(0, 2),
+      adapterWarmedToTerminal: false }).state)
+      .toBe("no_terminal_answer_yet");
+    expect(judgeGradedRetries({ attempts,
+      adapterWarmedToTerminal: false, validityWindowMs: 45000 }).state)
+      .toBe("in_progress_past_validity");
+    expect(judgeGradedRetries({ attempts: [{ status: "503", atMs: 0 }],
+      adapterWarmedToTerminal: false }).state).toBe("unknown");
   });
 });
