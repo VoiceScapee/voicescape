@@ -1617,3 +1617,56 @@ export function judgeEnforcementTests(input: {
         ? "Not proven. A sandbox control, an untested bypass path, or a changed version never adds up to assurance; the claim expires until retested."
         : "We couldn't check whether enforcement is proven for the version now running." };
 }
+
+
+/** FortressCode (LinkedIn Dec 21): audit archive rule — archive
+ * policy versions instead of deleting them, so an auditor can be
+ * shown both the policy in effect at the incident and the current
+ * one. System is the only writer; everyone else read-only, export
+ * role-based and read-only, hash-chained, separate from the
+ * critical path so it is not an exploit surface. Pre- and
+ * post-snapshots of state allow rollback to the last known safe
+ * state. Any gap prints named, never silently passes. */
+export function judgeAuditArchive(input: {
+  policyVersionAtIncident?: unknown; currentPolicyVersion?: unknown;
+  priorPolicyArchived?: unknown; priorPolicyDeleted?: unknown;
+  preSnapshot?: unknown; postSnapshot?: unknown;
+  writer?: unknown; exportAccess?: unknown;
+  hashChained?: unknown; separateFromCriticalPath?: unknown;
+}) {
+  const atIncident = namedOrUnknown(input.policyVersionAtIncident);
+  const current = namedOrUnknown(input.currentPolicyVersion);
+  const writer = ["system", "human", "agent"].includes(input.writer as string)
+    ? (input.writer as string) : "unknown";
+  const exportAccess = ["read_only_role", "read_write", "public", "none"]
+    .includes(input.exportAccess as string)
+    ? (input.exportAccess as string) : "unknown";
+  const bools = [input.priorPolicyArchived, input.priorPolicyDeleted,
+    input.preSnapshot, input.postSnapshot, input.hashChained,
+    input.separateFromCriticalPath];
+  const failed: string[] = [];
+  if (input.priorPolicyArchived !== true) failed.push("prior_policy_not_archived");
+  if (input.priorPolicyDeleted === true) failed.push("prior_policy_deleted");
+  if (input.preSnapshot !== true) failed.push("pre_snapshot_missing");
+  if (input.postSnapshot !== true) failed.push("post_snapshot_missing");
+  if (writer !== "system") failed.push("writer_not_system_only");
+  if (exportAccess !== "read_only_role") failed.push("export_not_read_only_role");
+  if (input.hashChained !== true) failed.push("not_hash_chained");
+  if (input.separateFromCriticalPath !== true) failed.push("on_critical_path");
+  const state = bools.some((b) => typeof b !== "boolean")
+      || atIncident === "unknown" || current === "unknown"
+      || writer === "unknown" || exportAccess === "unknown"
+    ? ("unknown" as const)
+    : failed.length === 0 ? ("pass" as const) : ("archive_gap" as const);
+  return { state, failed_fields: state === "unknown" ? [] : failed,
+    policy_version_at_incident: atIncident,
+    current_policy_version: current,
+    both_versions_shown: state === "pass",
+    rollback_to_last_safe: input.preSnapshot === true
+      && input.postSnapshot === true,
+    plainLabel: state === "pass"
+      ? `Archived, not deleted: policy ${atIncident} was in effect at the incident and policy ${current} is current, and both can be shown. The system alone writes; export is read-only; snapshots before and after allow rollback to the last safe state.`
+      : state === "archive_gap"
+        ? "The audit archive has a named gap, so the policy in effect then cannot be fully shown beside the current one. That gap prints; it does not pass quietly."
+        : "We couldn't check whether the audit archive keeps the old policy version, snapshots, and read-only export." };
+}

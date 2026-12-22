@@ -235,3 +235,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   enforcement tests (control works, bypass fails, version-bound);
   material change expires claim, any failure = not proven, no
   partial pass. Still ONE January deploy.
+- Dec 21 FortressCode audit pin (helper-only, not live): archive
+  policy versions instead of deleting them — policy in effect at
+  the incident shown beside current; system alone writes, export
+  role-based read-only, hash-chained, separate from critical path;
+  pre/post snapshots allow rollback to last safe state; any gap
+  prints named. Still ONE January deploy.

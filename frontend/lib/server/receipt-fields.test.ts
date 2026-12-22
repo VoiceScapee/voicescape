@@ -731,3 +731,37 @@ describe("Dec 21 LinkedIn3 pins (Ryan/Salah/Elias)", () => {
       .toBe("unknown");
   });
 });
+
+
+import { judgeAuditArchive } from "./receipt-fields";
+describe("Dec 21 FortressCode audit archive pin", () => {
+  const base = { policyVersionAtIncident: "v2", currentPolicyVersion: "v3",
+    priorPolicyArchived: true, priorPolicyDeleted: false,
+    preSnapshot: true, postSnapshot: true, writer: "system",
+    exportAccess: "read_only_role", hashChained: true,
+    separateFromCriticalPath: true };
+  it("archive not delete: both versions shown, rollback available", () => {
+    expect(judgeAuditArchive(base)).toMatchObject({ state: "pass",
+      failed_fields: [], both_versions_shown: true,
+      rollback_to_last_safe: true });
+  });
+  it("deleted prior policy or missing snapshot = named gap", () => {
+    expect(judgeAuditArchive({ ...base, priorPolicyDeleted: true,
+      priorPolicyArchived: false })).toMatchObject({ state: "archive_gap",
+      failed_fields: ["prior_policy_not_archived", "prior_policy_deleted"],
+      both_versions_shown: false });
+    expect(judgeAuditArchive({ ...base, postSnapshot: false }))
+      .toMatchObject({ state: "archive_gap",
+        failed_fields: ["post_snapshot_missing"],
+        rollback_to_last_safe: false });
+  });
+  it("human writer or writable export = named gap; wrong type unknown", () => {
+    expect(judgeAuditArchive({ ...base, writer: "human",
+      exportAccess: "read_write" }).failed_fields)
+      .toEqual(["writer_not_system_only", "export_not_read_only_role"]);
+    expect(judgeAuditArchive({ ...base, hashChained: "yes" }).state)
+      .toBe("unknown");
+    expect(judgeAuditArchive({ ...base, writer: "the team" }).state)
+      .toBe("unknown");
+  });
+});
