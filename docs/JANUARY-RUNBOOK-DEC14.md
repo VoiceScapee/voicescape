@@ -272,4 +272,9 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   floors/seller remainder BigInt split, rail_ambiguous, fee
   null, not_supplied, caller-asserted label. routedock held-
   unknown reservation, release only confirmed absence both
-  halves, never timeout/proxy. Still ONE January deploy.
+  halves, never timeout/proxy. Selliksss pre-re-sign rail
+  evidence (balance/coverage/unknown hold, failed message is
+  none, duplicate tx id spent). Fizzl13 settlement proof !=
+  delivery entitlement, signed-payment+identifier pair, hash
+  alone refused, mismatch/foreign indistinguishable. Still
+  ONE January deploy.

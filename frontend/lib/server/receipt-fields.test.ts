@@ -847,7 +847,8 @@ import { judgeVerify402Adapter, judgeVerify402RunRows,
   judgeCapDenominator, judgeHookExecution, judgeDeletionComplete,
   judgeReviewBinding, judgeExactPayloadApproval, judgeRemedyRows,
   judgeMandateSuspension, splitTinybars, judgeRailSplitRows,
-  judgeHeldUnknownReservation } from "./receipt-fields";
+  judgeHeldUnknownReservation, judgePreResignEvidence,
+  judgeRecoveryEntitlement } from "./receipt-fields";
 describe("Dec 21-22 pins (verify402, tonydzi, Salah, AP2, ronnikc, lumirosh, EslaM-X, routedock)", () => {
   it("verify402 label, adapter ownership, profile-after-adapter, repin", () => {
     const base = { profileName: "verify402", adapterWrittenBy: "voicescape",
@@ -999,5 +1000,44 @@ describe("Dec 21-22 pins (verify402, tonydzi, Salah, AP2, ronnikc, lumirosh, Esl
       .toBe("released_confirmed_absent");
     expect(judgeHeldUnknownReservation({ ...base,
       headerSent: false }).state).toBe("rollback_safe");
+  });
+  it("Selliksss pre-resign needs rail evidence", () => {
+    const base = { coverageStated: true, coveragePastValidity: true,
+      matchingTxFound: false, balanceDeltaMatches: false,
+      duplicateTxId: false };
+    expect(judgePreResignEvidence({ ...base,
+      evidenceKind: "result_message_failed" })).toMatchObject({
+      state: "resign_refused_no_rail_evidence", resign_allowed: false });
+    expect(judgePreResignEvidence({ ...base,
+      evidenceKind: "chain_lookup" })).toMatchObject({
+      state: "never_landed_resign_allowed", resign_allowed: true });
+    expect(judgePreResignEvidence({ ...base,
+      evidenceKind: "chain_lookup", coveragePastValidity: false }).state)
+      .toBe("held_unknown_no_resign");
+    expect(judgePreResignEvidence({ ...base,
+      evidenceKind: "balance_delta", balanceDeltaMatches: true }).state)
+      .toBe("landed_no_resign");
+    expect(judgePreResignEvidence({ ...base,
+      evidenceKind: "chain_lookup", duplicateTxId: true }).state)
+      .toBe("duplicate_tx_id_spent");
+  });
+  it("Fizzl13 settlement proof is not delivery entitlement", () => {
+    const base = { settlementProven: true, signedPaymentMatches: true,
+      paymentIdentifierMatches: true, txHashOnly: false,
+      foreignOwner: false };
+    expect(judgeRecoveryEntitlement(base)).toMatchObject({
+      state: "recovery_entitled", delivery_entitled: true });
+    expect(judgeRecoveryEntitlement({ ...base, txHashOnly: true }).state)
+      .toBe("hash_only_refused_bearer_token");
+    expect(judgeRecoveryEntitlement({ ...base,
+      signedPaymentMatches: false })).toMatchObject({
+      state: "pair_mismatch_refused", delivery_entitled: false,
+      refusal_indistinguishable: true });
+    expect(judgeRecoveryEntitlement({ ...base,
+      foreignOwner: true }).state)
+      .toBe("entitlement_refused_indistinguishable");
+    expect(judgeRecoveryEntitlement({ ...base,
+      settlementProven: false }).state)
+      .toBe("entitlement_without_settlement_unproven");
   });
 });

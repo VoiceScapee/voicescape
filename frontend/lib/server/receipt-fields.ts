@@ -2244,3 +2244,88 @@ export function judgeHeldUnknownReservation(input: {
             ? "A response was received, so this is known, not held unknown."
             : "We couldn't check whether this payment is held unknown, so it is not read as unpaid." };
 }
+
+/** Dec 22 Selliksss: before re-signing, client must produce rail
+ * evidence about first attempt — balance delta, chain lookup with
+ * stated coverage, or explicit unknown holding reservation. A
+ * "failed" result message is none of those. Fresh signature does
+ * not erase first candidate; duplicate tx id spent even if failed. */
+export function judgePreResignEvidence(input: {
+  evidenceKind?: unknown; coverageStated?: unknown;
+  coveragePastValidity?: unknown; matchingTxFound?: unknown;
+  balanceDeltaMatches?: unknown; duplicateTxId?: unknown;
+}) {
+  const kind = ["balance_delta", "chain_lookup", "explicit_unknown",
+    "result_message_failed", "none"].includes(input.evidenceKind as string)
+    ? (input.evidenceKind as string) : "unknown";
+  const bools = [input.coverageStated, input.coveragePastValidity,
+    input.matchingTxFound, input.balanceDeltaMatches,
+    input.duplicateTxId];
+  const state = kind === "unknown"
+      || bools.some((b) => typeof b !== "boolean")
+    ? ("unknown" as const)
+    : input.duplicateTxId === true ? ("duplicate_tx_id_spent" as const)
+    : kind === "result_message_failed" || kind === "none"
+      ? ("resign_refused_no_rail_evidence" as const)
+    : kind === "explicit_unknown" ? ("held_unknown_no_resign" as const)
+    : kind === "balance_delta" && input.balanceDeltaMatches === true
+      ? ("landed_no_resign" as const)
+    : kind === "chain_lookup" && input.matchingTxFound === true
+      ? ("landed_no_resign" as const)
+    : kind === "chain_lookup"
+        && (input.coverageStated !== true
+          || input.coveragePastValidity !== true)
+      ? ("held_unknown_no_resign" as const)
+    : ("never_landed_resign_allowed" as const);
+  return { state, evidence_kind: kind,
+    resign_allowed: state === "never_landed_resign_allowed",
+    reservation_held: state === "held_unknown_no_resign"
+      || state === "resign_refused_no_rail_evidence",
+    plainLabel: state === "never_landed_resign_allowed"
+      ? "Rail evidence proves the first attempt never landed — coverage past its validity window, no matching transaction — so a fresh signature is allowed."
+      : state === "landed_no_resign"
+        ? "The first payment landed on the rail. Re-signing would be a second payment, so it is refused."
+        : state === "duplicate_tx_id_spent"
+          ? "A duplicate transaction ID is spent even if it failed, so this cannot be re-signed as the same payment."
+          : state === "unknown"
+            ? "We couldn't check the pre-re-sign evidence, so no re-sign is claimed safe."
+            : "Before re-signing, check the rail itself: balance delta, chain lookup with stated coverage, or hold as unknown. A result message saying failed is not evidence, and a fresh signature does not erase the first attempt." };
+}
+
+/** Dec 22 Fizzl13: settlement proof != delivery entitlement.
+ * Recovery binds to signed payment + payment-identifier pair,
+ * never tx hash alone (public = bearer token). Mismatched pair
+ * refuses fail-closed and indistinguishably. */
+export function judgeRecoveryEntitlement(input: {
+  settlementProven?: unknown; signedPaymentMatches?: unknown;
+  paymentIdentifierMatches?: unknown; txHashOnly?: unknown;
+  foreignOwner?: unknown;
+}) {
+  const bools = [input.settlementProven, input.signedPaymentMatches,
+    input.paymentIdentifierMatches, input.txHashOnly,
+    input.foreignOwner];
+  const state = bools.some((b) => typeof b !== "boolean")
+    ? ("unknown" as const)
+    : input.txHashOnly === true
+      ? ("hash_only_refused_bearer_token" as const)
+    : input.foreignOwner === true
+      ? ("entitlement_refused_indistinguishable" as const)
+    : input.signedPaymentMatches !== true
+        || input.paymentIdentifierMatches !== true
+      ? ("pair_mismatch_refused" as const)
+    : input.settlementProven !== true
+      ? ("entitlement_without_settlement_unproven" as const)
+    : ("recovery_entitled" as const);
+  return { state,
+    settlement_proven: input.settlementProven === true,
+    delivery_entitled: state === "recovery_entitled",
+    refusal_indistinguishable: state !== "recovery_entitled"
+      && state !== "unknown",
+    plainLabel: state === "recovery_entitled"
+      ? "Settlement is proven and recovery binds to the signed payment plus payment identifier together, so the buyer may recover the delivery."
+      : state === "hash_only_refused_bearer_token"
+        ? "A transaction hash alone never recovers delivery — it is public on chain, so treating it as entitlement turns a receipt into a bearer token."
+        : state === "unknown"
+          ? "We couldn't check recovery entitlement, so no delivery is claimed."
+          : "Proving a payment settled is not proving who may recover the delivery. A mismatched signed-payment and identifier pair, or a foreign owner, refuses fail-closed and indistinguishably." };
+}
