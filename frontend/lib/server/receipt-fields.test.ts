@@ -842,3 +842,162 @@ describe("Dec 21 evening pins (Ryan x2, FAIL, answer_signed)", () => {
       .toBe("unknown");
   });
 });
+
+import { judgeVerify402Adapter, judgeVerify402RunRows,
+  judgeCapDenominator, judgeHookExecution, judgeDeletionComplete,
+  judgeReviewBinding, judgeExactPayloadApproval, judgeRemedyRows,
+  judgeMandateSuspension, splitTinybars, judgeRailSplitRows,
+  judgeHeldUnknownReservation } from "./receipt-fields";
+describe("Dec 21-22 pins (verify402, tonydzi, Salah, AP2, ronnikc, lumirosh, EslaM-X, routedock)", () => {
+  it("verify402 label, adapter ownership, profile-after-adapter, repin", () => {
+    const base = { profileName: "verify402", adapterWrittenBy: "voicescape",
+      adapterExists: true, profileSubmitted: true,
+      fieldListCommit: "ebc04b5", oneValuePerField: true,
+      liveCommit: "93b3eaa", liveCommitMoved: false };
+    expect(judgeVerify402Adapter(base).state).toBe("adapter_ready");
+    expect(judgeVerify402Adapter({ ...base, profileName: "Lev" }).state)
+      .toBe("wrong_profile_label");
+    expect(judgeVerify402Adapter({ ...base, adapterExists: false }).state)
+      .toBe("profile_before_adapter");
+    expect(judgeVerify402Adapter({ ...base, liveCommitMoved: true }).state)
+      .toBe("repin_owed");
+    expect(judgeVerify402Adapter({ ...base, adapterExists: "yes" }).state)
+      .toBe("unknown");
+  });
+  it("verify402 run rows timing/case4/case5/not_settled", () => {
+    const base = { retryAfterHonoured: true, cadenceSeconds: 30,
+      coverageRealTime: true, case4Winner: "unknown", case5Charges: 1,
+      case5Delivery: "unknown", case6ProfileShape: "declared",
+      notSettledMode: "offline_rehearsal_only" };
+    expect(judgeVerify402RunRows(base).state).toBe("rows_as_agreed");
+    expect(judgeVerify402RunRows({ ...base, case4Winner: "us" }).state)
+      .toBe("case4_winner_claimed");
+    expect(judgeVerify402RunRows({ ...base, case5Charges: 2 }).state)
+      .toBe("case5_mismatch");
+    expect(judgeVerify402RunRows({ ...base, cadenceSeconds: 5 }).state)
+      .toBe("timing_mismatch");
+    expect(judgeVerify402RunRows({ ...base,
+      notSettledMode: "live" }).state).toBe("not_settled_overclaimed");
+  });
+  it("1OF1 cap needs unit denominator binding", () => {
+    expect(judgeCapDenominator({ capUnit: "tinybars", denominator: 100,
+      bindingDescription: "per mandate", capValue: 5 }).state)
+      .toBe("cap_printed_with_denominator");
+    expect(judgeCapDenominator({ capUnit: "tinybars", capValue: 5 }).state)
+      .toBe("unknown");
+  });
+  it("tonydzi hook is not execution, keyed by tool_call_id", () => {
+    const base = { toolCallId: "call_1", hookFired: true,
+      toolExecuted: false, cancellationProven: false };
+    expect(judgeHookExecution(base)).toMatchObject({
+      state: "hook_fired_execution_unknown", tool_executed: false,
+      cancellation: "unknown" });
+    expect(judgeHookExecution({ ...base, toolExecuted: true }).state)
+      .toBe("executed");
+    expect(judgeHookExecution({ ...base, toolCallId: "" }).state)
+      .toBe("unknown");
+  });
+  it("Salah deletion complete only after backups", () => {
+    const base = { liveDeleted: true, backupsExpired: false,
+      backupsPurged: false, deletionRecorded: true };
+    expect(judgeDeletionComplete(base).state)
+      .toBe("deletion_pending_backups");
+    expect(judgeDeletionComplete({ ...base, backupsExpired: true }).state)
+      .toBe("deletion_complete");
+    expect(judgeDeletionComplete({ ...base, backupsPurged: true,
+      deletionRecorded: false }).state).toBe("deleted_unrecorded");
+  });
+  it("taheri review_binding two outputs never collapse", () => {
+    const base = { renderedSummaryDigest: "abc", digestAlg: "sha-256",
+      languageTag: "de-DE", termsLocale: "de-DE",
+      integrity: "verified", interpretation: "disputed" };
+    expect(judgeReviewBinding(base)).toMatchObject({
+      state: "verified_but_disputed", collapsed_pass: false,
+      review_binding: { language_tag: "de-DE", terms_locale: "de-DE" } });
+    expect(judgeReviewBinding({ ...base, integrity: "mismatch" }).state)
+      .toBe("integrity_mismatch");
+    expect(judgeReviewBinding({ ...base, digestAlg: "md5" }).state)
+      .toBe("unknown");
+  });
+  it("exact payload vs policy range", () => {
+    expect(judgeExactPayloadApproval({ approvalKind: "policy_range",
+      payloadDigest: "a", withinPolicyRange: true })).toMatchObject({
+      state: "within_range_not_exact_approved",
+      exact_payload_approved: false });
+    expect(judgeExactPayloadApproval({ approvalKind: "exact_payload",
+      payloadDigest: "a", approvedDigest: "a",
+      withinPolicyRange: true }).state).toBe("exact_payload_approved");
+    expect(judgeExactPayloadApproval({ approvalKind: "exact_payload",
+      payloadDigest: "b", approvedDigest: "a",
+      withinPolicyRange: true }).state)
+      .toBe("payload_not_the_approved_one");
+  });
+  it("ronnikc three remedy rows and indistinguishable 404", () => {
+    const base = { verdict: "fail", remedyAuthority: "can_only_record",
+      remedyEvent: "none", repaymentAuthorized: false,
+      sponsorLookup: "indistinguishable_404" };
+    expect(judgeRemedyRows(base).state).toBe("three_rows_printed");
+    expect(judgeRemedyRows({ ...base,
+      sponsorLookup: "reveals_existence" }).state)
+      .toBe("entitlement_leak");
+    expect(judgeRemedyRows({ ...base,
+      remedyEvent: "repayment_sent" }).state)
+      .toBe("unauthorized_repayment");
+    expect(judgeRemedyRows({ ...base,
+      remedyEvent: "refund_from_custody" }).state)
+      .toBe("custody_claim_finding");
+  });
+  it("lumirosh suspension reversible revocation terminal", () => {
+    const base = { sameMandateId: true, cnfKeyUnchanged: true,
+      expiryUnchanged: true, statusEpochAdvanced: true,
+      staleList: false };
+    expect(judgeMandateSuspension({ ...base,
+      transition: "active_to_suspended" }).state)
+      .toBe("suspended_refused_same_mandate");
+    expect(judgeMandateSuspension({ ...base,
+      transition: "suspended_to_active" }).state)
+      .toBe("reactivated_same_mandate");
+    expect(judgeMandateSuspension({ ...base,
+      transition: "revoked_to_active" }).state)
+      .toBe("revocation_terminal_refused");
+    expect(judgeMandateSuspension({ ...base, staleList: true,
+      transition: "active_to_revoked" }).state)
+      .toBe("stale_list_unknown");
+    expect(judgeMandateSuspension({ ...base, cnfKeyUnchanged: false,
+      transition: "suspended_to_active" }).state)
+      .toBe("reactivation_terms_mismatch");
+  });
+  it("EslaM-X split floors platform seller keeps remainder", () => {
+    expect(splitTinybars("1000001")).toMatchObject({
+      seller: "980001", platform: "20000" });
+    expect(splitTinybars("9007199254740993")).toMatchObject({
+      seller: "8827055269646174", platform: "180143985094819" });
+    expect(splitTinybars("1.5").state).toBe("unknown");
+    expect(splitTinybars(100).state).toBe("unknown");
+    expect(judgeRailSplitRows({ matchingEntries: 2, feePresent: false,
+      railSplitCheck: "not_supplied",
+      railBinding: "caller_asserted_not_observed" })).toMatchObject({
+      state: "rail_ambiguous", fee: null, first_pick_allowed: false });
+  });
+  it("routedock held unknown releases only confirmed absent", () => {
+    const base = { headerSent: true, responseReceived: false,
+      coveragePastValidity: false, lateSettlementRuledOut: false,
+      releaseReason: "none" };
+    expect(judgeHeldUnknownReservation(base)).toMatchObject({
+      state: "held_unknown", held_against_cap: true,
+      fresh_sign_allowed: false });
+    expect(judgeHeldUnknownReservation({ ...base,
+      releaseReason: "timeout" }).state)
+      .toBe("release_refused_held_unknown");
+    expect(judgeHeldUnknownReservation({ ...base,
+      releaseReason: "confirmed_absent",
+      coveragePastValidity: true }).state)
+      .toBe("absence_unproven_held_unknown");
+    expect(judgeHeldUnknownReservation({ ...base,
+      releaseReason: "confirmed_absent", coveragePastValidity: true,
+      lateSettlementRuledOut: true }).state)
+      .toBe("released_confirmed_absent");
+    expect(judgeHeldUnknownReservation({ ...base,
+      headerSent: false }).state).toBe("rollback_safe");
+  });
+});

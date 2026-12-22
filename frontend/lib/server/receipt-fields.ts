@@ -1807,3 +1807,440 @@ export function judgeAnswerSigned(input: {
             ? "The answer was not signed, so no receipt claim rides on it."
             : "We couldn't check whether a receipt was carried or verified, so signed is not read as checked out." };
 }
+
+/** Dec 21-22 Lev/verify402: profile is verify402 (never Lev),
+ * Voicescape writes adapter, profile only when adapter exists,
+ * field list ebc04b5 one value per field, live commit 93b3eaa
+ * re-pinned if moves before first paid call. */
+export function judgeVerify402Adapter(input: {
+  profileName?: unknown; adapterWrittenBy?: unknown;
+  adapterExists?: unknown; profileSubmitted?: unknown;
+  fieldListCommit?: unknown; oneValuePerField?: unknown;
+  liveCommit?: unknown; liveCommitMoved?: unknown;
+}) {
+  const bools = [input.adapterExists, input.profileSubmitted,
+    input.oneValuePerField, input.liveCommitMoved];
+  const state = bools.some((b) => typeof b !== "boolean")
+      || namedOrUnknown(input.profileName) === "unknown"
+      || namedOrUnknown(input.adapterWrittenBy) === "unknown"
+      || namedOrUnknown(input.fieldListCommit) === "unknown"
+      || namedOrUnknown(input.liveCommit) === "unknown"
+    ? ("unknown" as const)
+    : input.profileName !== "verify402"
+      ? ("wrong_profile_label" as const)
+    : input.adapterWrittenBy !== "voicescape"
+        || input.fieldListCommit !== "ebc04b5"
+        || input.oneValuePerField !== true
+      ? ("adapter_terms_mismatch" as const)
+    : input.profileSubmitted === true && input.adapterExists !== true
+      ? ("profile_before_adapter" as const)
+    : input.liveCommitMoved === true || input.liveCommit !== "93b3eaa"
+      ? ("repin_owed" as const)
+    : input.adapterExists === true
+      ? ("adapter_ready" as const) : ("adapter_owed" as const);
+  return { state, profile_name: "verify402" as const,
+    adapter_written_by: "voicescape" as const,
+    field_list_commit: "ebc04b5" as const,
+    pinned_live_commit: "93b3eaa" as const,
+    plainLabel: state === "adapter_ready"
+      ? "The verify402 profile values are measured facts about verify402's server. Voicescape wrote the adapter, one value per field, and the live commit stays pinned."
+      : state === "wrong_profile_label"
+        ? "This profile is verify402, not Lev. The wrong label must not carry into the adapter or profile."
+        : state === "profile_before_adapter"
+          ? "The profile goes in only when the adapter exists to exercise it."
+          : state === "repin_owed"
+            ? "The live commit moved from the pinned 93b3eaa, so it must be re-pinned before the first paid call."
+            : state === "adapter_owed"
+              ? "Voicescape still owes the adapter; the verify402 profile waits until it exists."
+              : "We couldn't check the verify402 adapter terms, so no profile claim is made." };
+}
+
+/** Dec 21 Lev run rows: Retry-After timing honoured, 30s cadence,
+ * coverage in real time, case 4 winner unknown, cases 5-6 profile
+ * shape, case 5 charges=1 beside unknown delivery, not_settled
+ * offline-rehearsal-only until live. */
+export function judgeVerify402RunRows(input: {
+  retryAfterHonoured?: unknown; cadenceSeconds?: unknown;
+  coverageRealTime?: unknown; case4Winner?: unknown;
+  case5Charges?: unknown; case5Delivery?: unknown;
+  case6ProfileShape?: unknown; notSettledMode?: unknown;
+}) {
+  const cadence = typeof input.cadenceSeconds === "number"
+    && Number.isFinite(input.cadenceSeconds) ? input.cadenceSeconds : null;
+  const charges = typeof input.case5Charges === "number"
+    && Number.isInteger(input.case5Charges) ? input.case5Charges : null;
+  const state = typeof input.retryAfterHonoured !== "boolean"
+      || typeof input.coverageRealTime !== "boolean"
+      || cadence === null || charges === null
+      || typeof input.case4Winner !== "string" || !input.case4Winner
+      || typeof input.case5Delivery !== "string" || !input.case5Delivery
+      || namedOrUnknown(input.case6ProfileShape) === "unknown"
+      || namedOrUnknown(input.notSettledMode) === "unknown"
+    ? ("unknown" as const)
+    : input.retryAfterHonoured !== true || cadence !== 30
+        || input.coverageRealTime !== true
+      ? ("timing_mismatch" as const)
+    : input.case4Winner !== "unknown"
+      ? ("case4_winner_claimed" as const)
+    : charges !== 1 || input.case5Delivery !== "unknown"
+      ? ("case5_mismatch" as const)
+    : input.notSettledMode !== "offline_rehearsal_only"
+      ? ("not_settled_overclaimed" as const)
+    : ("rows_as_agreed" as const);
+  return { state, cadence_seconds: cadence, case4_winner: "unknown" as const,
+    case5_charges: charges, case5_delivery: "unknown" as const,
+    not_settled: "offline_rehearsal_only" as const,
+    plainLabel: state === "rows_as_agreed"
+      ? "Retry-After is honoured on a 30-second cadence with coverage in real time. Case 4's winner stays unknown, case 5 charges once beside unknown delivery, and not_settled is offline rehearsal only until live."
+      : state === "case4_winner_claimed"
+        ? "Case 4 has no proven winner; claiming one would overstate the evidence."
+        : state === "not_settled_overclaimed"
+          ? "not_settled is offline-rehearsal-only until the live run proves it."
+          : "The verify402 run rows do not match what was agreed, or could not be checked. The mismatch prints; it is not tuned away." };
+}
+
+/** Dec 21 1OF1Research: a cap claim needs its unit, denominator,
+ * and binding description printed; any missing = unknown. */
+export function judgeCapDenominator(input: {
+  capUnit?: unknown; denominator?: unknown;
+  bindingDescription?: unknown; capValue?: unknown;
+}) {
+  const unit = namedOrUnknown(input.capUnit);
+  const denom = typeof input.denominator === "number"
+    && Number.isFinite(input.denominator) && input.denominator > 0
+    ? input.denominator : null;
+  const binding = namedOrUnknown(input.bindingDescription);
+  const value = typeof input.capValue === "number"
+    && Number.isFinite(input.capValue) && input.capValue >= 0
+    ? input.capValue : null;
+  const state = unit === "unknown" || denom === null
+      || binding === "unknown" || value === null
+    ? ("unknown" as const) : ("cap_printed_with_denominator" as const);
+  return { state, cap_unit: unit, denominator: denom,
+    binding_description: binding, cap_value: value,
+    plainLabel: state === "cap_printed_with_denominator"
+      ? `The cap prints with its unit (${unit}), denominator (${denom}), and what it binds, so the number can be checked instead of trusted.`
+      : "A cap without its unit, denominator, and binding description cannot be checked, so it reads unknown." };
+}
+
+/** Dec 21 tonydzi: hook firing is not tool execution. Three
+ * states stay separate, keyed by tool_call_id; cancellation
+ * outcome unknown unless proven. */
+export function judgeHookExecution(input: {
+  toolCallId?: unknown; hookFired?: unknown;
+  toolExecuted?: unknown; cancellationProven?: unknown;
+}) {
+  const id = namedOrUnknown(input.toolCallId);
+  const bools = [input.hookFired, input.toolExecuted,
+    input.cancellationProven];
+  const state = id === "unknown"
+      || bools.some((b) => typeof b !== "boolean")
+      || (input.toolExecuted === true && input.hookFired !== true)
+    ? ("unknown" as const)
+    : input.toolExecuted === true ? ("executed" as const)
+    : input.hookFired === true
+      ? (input.cancellationProven === true
+          ? ("hook_fired_cancelled_proven" as const)
+          : ("hook_fired_execution_unknown" as const))
+    : ("not_fired" as const);
+  return { state, tool_call_id: id,
+    hook_fired: input.hookFired === true,
+    tool_executed: state === "executed",
+    cancellation: input.cancellationProven === true
+      ? ("proven" as const) : ("unknown" as const),
+    plainLabel: state === "executed"
+      ? `For tool call ${id}, the hook fired and the tool actually executed. Those are separate facts, both shown.`
+      : state === "hook_fired_execution_unknown"
+        ? `For tool call ${id}, the hook fired but execution is unknown. A hook firing never proves the tool ran, and cancellation is unknown unless proven.`
+        : state === "hook_fired_cancelled_proven"
+          ? `For tool call ${id}, the hook fired and cancellation is proven; the tool did not execute.`
+          : state === "not_fired"
+            ? `For tool call ${id}, the hook did not fire.`
+            : "We couldn't check the hook or execution state for this tool call, so neither is claimed." };
+}
+
+/** Dec 21 Salah: deletion is complete only after backups expire
+ * or are purged; live deletion alone is pending, never complete. */
+export function judgeDeletionComplete(input: {
+  liveDeleted?: unknown; backupsExpired?: unknown;
+  backupsPurged?: unknown; deletionRecorded?: unknown;
+}) {
+  const bools = [input.liveDeleted, input.backupsExpired,
+    input.backupsPurged, input.deletionRecorded];
+  const backupsDone = input.backupsExpired === true
+    || input.backupsPurged === true;
+  const state = bools.some((b) => typeof b !== "boolean")
+    ? ("unknown" as const)
+    : input.liveDeleted !== true ? ("not_deleted" as const)
+    : !backupsDone ? ("deletion_pending_backups" as const)
+    : input.deletionRecorded !== true
+      ? ("deleted_unrecorded" as const)
+    : ("deletion_complete" as const);
+  return { state, live_deleted: input.liveDeleted === true,
+    backups_done: backupsDone,
+    plainLabel: state === "deletion_complete"
+      ? "Deletion is complete: the live copy is gone, backups have expired or been purged, and the deletion is on record."
+      : state === "deletion_pending_backups"
+        ? "The live copy is deleted but backups still hold it, so deletion is pending — never called complete until backups expire or are purged."
+        : state === "deleted_unrecorded"
+          ? "The copies are gone but the deletion is not on record, so completion cannot be checked."
+          : state === "not_deleted"
+            ? "This has not been deleted yet."
+            : "We couldn't check whether deletion is complete, including backups." };
+}
+
+/** Dec 21-22 AP2 #393 taheri: review_binding digest covers exact
+ * rendered summary; language_tag and terms_locale separate;
+ * integrity and interpretation print as two outputs, never one. */
+export function judgeReviewBinding(input: {
+  renderedSummaryDigest?: unknown; digestAlg?: unknown;
+  languageTag?: unknown; termsLocale?: unknown;
+  integrity?: unknown; interpretation?: unknown;
+}) {
+  const digest = namedOrUnknown(input.renderedSummaryDigest);
+  const lang = namedOrUnknown(input.languageTag);
+  const terms = namedOrUnknown(input.termsLocale);
+  const integrity = ["verified", "mismatch"].includes(input.integrity as string)
+    ? (input.integrity as string) : "unknown";
+  const interpretation = ["understood", "disputed"].includes(input.interpretation as string)
+    ? (input.interpretation as string) : "unknown";
+  const state = digest === "unknown" || lang === "unknown"
+      || terms === "unknown" || input.digestAlg !== "sha-256"
+      || integrity === "unknown" || interpretation === "unknown"
+    ? ("unknown" as const)
+    : integrity === "mismatch" ? ("integrity_mismatch" as const)
+    : interpretation === "disputed"
+      ? ("verified_but_disputed" as const)
+    : ("verified_and_understood" as const);
+  return { state,
+    review_binding: { rendered_summary_digest:
+        { alg: "sha-256" as const, value: digest },
+      language_tag: lang, terms_locale: terms },
+    integrity, interpretation, collapsed_pass: false as const,
+    plainLabel: state === "verified_but_disputed"
+      ? `Summary verified beside understanding disputed, in ${lang} under ${terms} terms. The digest proves which summary was committed to; it never proves the buyer understood it, so the two never collapse into one pass.`
+      : state === "verified_and_understood"
+        ? `The exact rendered summary in ${lang} under ${terms} terms verified, and understanding is not disputed. Integrity and interpretation still print separately.`
+        : state === "integrity_mismatch"
+          ? "The rendered summary does not match its digest, so integrity fails whatever the interpretation was."
+          : "We couldn't check the rendered summary, its language, or its terms, so no pass is claimed." };
+}
+
+/** Dec 21 agent-framework #10782: exact-payload approval and
+ * policy-range approval are different grants; a range approval
+ * never proves the exact payload was approved. */
+export function judgeExactPayloadApproval(input: {
+  approvalKind?: unknown; payloadDigest?: unknown;
+  approvedDigest?: unknown; withinPolicyRange?: unknown;
+}) {
+  const kind = ["exact_payload", "policy_range"].includes(input.approvalKind as string)
+    ? (input.approvalKind as string) : "unknown";
+  const payload = namedOrUnknown(input.payloadDigest);
+  const approved = namedOrUnknown(input.approvedDigest);
+  const state = kind === "unknown" || payload === "unknown"
+      || typeof input.withinPolicyRange !== "boolean"
+      || (kind === "exact_payload" && approved === "unknown")
+    ? ("unknown" as const)
+    : kind === "exact_payload"
+      ? (payload === approved ? ("exact_payload_approved" as const)
+          : ("payload_not_the_approved_one" as const))
+    : input.withinPolicyRange === true
+      ? ("within_range_not_exact_approved" as const)
+      : ("outside_policy_range" as const);
+  return { state, approval_kind: kind,
+    exact_payload_approved: state === "exact_payload_approved",
+    plainLabel: state === "exact_payload_approved"
+      ? "The exact payload that ran is the exact payload that was approved."
+      : state === "within_range_not_exact_approved"
+        ? "This payload sits inside an approved policy range, but nobody approved this exact payload. A range approval never reads as exact approval."
+        : state === "payload_not_the_approved_one"
+          ? "The payload that ran is not the payload that was approved."
+          : state === "outside_policy_range"
+            ? "This payload falls outside the approved policy range."
+            : "We couldn't check what kind of approval this was, so exact approval is not claimed." };
+}
+
+/** Dec 22 x402 #4774 ronnikc: verdict, remedy authority, and
+ * remedy event print as three rows; repayment is a new payment
+ * needing its own authorization; sponsor lookup must be
+ * indistinguishable from nonexistent. */
+export function judgeRemedyRows(input: {
+  verdict?: unknown; remedyAuthority?: unknown;
+  remedyEvent?: unknown; repaymentAuthorized?: unknown;
+  sponsorLookup?: unknown;
+}) {
+  const verdict = ["pass", "fail"].includes(input.verdict as string)
+    ? (input.verdict as string) : "unknown";
+  const authority = ["can_move_held_funds", "can_only_record"]
+    .includes(input.remedyAuthority as string)
+    ? (input.remedyAuthority as string) : "unknown";
+  const event = ["none", "repayment_sent", "refund_from_custody"]
+    .includes(input.remedyEvent as string)
+    ? (input.remedyEvent as string) : "unknown";
+  const lookup = ["indistinguishable_404", "reveals_existence", "reveals_result"]
+    .includes(input.sponsorLookup as string)
+    ? (input.sponsorLookup as string) : "unknown";
+  const state = verdict === "unknown" || authority === "unknown"
+      || event === "unknown" || lookup === "unknown"
+      || typeof input.repaymentAuthorized !== "boolean"
+    ? ("unknown" as const)
+    : lookup !== "indistinguishable_404"
+      ? ("entitlement_leak" as const)
+    : event === "repayment_sent" && input.repaymentAuthorized !== true
+      ? ("unauthorized_repayment" as const)
+    : event === "refund_from_custody" && authority === "can_only_record"
+      ? ("custody_claim_finding" as const)
+    : ("three_rows_printed" as const);
+  return { state, verdict, remedy_authority: authority,
+    remedy_event: event, sponsor_lookup: lookup,
+    repayment_is_new_payment: true as const,
+    plainLabel: state === "three_rows_printed"
+      ? "Verdict, who can repay, and any repayment print as three separate rows. On a direct rail repayment is a new payment needing its own authorization, never a reversal, and a sponsor lookup reveals nothing."
+      : state === "entitlement_leak"
+        ? "The sponsor lookup reveals the buyer's result exists or its contents. Entitlement isolation fails; that prints as a finding."
+        : state === "unauthorized_repayment"
+          ? "A repayment was sent without its own authorization. Repayment is a new payment, never an undo."
+          : state === "custody_claim_finding"
+            ? "A refund from custody was claimed on a rail that holds no funds. That cannot happen here."
+            : "We couldn't check the verdict, remedy authority, or remedy event, so none upgrades another." };
+}
+
+/** Dec 22 AP2 #386 lumirosh: suspension reversible by issuer,
+ * revocation terminal on same mandate; stale list reads unknown
+ * with issuer/read times printed. */
+export function judgeMandateSuspension(input: {
+  transition?: unknown; sameMandateId?: unknown;
+  cnfKeyUnchanged?: unknown; expiryUnchanged?: unknown;
+  statusEpochAdvanced?: unknown; staleList?: unknown;
+}) {
+  const transition = ["active_to_suspended", "suspended_to_active",
+    "active_to_revoked", "revoked_to_active"]
+    .includes(input.transition as string)
+    ? (input.transition as string) : "unknown";
+  const bools = [input.sameMandateId, input.cnfKeyUnchanged,
+    input.expiryUnchanged, input.statusEpochAdvanced, input.staleList];
+  const state = transition === "unknown"
+      || bools.some((b) => typeof b !== "boolean")
+    ? ("unknown" as const)
+    : input.staleList === true ? ("stale_list_unknown" as const)
+    : transition === "revoked_to_active"
+      ? ("revocation_terminal_refused" as const)
+    : transition === "suspended_to_active"
+        && (input.sameMandateId !== true || input.cnfKeyUnchanged !== true
+          || input.expiryUnchanged !== true
+          || input.statusEpochAdvanced !== true)
+      ? ("reactivation_terms_mismatch" as const)
+    : transition === "active_to_suspended"
+      ? ("suspended_refused_same_mandate" as const)
+    : transition === "active_to_revoked"
+      ? ("revoked_terminal" as const)
+    : ("reactivated_same_mandate" as const);
+  return { state, transition,
+    suspension_reversible: true as const,
+    revocation_reversible: false as const,
+    plainLabel: state === "suspended_refused_same_mandate"
+      ? "Suspended: use is refused with reason suspended, same mandate id, no new mandate. Suspension is a status, not a death."
+      : state === "reactivated_same_mandate"
+        ? "The same mandate works again: key and expiry unchanged, status epoch advanced so stale lists read unknown, never active by default."
+        : state === "revoked_terminal" || state === "revocation_terminal_refused"
+          ? "Revoked is terminal. Authority returns only under a new mandate, never by flipping the revoked one back."
+          : state === "stale_list_unknown"
+            ? "This was read from a stale status list, so it reads unknown with the list's issuer time beside the read time, never silently active."
+            : state === "reactivation_terms_mismatch"
+              ? "Reactivation terms do not match: same mandate, unchanged key and expiry, and an advanced epoch are all required."
+              : "We couldn't check this mandate transition, so no status is claimed." };
+}
+
+/** Dec 22 EslaM-X: contract split floors platform fee, seller
+ * keeps remainder. BigInt string math, no float. */
+export function splitTinybars(totalTinybars: unknown) {
+  if (typeof totalTinybars !== "string"
+      || !/^(0|[1-9][0-9]*)$/.test(totalTinybars)) {
+    return { state: "unknown" as const, total: null,
+      seller: null, platform: null,
+      plainLabel: "We couldn't check this split amount, so no split is claimed." };
+  }
+  const total = BigInt(totalTinybars);
+  const platform = (total * 200n) / 10000n;
+  const seller = total - platform;
+  return { state: "split" as const, total: total.toString(),
+    seller: seller.toString(), platform: platform.toString(),
+    plainLabel: `Seller keeps ${seller} tinybars and the platform fee floors to ${platform}. The seller keeps the remainder, including any odd tinybar.` };
+}
+
+/** Dec 22 EslaM-X rows: two matches = rail_ambiguous never first
+ * pick; missing fee null never 0; not_supplied printed; caller-
+ * asserted binding labelled on every view. */
+export function judgeRailSplitRows(input: {
+  matchingEntries?: unknown; feePresent?: unknown;
+  railSplitCheck?: unknown; railBinding?: unknown;
+}) {
+  const matches = typeof input.matchingEntries === "number"
+    && Number.isInteger(input.matchingEntries)
+    && input.matchingEntries >= 0 ? input.matchingEntries : null;
+  const check = ["supplied", "not_supplied"].includes(input.railSplitCheck as string)
+    ? (input.railSplitCheck as string) : "unknown";
+  const binding = namedOrUnknown(input.railBinding);
+  const state = matches === null || typeof input.feePresent !== "boolean"
+      || check === "unknown" || binding === "unknown"
+    ? ("unknown" as const)
+    : matches > 1 ? ("rail_ambiguous" as const)
+    : matches === 0 ? ("no_match" as const)
+    : ("single_match" as const);
+  return { state, matching_entries: matches,
+    fee: input.feePresent === true ? ("present" as const) : null,
+    rail_split_check: check, rail_binding: binding,
+    first_pick_allowed: false as const,
+    plainLabel: state === "rail_ambiguous"
+      ? "Two entries match, so this grades rail_ambiguous — never a first pick. A missing fee is null, never zero, and caller-asserted binding prints on every view."
+      : state === "single_match"
+        ? "One entry matches. Missing fee stays null, an unsupplied split check prints not_supplied, and caller-asserted binding is labelled, never read as the rail attesting intent."
+        : state === "no_match"
+          ? "No entry matches, so no split is claimed."
+          : "We couldn't check the rail split rows, so no match is claimed." };
+}
+
+/** Dec 22 routedock: silence after signed header = held unknown,
+ * never unpaid. Release only on confirmed absence: coverage past
+ * validity AND late settlement ruled out. Never timeout/proxy. */
+export function judgeHeldUnknownReservation(input: {
+  headerSent?: unknown; responseReceived?: unknown;
+  coveragePastValidity?: unknown; lateSettlementRuledOut?: unknown;
+  releaseReason?: unknown;
+}) {
+  const bools = [input.headerSent, input.responseReceived,
+    input.coveragePastValidity, input.lateSettlementRuledOut];
+  const reason = ["confirmed_absent", "timeout", "proxy_error", "none"]
+    .includes(input.releaseReason as string)
+    ? (input.releaseReason as string) : "unknown";
+  const confirmedAbsent = input.coveragePastValidity === true
+    && input.lateSettlementRuledOut === true;
+  const state = bools.some((b) => typeof b !== "boolean")
+      || reason === "unknown"
+    ? ("unknown" as const)
+    : input.headerSent !== true ? ("rollback_safe" as const)
+    : input.responseReceived === true ? ("response_known" as const)
+    : reason === "timeout" || reason === "proxy_error"
+      ? ("release_refused_held_unknown" as const)
+    : reason === "confirmed_absent" && confirmedAbsent
+      ? ("released_confirmed_absent" as const)
+    : reason === "confirmed_absent"
+      ? ("absence_unproven_held_unknown" as const)
+    : ("held_unknown" as const);
+  return { state, held_against_cap: state === "held_unknown"
+      || state === "release_refused_held_unknown"
+      || state === "absence_unproven_held_unknown",
+    fresh_sign_allowed: state === "rollback_safe"
+      || state === "released_confirmed_absent",
+    plainLabel: state === "held_unknown"
+      || state === "release_refused_held_unknown"
+      || state === "absence_unproven_held_unknown"
+      ? "No proof after the signed header left means unknown, not unpaid. The reservation stays held against the cap, labelled unknown, and releases only when coverage past validity and late settlement ruled out both prove absence — never on timeout or a proxy error."
+      : state === "released_confirmed_absent"
+        ? "Absence is confirmed both ways — coverage past validity and late settlement ruled out — so the reservation releases."
+        : state === "rollback_safe"
+          ? "The signed header never left, so rollback is safe."
+          : state === "response_known"
+            ? "A response was received, so this is known, not held unknown."
+            : "We couldn't check whether this payment is held unknown, so it is not read as unpaid." };
+}

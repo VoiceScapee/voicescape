@@ -254,3 +254,22 @@ One sequence, no duplicate paid runs, no mid-test shape changes:
   receipt carried, not verified; rows re-run against 0.16.2 named,
   version mismatch = re-run owed. Kevin Lodish proposal ignored
   per Brandon Dec 21 — no pin, no reply. Still ONE January deploy.
+- Dec 21-22 pins (helper-only, not live): verify402 profile
+  label (never Lev), Voicescape writes adapter, profile only
+  when adapter exists, field list ebc04b5 one value/field, live
+  commit 93b3eaa re-pinned if moves; Retry-After/30s cadence/
+  real-time coverage, case4 winner unknown, case5 charges=1
+  beside unknown delivery, not_settled offline-rehearsal-only.
+  1OF1 cap unit/denominator/binding. tonydzi hook != execution
+  keyed tool_call_id, cancellation unknown. Salah deletion
+  complete only after backups expire/purge. AP2 review_binding
+  exact rendered summary, language/terms separate, integrity
+  beside interpretation never one pass; exact-payload vs
+  policy-range approval distinct. ronnikc verdict/remedy-
+  authority/remedy-event three rows, repayment own auth,
+  indistinguishable sponsor 404. lumirosh suspension reversible,
+  revocation terminal, stale list unknown. EslaM-X platform
+  floors/seller remainder BigInt split, rail_ambiguous, fee
+  null, not_supplied, caller-asserted label. routedock held-
+  unknown reservation, release only confirmed absence both
+  halves, never timeout/proxy. Still ONE January deploy.
